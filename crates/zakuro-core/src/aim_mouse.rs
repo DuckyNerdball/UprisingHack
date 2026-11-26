@@ -32,7 +32,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 152] = [
+pub const PLACES: [u32; 153] = [
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
     0x00A390F0, 0x00A3872C, 0x00A38514,
@@ -122,6 +122,7 @@ pub const PLACES: [u32; 152] = [
     screen_transform::SCRIPTED_UPDATES[29],
     screen_transform::SCRIPTED_UPDATES[30],
     screen_transform::SCRIPTED_UPDATES[31],
+    screen_transform::SCRIPTED_UPDATES[32],
     0x003506C4,
     0x00321720, 0x0032178C, 0x003217F8, 0x00321864,
     0x0026E0A0, 0x0026E114, 0x0026E18C, 0x0026E204,
@@ -252,6 +253,46 @@ fn outline_vault(system: &mut System, object: u32, found: Found) -> Option<Vec<M
 /// Row or leaves by Back, so the pointer's press is that tap.
 fn outline_none(_: &mut System, _: u32, _: Found) -> Option<Vec<MenuCall>> {
     None
+}
+
+/// I'm Finished!'s choices (Continue, Return to Menu, Change Gear), the
+/// elements `BL_B4000`..`BL_B4002` of its part `sel`: the Cursor is the
+/// byte at +0x630, the choices are up while +0x24C is 8, and Change Gear
+/// only while +0x248 has 0x40. Its keys, 0x001C59B8(object, buttons,
+/// direction), move the Cursor a row (0 up, 1 down) with the Cursor's
+/// sound; A is 0x001F8228(object). A touch on a choice outlines it and on
+/// the outlined one uses it (0x001C5D2C), as a hover and a click do here.
+const CONTINUE_STATE: u32 = 0x24C;
+const CONTINUE_CHOOSING: u32 = 8;
+const CONTINUE_FLAGS: u32 = 0x248;
+const CONTINUE_GEAR: u8 = 0x40;
+const CONTINUE_CURSOR: u32 = 0x630;
+const CONTINUE_KEYS: u32 = 0x001C_59B8;
+const CONTINUE_CHOICES: [&[u8]; 3] = [b"BL_B4000", b"BL_B4001", b"BL_B4002"];
+
+fn outline_continue(system: &mut System, object: u32, found: Found) -> Option<Vec<MenuCall>> {
+    if read_word(system, object + CONTINUE_STATE) != CONTINUE_CHOOSING {
+        return None;
+    }
+    // an element's first word is its name
+    let mut name = [0u8; 8];
+    let text = read_word(system, found.element);
+    if !system.memory.is_readable(text, 8) {
+        return None;
+    }
+    system.memory.read_bytes(text, &mut name);
+    let row = CONTINUE_CHOICES.iter().position(|choice| *choice == name)?;
+    let mut bytes = [0u8; 2];
+    system.memory.read_bytes(object + CONTINUE_FLAGS, &mut bytes[..1]);
+    if row == 2 && bytes[0] & CONTINUE_GEAR == 0 {
+        return None;
+    }
+    system.memory.read_bytes(object + CONTINUE_CURSOR, &mut bytes[1..]);
+    let steps = row as i32 - i32::from(bytes[1]);
+    // the keys read their press from a button record: bit 0 pressed
+    let scratch = ((system.cpu.regs[13] - 0x40) & !7) + 0x30;
+    system.memory.write_bytes(scratch, &1u32.to_le_bytes());
+    Some((0..steps.unsigned_abs()).map(|_| (CONTINUE_KEYS, [object, scratch, u32::from(steps > 0)])).collect())
 }
 
 /// Treasure Hunt's board and Back: the one picked a hash at +0x34 and its

@@ -64,6 +64,7 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Music Gallery | ◐ | ✅ | ✅ | ✅ | Screen 29. Layout authored at 16:9. |
 | Offering | ◐ | ✅ | ✅ | ✅ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. |
 | Records | ◐ | ✅ | ✅ | ✅ | Screen 31. A click picks a Row; the wheel scrolls the List. |
+| I'm Finished! | ✅ | ✅ | ✅ | ✅ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | Own F2 editor; dial drag checked. |
 
 ## Not registered yet

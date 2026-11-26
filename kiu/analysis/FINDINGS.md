@@ -1300,6 +1300,33 @@ its head sentinel; +0x10 is node color, not a leaf marker.
   `mask_B`), `Bt0006` the section marks by the Scroll bar, `CmnBack0000`;
   top `MenCollectionTopUp0000` the backdrop, `Up0003` the quill and paper,
   `Up0005` the emblem; `Up0004` draws nothing on this page.
+- I'm Finished! as Scripted Screen 32 (MENUID 51, `trace/finished.state`:
+  the user's desktop slot 2 of 26 November, after Pit fell at Intensity
+  4.9). Object 0x1403B100 (vtable 0x00CEE198), entered from the dispatcher
+  at 0x00167428 (copies the frame's pad words to +0x898..+0x8A8),
+  0x00167410 (the update, 0x00176754, whose input is 0x00198D2C) and
+  0x0016741C. +0x24C the state: 6 the tally, 8 the choices, 9 continuing,
+  0xB returning to the menu, 0x11 an intensity choice with Left/Right
+  (direction 2/3 adds -5/+5), 0x12 Change Gear. +0x630 the Cursor byte,
+  +0x248 bit 0x40 Change Gear offered. 0x00198D2C turns the frame's input
+  into button records from +0x634 (0x24 each): keys go to
+  0x001C59B8(object, record, direction), 0 up 1 down, which wraps the
+  Cursor modulo 2 or 3, redraws it (0x001F7C58) and plays the move; A to
+  0x001F8228(object), which in state 8 continues (9), returns (0xB) or
+  opens Gear (0x12) by the Cursor; a touch record to 0x001C5D2C, which
+  compares the touched element's name (`BL_B4000`..`BL_B4002`) and sets
+  the Cursor, or calls A when it is already there. The generic hit test
+  finds part `sel` (hash 0xFB579843) for all three; the element's first
+  word is its name. Models: bottom `MenContinueBt0001` (the pot `KamaM`,
+  `OyuN`, `pPlane1` its glow; the tags `kama_heart`, `heart_base`,
+  `lostheart_base`; the card `base`, `exe`, `honki`, `honkido`, `Left`,
+  `Right`), `Bt0004` the choices and `cursor`, `Bt0005` a plane behind,
+  `PtcCmnMenuKamaMizu` the water; top `MenContinueUp0000` the backdrop,
+  `Up0001` the title (`yarare`, `yarare_base`) and the score card. The
+  score, hearts acquired and loot are top-pass words; the hearts lost and
+  held (`-671`, `1050`) are the bottom pass's only words; "Challenging" and
+  the intensity number are textures. The pot keeps its depth test
+  (`DEPTH_LAYERED`), or the water covers it.
 - `kiutrace` resolves save data against `KIUTRACE_DATA_DIR` (its `user/`),
   else `./user`: run from `kiu/` with `KIUTRACE_DATA_DIR=.`, or leaving a
   Vault page faults (FS error 0xC8804471 at 0x0010D128).

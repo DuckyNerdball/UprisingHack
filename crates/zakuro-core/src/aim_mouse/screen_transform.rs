@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     outline_altar, outline_armory, outline_buttons, outline_chapter, outline_controls, outline_dialog, outline_file,
-    outline_idol, outline_none, outline_other, outline_practice, outline_profile, outline_queued, outline_solo, outline_subtitles,
+    outline_continue, outline_idol, outline_none, outline_other, outline_practice, outline_profile, outline_queued, outline_solo, outline_subtitles,
     outline_treasure, outline_vault, outline_volume, outline_yes_no, Found, MenuCall, Recorded, System, ToTop,
     CAULDRON, PAUSE_MENU, PAUSE_MENU_OFFSET,
 };
@@ -48,6 +48,7 @@ pub enum Screen {
     MusicGallery,
     Offering,
     Records,
+    ImFinished,
     FiendsCauldron,
     Pause,
     RetreatDialog,
@@ -335,6 +336,42 @@ const RECORDS: &[(&str, [f32; 4])] = &[
     ("MenColRecordBt0006", [296.0, 0.0, 24.0, 240.0]),
     ("CmnBack0000", [0.0, 200.0, 60.0, 40.0]),
 ];
+
+/// I'm Finished! (MENUID 51, `trace/finished.state`), shown when Pit
+/// falls: top back to front, the backdrop, the title banner, then the
+/// score card (score, hearts acquired, loot), whose words are the Details
+/// card's.
+const IM_FINISHED_TOP: &[TopLayer] = &[
+    ("Backdrop", "MenContinueUp0000", &[]),
+    ("Title", "MenContinueUp0001", &["yarare", "yarare_base"]),
+    ("Score card", "MenContinueUp0001", &[]),
+];
+
+/// I'm Finished!'s bottom, back to front: the plane behind, the pot (its
+/// water is the particle model), the heart tags, the intensity card, and
+/// the choices with their Cursor.
+const IM_FINISHED_BOTTOM: &[TopLayer] = &[
+    ("Background", "MenContinueBt0005", &[]),
+    ("Cauldron", "MenContinueBt0001", &["KamaM", "OyuN", "pPlane1"]),
+    ("Hearts", "MenContinueBt0001", &["kama_heart", "heart_base", "lostheart_base"]),
+    ("Intensity", "MenContinueBt0001", &["base", "exe", "honki", "honkido", "Left", "Right"]),
+    ("Choices", "MenContinueBt0004", &[]),
+];
+
+/// I'm Finished!'s bottom Board with native boxes. The pot, its heart
+/// tags and the intensity card share the box around all three (the tags
+/// reach past the screen's left edge), so the same placement keeps them
+/// together at any width; the pot's `pPlane1` (its glow as Pit continues)
+/// is drawn whole with it.
+const IM_FINISHED: &[(&str, [f32; 4])] = &[
+    ("Background", [0.0, 0.0, 320.0, 240.0]),
+    ("Cauldron", IM_FINISHED_POT),
+    ("PtcCmnMenuKamaMizu", IM_FINISHED_POT),
+    ("Hearts", IM_FINISHED_POT),
+    ("Intensity", IM_FINISHED_POT),
+    ("Choices", [10.0, 134.0, 284.0, 100.0]),
+];
+const IM_FINISHED_POT: [f32; 4] = [-30.0, 0.0, 350.0, 135.0];
 
 /// Chapter Results (MENUID 34, `MenOnlineRsltte*`): the results after a
 /// chapter, then each reward with Take. Probed from the user's desktop
@@ -889,11 +926,11 @@ impl ScreenSpec {
 
 /// the update function of each Scripted Menu, in registry order. Kept
 /// separately so `PLACES` can read it in a const context.
-pub(super) const SCRIPTED_UPDATES: [u32; 32] = [
+pub(super) const SCRIPTED_UPDATES: [u32; 33] = [
     0x002A3EC4, 0x002A3FCC, 0x002A3F9C, 0x00224BA0, 0x001ECB4C, 0x00224C18, 0x001B4C74, 0x001ECBBC, 0x00224BD4,
     0x001ECBF4, 0x0016756C, 0x002A4070, 0x002ECCF4, 0x002A1FD8, 0x002B6DB8, 0x00238CBC, 0x001C9734, 0x00230B5C,
     0x002BB14C, 0x0019CDC8, 0x0019BDC4, 0x0023A9FC, 0x001B4D58, 0x0018AF44, 0x00224B80, 0x001B4D4C, 0x001B4D70,
-    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4,
+    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4, 0x00167410,
 ];
 
 pub(super) const SCRIPTED_COUNT: usize = SCRIPTED_UPDATES.len();
@@ -959,6 +996,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     scripted!(29, MusicGallery, 0x00CFB010, outline_none, Activate::Touch, LayoutKind::Board { group: MUSIC_GALLERY, hint: None, top_layers: MUSIC_GALLERY_TOP, bottom_layers: MUSIC_GALLERY_BOTTOM, texture_layers: &[] }),
     scripted!(30, Offering, 0x00CF8AC0, outline_none, Activate::Touch, LayoutKind::Board { group: OFFERING, hint: None, top_layers: OFFERING_TOP, bottom_layers: OFFERING_BOTTOM, texture_layers: &[] }),
     scripted!(31, Records, 0x00CF93B0, outline_none, Activate::Touch, LayoutKind::Board { group: RECORDS, hint: None, top_layers: RECORDS_TOP, bottom_layers: RECORDS_BOTTOM, texture_layers: &[] }),
+    scripted!(32, ImFinished, 0x00CEE198, outline_continue, Activate::Call(0x001F8228), LayoutKind::Board { group: IM_FINISHED, hint: None, top_layers: IM_FINISHED_TOP, bottom_layers: IM_FINISHED_BOTTOM, texture_layers: &[] }),
     ScreenSpec {
         id: Screen::FiendsCauldron,
         family: Family::Cauldron,
@@ -2253,7 +2291,7 @@ mod tests {
 
     #[test]
     fn scripted_rows_keep_their_order() {
-        assert_eq!(SCRIPTED_COUNT, 32);
+        assert_eq!(SCRIPTED_COUNT, 33);
         for (index, update) in SCRIPTED_UPDATES.iter().enumerate() {
             assert_eq!(SCREENS[index].update(), Some(*update));
         }

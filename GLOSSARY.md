@@ -230,4 +230,5 @@ Canonical names for the Screens a change request can name. Use the game's visibl
 | Records | Scripted Menu | Play statistics inside Vault: a List in sections, Back (MENUID 36) |
 | Offering | Scripted Menu | Hearts offered to Palutena inside Vault: reels, OFFER, Back (MENUID 48) |
 | Chapter Results | Scripted Menu | The results after a chapter, then each reward with Take (MENUID 34) |
+| I'm Finished! | Scripted Menu | Shown when Pit falls: score card, hearts lost, intensity, Continue, Return to Menu, Change Gear (MENUID 51) |
 | Fiend's Cauldron | Scripted Menu | Bet bar, pot, Move Out, Back |

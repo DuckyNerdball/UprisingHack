@@ -1,5 +1,9 @@
 hidden = [
     [
+    32,
+    0,
+],
+    [
     30,
     0,
 ],
@@ -3067,3 +3071,93 @@ name = "Redeem Hearts"
 screen = 13
 part = 3
 name = "Back"
+
+[[layers]]
+screen = 32
+part = 7
+to = [
+    0.0,
+    0.0,
+    400.0,
+    240.0,
+]
+
+[[layers]]
+screen = 32
+part = 8
+to = [
+    0.0,
+    -6.0,
+    400.0,
+    240.0,
+]
+
+[[layers]]
+screen = 32
+part = 6
+to = [
+    -29.0,
+    26.0,
+    260.0,
+    156.0,
+]
+
+[[layers]]
+screen = 32
+part = 9
+to = [
+    -29.0,
+    26.0,
+    260.0,
+    156.0,
+]
+
+[[layers]]
+screen = 32
+part = 1
+to = [
+    190.0,
+    48.0,
+    210.0,
+    81.0,
+]
+
+[[layers]]
+screen = 32
+part = 2
+to = [
+    190.0,
+    48.0,
+    210.0,
+    81.0,
+]
+
+[[layers]]
+screen = 32
+part = 3
+to = [
+    190.0,
+    48.0,
+    210.0,
+    81.0,
+]
+
+[[layers]]
+screen = 32
+part = 4
+to = [
+    184.0,
+    48.0,
+    210.0,
+    81.0,
+]
+
+[[layers]]
+screen = 32
+part = 5
+to = [
+    201.0,
+    148.0,
+    199.0,
+    70.0,
+]

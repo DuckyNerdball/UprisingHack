@@ -952,7 +952,7 @@ fn uncut_layer(index: usize, part: &Part) -> bool {
 }
 
 /// Screens whose bottom node layers are drawn whole (`uncut_layer`).
-const UNCUT_BOARDS: &[usize] = &[17, 26, 28];
+const UNCUT_BOARDS: &[usize] = &[17, 26, 28, 32];
 
 /// Lists whose box is their window: the game scrolls their items past it
 /// and hides them with a mask mesh in another layer (Fuse's Frame mask),
@@ -1036,6 +1036,8 @@ fn board_text_now(index: usize, model: Option<&str>, idols_list: bool, fuse_phas
         Some("Message") => true,
         // Chapter Results' heart chip shows a weapon's heart value
         Some("Heart chip") => true,
+        // I'm Finished!'s hearts lost and held
+        Some("Hearts") => true,
         // Fuse Weapons' words belong to whichever of its pages shows
         Some("Sort order") => !fuse_dialog(fuse_phase),
         Some("Fusion dialog") => fuse_dialog(fuse_phase),
@@ -1079,7 +1081,7 @@ fn board_companions(model: &str) -> &'static [&'static str] {
 /// the foreground override (`foreground_materials`) must leave them alone.
 /// The Offering's dial: without its depth test, the black silhouette behind
 /// the reels covers them and the numbers vanish.
-const DEPTH_LAYERED: &[&str] = &["MenColGifBt0002"];
+const DEPTH_LAYERED: &[&str] = &["MenColGifBt0002", "MenContinueBt0001"];
 
 /// Armory Controls that show the game's text: names, stats, rows and labels.
 const BOARD_TEXT: &[&str] = &[
@@ -2257,6 +2259,7 @@ fn scene(system: &mut System, top: u32) -> Option<(usize, u32, u32, bool)> {
                 else if name.starts_with("MenColSdtstMusicBt") { Some(29) }
                 else if name.starts_with("MenColGifBt") { Some(30) }
                 else if name.starts_with("MenColRecordBt") { Some(31) }
+                else if name.starts_with("MenContinueBt") { Some(32) }
                 else { None };
             if let Some(index) = hub {
                 matched = Some(index);
@@ -3010,11 +3013,11 @@ const MENUID_HOME: u8 = 3;
 /// each scripted Screen and the MENUIDs it is shown under, measured on the
 /// trace states. Dialogs show under their parent's MENUID, and both Idol
 /// Tosses under 44, so those take the Screen the input last confirmed.
-const SCREEN_MENUS: [(usize, &[u8]); 32] = [
+const SCREEN_MENUS: [(usize, &[u8]); 33] = [
     (0, &[2]), (1, &[1]), (2, &[4]), (3, &[17]), (4, &[22]), (5, &[19]), (6, &[25]),
     (7, &[23]), (8, &[21]), (9, &[39]), (10, &[45]), (11, &[]), (12, &[3]), (13, &[11]),
     (14, &[14]), (15, &[12]), (16, &[37]), (17, &[26]), (18, &[18]), (19, &[43]),
-    (20, &[42]), (21, &[10]), (22, &[44]), (23, &[13]), (24, &[16]), (25, &[44]), (26, &[46]), (27, &[47]), (28, &[34]), (29, &[38]), (30, &[48]), (31, &[36]),
+    (20, &[42]), (21, &[10]), (22, &[44]), (23, &[13]), (24, &[16]), (25, &[44]), (26, &[46]), (27, &[47]), (28, &[34]), (29, &[38]), (30, &[48]), (31, &[36]), (32, &[51]),
 ];
 
 /// the MENUIDs a scripted Screen is shown under, empty for any.
