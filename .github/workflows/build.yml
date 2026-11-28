@@ -1,7 +1,7 @@
 # Builds the port on Windows and Linux.
-# Every push and pull request that touches more than docs builds and tests the workspace, with debug
-# info; a v* tag builds without debug info, then packs, smoke-launches and
-# publishes a GitHub release. Tags with a hyphen (v0.1.0-pre) are published
+# Every push and pull request that touches more than docs builds the workspace with debug
+# info and tests it; a v* tag skips the tests main already ran, builds without
+# debug info, then packs, smoke-launches and publishes a GitHub release. Tags with a hyphen (v0.1.0-pre) are published
 # as prereleases.
 # A daily schedule (or a manual run on main) builds the same way and replaces
 # the files of the rolling `nightly` prerelease; the schedule skips days on
@@ -83,8 +83,14 @@ jobs:
           echo "CARGO_PROFILE_RELEASE_DEBUG=false" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_STRIP=debuginfo" >> "$GITHUB_ENV"
       - run: cargo build --release --locked -p zakuro
-      # the whole workspace, kiutrace and funclist included
-      - run: cargo test --release --locked --workspace
+      # the whole workspace, kiutrace and funclist included. The iter profile skips
+      # cross-crate LTO, which tests don't need, and compiles several times faster.
+      # A tag names a commit main already tested, so a release skips them.
+      - name: Test
+        if: github.ref_type != 'tag'
+        env:
+          CARGO_PROFILE_ITER_INCREMENTAL: "false"
+        run: cargo test --profile iter --locked --workspace
 
       - name: Name the archive
         id: name
