@@ -18,6 +18,20 @@ one. The patch makes both every vblank:
 
 When a frame runs long the game already runs extra updates to catch up, so
 it keeps its speed below 60.
+
+One more word keeps a jump through a one-way platform's lip working at the
+shorter step:
+
+  0x0057A98C  bics r0,r8,r0,lsr #31 -> movs r0,r8
+                                    the character controller clamps its
+                                    lifted move under a ceiling only when the
+                                    last update didn't pass through a one-way
+                                    polygon; the clamp is what lets the next
+                                    pass through. At a 1/60 step Pit, under
+                                    the lip, needs two passes in a row, so
+                                    every other update pushed him back below
+                                    it (Chapter 8's jump pad). Clamping
+                                    whenever he moved lets every update pass.
 """
 import struct
 import sys
@@ -29,6 +43,7 @@ PATCHES = [
     (0x0091041C, 0xE2022001, 0xE3A02000),
     (0x00828E8C, 0xE08160A0, 0xE0816000),
     (0x00828E30, 0x40000000, 0x3F800000),
+    (0x0057A98C, 0xE1D80FA0, 0xE1B00008),
 ]
 
 

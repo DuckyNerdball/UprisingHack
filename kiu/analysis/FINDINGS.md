@@ -228,6 +228,45 @@ constant 0) over a scene that carries on behind it.
   then fades back in at the top as the unpatched game does. A state saved
   after the floor was deleted has no script left to finish.
 
+### One-way lips and the 60 FPS patch (26 November)
+
+Chapter 8's Land Battle jump pad (user's slot 1 of 26 November: hold the
+Circle Pad forward) launched Pit up beside the upper floor's lip and he fell
+back to the floor below under the patch. Unpatched he landed on top at
+y 65.9. Pit's physics position was `0x14216E14` in that state (the vec3 at
+`0x142164F4` is a scene-graph copy, composed at `0x00923038`). His velocity
+in units a second was at `0x142276BC`, in a component whose vtable is
+0x00CEF148: gravity 588 at +0x28, last contact normal at +0xC. The arc
+matched unpatched: about 46 u/s across, launch about 400 u/s up.
+
+- The character controller `0x00579F80(collider, motion, new position)`
+  sweeps a move from the collider's last position (+0x48, radius +0x40 7,
+  height +0x3C 15.5) in step-up fashion. It lifts the start by
+  max(+0x38, 5), clamps the lift under ceilings (`0x0048C0C0`) and rays
+  (`0x00510B2C`). It then slides the lifted target (`0x005A0530`), probes
+  5 down for ground and puts the feet 5 under the clamped lift when the
+  probe finds none.
+- `0x005A0530` accepts the raw move (+0xB0 bit 2, and the controller
+  returns early) when the target touches a polygon whose flags (+0x30)
+  have 0x100 and the actor's kind allows it: a one-way platform, passed
+  from below.
+- The lip's underside clamps the lift at y 65.49. The target touches the
+  lip, so the move passes, only if the second clamp (`0x0057A9A4`) ran.
+  `0x0057A98C` skips that clamp when the last update passed. The update
+  after a pass then misses the lip and gets the step-down: y 65.49 − 5 =
+  60.49, x and z kept.
+- Unpatched, one pass (60.49 → 65.78, two frames) already ends above the
+  underside. At 1/60 a pass reaches only about 63, so Pit went 60.49 →
+  63.05 → 60.49 ... until he fell.
+- The 60 FPS patch's sixth word makes `0x0057A98C` `movs r0, r8` (clamp
+  whenever he moved). Pit passes on consecutive updates and lands at
+  65.9, peak 85.9 (unpatched 84.5). Running, dashing, dodging and firing
+  through 260 frames in four other Land Battle states, and in slot 1 away
+  from the pad, end bit-identical with and without it.
+- Acceptance (kiutrace, slot 1 with the IPS's words applied by `code`):
+  hold `circle 0 1` for 100 frames, then `peek 0x14216E18 1` reads 65.9;
+  the five-word patch leaves -39.5.
+
 ## Training HUD
 
 Air and land Practice Range both flush the defeat and distance counters at

@@ -92,7 +92,9 @@ Copy `kiu/build/code.ips` into the game's mod folder,
 `mods/0004000000030100/`, inside UprisingHack's data folder
 (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux). The
 **Mods** button next to the game in the library opens it. Then recompile
-the game, so the patched code runs at full speed.
+the game, so the patched code runs at full speed. When the script changes
+(it gained a sixth word for Chapter 8's jump pad), generate and copy
+`code.ips` again and recompile.
 
 ## Updating
 
