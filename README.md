@@ -1,4 +1,6 @@
 
+<div align="center">
+
 # Kid Icarus: Uprising — PC
 
 A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Work in progress.
@@ -15,7 +17,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Press **Choose folder…** and pick the folder with your dump.
-3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, Zakuro offers to download one.
+3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
 4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
 
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).

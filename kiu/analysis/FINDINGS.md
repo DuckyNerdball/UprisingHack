@@ -1620,7 +1620,7 @@ Cauldron (`trace/chapter-click-verify.txt`).
 
 Windows release rebuilt as `dist/zakuro-kiu-mouse.exe`, SHA-256
 `072a802ccb0308459c6112b4580a16e5c19f4a7d97e3a7aad892fa9e643f7756`,
-and copied to `C:\Users\Patrick\Downloads\zakuro-kiu\zakuro-kiu.exe`.
+and copied to `%USERPROFILE%\Downloads\zakuro-kiu\zakuro-kiu.exe`.
 The previous executable is `dist/zakuro-kiu-mouse-before-chapter-layout.exe`.
 Manual Windows testing remains.
 

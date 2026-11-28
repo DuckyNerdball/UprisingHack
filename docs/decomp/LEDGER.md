@@ -260,8 +260,7 @@ memory for 68, 25 leave the captured memory, 8 trap and 1 returns with
 other saved registers. Their causes are in the next section.
 `kiu/scripts/r0_live.py` on the 50 `r0`-only: 14 have a direct caller that
 reads `r0`, 15 have every direct caller overwrite it, 21 are undetermined.
-Outputs are under ignored `build/continue/`; the overnight round's own
-logs and receipts are under `build/overnight/round-001/`.
+Outputs are under ignored `build/continue/`.
 
 ### Why the 102 differ
 

@@ -154,9 +154,6 @@ ABI, memory and scheduler changes have one owner. No new dependencies or
 frameworks are needed for the experiment. Parallel agents work on disjoint
 subsystems only after interfaces and file ownership are settled.
 
-For bounded autonomous recovery, use [OVERNIGHT.md](OVERNIGHT.md): subscription
-routing, file ownership, verification gates, stop controls and morning handoff.
-
 ## Initial linked-executable baseline
 
 This historical baseline used the six maintained overrides, not the

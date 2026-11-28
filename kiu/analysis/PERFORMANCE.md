@@ -246,7 +246,7 @@ picture between a 30 FPS game's frames at the console's normal refresh; it
 does not already provide arbitrary 100/120 Hz gameplay.
 
 **Spike: native 120 Hz (2026-11-03, uncommitted worktree
-`/home/pmill/icarus-high-refresh`, branch `prototype/high-refresh`).** A
+`../icarus-high-refresh`, branch `prototype/high-refresh`).** A
 prototype IPS (`scripts/make_120fps_ips_PROTOTYPE.py`: 0x0048A7E4 rate 120,
 0x0048A7EC swap 1, 0x0091041C no parity, 0x00828E8C an update a vblank,
 0x00828E30 0.5) with `ZAKURO_REFRESH_HZ=120` (half the cycles a refresh, CPU

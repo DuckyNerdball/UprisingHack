@@ -370,7 +370,7 @@ calls, each coming back there. Checked:
   button opens the expected screen. With no mouse input, the object and
   both screens match after 30 frames with hover enabled or disabled.
   Six mouse tests pass. Windows executable rebuilt and copied to
-  `C:\Users\Patrick\Downloads\zakuro-kiu-mouse.exe`; manual Windows
+  `%USERPROFILE%\Downloads\zakuro-kiu-mouse.exe`; manual Windows
   testing remains.
 
 Armory's Gear, weapon categories/list, power list, Redeem Hearts,
@@ -383,7 +383,7 @@ list selection, action panels, viewport scrolling and power-board dragging.
 All seven idle screens match native output on both framebuffers; board
 pickup, movement and release also match native touch. Fifteen core mouse
 tests and the wheel-direction check pass. Windows release rebuilt and
-copied to `C:\Users\Patrick\Downloads\zakuro-kiu-mouse.exe`
+copied to `%USERPROFILE%\Downloads\zakuro-kiu-mouse.exe`
 (SHA-256 `d44bf09c2536527494840567c6ca9d29ece56a4cb3c3a7b235387751db1b7889`).
 Manual Windows mouse testing remains.
 
@@ -428,7 +428,7 @@ Manual Windows mouse testing remains.
   and the Music Gallery's list does not take the wheel yet. Their objects
   and updates are in FINDINGS for the next pass.
 
-Windows executable rebuilt and copied to `C:\Users\Patrick\Downloads\zakuro-kiu-mouse.exe`
+Windows executable rebuilt and copied to `%USERPROFILE%\Downloads\zakuro-kiu-mouse.exe`
 (SHA-256 `6b259667dbd1b0c4f47d278f49144d6bc6635d5de9542e769ac829a409675252`);
 manual Windows testing remains.
 
