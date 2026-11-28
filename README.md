@@ -1,6 +1,3 @@
-<div align="center">
-
-<img src="docs/images/logo.png" alt="Kid Icarus: Uprising PC logo" width="480">
 
 # Kid Icarus: Uprising — PC
 
