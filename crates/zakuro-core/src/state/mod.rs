@@ -1,6 +1,6 @@
 //! save states, the whole console as it was at a moment, to go back to
 //! a file holds a header, then the state of everything but memory as postcard writes it, then each memory, all in LZ4
-//! a state is for the game it was saved from and the Zakuro version that saved it
+//! a state is for the game it was saved from, and loads in any build that reads its save format
 
 pub(crate) mod arrays;
 
@@ -19,8 +19,28 @@ use crate::services::ServiceState;
 use crate::{GuestMemory, Pacing, System, HISTORY_LENGTH};
 
 const MAGIC: &[u8; 8] = b"ZAKUROST";
-/// what a state holds changes from one version to the next
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// the shape of what a state holds, the same across releases until it's bumped
+///
+/// postcard writes values in order with no names or types, so a state written in one shape misreads in another.
+/// Bump this when any type a state holds changes shape: a field added, removed, reordered or retyped, or an enum variant
+/// added or removed, anywhere under `Saved` (`Cpu`, `Kernel`, `ServiceState`, `GpuState`, ...). States saved before the
+/// bump then stop loading, with a message naming both formats.
+const FORMAT: u32 = 1;
+/// what a state's header names its format by
+const FORMAT_PREFIX: &str = "format ";
+/// the app version 0.1.0 wrote in place of a format, its states are format 1
+const FORMAT_1_RELEASE: &str = "0.1.0";
+
+/// the format a state's header names, or the app version that saved it when that's older than formats
+fn format_of(header: &str) -> Result<u32, String> {
+    if let Some(number) = header.strip_prefix(FORMAT_PREFIX) {
+        return number.parse().map_err(|_| "its header is damaged".to_string());
+    }
+    if header == FORMAT_1_RELEASE {
+        return Ok(1);
+    }
+    Err(format!("it was saved by UprisingHack {header}, and only states from 0.1.0 on load"))
+}
 
 /// everything but memory, as it's written
 #[derive(Serialize)]
@@ -35,7 +55,7 @@ struct SavedRef<'a> {
     console: Console,
 }
 
-/// same, as it's read back
+/// same, as it's read back; a change of shape to anything under here bumps `FORMAT`
 #[derive(Deserialize)]
 struct Saved {
     cpu: zakuro_cpu::Cpu,
@@ -135,8 +155,9 @@ impl System {
 
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&(VERSION.len() as u32).to_le_bytes());
-        out.extend_from_slice(VERSION.as_bytes());
+        let header = format!("{FORMAT_PREFIX}{FORMAT}");
+        out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        out.extend_from_slice(header.as_bytes());
         out.extend_from_slice(&self.kernel.program_id.to_le_bytes());
         section(&mut out, &state);
         // the camera lenses the port widens hold the game's own aspect in the state
@@ -158,9 +179,9 @@ impl System {
             return Err("it is not a saved state".into());
         }
         let length = reader.u32()? as usize;
-        let version = String::from_utf8_lossy(reader.take(length)?).into_owned();
-        if version != VERSION {
-            return Err(format!("it was saved by UprisingHack {version}, and this is {VERSION}"));
+        let format = format_of(&String::from_utf8_lossy(reader.take(length)?))?;
+        if format != FORMAT {
+            return Err(format!("it uses save format {format}, and this build reads format {FORMAT}"));
         }
         if reader.u64()? != self.kernel.program_id {
             return Err("it was saved from another game".into());
@@ -292,6 +313,30 @@ mod tests {
     use crate::kernel::sync::ResetType;
     use crate::memory::{MemoryRegion, MemoryState, Permission};
     use crate::services::tests::system_with_thread;
+
+    /// the header names a format, and 0.1.0's app version stands for format 1
+    #[test]
+    fn a_state_names_its_format() {
+        use super::{format_of, FORMAT};
+        assert_eq!(format_of(&format!("format {FORMAT}")), Ok(FORMAT));
+        assert_eq!(format_of("format 7"), Ok(7));
+        assert_eq!(format_of("0.1.0"), Ok(1));
+        assert!(format_of("0.2.32").unwrap_err().contains("0.2.32"));
+        assert!(format_of("format x").is_err());
+    }
+
+    /// a state from another format is turned away, and the console is left as it was
+    #[test]
+    fn a_state_of_another_format_does_not_load() {
+        let (mut system, _) = system_with_thread();
+        let mut state = system.save_state().unwrap();
+        let at = 8 + 4 + "format ".len();
+        state[at] = b'9';
+        system.cpu.regs[3] = 5;
+        let error = system.load_state(&state).unwrap_err();
+        assert!(error.contains("save format 9"), "{error}");
+        assert_eq!(system.cpu.regs[3], 5);
+    }
 
     /// whatever changes after a state is saved goes back to how it was when it's loaded, registers, memory,
     /// the memory map and the kernel's objects

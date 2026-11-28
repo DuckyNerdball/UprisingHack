@@ -17,3 +17,4 @@
 
 - [ ] The steps above no longer reproduce the bug
 - [ ] Added a test or harness check, or said why not
+- [ ] Changed the shape of anything a save state holds? Bumped `FORMAT` in crates/zakuro-core/src/state/mod.rs
