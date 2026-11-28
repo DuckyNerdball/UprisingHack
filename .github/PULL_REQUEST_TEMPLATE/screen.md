@@ -20,3 +20,4 @@
 - [ ] Mouse, keyboard and controller still work on this Screen
 - [ ] The Screen's `ZAKURO_*_TOP` switch, if it has one, still restores the 3DS layout
 - [ ] New addresses are recorded in kiu/analysis/FINDINGS.md
+- [ ] Changed the shape of anything a save state holds? Bumped `FORMAT` in crates/zakuro-core/src/state/mod.rs

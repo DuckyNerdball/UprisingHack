@@ -13,3 +13,4 @@
 - [ ] Off by default, or the default doesn't change existing play
 - [ ] README or docs updated if players need to know about it
 - [ ] New terms added to GLOSSARY.md; decisions recorded in docs/adr/ if any
+- [ ] Changed the shape of anything a save state holds? Bumped `FORMAT` in crates/zakuro-core/src/state/mod.rs
