@@ -73,7 +73,11 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
+      # the cache saves only when its key misses, and a hit never updates it: bump
+      # the prefix when what's built changes (v1: tests moved to the iter profile)
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
 
       # branch and pull request builds keep debug = 1; releases ship without it
       - name: Drop debug info from published builds
