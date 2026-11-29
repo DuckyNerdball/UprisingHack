@@ -9,7 +9,7 @@
 
 /* mov pc, lr: back to the caller in ARM state whatever lr's low bits say,
    where bx lr (RETURN_TO) would switch to Thumb. */
-#define RETURN_ARM() do { ctx->r[15] = ctx->r[14] & ~3u; return; } while (0)
+#define RETURN_ARM() do { ctx->r[15] = ctx->r[14] & ~3u; return ctx->r[15]; } while (0)
 
 /* a mark in the top bit of each zero character of a word, counting from
    the lowest; marks above the first zero are not to be trusted. */

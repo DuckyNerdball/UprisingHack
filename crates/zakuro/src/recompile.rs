@@ -304,6 +304,27 @@ mod tests {
         assert_eq!((set.program_id, set.code_hash), (0x0004_0000_0003_0100, 0xD6E0_28C6_175A_2B07));
     }
 
+    /// they compile against the runtime's header, the way the build lays
+    /// them out in hand/. a compiler that refuses something, as Zig's clang
+    /// refuses a bare return in a function that returns where it went, fails
+    /// every player's recompile.
+    #[test]
+    fn the_recovered_functions_compile() {
+        let Ok(compiler) = recomp3ds::compile::check(None) else { return };
+        let [set] = PINNED else { panic!("one set") };
+        let dir = std::env::temp_dir().join(format!("zakuro-recompile-{}-overrides", std::process::id()));
+        std::fs::create_dir_all(dir.join("hand")).unwrap();
+        std::fs::write(dir.join("recomp.h"), recomp3ds::abi::HEADER).unwrap();
+        std::fs::write(dir.join("overrides.h"), "#include \"recomp.h\"\n").unwrap();
+        let sources: Vec<String> = set.files.iter().map(|(name, _)| format!("hand/{name}")).collect();
+        for ((_, source), name) in set.files.iter().zip(&sources) {
+            std::fs::write(dir.join(name), source).unwrap();
+        }
+        let built = recomp3ds::compile::objects(&compiler, &dir, &sources, &|_, _| true, false);
+        std::fs::remove_dir_all(&dir).ok();
+        built.unwrap();
+    }
+
     #[test]
     fn the_build_moves_the_stage_along() {
         let generated = Event::Generated { files: 279, bytes: 1, overrides: 0 };
