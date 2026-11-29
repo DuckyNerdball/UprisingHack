@@ -1533,6 +1533,16 @@ Windows release rebuilt as `dist/zakuro-kiu-mouse.exe`, SHA-256
 `dcaa63994cfec8b4b4c9f02e4f1aba02b17d2a57065a0705003d418eedeaea09`.
 The previous build is `dist/zakuro-kiu-mouse-before-geometry.exe`.
 
+Follow-up (28 November): a bow's charged shot in Chapter 8 drew as
+separate blue-and-pink segments with gaps. The trail's geometry shader
+builds a strip across invocations: each one completes a triangle from
+the two vertices the previous invocation emitted, with b15 saying it is
+not the first. `fixed_geometry_stage` started every invocation with a
+fresh emitter and reset temporaries, so the joining triangles were lost.
+Now the emitter, temporaries and outputs last the whole draw, and b15 is
+cleared at its start, as in Azahar's `GeometryPipeline`. Both renderers
+draw the trail unbroken from the user's state 2.
+
 ## Scripted menus on the top screen
 
 The top drawing's common entry after its profiling scope is `0x0072A050`;
