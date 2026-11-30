@@ -5,6 +5,8 @@
 
 A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Work in progress.
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" alt="Get it on RecompLauncher" height="48"></picture></a>
+
 <img src="docs/images/hero.webp" alt="Air battle with mouse aim, with the HUD and dialogue on one screen" width="900">
 
 </div>
@@ -20,7 +22,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
 4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
 
-To keep everything in the unzipped folder, put an empty `portable.txt` next to `UprisingHack.exe`. Its settings, mods, recompiled game and downloaded compiler then stay in that folder rather than in `%APPDATA%` (Linux: `~/.config` and `~/.local/share`).
+To keep everything in the unzipped folder, put an empty `portable.txt` next to `UprisingHack.exe`. Its settings, mods, recompiled game and downloaded compiler then stay in that folder rather than in `%APPDATA%` (Linux: `~/.config` and `~/.local/share`). Started from [RecompLauncher](https://recomplauncher.com), all of it goes in the folder the launcher keeps with the game (`RECOMPLAUNCHER_DATA`) instead.
 
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
