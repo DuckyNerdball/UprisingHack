@@ -108,6 +108,14 @@ _Avoid_: Ground aiming, relative mouse, ground turn
 A held keyboard Action Binding that leans the Circle Pad only part way while the movement keys are down, so Pit walks in a battle instead of dashing and sprinting. Controllers have none; the stick leans as far as it is pushed. With Walk by default on, the keys walk by themselves and holding the same binding runs; its Row reads Run (hold).
 _Avoid_: Sneak, slow mode, sprint toggle
 
+**Wheel Notch**:
+One step of the mouse wheel up or down, which an Action Binding takes as one tap of its action. Notches bind only in battle; in a Screen the wheel scrolls Lists.
+_Avoid_: Scroll tick, wheel press
+
+**Tap Action**:
+An action that does all its work when its input goes down, so a Wheel Notch can trigger it; held actions such as Move, Aim, Walk and Attack are not Tap Actions.
+_Avoid_: One-shot, trigger action
+
 **Synthetic Touch**:
 Stylus touch state synthesized from the host pointer and mouse buttons (touching, began, x, y).
 _Avoid_: Virtual touch, mouse emulation, fake stylus
