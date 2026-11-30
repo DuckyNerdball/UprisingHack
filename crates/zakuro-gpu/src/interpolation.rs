@@ -457,12 +457,12 @@ mod tests {
         };
         let mut interpolation = Interpolation::default();
         for (t, turn) in [(0.0, 0.8), (1.0, 0.75)] {
-            if let Some(between) = interpolation.draw(&registers, &at(t, turn), None, true) {
+            if let Some(between) = interpolation.draw(&registers, &at(t, turn), None, Some(0.5)) {
                 interpolation.give_back(between);
             }
             interpolation.frame_done();
         }
-        let between = interpolation.draw(&registers, &at(2.0, -0.6), None, true).expect("the bone moved");
+        let between = interpolation.draw(&registers, &at(2.0, -0.6), None, Some(0.5)).expect("the bone moved");
         assert!((between[20][3] - 12.05).abs() < 1e-5, "the steady rows halfway");
         assert!((between[22][2] - 0.075).abs() < 1e-6, "the row that jumped halfway too, not as the frame has it");
         interpolation.give_back(between);
