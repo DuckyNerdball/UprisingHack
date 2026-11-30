@@ -1,0 +1,46 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Kid Icarus: Uprising — PC",
+  "repo": "patricksmill/UprisingHack",
+  "start": {
+    "program": ["UprisingHack.exe", "UprisingHack"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/settings.toml" }]
+    }
+  ],
+  "saves": ["{data}/user"],
+  "folders": {
+    "logs": [{ "path": "{data}" }]
+  },
+  "settings": [
+    {
+      "id": "renderer", "label": "Renderer", "in": "args",
+      "help": "How the picture reaches the screen. Vulkan is the default; OpenGL is for GPUs where Vulkan does not start.",
+      "choices": [
+        { "label": "Game's setting", "args": [] },
+        { "label": "Vulkan", "args": ["--renderer", "vulkan"] },
+        { "label": "OpenGL", "args": ["--renderer", "gl"] }
+      ]
+    },
+    {
+      "id": "sound", "label": "Sound", "in": "args",
+      "help": "Play the game with or without sound.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--mute"] }
+      ]
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your save data.", "open": "saves" }
+  ],
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" }
+  }
+}

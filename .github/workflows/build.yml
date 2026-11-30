@@ -105,7 +105,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item target/release/UprisingHack.exe, README.md pack/
+          Copy-Item target/release/UprisingHack.exe, README.md, recomplauncher.json pack/
           Copy-Item LICENSE pack/LICENSE.txt
           # portable by default: everything stays in UserData beside the exe, see crates/zakuro/src/app_dir.rs
           Copy-Item kiu/packaging/portable.txt pack/
@@ -116,7 +116,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir pack
-          cp target/release/UprisingHack README.md LICENSE pack/
+          cp target/release/UprisingHack README.md LICENSE recomplauncher.json pack/
           tar czf ${{ steps.name.outputs.base }}.tar.gz -C pack .
           RUST_LOG=info pack/UprisingHack --test-pattern --headless 1 --mute
       - uses: actions/upload-artifact@v7
