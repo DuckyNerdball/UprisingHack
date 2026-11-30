@@ -61,16 +61,26 @@ impl std::fmt::Debug for Layered {
 impl Layered {
     /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
     pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
+        Layered::stack(romfs, image, &[dir])
+    }
+
+    /// romfs w/ the mods in dirs over it, the lowest first: a higher mod's file wins,
+    /// then every mod's patches go on top lowest first, and a stub takes a file from the mods under it
+    pub fn stack(romfs: &RomFs, image: &[u8], dirs: &[&Path]) -> Result<Option<Layered>, FsError> {
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
-        let files = dir.join("romfs");
-        if files.is_dir() {
-            tree.lay(&files, content, &mut changes)?;
+        for (rank, dir) in dirs.iter().enumerate() {
+            let files = dir.join("romfs");
+            if files.is_dir() {
+                tree.lay(&files, content, rank, &mut changes)?;
+            }
         }
-        let patches = dir.join("romfs_ext");
-        if patches.is_dir() {
-            tree.patch(&patches, content, (romfs, image), &mut changes)?;
+        for (rank, dir) in dirs.iter().enumerate() {
+            let patches = dir.join("romfs_ext");
+            if patches.is_dir() {
+                tree.patch(&patches, content, rank, (romfs, image), &mut changes)?;
+            }
         }
         if !changes.any() {
             return Ok(None);
@@ -172,6 +182,8 @@ struct Leaf {
     game: Option<u64>,
     /// what the mod puts in its place
     modded: Option<Source>,
+    /// the rank of the mod whose romfs/ put it there, the highest when several did
+    laid_by: Option<usize>,
 }
 
 /// the game's tree, with the mod's changes made to it
@@ -190,7 +202,7 @@ impl Tree {
         while let Some((entry, index)) = pending.pop() {
             for (_, file) in romfs.files(&entry) {
                 tree.game_data = tree.game_data.max(file.data_offset + file.data_size);
-                tree.leaves.push(Leaf { name: file.name, size: file.data_size, game: Some(file.data_offset), modded: None });
+                tree.leaves.push(Leaf { name: file.name, size: file.data_size, game: Some(file.data_offset), modded: None, laid_by: None });
                 tree.dirs[index].files.push(tree.leaves.len() - 1);
             }
             for (_, child) in romfs.subdirs(&entry) {
@@ -225,8 +237,8 @@ impl Tree {
         by(&|other| other == name).or_else(|| by(&|other| other.eq_ignore_ascii_case(name)))
     }
 
-    /// the mod's files in host, over the directory at
-    fn lay(&mut self, host: &Path, at: usize, changes: &mut Changes) -> Result<(), FsError> {
+    /// the files in host of the mod ranked rank, over the directory at
+    fn lay(&mut self, host: &Path, at: usize, rank: usize, changes: &mut Changes) -> Result<(), FsError> {
         for (path, name) in entries(host)? {
             if path.is_dir() {
                 let child = match self.find_dir(at, &name) {
@@ -238,7 +250,7 @@ impl Tree {
                         child
                     }
                 };
-                self.lay(&path, child, changes)?;
+                self.lay(&path, child, rank, changes)?;
                 continue;
             }
             let size = std::fs::metadata(&path)?.len();
@@ -246,11 +258,12 @@ impl Tree {
                 Some(leaf) => {
                     self.leaves[leaf].size = size;
                     self.leaves[leaf].modded = Some(Source::Host(path));
+                    self.leaves[leaf].laid_by = Some(rank);
                     changes.replaced += 1;
                 }
                 None => {
                     let leaf = self.leaves.len();
-                    self.leaves.push(Leaf { name, size, game: None, modded: Some(Source::Host(path)) });
+                    self.leaves.push(Leaf { name, size, game: None, modded: Some(Source::Host(path)), laid_by: Some(rank) });
                     self.dirs[at].files.push(leaf);
                     changes.added += 1;
                 }
@@ -259,12 +272,12 @@ impl Tree {
         Ok(())
     }
 
-    /// the patches and stubs in host, for the files of the dir at
-    fn patch(&mut self, host: &Path, at: usize, game: (&RomFs, &[u8]), changes: &mut Changes) -> Result<(), FsError> {
+    /// the patches and stubs in host of the mod ranked rank, for the files of the dir at
+    fn patch(&mut self, host: &Path, at: usize, rank: usize, game: (&RomFs, &[u8]), changes: &mut Changes) -> Result<(), FsError> {
         for (path, name) in entries(host)? {
             if path.is_dir() {
                 match self.find_dir(at, &name) {
-                    Some(child) => self.patch(&path, child, game, changes)?,
+                    Some(child) => self.patch(&path, child, rank, game, changes)?,
                     None => log::warn!("mods: {} is for a directory the game doesn't have", path.display()),
                 }
                 continue;
@@ -283,6 +296,10 @@ impl Tree {
                 continue;
             };
             if kind == "stub" {
+                // a higher mod put the file back
+                if self.leaves[leaf].laid_by.is_some_and(|by| by > rank) {
+                    continue;
+                }
                 self.dirs[at].files.retain(|&other| other != leaf);
                 changes.removed += 1;
                 continue;
@@ -465,6 +482,39 @@ mod tests {
         assert_eq!(file(&layered_image, "Sound/bgm.bin").unwrap(), b"music");
         assert_eq!(file(&layered_image, "top.bin").unwrap(), b"top");
         std::fs::remove_dir_all(mods).unwrap();
+    }
+
+    /// an IPS writing byte at offset
+    fn ips(offset: u8, byte: u8) -> Vec<u8> {
+        let mut ips = b"PATCH".to_vec();
+        ips.extend_from_slice(&[0, 0, offset, 0, 1, byte]);
+        ips.extend_from_slice(b"EOF");
+        ips
+    }
+
+    /// the higher mod's file wins, every mod's patches go on top of it lowest first, and a higher mod gives back what a lower one's stub took
+    #[test]
+    fn mods_stack_in_their_load_order() {
+        let image = game(&[("x.bin", b"xxx"), ("y.bin", b"yyy"), ("w.bin", b"www"), ("z.bin", b"zzz")]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let (lower, higher) = (folder("stack-lower"), folder("stack-higher"));
+        put(&lower, "romfs/x.bin", b"aaa");
+        put(&lower, "romfs_ext/x.bin.ips", &ips(0, b'J'));
+        put(&lower, "romfs_ext/y.bin.ips", &ips(0, b'L'));
+        put(&lower, "romfs_ext/w.bin.stub", b"");
+        put(&higher, "romfs/x.bin", b"bbb");
+        put(&higher, "romfs/w.bin", b"back");
+        put(&higher, "romfs_ext/y.bin.ips", &ips(1, b'H'));
+        put(&higher, "romfs_ext/z.bin.stub", b"");
+
+        let layered = Layered::stack(&romfs, &image, &[&lower, &higher]).unwrap().unwrap();
+        let layered_image = whole(&layered, &image);
+        assert_eq!(file(&layered_image, "x.bin").unwrap(), b"Jbb");
+        assert_eq!(file(&layered_image, "y.bin").unwrap(), b"LHy");
+        assert_eq!(file(&layered_image, "w.bin").unwrap(), b"back");
+        assert_eq!(file(&layered_image, "z.bin"), None);
+        std::fs::remove_dir_all(lower).unwrap();
+        std::fs::remove_dir_all(higher).unwrap();
     }
 
     /// reads that start and end anywhere get the same bytes as reading the whole image, games read in chunks

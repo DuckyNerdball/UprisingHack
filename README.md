@@ -68,10 +68,26 @@ Set any of these environment variables to `0` to show that part as the 3DS does:
 The port passes a controller's gyroscope to the game, but the game only aims with it once Darkshade's [Kid Icarus: Uprising C-Stick & Gyro Patch](https://gbatemp.net/posts/10932751/) is installed. It isn't included, and with the port it's experimental and untested.
 
 1. Download the patch from its GBAtemp thread and pick its **Base Patch**, not a widescreen option. The port handles widescreen itself.
-2. Copy the patch's `code.bin`, `exheader.bin` and `romfs/` folder into the game's mod folder, `mods/0004000000030100/`, inside UprisingHack's data folder (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux). The **Mods** button next to the game in the library opens it.
+2. Make a folder for it in the game's mods folder, such as `mods/0004000000030100/Gyro/` (see [Mods](#mods)), and copy the patch's `code.bin`, `exheader.bin` and `romfs/` folder into it.
 3. Recompile the game.
 
-The patch replaces `code.bin`, so remove `code.ips` first if you installed the 60 FPS patch: the two can't be combined.
+The patch replaces `code.bin`, and the 60 FPS patch is made for the original one, so switch the 60 FPS Mod off in the Mod List: the two can't be combined.
+
+### Mods
+
+The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux, or the unzipped folder with `portable.txt`). Put each Mod in a folder of its own there:
+
+| In a Mod's folder | What it does |
+| --- | --- |
+| `romfs/` | Files that replace the game's, or add to them |
+| `romfs_ext/` | `.ips` or `.bps` patches for the game's files, and `.stub` files that remove the file they're named after |
+| `code.bin`, `code.ips`, `code.bps` (or under `exefs/`) | The game's code, or patches to it, with `exheader.bin` when the code grows |
+| `textures/` | A texture pack made for Citra or Azahar |
+| `dynamic_input_textures/` | Dynamic Input Textures configs and pictures |
+
+The **Mods** button next to the game in the library opens the Mod List. Switch each Mod on or off there, and move it up or down. Where two Mods replace the same file or texture, or both bring a `code.bin`, the higher one wins, and the list names the files they both replace. Patches stack: every enabled Mod's patches apply, the lowest Mod's first. Files left loose in the mods folder still load, as the Mod "(loose files)" at the bottom. The Mod List keeps its order in `mods.toml` in the mods folder.
+
+Changes take effect the next time the game starts. A Mod that changes the game's code needs the game recompiled, and the Mod List offers that when the code Mods change. Cheats stay in the `cheats/` folder, in Citra's format.
 
 ## How it works
 

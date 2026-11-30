@@ -24,7 +24,7 @@ fn main() {
     };
     let controller = rest.first().is_some_and(|host| host == "controller");
     let config = match config.as_str() {
-        "-" => Config::for_title(0x0004_0000_0003_0100, None),
+        "-" => Config::for_title(0x0004_0000_0003_0100, &[]),
         dir => Config::load(Path::new(dir)),
     };
     let prompts = sample_prompts::sample(controller);

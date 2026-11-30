@@ -170,6 +170,18 @@ _Avoid_: High FPS, uncapped, 120 FPS patch
 Hand-written native C hook compiled into the recompilation runtime instead of into the game.
 _Avoid_: Patch, hack, DLL injection
 
+**Mod**:
+Files the player puts in the game's Mods folder that replace or patch the game's own files or code. A Mod is defined by how it is installed, not by who made it: the port's own 60 FPS patch is a Mod. Unlike a C Override, a Mod is not part of the port.
+_Avoid_: Patch (for an installed Mod), hack, plugin
+
+**Load Order**:
+The ranking of a game's enabled Mods; where two Mods change the same thing, the higher one wins.
+_Avoid_: Priority, mod stack
+
+**Mod List**:
+The library's list of a game's Mods, where each is enabled or disabled and given its place in the Load Order.
+_Avoid_: Mod manager, mod menu
+
 ## Screens
 
 Canonical names for the Screens a change request can name. Use the game's visible label; the family determines which subsystem owns the Screen.
