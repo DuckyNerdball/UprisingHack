@@ -1274,21 +1274,10 @@ impl App {
         let pressed = event.state == ElementState::Pressed;
         let PhysicalKey::Code(code) = event.physical_key else { return };
         // Escape leaves a binding waiting for an input as it was
-        if pressed && code == KeyCode::Escape && (self.menus.rebinding_pad.take().is_some() || self.menus.rebinding_action.take().is_some()) {
+        if pressed && code == KeyCode::Escape && self.menus.rebinding_action.take().is_some() {
             return;
         }
         if pressed && !event.repeat && self.capture_binding(bindings::Source::Key(code)) {
-            return;
-        }
-        // a binding waiting for a key takes it, Escape leaves it as it was
-        if let (true, Some(index)) = (pressed, self.menus.rebinding) {
-            self.menus.rebinding = None;
-            if code != KeyCode::Escape {
-                if let Some((_, key)) = self.settings.keys.all_mut().into_iter().nth(index) {
-                    *key = code;
-                }
-                self.apply_settings();
-            }
             return;
         }
         let tab_bound = match self.keyboard.acting() {
@@ -1355,36 +1344,6 @@ impl App {
                 self.prompt_faces = None;
             }
             return;
-        }
-        // the power key uses a power in a battle, and anywhere else does what
-        // else it is bound to, if anything. held, it uses no more than the one;
-        // a Zakuro window owns the keyboard, so typing there cannot use a power.
-        if pressed && code == self.settings.keys.power && !self.menus.any_open() {
-            if let Some(game) = &mut self.game {
-                let frame = game.system.frames;
-                if let Some(aim_mouse) = game.system.aim_mouse.as_mut().filter(|aim_mouse| aim_mouse.in_battle(frame)) {
-                    if !event.repeat {
-                        aim_mouse.use_power(frame);
-                    }
-                    return;
-                }
-            }
-        }
-        if to_game && pressed && !event.repeat {
-            let exit = if code == self.settings.keys.vehicle_ability {
-                Some(false)
-            } else if code == self.settings.keys.vehicle_exit {
-                Some(true)
-            } else {
-                None
-            };
-            if let (Some(exit), Some(game)) = (exit, &mut self.game) {
-                let frame = game.system.frames;
-                if game.system.aim_mouse.as_mut().is_some_and(|mouse| mouse.use_vehicle(frame, exit)) {
-                    self.prompt_faces = None;
-                    return;
-                }
-            }
         }
         // letting go always gets through, so that no button stays held
         if to_game || !pressed {
@@ -1533,19 +1492,13 @@ impl App {
             if pressed && self.capture_binding(bindings::Source::Pad(button)) {
                 continue;
             }
-            if navigating && self.menus.rebinding_pad.is_none() && button != gilrs::Button::Mode {
+            if navigating && button != gilrs::Button::Mode {
                 if let Some(nav) = self.menu_pad.button(button, pressed, &confirm, &back) {
                     self.menu_nav(nav);
                     continue;
                 }
             }
-            if let (true, Some(index)) = (pressed, self.menus.rebinding_pad) {
-                self.menus.rebinding_pad = None;
-                if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {
-                    *bound = button;
-                }
-                self.apply_settings();
-            } else if pressed && button == gilrs::Button::Mode && self.game.is_some() {
+            if pressed && button == gilrs::Button::Mode && self.game.is_some() {
                 self.toggle_frontend_menu();
             } else if self.keyboard.acting() {
                 let to_game = !self.menus.any_open();
@@ -1553,23 +1506,9 @@ impl App {
                     let started = self.keyboard.source(bindings::Source::Pad(button), pressed);
                     self.do_actions(started);
                 }
-            } else if pressed && !self.menus.any_open() {
-                let exit = if button == self.settings.pad.vehicle_ability {
-                    Some(false)
-                } else if button == self.settings.pad.vehicle_exit {
-                    Some(true)
-                } else {
-                    None
-                };
-                if let (Some(exit), Some(game)) = (exit, &mut self.game) {
-                    let frame = game.system.frames;
-                    if let Some(mouse) = &mut game.system.aim_mouse {
-                        mouse.use_vehicle(frame, exit);
-                    }
-                }
             }
         }
-        if navigating && self.menus.rebinding_pad.is_none() && self.menus.rebinding_action.is_none() {
+        if navigating && self.menus.rebinding_action.is_none() {
             if let Some(nav) = self.menu_pad.tick(self.gamepads.stick(bindings::Stick::Left), Instant::now()) {
                 self.menu_nav(nav);
             }
