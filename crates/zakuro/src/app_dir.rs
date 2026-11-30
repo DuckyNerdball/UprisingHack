@@ -12,11 +12,22 @@ const OLD: &str = "zakuro";
 /// the file beside the program that makes it portable
 pub const MARKER: &str = "portable.txt";
 
-/// the program's own folder when it is portable, a `portable.txt` beside it:
+/// what RecompLauncher sets to the one folder it keeps with the game
+pub const LAUNCHER_DATA: &str = "RECOMPLAUNCHER_DATA";
+
+/// the one folder for everything when there is one: RecompLauncher's `RECOMPLAUNCHER_DATA`,
+/// else the program's own folder when a `portable.txt` is beside it;
 /// its settings, data and tools stay there, the system's places untouched
 pub fn portable() -> Option<PathBuf> {
+    if let Some(dir) = launcher_data(std::env::var_os(LAUNCHER_DATA)) {
+        return Some(dir);
+    }
     let exe = std::env::current_exe().ok()?;
     portable_beside(exe.parent()?)
+}
+
+fn launcher_data(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 fn portable_beside(dir: &Path) -> Option<PathBuf> {
@@ -96,6 +107,13 @@ mod tests {
         std::fs::write(dir.join(MARKER), "").unwrap();
         assert_eq!(portable_beside(&dir), Some(dir.clone()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_data_only_when_set() {
+        assert_eq!(launcher_data(None), None);
+        assert_eq!(launcher_data(Some("".into())), None);
+        assert_eq!(launcher_data(Some("/games/kiu/recompdata".into())), Some(PathBuf::from("/games/kiu/recompdata")));
     }
 
     #[test]
