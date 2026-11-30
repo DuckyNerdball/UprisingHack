@@ -2155,7 +2155,8 @@ impl App {
         // a scan may have taken it out of the library meanwhile
         if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
             let update = game.update.as_ref().map(|update| update.path.as_path());
-            self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain));
+            let playing = self.game.is_some();
+            self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain, playing));
         }
     }
 
@@ -2163,6 +2164,7 @@ impl App {
     fn poll_jobs(&mut self) {
         let mut finished = Vec::new();
         for job in &mut self.jobs {
+            job.set_playing(self.game.is_some());
             if !job.announced && job.stage().finished() {
                 job.announced = true;
                 finished.push((job.program_id, job.name.clone(), job.stage()));
