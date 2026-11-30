@@ -371,6 +371,7 @@ mod tests {
     #[test]
     fn wheel_notches_tap_in_turn() {
         use crate::bindings::Wheel;
+        // Wheel Down is Next Power's, the +Control Pad's right
         let mut keyboard = Keyboard::new(Keys::default());
         keyboard.set_bindings(Some(ActionBindings::default()));
         keyboard.set_context(Context::Gameplay);
@@ -380,7 +381,7 @@ mod tests {
         let mut held = Vec::new();
         for _ in 0..20 {
             keyboard.step_notches();
-            held.push(keyboard.state().buttons.contains(PadState::DOWN));
+            held.push(keyboard.state().buttons.contains(PadState::RIGHT));
         }
         let taps = held.windows(2).filter(|pair| !pair[0] && pair[1]).count() + held[0] as usize;
         assert_eq!(taps, 4);
@@ -389,12 +390,12 @@ mod tests {
         keyboard.step_notches();
         keyboard.set_context(Context::Screens);
         keyboard.step_notches();
-        assert!(!keyboard.state().buttons.contains(PadState::DOWN));
+        assert!(!keyboard.state().buttons.contains(PadState::RIGHT));
         // out of a battle, and on nothing bound, a notch waits for nothing
         keyboard.notch(Source::Wheel(Wheel::Down));
         keyboard.set_context(Context::Gameplay);
         keyboard.step_notches();
-        assert!(!keyboard.state().buttons.contains(PadState::DOWN));
+        assert!(!keyboard.state().buttons.contains(PadState::RIGHT));
     }
 
     #[test]
