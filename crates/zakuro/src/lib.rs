@@ -394,8 +394,11 @@ fn find_named(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     folders.into_iter().find_map(|folder| find_named(&folder, name, depth - 1))
 }
 
-/// the system's place for a program's data
+/// the program's data: beside it when portable, else the system's place
 fn default_data_dir() -> Option<PathBuf> {
+    if let Some(root) = app_dir::portable() {
+        return Some(root);
+    }
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let dir = if cfg!(windows) {
         var("APPDATA")
