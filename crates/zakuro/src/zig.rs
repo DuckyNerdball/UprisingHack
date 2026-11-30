@@ -40,7 +40,7 @@ pub fn download_size() -> Option<u64> {
     archive().map(|archive| archive.size)
 }
 
-/// where UprisingHack keeps the tools it downloads, beside it when portable, else the local app data on Windows (doesn't roam w/ the user) and the data folder elsewhere
+/// where UprisingHack keeps the tools it downloads: beside it when portable, the local app data on Windows (doesn't roam w/ the user), the data folder elsewhere
 pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {
     if let Some(root) = crate::app_dir::portable() {
         Some(root.join("tools"))
