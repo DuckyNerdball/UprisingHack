@@ -1,0 +1,10 @@
+This file makes UprisingHack portable.
+
+While it sits next to UprisingHack.exe, settings, saves, save states,
+mods and the downloaded C compiler all go in the UserData folder beside
+it. Move the whole folder to take them along, for example on a USB stick.
+
+Delete this file to keep everything in %APPDATA%\UprisingHack instead.
+UserData is then left alone: move its contents there to keep them.
+
+UserData can grow large: it holds the C compiler and your save states.

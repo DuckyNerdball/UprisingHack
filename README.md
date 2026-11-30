@@ -20,6 +20,8 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
 4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
 
+On Windows the zip is portable: settings, saves, save states, mods and the downloaded C compiler all go in a `UserData` folder next to `UprisingHack.exe`, so moving the folder moves them. The recompiled game and the shader cache still go in `%APPDATA%\3dsrecomp\` and `%LOCALAPPDATA%\UprisingHack\` for now ([#34](https://github.com/patricksmill/UprisingHack/issues/34)). Delete `portable.txt` to use `%APPDATA%\UprisingHack\` instead. If the folder can't be written to, UprisingHack uses `%APPDATA%` on its own. Coming from v0.1.0, which kept everything in `%APPDATA%\UprisingHack\`? Move that folder's contents into `UserData`, or delete `portable.txt`.
+
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
 Found a bug or want a change? [Open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose). To help out, see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -66,7 +68,7 @@ Set any of these environment variables to `0` to show that part as the 3DS does:
 The port passes a controller's gyroscope to the game, but the game only aims with it once Darkshade's [Kid Icarus: Uprising C-Stick & Gyro Patch](https://gbatemp.net/posts/10932751/) is installed. It isn't included, and with the port it's experimental and untested.
 
 1. Download the patch from its GBAtemp thread and pick its **Base Patch**, not a widescreen option. The port handles widescreen itself.
-2. Copy the patch's `code.bin`, `exheader.bin` and `romfs/` folder into the game's mod folder, `mods/0004000000030100/`, inside UprisingHack's data folder (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux). The **Mods** button next to the game in the library opens it.
+2. Copy the patch's `code.bin`, `exheader.bin` and `romfs/` folder into the game's mod folder, `mods/0004000000030100/`, inside UprisingHack's data folder (`UserData\` next to `UprisingHack.exe` on Windows, or `%APPDATA%\UprisingHack\` without `portable.txt`; `~/.local/share/UprisingHack/` on Linux). The **Mods** button next to the game in the library opens it.
 3. Recompile the game.
 
 The patch replaces `code.bin`, so remove `code.ips` first if you installed the 60 FPS patch: the two can't be combined.

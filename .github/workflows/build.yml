@@ -107,6 +107,8 @@ jobs:
           New-Item -ItemType Directory pack | Out-Null
           Copy-Item target/release/UprisingHack.exe, README.md pack/
           Copy-Item LICENSE pack/LICENSE.txt
+          # portable by default: everything stays in UserData beside the exe, see crates/zakuro/src/app_dir.rs
+          Copy-Item kiu/packaging/portable.txt pack/
           Compress-Archive -Path pack/* -DestinationPath ${{ steps.name.outputs.base }}.zip
           $env:RUST_LOG = 'info'
           pack/UprisingHack.exe --test-pattern --headless 1 --mute

@@ -9,6 +9,46 @@ pub const NAME: &str = "UprisingHack";
 /// the name the port used before, shared with stock Zakuro
 const OLD: &str = "zakuro";
 
+/// the file beside the program that makes it portable
+pub const PORTABLE_MARKER: &str = "portable.txt";
+
+/// the folder beside the program that holds everything when it's portable
+const PORTABLE_DIR: &str = "UserData";
+
+/// the one folder for data, settings and tools when the program is portable, worked out once
+pub fn portable() -> Option<&'static Path> {
+    static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let root = portable_in(exe.parent()?);
+        if let Some(root) = &root {
+            log::info!("portable, keeping everything in {}", root.display());
+        }
+        root
+    })
+    .as_deref()
+}
+
+/// `dir`/UserData when `dir` holds the marker and the folder can be written,
+/// else none, so a portable copy unzipped somewhere read-only still runs from the system's places
+fn portable_in(dir: &Path) -> Option<PathBuf> {
+    if !dir.join(PORTABLE_MARKER).is_file() {
+        return None;
+    }
+    let root = dir.join(PORTABLE_DIR);
+    let probe = root.join(".write-test");
+    match std::fs::create_dir_all(&root).and_then(|()| std::fs::write(&probe, b"")) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            Some(root)
+        }
+        Err(error) => {
+            log::warn!("{} is there but {} can't be written, {error}, using the system's folders", PORTABLE_MARKER, root.display());
+            None
+        }
+    }
+}
+
 /// `base`/UprisingHack, first copied from `base`/zakuro when only that one exists,
 /// so a player's settings, mods and recompiled games come along; Zakuro's stays
 pub fn in_place(base: &Path) -> PathBuf {
@@ -70,6 +110,28 @@ mod tests {
         in_place(&base);
         assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "a");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn portable_only_with_the_marker() {
+        let dir = scratch("portable");
+        assert_eq!(portable_in(&dir), None);
+        assert!(!dir.join(PORTABLE_DIR).exists());
+        std::fs::write(dir.join(PORTABLE_MARKER), "").unwrap();
+        assert_eq!(portable_in(&dir), Some(dir.join(PORTABLE_DIR)));
+        assert!(dir.join(PORTABLE_DIR).is_dir());
+        assert!(!dir.join(PORTABLE_DIR).join(".write-test").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn portable_falls_back_when_the_folder_cant_be_made() {
+        let dir = scratch("portable-blocked");
+        std::fs::write(dir.join(PORTABLE_MARKER), "").unwrap();
+        // a file where the folder would go stands in for a read-only place
+        std::fs::write(dir.join(PORTABLE_DIR), "").unwrap();
+        assert_eq!(portable_in(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

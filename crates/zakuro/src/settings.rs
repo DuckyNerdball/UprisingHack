@@ -838,8 +838,11 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// the system's place for a program's settings
+/// the program's settings file: beside it when portable, else the system's place
 fn path() -> Option<PathBuf> {
+    if let Some(root) = crate::app_dir::portable() {
+        return Some(root.join("settings.toml"));
+    }
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let dir = if cfg!(windows) {
         var("APPDATA")
