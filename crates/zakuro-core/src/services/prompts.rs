@@ -101,6 +101,12 @@ pub enum MouseButton {
     Left,
     Right,
     Middle,
+    /// the side buttons, on the mouse's left flank.
+    Back,
+    Forward,
+    /// a Wheel Notch, the wheel lit with an arrow its way.
+    WheelUp,
+    WheelDown,
 }
 
 /// how a symbol looks.
@@ -294,14 +300,35 @@ fn draw_label(canvas: &mut Canvas, text: &Text, label: &Label) {
             let body = |x: f32, y: f32| rounded(x, y, 5.0, 1.0, 19.0, 23.0, 6.5);
             canvas.ring(body, |x, y| rounded(x, y, 5.0 + ring, 1.0 + ring, 19.0 - ring, 23.0 - ring, 6.5 - ring));
             canvas.fill(|x, y| body(x, y) && (10.0..11.2).contains(&y), Ink::Lit);
+            let wheel = |x: f32, y: f32| (10.6..13.4).contains(&x) && (3.0..9.0).contains(&y);
             let lit = |x: f32, y: f32| match button {
                 MouseButton::Left => x < 11.4,
                 MouseButton::Right => x > 12.6,
-                MouseButton::Middle => (10.6..13.4).contains(&x) && (3.0..9.0).contains(&y),
+                MouseButton::Middle | MouseButton::WheelUp | MouseButton::WheelDown => wheel(x, y),
+                MouseButton::Back | MouseButton::Forward => false,
             };
             canvas.fill(|x, y| body(x, y) && y < 10.0 && lit(x, y), Ink::Lit);
-            if *button != MouseButton::Middle {
-                canvas.fill(|x, y| body(x, y) && y < 10.0 && (11.4..12.6).contains(&x), Ink::Lit);
+            match button {
+                MouseButton::Left | MouseButton::Right => {
+                    canvas.fill(|x, y| body(x, y) && y < 10.0 && (11.4..12.6).contains(&x), Ink::Lit)
+                }
+                // an arrowhead in the palm, pointing the way the wheel turns
+                MouseButton::WheelUp | MouseButton::WheelDown => {
+                    let up = *button == MouseButton::WheelUp;
+                    canvas.fill(
+                        |x, y| {
+                            let along = if up { y - 13.5 } else { 20.5 - y };
+                            (0.0..7.0).contains(&along) && (x - 12.0).abs() <= along * 0.6
+                        },
+                        Ink::Lit,
+                    );
+                }
+                // a notch on the left flank, near the front for Forward
+                MouseButton::Back | MouseButton::Forward => {
+                    let top = if *button == MouseButton::Forward { 12.0 } else { 17.0 };
+                    canvas.fill(|x, y| (2.5..7.0).contains(&x) && (top..top + 4.0).contains(&y), Ink::Lit);
+                }
+                MouseButton::Middle => {}
             }
         }
         Label::Cross(direction) => {
