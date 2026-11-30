@@ -12,21 +12,34 @@ const OLD: &str = "zakuro";
 /// the file beside the program that makes it portable
 pub const PORTABLE_MARKER: &str = "portable.txt";
 
+/// what RecompLauncher sets to the one folder it keeps with the game
+pub const LAUNCHER_DATA: &str = "RECOMPLAUNCHER_DATA";
+
 /// the folder beside the program that holds everything when it's portable
 const PORTABLE_DIR: &str = "UserData";
 
-/// the one folder for data, settings and tools when the program is portable, worked out once
+/// the one folder for data, settings and tools when there is one, worked out once:
+/// RecompLauncher's `RECOMPLAUNCHER_DATA`, else `UserData` beside the program when a `portable.txt` is there
 pub fn portable() -> Option<&'static Path> {
     static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let exe = std::env::current_exe().ok()?;
-        let root = portable_in(exe.parent()?);
+        let root = match launcher_data(std::env::var_os(LAUNCHER_DATA)) {
+            Some(dir) => Some(dir),
+            None => {
+                let exe = std::env::current_exe().ok()?;
+                portable_in(exe.parent()?)
+            }
+        };
         if let Some(root) = &root {
             log::info!("portable, keeping everything in {}", root.display());
         }
         root
     })
     .as_deref()
+}
+
+fn launcher_data(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// `dir`/UserData when `dir` holds the marker and the folder can be written,
@@ -132,6 +145,13 @@ mod tests {
         std::fs::write(dir.join(PORTABLE_DIR), "").unwrap();
         assert_eq!(portable_in(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_data_only_when_set() {
+        assert_eq!(launcher_data(None), None);
+        assert_eq!(launcher_data(Some("".into())), None);
+        assert_eq!(launcher_data(Some("/games/kiu/recompdata".into())), Some(PathBuf::from("/games/kiu/recompdata")));
     }
 
     #[test]
