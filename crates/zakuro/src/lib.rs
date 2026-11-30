@@ -271,6 +271,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         window: None,
         audio: None,
         mouse_down: false,
+        wheel_rest: 0.0,
         modifiers: winit::keyboard::ModifiersState::empty(),
         tilting_from: None,
         idol_panning: false,
@@ -394,10 +395,10 @@ fn find_named(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     folders.into_iter().find_map(|folder| find_named(&folder, name, depth - 1))
 }
 
-/// the program's data: beside it when portable, else the system's place
+/// the program's data folder: beside it when portable, else the system's place
 fn default_data_dir() -> Option<PathBuf> {
     if let Some(root) = app_dir::portable() {
-        return Some(root);
+        return Some(root.to_path_buf());
     }
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let dir = if cfg!(windows) {
@@ -644,6 +645,9 @@ struct App {
     top_shape: settings::TopShape,
     /// the left button is down, and where the pointer is, in window pixels
     mouse_down: bool,
+    /// the part of a Wheel Notch the wheel has turned in a battle, toward
+    /// the next one.
+    wheel_rest: f32,
     modifiers: winit::keyboard::ModifiersState,
     /// where the pointer was when the right button went down, which tilts
     /// the console while held.
@@ -810,6 +814,19 @@ const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
 /// frames that may go unshown in a row while catching up
 const MAX_SKIPPED: u32 = 4;
 
+/// does what the actions a press started do outside the console's buttons:
+/// a power, or a vehicle's ability or exit.
+fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
+    for action in started {
+        match action {
+            bindings::Action::UsePower => mouse.use_power(frame),
+            bindings::Action::VehicleAbility => _ = mouse.use_vehicle(frame, false),
+            bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
+            _ => {}
+        }
+    }
+}
+
 /// Winit reports content motion; menus take viewport motion, down/right positive.
 fn menu_wheel_delta(delta: MouseScrollDelta, shift: bool) -> [f32; 2] {
     let (x, y) = match delta {
@@ -817,6 +834,29 @@ fn menu_wheel_delta(delta: MouseScrollDelta, shift: bool) -> [f32; 2] {
         MouseScrollDelta::PixelDelta(position) => (position.x as f32 / 40.0, position.y as f32 / 40.0),
     };
     if shift { [-x - y, 0.0] } else { [-x, -y] }
+}
+
+/// the way the wheel turns, up being away from the player, and how far,
+/// in notches.
+fn wheel_turn(delta: MouseScrollDelta) -> f32 {
+    match delta {
+        MouseScrollDelta::LineDelta(_, y) => y,
+        MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
+    }
+}
+
+/// the whole Wheel Notches a turn completes, with rest the part of one
+/// turned before it; a turn the other way starts over.
+fn wheel_notches(rest: &mut f32, delta: MouseScrollDelta) -> (bindings::Wheel, u32) {
+    let turn = wheel_turn(delta);
+    if *rest * turn < 0.0 {
+        *rest = 0.0;
+    }
+    *rest += turn;
+    let whole = rest.trunc();
+    *rest -= whole;
+    let way = if whole > 0.0 || (whole == 0.0 && turn > 0.0) { bindings::Wheel::Up } else { bindings::Wheel::Down };
+    (way, whole.abs() as u32)
 }
 
 /// whether a frame goes unshown, the game running behind the schedule with
@@ -913,6 +953,8 @@ impl ApplicationHandler for App {
             && !self.menus.over_game();
         // a Tab held down keeps repeating over a message too
         let withheld = tab && (in_game || (repeat && self.game.is_some()));
+        // a Wheel Notch a Tap Action waits for binds it rather than scrolling
+        let withheld = withheld || (matches!(event, WindowEvent::MouseWheel { .. }) && self.rebinding_tap());
         let consumed = match (&mut self.gui, &self.window) {
             (Some(gui), Some(window)) if !withheld => gui.event(window, &event),
             _ => false,
@@ -951,6 +993,13 @@ impl ApplicationHandler for App {
             WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => self.measure_host_step(),
             WindowEvent::KeyboardInput { event, .. } => self.key(event, consumed),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::MouseWheel { delta, .. } if self.capture_wheel(delta) => {}
+            WindowEvent::MouseWheel { delta, .. } if self.aim_captured => {
+                let (way, notches) = wheel_notches(&mut self.wheel_rest, delta);
+                for _ in 0..notches {
+                    self.keyboard.notch(bindings::Source::Wheel(way));
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } if !self.aim_captured && !self.pointer_taken(consumed) => {
                 self.touch();
                 let delta = menu_wheel_delta(delta, self.modifiers.shift_key());
@@ -1426,21 +1475,35 @@ impl App {
     /// does what the actions a press started do outside the console's
     /// buttons: a power, or a vehicle's ability or exit.
     fn do_actions(&mut self, started: Vec<bindings::Action>) {
-        let Some(mouse) = self.game.as_mut().and_then(|game| {
+        if let Some(game) = self.game.as_mut() {
             let frame = game.system.frames;
-            game.system.aim_mouse.as_mut().map(|mouse| (mouse, frame))
-        }) else {
-            return;
-        };
-        let (mouse, frame) = mouse;
-        for action in started {
-            match action {
-                bindings::Action::UsePower => mouse.use_power(frame),
-                bindings::Action::VehicleAbility => _ = mouse.use_vehicle(frame, false),
-                bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
-                _ => {}
+            if let Some(mouse) = game.system.aim_mouse.as_mut() {
+                do_actions(mouse, frame, started);
             }
         }
+    }
+
+    /// whether a keyboard and mouse Tap Action waits for an input, which
+    /// the wheel can be.
+    fn rebinding_tap(&self) -> bool {
+        self.menus.rebinding_action.is_some_and(|(action, device, _)| device == bindings::Device::KeyboardMouse && action.tap())
+    }
+
+    /// gives a Tap Action waiting for an input the Wheel Notch delta
+    /// turns. One waiting that is held says the wheel cannot hold it, and
+    /// the wheel goes on scrolling.
+    fn capture_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        let Some((action, bindings::Device::KeyboardMouse, _)) = self.menus.rebinding_action else { return false };
+        let turn = wheel_turn(delta);
+        if turn == 0.0 {
+            return false;
+        }
+        if !action.tap() {
+            self.menus.message = Some(format!("The wheel taps, so it cannot hold {}.", action.name()));
+            return false;
+        }
+        let way = if turn > 0.0 { bindings::Wheel::Up } else { bindings::Wheel::Down };
+        self.capture_binding(bindings::Source::Wheel(way))
     }
 
     /// gives a Kid Icarus action waiting for an input this one, when it is
@@ -1580,6 +1643,8 @@ impl App {
             // a mouse button held into the release lets go of its actions
             // now, as its own release no longer reaches them
             self.keyboard.release_where(|source| matches!(source, bindings::Source::Mouse(_)));
+            self.keyboard.release_notches();
+            self.wheel_rest = 0.0;
         }
         self.aim_captured = captured;
         self.mouse_down = false;
@@ -2664,6 +2729,8 @@ impl App {
             aim_mouse.widen = top_width / 400.0;
             battle = aim_mouse.in_battle(game.system.frames);
             self.keyboard.set_context(if battle { bindings::Context::Gameplay } else { bindings::Context::Screens });
+            let started = self.keyboard.step_notches();
+            do_actions(aim_mouse, game.system.frames, started);
             let movement = &self.settings.pc.movement;
             self.keyboard.set_walk(movement.walk_lean(), movement.walk_by_default);
         }
@@ -3427,6 +3494,18 @@ mod tests {
         std::fs::write(&blocked, b"").expect("a file stands where the folder would go");
         assert!(save_layout(&Some(blocked), &[], PauseRules::default(), DialogRules::default(), CauldronRules::default(), LoadingRules::default(), Vec::new(), Vec::new(), Vec::new(), &[], &[]).is_err());
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn wheel_turns_count_whole_notches() {
+        let mut rest = 0.0;
+        assert_eq!(wheel_notches(&mut rest, MouseScrollDelta::LineDelta(0.0, -2.0)), (bindings::Wheel::Down, 2));
+        assert_eq!(wheel_notches(&mut rest, MouseScrollDelta::LineDelta(0.0, 0.5)).1, 0);
+        assert_eq!(wheel_notches(&mut rest, MouseScrollDelta::LineDelta(0.0, 0.5)), (bindings::Wheel::Up, 1));
+        // half a notch one way, then the other, starts over
+        wheel_notches(&mut rest, MouseScrollDelta::LineDelta(0.0, 0.5));
+        assert_eq!(wheel_notches(&mut rest, MouseScrollDelta::LineDelta(0.0, -0.75)).1, 0);
+        assert_eq!(wheel_notches(&mut rest, MouseScrollDelta::PixelDelta((0.0, -10.0).into())), (bindings::Wheel::Down, 1));
     }
 
     #[test]

@@ -31,7 +31,20 @@ pub struct Keyboard {
     walk_lean: f32,
     /// the movement keys walk unless Walk is held, which then runs.
     walk_by_default: bool,
+    /// Wheel Notches waiting to tap their actions, oldest first.
+    notches: std::collections::VecDeque<Source>,
+    /// the notch tapping now, and the frames left of its tap.
+    tapping: Option<(Source, u8)>,
 }
+
+/// the frames a Wheel Notch holds its actions down, then lets them go
+/// before the next: two each, so a game reading its input every other
+/// frame sees every tap.
+const TAP_HOLD: u8 = 2;
+const TAP_GAP: u8 = 2;
+/// the notches that wait at most, so a spun wheel taps a few times, not
+/// for seconds after.
+const NOTCHES_WAITING: usize = 4;
 
 impl Keyboard {
     pub fn new(keys: Keys) -> Keyboard {
@@ -77,6 +90,49 @@ impl Keyboard {
         self.mouse_buttons = PadState::default();
         self.tilt = [0.0; 2];
         self.actions.release_all();
+        self.release_notches();
+    }
+
+    /// queues a Wheel Notch to tap its actions, when it is bound to any in
+    /// a battle.
+    pub fn notch(&mut self, source: Source) {
+        let Some(bindings) = &self.bindings else { return };
+        if self.context != Context::Gameplay || bindings.actions(source, Context::Gameplay).next().is_none() {
+            return;
+        }
+        if self.notches.len() < NOTCHES_WAITING {
+            self.notches.push_back(source);
+        }
+    }
+
+    /// moves the Wheel Notches' taps on a frame, giving the actions a tap
+    /// starts. Out of a battle the waiting notches are dropped.
+    pub fn step_notches(&mut self) -> Vec<Action> {
+        if self.context != Context::Gameplay {
+            self.release_notches();
+            return Vec::new();
+        }
+        if let Some((source, left)) = &mut self.tapping {
+            *left -= 1;
+            if *left == TAP_GAP {
+                self.actions.release(*source);
+            }
+            if *left > 0 {
+                return Vec::new();
+            }
+            self.tapping = None;
+        }
+        let Some(source) = self.notches.pop_front() else { return Vec::new() };
+        self.tapping = Some((source, TAP_HOLD + TAP_GAP));
+        self.source(source, true)
+    }
+
+    /// drops the waiting notches and lets go of the one tapping.
+    pub fn release_notches(&mut self) {
+        self.notches.clear();
+        if let Some((source, _)) = self.tapping.take() {
+            self.actions.release(source);
+        }
     }
 
     /// holds or lets go of a button for a mouse button.
@@ -222,6 +278,10 @@ pub fn label(source: Source) -> Label {
         Source::Mouse(winit::event::MouseButton::Left) => Label::Mouse(MouseButton::Left),
         Source::Mouse(winit::event::MouseButton::Right) => Label::Mouse(MouseButton::Right),
         Source::Mouse(winit::event::MouseButton::Middle) => Label::Mouse(MouseButton::Middle),
+        Source::Mouse(winit::event::MouseButton::Back) => Label::Mouse(MouseButton::Back),
+        Source::Mouse(winit::event::MouseButton::Forward) => Label::Mouse(MouseButton::Forward),
+        Source::Wheel(crate::bindings::Wheel::Up) => Label::Mouse(MouseButton::WheelUp),
+        Source::Wheel(crate::bindings::Wheel::Down) => Label::Mouse(MouseButton::WheelDown),
         other => Label::Key(other.name()),
     }
 }
@@ -303,6 +363,39 @@ mod tests {
         keyboard.set_context(Context::Screens);
         keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true);
         assert_eq!(keyboard.state().circle_y, 1.0);
+    }
+
+    /// each Wheel Notch in a battle holds its action two frames and lets
+    /// go two; a spun wheel taps four times at most, and leaving the battle
+    /// drops what waits.
+    #[test]
+    fn wheel_notches_tap_in_turn() {
+        use crate::bindings::Wheel;
+        // Wheel Down is Next Power's, the +Control Pad's right
+        let mut keyboard = Keyboard::new(Keys::default());
+        keyboard.set_bindings(Some(ActionBindings::default()));
+        keyboard.set_context(Context::Gameplay);
+        for _ in 0..6 {
+            keyboard.notch(Source::Wheel(Wheel::Down));
+        }
+        let mut held = Vec::new();
+        for _ in 0..20 {
+            keyboard.step_notches();
+            held.push(keyboard.state().buttons.contains(PadState::RIGHT));
+        }
+        let taps = held.windows(2).filter(|pair| !pair[0] && pair[1]).count() + held[0] as usize;
+        assert_eq!(taps, 4);
+        assert_eq!(&held[..8], &[true, true, false, false, true, true, false, false]);
+        keyboard.notch(Source::Wheel(Wheel::Down));
+        keyboard.step_notches();
+        keyboard.set_context(Context::Screens);
+        keyboard.step_notches();
+        assert!(!keyboard.state().buttons.contains(PadState::RIGHT));
+        // out of a battle, and on nothing bound, a notch waits for nothing
+        keyboard.notch(Source::Wheel(Wheel::Down));
+        keyboard.set_context(Context::Gameplay);
+        keyboard.step_notches();
+        assert!(!keyboard.state().buttons.contains(PadState::RIGHT));
     }
 
     #[test]

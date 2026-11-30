@@ -51,7 +51,8 @@ The 3DS has one controller, so `emulated_controls` takes any device name
 `Controller` (Dolphin's `DInput/...`/`XInput/...` names map to those), or `""`
 for either. Host keys are named as the button symbols label them: a key
 cap's text (`Space`, `Esc`, `E`, `↑`, `WASD` for the movement keys
-together), `Left Click`, `Right Click`, `Middle Click`, a controller's `A`,
+together), `Left Click`, `Right Click`, `Middle Click`, `Mouse Back`,
+`Mouse Forward`, `Wheel Up`, `Wheel Down`, a controller's `A`,
 `LB` or `○`, `Left Stick`.
 
 Zakuro needs less than Dolphin:

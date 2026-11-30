@@ -1875,6 +1875,7 @@ fn binding_refused(error: crate::bindings::BindError) -> String {
         crate::bindings::BindError::NotOnDevice(action) => format!("{} takes keyboard and mouse inputs only.", action.name()),
         crate::bindings::BindError::WrongKind(action) if action.stick() => format!("{} takes a stick.", action.name()),
         crate::bindings::BindError::WrongKind(action) => format!("{} takes a button, not a stick.", action.name()),
+        crate::bindings::BindError::NotTap(action) => format!("The wheel taps, so it cannot hold {}.", action.name()),
         crate::bindings::BindError::NoSuchSlot => "There are two inputs an action.".to_owned(),
     }
 }
