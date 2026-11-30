@@ -22,6 +22,8 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
 4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
 
+With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
+
 On Windows the zip is portable: settings, saves, save states, mods and the downloaded C compiler all go in a `UserData` folder next to `UprisingHack.exe`, so moving the folder moves them. The recompiled game and the shader cache still go in `%APPDATA%\3dsrecomp\` and `%LOCALAPPDATA%\UprisingHack\` for now ([#34](https://github.com/patricksmill/UprisingHack/issues/34)). Delete `portable.txt` to use `%APPDATA%\UprisingHack\` instead. If the folder can't be written to, UprisingHack uses `%APPDATA%` on its own. Coming from v0.1.0, which kept everything in `%APPDATA%\UprisingHack\`? Move that folder's contents into `UserData`, or delete `portable.txt`. Started from [RecompLauncher](https://recomplauncher.com), all of it goes in the folder the launcher keeps with the game (`RECOMPLAUNCHER_DATA`) instead.
 
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).

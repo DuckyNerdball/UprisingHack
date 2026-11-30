@@ -28,6 +28,8 @@ pub struct Options {
     pub mute: bool,
     /// open the developer layout editor over the game.
     pub menu_editor: bool,
+    /// recompile the game w/o a window and quit, printing how far it is for RecompLauncher's setup step
+    pub recompile: bool,
     /// start in full screen, like F11
     pub fullscreen: bool,
     /// where the window opens, so full screen lands on that screen
@@ -73,6 +75,9 @@ options:
                                    code around
   --mute                           play no sound
   --menu-editor                    open the developer layout editor (F2 toggles)
+  --recompile                      recompile the game without a window and
+                                   quit, printing progress lines (downloads
+                                   Zig first when there is no C compiler)
   --fullscreen                     start in full screen
   --at <x,y>                       open the window there, so full screen is on that screen
   --focus-pad                      controllers only play while the window is in front
@@ -106,6 +111,7 @@ pub fn parse() -> Result<Options, String> {
         interpreter: false,
         mute: false,
         menu_editor: false,
+        recompile: false,
         fullscreen: false,
         at: None,
         focus_pad: false,
@@ -157,6 +163,7 @@ pub fn parse() -> Result<Options, String> {
             "--interpreter" => options.interpreter = true,
             "--mute" => options.mute = true,
             "--menu-editor" => options.menu_editor = true,
+            "--recompile" => options.recompile = true,
             "--fullscreen" => options.fullscreen = true,
             "--focus-pad" => options.focus_pad = true,
             "--state-save" => options.state_save = Some(args.next().ok_or("--state-save needs a file")?),
@@ -187,6 +194,10 @@ pub fn parse() -> Result<Options, String> {
     if options.headless.is_some() && options.rom.is_none() && !options.test_pattern {
         print!("{USAGE}");
         return Err("--headless needs a game".to_owned());
+    }
+    if options.recompile && options.rom.is_none() {
+        print!("{USAGE}");
+        return Err("--recompile needs a game".to_owned());
     }
     Ok(options)
 }
