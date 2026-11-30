@@ -26,6 +26,8 @@ pub enum Hashing {
 pub struct Pack {
     hashing: Hashing,
     materials: HashMap<u64, Arc<Material>>,
+    /// the packs under it, the next one first, looked in for what it has no picture of
+    under: Vec<Pack>,
 }
 
 /// one picture of a pack, read from disk once a texture it replaces gets drawn w/, and dropped once the GPU has it
@@ -112,18 +114,32 @@ impl Pack {
             materials.len(),
             if duplicates > 0 { format!(", {duplicates} files left out for another of the same hash") } else { String::new() }
         );
-        Some(Pack { hashing: config.hashing, materials })
+        Some(Pack { hashing: config.hashing, materials, under: Vec::new() })
     }
 
     /// the picture replacing a texture of these bytes, format and size,
     /// w/ rows where the texture is laid out for the hash when the pack hashes them like Citra did
     /// the hash pack.json doesn't ask for gets tried too, packs carry Citra's pack.json made for the other one, or pictures of both
     pub fn find(&self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>) -> Option<Arc<Material>> {
+        std::iter::once(self).chain(&self.under).find_map(|pack| pack.find_own(data, format, width, height, rows))
+    }
+
+    /// the picture this pack, not those under it, has for the texture
+    fn find_own(&self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>) -> Option<Arc<Material>> {
         let other = match self.hashing {
             Hashing::Bytes => Hashing::Rows,
             Hashing::Rows => Hashing::Bytes,
         };
         [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?).cloned())
+    }
+
+    /// the packs in dirs as one, the lowest first: a higher pack's picture wins where two replace the same texture
+    pub fn stack(dirs: &[PathBuf]) -> Option<Pack> {
+        let mut packs: Vec<Pack> = dirs.iter().filter_map(|dir| Pack::open(dir)).collect();
+        let mut top = packs.pop()?;
+        packs.reverse();
+        top.under = packs;
+        Some(top)
     }
 }
 
@@ -961,10 +977,26 @@ mod tests {
         let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk), made: false });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
-                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]) };
+                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]), under: Vec::new() };
                 assert_eq!(pack.find(&data, format, 8, 8, &mut rows).map(|found| found.hash), Some(named));
             }
         }
+    }
+
+    /// a texture both stacked packs replace gets the top one's picture, one only the lower replaces gets the lower's
+    #[test]
+    fn the_top_pack_wins() {
+        let picture = |byte: u8| (0..256).map(|i| (i * byte as usize % 251) as u8).collect::<Vec<u8>>();
+        let (both, lower_only) = (picture(7), picture(11));
+        let mut rows = Vec::new();
+        let format = TextureFormat::Rgba8;
+        let hash_of = |data: &[u8], rows: &mut Vec<u8>| hash(Hashing::Bytes, data, format, 8, 8, rows).unwrap();
+        let (both_hash, lower_hash) = (hash_of(&both, &mut rows), hash_of(&lower_only, &mut rows));
+        let material = |hash, path: &str| Arc::new(Material { hash, path: PathBuf::from(path), flipped: false, state: Mutex::new(State::OnDisk), made: false });
+        let lower = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "lower")), (lower_hash, material(lower_hash, "lower"))]), under: Vec::new() };
+        let top = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "top"))]), under: vec![lower] };
+        assert_eq!(top.find(&both, format, 8, 8, &mut rows).unwrap().path, PathBuf::from("top"));
+        assert_eq!(top.find(&lower_only, format, 8, 8, &mut rows).unwrap().path, PathBuf::from("lower"));
     }
 
     /// a texture exported into a pack's folder is the picture the pack then

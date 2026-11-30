@@ -113,14 +113,15 @@ enum Device {
 }
 
 impl Config {
-    /// the configs for a title: Zakuro's own for it, then those in dir (its
-    /// mods folder's dynamic_input_textures), which replace a texture both name
-    pub fn for_title(program_id: u64, dir: Option<&Path>) -> Config {
+    /// the configs for a title: Zakuro's own for it, then those in dirs (its enabled mods' dynamic_input_textures,
+    /// the lowest first), each replacing a texture one before it names
+    pub fn for_title(program_id: u64, dirs: &[std::path::PathBuf]) -> Config {
         let mut config = Config::default();
         for (_, name, text) in BUILT_IN.iter().filter(|(title, ..)| *title == program_id) {
             config.add(text, Path::new(""), &format!("Zakuro's config for {name}"));
         }
-        if let Some(dir) = dir.filter(|dir| dir.is_dir()) {
+        // the lowest mod's first, a higher one's replaces what both give
+        for dir in dirs.iter().filter(|dir| dir.is_dir()) {
             config.extend(Config::load(dir));
         }
         config
@@ -245,6 +246,10 @@ fn host_key(label: &Label) -> String {
         Label::Mouse(MouseButton::Left) => "Left Click".to_owned(),
         Label::Mouse(MouseButton::Right) => "Right Click".to_owned(),
         Label::Mouse(MouseButton::Middle) => "Middle Click".to_owned(),
+        Label::Mouse(MouseButton::Back) => "Mouse Back".to_owned(),
+        Label::Mouse(MouseButton::Forward) => "Mouse Forward".to_owned(),
+        Label::Mouse(MouseButton::WheelUp) => "Wheel Up".to_owned(),
+        Label::Mouse(MouseButton::WheelDown) => "Wheel Down".to_owned(),
         Label::Stick(name) if name == "L" => "Left Stick".to_owned(),
         Label::Stick(name) if name == "R" => "Right Stick".to_owned(),
         Label::Stick(name) if name.is_empty() => "Circle Pad".to_owned(),
@@ -577,10 +582,10 @@ mod tests {
     /// the config Zakuro carries for Kid Icarus: Uprising reads whole.
     #[test]
     fn the_built_in_config_reads() {
-        let config = Config::for_title(0x0004_0000_0003_0100, None);
+        let config = Config::for_title(0x0004_0000_0003_0100, &[]);
         assert!(config.textures.len() >= 7, "{}", config.textures.len());
         assert!(config.textures.iter().all(|texture| !texture.regions.is_empty()));
-        assert!(Config::for_title(0x0004_0000_0000_0000, None).is_empty());
+        assert!(Config::for_title(0x0004_0000_0000_0000, &[]).is_empty());
     }
 
     /// a region for an action draws the input the action is bound to, and

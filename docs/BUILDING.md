@@ -88,10 +88,11 @@ python3 scripts/extract_cci.py dumps/kiu.cci build/kiu
 python3 scripts/make_60fps_ips.py build/kiu/code.bin build/code.ips
 ```
 
-Copy `kiu/build/code.ips` into the game's mod folder,
-`mods/0004000000030100/`, inside UprisingHack's data folder
-(`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux). The
-**Mods** button next to the game in the library opens it. Then recompile
+Copy `kiu/build/code.ips` into a Mod folder of its own in the game's mods
+folder, `mods/0004000000030100/60 FPS/`, inside UprisingHack's data folder
+(`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux).
+The **Mods** button next to the game in the library opens the Mod List, whose
+**Open folder** shows it (see [Mods](../README.md#mods)). Then recompile
 the game, so the patched code runs at full speed. When the script changes
 (it gained a sixth word for Chapter 8's jump pad), generate and copy
 `code.ips` again and recompile.

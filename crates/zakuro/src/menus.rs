@@ -24,6 +24,33 @@ pub enum EditorRules {
     Loading(LoadingRules),
 }
 
+/// a game's Mods as its Mod List shows them
+#[derive(Debug, Clone)]
+pub struct ModList {
+    pub wanted: Wanted,
+    pub name: String,
+    /// top of the Load Order first
+    pub mods: Vec<zakuro_core::mods::Mod>,
+    pub conflicts: Vec<zakuro_core::mods::Conflict>,
+    /// the enabled Mods changing the code when the list was opened or last recompiled, to tell when a recompile is wanted
+    pub code_at_open: Vec<String>,
+    /// the name the loose files' Mod gets when they're moved into one
+    pub gather_name: String,
+}
+
+impl ModList {
+    pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>) -> ModList {
+        let conflicts = zakuro_core::mods::conflicts(&mods);
+        let code_at_open = code_mods(&mods);
+        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new() }
+    }
+}
+
+/// the enabled Mods changing the code, top first
+fn code_mods(mods: &[zakuro_core::mods::Mod]) -> Vec<String> {
+    mods.iter().filter(|each| each.enabled && each.changes_code()).map(|each| each.name.clone()).collect()
+}
+
 /// what the user asked for
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -32,8 +59,14 @@ pub enum Action {
     Recompile(Vec<Wanted>),
     /// download a compiler, then recompile these games of the library w/ it
     DownloadCompiler(Vec<Wanted>),
+    /// open the Mod List of this game of the library
+    Mods(Wanted),
     /// show the mods folder of the game w/ this program id
-    Mods(u64),
+    ModsFolder(u64),
+    /// keep these mods, top first, as the Load Order of the game w/ this program id
+    SaveMods(u64, Vec<zakuro_core::mods::Mod>),
+    /// move the loose files of this game's mods folder into a Mod of this name
+    GatherLoose(Wanted, String),
     /// stop recompiling the game w/ this id, or waiting to
     CancelRecompile(u64),
     /// leave only the game recompiling now, none of those waiting
@@ -235,6 +268,8 @@ pub struct Menus {
     uprising_tab: UprisingTab,
     /// the game whose own settings are open, its id and its name
     pub game_settings: Option<(u64, String)>,
+    /// the Mod List open over the library
+    pub mod_list: Option<ModList>,
     /// Kid Icarus's Action Binding waiting for an input: the action, the
     /// device and the slot, 0 primary or 1 secondary.
     pub rebinding_action: Option<(crate::bindings::Action, crate::bindings::Device, usize)>,
@@ -385,7 +420,7 @@ impl UprisingTab {
 impl Menus {
     /// is something open that stops the game while it is
     pub fn over_game(&self) -> bool {
-        self.menu_open || self.settings_open || self.uprising_open || self.game_settings.is_some()
+        self.menu_open || self.settings_open || self.uprising_open || self.game_settings.is_some() || self.mod_list.is_some()
     }
 
     /// whether a window the Frontend Menu opens is open, which hides the
@@ -402,6 +437,7 @@ impl Menus {
         self.binding_conflict.take().is_some()
             || self.message.take().is_some()
             || self.game_settings.take().is_some()
+            || self.mod_list.take().is_some()
             || std::mem::take(&mut self.uprising_open)
             || std::mem::take(&mut self.settings_open)
             || std::mem::take(&mut self.cheats_open)
@@ -592,8 +628,8 @@ impl Menus {
                                         }
                                     }
                                 }
-                                if ui.button("Mods").on_hover_text("Open the game's mods folder. Files put in its romfs folder replace the game's, the way Luma3DS and Citra take mods, and a texture pack made for Citra or Azahar goes in its textures folder.").clicked() {
-                                    actions.push(Action::Mods(game.program_id));
+                                if ui.button("Mods").on_hover_text("The game's Mods: switch each on or off and set which one wins where two change the same thing.").clicked() {
+                                    actions.push(Action::Mods(game.wanted()));
                                 }
                                 if ui.button("Settings").on_hover_text("What this game has of its own, over the general settings.").clicked() {
                                     self.game_settings = Some((game.program_id, game.name.clone()));
@@ -1839,11 +1875,103 @@ fn binding_refused(error: crate::bindings::BindError) -> String {
         crate::bindings::BindError::NotOnDevice(action) => format!("{} takes keyboard and mouse inputs only.", action.name()),
         crate::bindings::BindError::WrongKind(action) if action.stick() => format!("{} takes a stick.", action.name()),
         crate::bindings::BindError::WrongKind(action) => format!("{} takes a button, not a stick.", action.name()),
+        crate::bindings::BindError::NotTap(action) => format!("The wheel taps, so it cannot hold {}.", action.name()),
         crate::bindings::BindError::NoSuchSlot => "There are two inputs an action.".to_owned(),
     }
 }
 
 impl Menus {
+
+    /// the Mod List, when open: each Mod switched on or off and moved in the Load Order, the top one winning
+    pub fn mod_list(&mut self, ctx: &egui::Context) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(list) = self.mod_list.as_mut() else { return actions };
+        let before = list.mods.clone();
+        let mut open = true;
+        let room = ctx.content_rect().height() - 16.0;
+        egui::Window::new(format!("Mods for {}", list.name))
+            .id(egui::Id::new("mod list"))
+            .open(&mut open)
+            .vscroll(true)
+            .default_size([460.0, room.min(480.0)])
+            .max_height(room)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Each folder in the game's mods folder is a Mod, laid out the way Luma3DS and Citra take one. Where two change the same thing, the higher one wins.").weak(),
+                );
+                ui.separator();
+                if list.mods.is_empty() {
+                    ui.label(RichText::new("No Mods yet. Open the folder and put each Mod in a folder of its own.").weak());
+                }
+                let count = list.mods.len();
+                let mut moved = None;
+                for (at, each) in list.mods.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(at > 0, egui::Button::new("▲").small()).on_hover_text("Higher, so it wins over the one above").clicked() {
+                            moved = Some((at, at - 1));
+                        }
+                        if ui.add_enabled(at + 1 < count, egui::Button::new("▼").small()).on_hover_text("Lower").clicked() {
+                            moved = Some((at, at + 1));
+                        }
+                        ui.checkbox(&mut each.enabled, &each.name);
+                        if each.changes_code() {
+                            ui.label(RichText::new("code").color(Color32::from_rgb(220, 180, 100))).on_hover_text("Changes the game's code, so switching it on or off asks for a recompile.");
+                        }
+                    });
+                }
+                if let Some((from, to)) = moved {
+                    list.mods.swap(from, to);
+                }
+                if list.mods.iter().any(zakuro_core::mods::Mod::loose) {
+                    ui.separator();
+                    ui.label(
+                        RichText::new("The loose files are the files at the top of the mods folder, put there the way Mods went before. Move them into a Mod of their own so they can be named and ordered like the rest.")
+                            .weak(),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut list.gather_name).desired_width(160.0).hint_text("Mod name"));
+                        if ui.add_enabled(!list.gather_name.trim().is_empty(), egui::Button::new("Move into its own Mod")).clicked() {
+                            actions.push(Action::GatherLoose(list.wanted.clone(), list.gather_name.trim().to_owned()));
+                        }
+                    });
+                }
+                if !list.conflicts.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("Replaced by more than one enabled Mod, the top one's is taken:").color(Color32::from_rgb(230, 160, 80)));
+                    for conflict in list.conflicts.iter().take(12) {
+                        ui.label(RichText::new(format!("{}: {}", conflict.path, conflict.mods.join(" over "))).weak());
+                    }
+                    if list.conflicts.len() > 12 {
+                        ui.label(RichText::new(format!("and {} more", list.conflicts.len() - 12)).weak());
+                    }
+                }
+                ui.separator();
+                let code_changed = code_mods(&list.mods) != list.code_at_open;
+                if code_changed {
+                    ui.label(RichText::new("The Mods changing the code are different now. Recompile the game so they run at full speed: until then the code they change runs in the interpreter.").color(Color32::from_rgb(220, 180, 100)));
+                }
+                ui.label(RichText::new("Changes take effect the next time the game starts.").weak());
+                ui.horizontal(|ui| {
+                    if ui.button("Open folder").clicked() {
+                        actions.push(Action::ModsFolder(list.wanted.program_id));
+                    }
+                    if ui.button("Refresh").on_hover_text("Read the mods folder again, after adding or removing a Mod.").clicked() {
+                        actions.push(Action::Mods(list.wanted.clone()));
+                    }
+                    if code_changed && ui.button("Recompile").clicked() {
+                        actions.push(Action::Recompile(vec![list.wanted.clone()]));
+                        list.code_at_open = code_mods(&list.mods);
+                    }
+                });
+            });
+        if list.mods != before {
+            actions.push(Action::SaveMods(list.wanted.program_id, list.mods.clone()));
+        }
+        if !open {
+            self.mod_list = None;
+        }
+        actions
+    }
 
     /// the window of what a game has of its own, when open
     pub fn game_settings(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {

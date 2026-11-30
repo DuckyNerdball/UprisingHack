@@ -40,11 +40,13 @@ pub enum Action {
     AimRight,
     Attack,
     UsePower,
-    /// the D-pad in a battle, which opens and moves through the powers.
-    PowerUp,
-    PowerDown,
-    PowerLeft,
-    PowerRight,
+    /// the +Control Pad's left and right in a battle, which turn the Power
+    /// Palette to the power before or after; its down is Use Power and its
+    /// up attacks, as L does. Named for the palette's sides in older files.
+    #[serde(alias = "power_left")]
+    PreviousPower,
+    #[serde(alias = "power_right")]
+    NextPower,
     VehicleAbility,
     ExitVehicle,
     /// the game's X in a battle, its own hint's "Change View".
@@ -72,7 +74,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 32] = [
+    pub const ALL: [Action; 30] = [
         Action::MoveUp,
         Action::MoveDown,
         Action::MoveLeft,
@@ -84,10 +86,8 @@ impl Action {
         Action::AimRight,
         Action::Attack,
         Action::UsePower,
-        Action::PowerUp,
-        Action::PowerDown,
-        Action::PowerLeft,
-        Action::PowerRight,
+        Action::PreviousPower,
+        Action::NextPower,
         Action::VehicleAbility,
         Action::ExitVehicle,
         Action::ChangeView,
@@ -120,10 +120,8 @@ impl Action {
             Action::AimRight => "Aim Right",
             Action::Attack => "Attack",
             Action::UsePower => "Use Power",
-            Action::PowerUp => "Powers Up",
-            Action::PowerDown => "Powers Down",
-            Action::PowerLeft => "Powers Left",
-            Action::PowerRight => "Powers Right",
+            Action::PreviousPower => "Previous Power",
+            Action::NextPower => "Next Power",
             Action::VehicleAbility => "Vehicle Ability",
             Action::ExitVehicle => "Exit Vehicle",
             Action::ChangeView => "Change View",
@@ -175,7 +173,7 @@ impl Action {
         match self {
             MoveUp | MoveDown | MoveLeft | MoveRight | Walk => Section::Movement,
             AimUp | AimDown | AimLeft | AimRight | GyroAim => Section::Aim,
-            Attack | UsePower | PowerUp | PowerDown | PowerLeft | PowerRight | ChangeView | Pause => Section::Combat,
+            Attack | UsePower | PreviousPower | NextPower | ChangeView | Pause => Section::Combat,
             VehicleAbility | ExitVehicle => Section::Vehicles,
             NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => Section::Screens,
             PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => Section::Idols,
@@ -193,16 +191,28 @@ impl Action {
         self == Action::IdolViewOrbit
     }
 
+    /// a Tap Action: one that does all its work as its input goes down, so
+    /// a Wheel Notch can tap it. All of them act in a battle.
+    pub fn tap(self) -> bool {
+        use Action::*;
+        matches!(self, PreviousPower | NextPower | UsePower | ChangeView | VehicleAbility | ExitVehicle | Pause)
+    }
+
+    /// whether the action can take source at all, on its device.
+    fn takes(self, source: Source) -> bool {
+        self.on(source.device()) && self.stick() == matches!(source, Source::Stick(_)) && (self.tap() || !matches!(source, Source::Wheel(_)))
+    }
+
     /// the console's button the action holds, if it holds one.
     fn button(self) -> Option<PadState> {
         use Action::*;
         Some(match self {
             Attack => PadState::L,
             ChangeView => PadState::X,
-            PowerUp | NavigateUp => PadState::UP,
-            PowerDown | NavigateDown => PadState::DOWN,
-            PowerLeft | NavigateLeft => PadState::LEFT,
-            PowerRight | NavigateRight => PadState::RIGHT,
+            NavigateUp => PadState::UP,
+            NavigateDown => PadState::DOWN,
+            PreviousPower | NavigateLeft => PadState::LEFT,
+            NextPower | NavigateRight => PadState::RIGHT,
             Pause | Skip => PadState::START,
             Confirm => PadState::A,
             Back => PadState::B,
@@ -260,6 +270,15 @@ pub enum Source {
     Mouse(MouseButton),
     Pad(Button),
     Stick(Stick),
+    /// a Wheel Notch, which taps the actions it is bound to.
+    Wheel(Wheel),
+}
+
+/// the way a Wheel Notch turns the mouse wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wheel {
+    Up,
+    Down,
 }
 
 /// a controller's stick, for the actions a stick holds.
@@ -272,7 +291,7 @@ pub enum Stick {
 impl Source {
     pub fn device(self) -> Device {
         match self {
-            Source::Key(_) | Source::Mouse(_) => Device::KeyboardMouse,
+            Source::Key(_) | Source::Mouse(_) | Source::Wheel(_) => Device::KeyboardMouse,
             Source::Pad(_) | Source::Stick(_) => Device::Controller,
         }
     }
@@ -290,6 +309,8 @@ impl Source {
             Source::Pad(button) => crate::gamepad::button_name(button).to_owned(),
             Source::Stick(Stick::Left) => "Left Stick".to_owned(),
             Source::Stick(Stick::Right) => "Right Stick".to_owned(),
+            Source::Wheel(Wheel::Up) => "Wheel Up".to_owned(),
+            Source::Wheel(Wheel::Down) => "Wheel Down".to_owned(),
         }
     }
 }
@@ -319,6 +340,8 @@ pub enum BindError {
     NotOnDevice(Action),
     /// a stick for a button's action, or a button for a stick's.
     WrongKind(Action),
+    /// a Wheel Notch for an action that is held, not a Tap Action.
+    NotTap(Action),
 }
 
 /// each action's primary and secondary input, one map a device.
@@ -329,11 +352,14 @@ pub struct ActionBindings {
     pub controller: BTreeMap<Action, Vec<Source>>,
 }
 
-/// bindings as saved, which may predate some actions.
+/// bindings as saved, which may predate some actions or name ones since
+/// retired (Powers Up and Powers Down), whose inputs are dropped.
 #[derive(Deserialize)]
 #[serde(default)]
 struct StoredBindings {
+    #[serde(deserialize_with = "known_actions")]
     keyboard_mouse: BTreeMap<Action, Vec<Source>>,
+    #[serde(deserialize_with = "known_actions")]
     controller: BTreeMap<Action, Vec<Source>>,
 }
 
@@ -344,6 +370,19 @@ impl Default for StoredBindings {
     }
 }
 
+/// a saved map's actions, less any name no action answers to.
+fn known_actions<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Action, Vec<Source>>, D::Error> {
+    use serde::de::IntoDeserializer;
+    let saved = BTreeMap::<String, Vec<Source>>::deserialize(deserializer)?;
+    Ok(saved
+        .into_iter()
+        .filter_map(|(name, sources)| {
+            let action = Action::deserialize(name.as_str().into_deserializer()).map_err(|_: serde::de::value::Error| ()).ok()?;
+            Some((action, sources))
+        })
+        .collect())
+}
+
 impl From<StoredBindings> for ActionBindings {
     /// an action saved bindings lack gets its defaults, less any input an
     /// action wanted at the same time already uses.
@@ -352,6 +391,10 @@ impl From<StoredBindings> for ActionBindings {
         // an input saved for an action its device no longer holds
         for device in [Device::KeyboardMouse, Device::Controller] {
             bindings.map_mut(device).retain(|action, _| action.on(device));
+            // a Wheel Notch saved for an action that is no longer a Tap Action
+            for (action, sources) in bindings.map_mut(device) {
+                sources.retain(|&source| action.takes(source));
+            }
         }
         let defaults = ActionBindings::default();
         for device in [Device::KeyboardMouse, Device::Controller] {
@@ -378,10 +421,8 @@ impl Default for ActionBindings {
             (Walk, vec![key(KeyCode::ShiftLeft)]),
             (Attack, vec![Source::Mouse(MouseButton::Left), key(KeyCode::Space)]),
             (UsePower, vec![key(KeyCode::KeyE), Source::Mouse(MouseButton::Right)]),
-            (PowerUp, vec![key(KeyCode::ArrowUp)]),
-            (PowerDown, vec![key(KeyCode::ArrowDown)]),
-            (PowerLeft, vec![key(KeyCode::ArrowLeft)]),
-            (PowerRight, vec![key(KeyCode::ArrowRight)]),
+            (PreviousPower, vec![key(KeyCode::ArrowLeft), Source::Wheel(Wheel::Up)]),
+            (NextPower, vec![key(KeyCode::ArrowRight), Source::Wheel(Wheel::Down)]),
             (VehicleAbility, vec![key(KeyCode::KeyF)]),
             (ExitVehicle, vec![key(KeyCode::KeyG)]),
             (ChangeView, vec![key(KeyCode::KeyV)]),
@@ -400,11 +441,9 @@ impl Default for ActionBindings {
         ];
         let controller = [
             (Attack, vec![pad(Button::RightTrigger2)]),
-            (UsePower, vec![pad(Button::RightTrigger)]),
-            (PowerUp, vec![pad(Button::DPadUp)]),
-            (PowerDown, vec![pad(Button::DPadDown)]),
-            (PowerLeft, vec![pad(Button::DPadLeft)]),
-            (PowerRight, vec![pad(Button::DPadRight)]),
+            (UsePower, vec![pad(Button::RightTrigger), pad(Button::DPadDown)]),
+            (PreviousPower, vec![pad(Button::DPadLeft)]),
+            (NextPower, vec![pad(Button::DPadRight)]),
             (VehicleAbility, vec![pad(Button::LeftThumb)]),
             (ExitVehicle, vec![pad(Button::RightThumb)]),
             (ChangeView, vec![pad(Button::North)]),
@@ -470,6 +509,9 @@ impl ActionBindings {
         if action.stick() != matches!(source, Source::Stick(_)) {
             return Err(BindError::WrongKind(action));
         }
+        if !action.takes(source) {
+            return Err(BindError::NotTap(action));
+        }
         let previous = self.sources(device, action).get(slot).copied();
         let conflicts = self.conflicts(action, source);
         let mut next = self.clone();
@@ -477,7 +519,7 @@ impl ActionBindings {
             let sources = next.map_mut(device).entry(other).or_default();
             let at = sources.iter().position(|&bound| bound == source).expect("a conflict holds the source");
             match (resolve, previous) {
-                (Resolve::Swap, Some(previous)) if !sources.contains(&previous) => sources[at] = previous,
+                (Resolve::Swap, Some(previous)) if !sources.contains(&previous) && other.takes(previous) => sources[at] = previous,
                 _ => {
                     sources.remove(at);
                 }
@@ -917,6 +959,19 @@ mod tests {
         assert_eq!(bindings.sources(Device::Controller, Action::ZoomIn), &[Source::Pad(Button::RightTrigger2)]);
     }
 
+    /// a file from before Previous and Next Power keeps its Powers Left
+    /// and Right inputs and drops Powers Up and Down's.
+    #[test]
+    fn saved_power_directions_load_as_previous_and_next_power() {
+        let saved = "[keyboard_mouse]\npower_up = [{ Key = \"KeyT\" }]\npower_down = [{ Key = \"KeyG\" }]\npower_left = [{ Key = \"KeyZ\" }]\npower_right = [{ Key = \"KeyC\" }]\n";
+        let bindings: ActionBindings = toml::from_str(saved).unwrap();
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::PreviousPower), &[key(KeyCode::KeyZ)]);
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::NextPower), &[key(KeyCode::KeyC)]);
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::ExitVehicle), &[key(KeyCode::KeyG)], "Powers Down's G is free again");
+        let resaved = toml::to_string(&bindings).unwrap();
+        assert!(resaved.contains("previous_power") && !resaved.contains("power_up"), "{resaved}");
+    }
+
     #[test]
     fn idol_view_orbit_takes_a_stick_and_only_it_does() {
         let mut bindings = ActionBindings::default();
@@ -1014,6 +1069,32 @@ mod tests {
         // a Swap gives Pause the old input, so it is allowed
         bindings.assign(Action::Attack, 0, key(KeyCode::Escape), Resolve::Swap).unwrap();
         assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Pause), &[Source::Mouse(MouseButton::Left)]);
+    }
+
+    /// a Wheel Notch binds only to Tap Actions, and a Swap never hands it
+    /// to a held one.
+    #[test]
+    fn the_wheel_binds_only_tap_actions() {
+        let wheel_down = Source::Wheel(Wheel::Down);
+        let mut bindings = ActionBindings::default();
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::NextPower), &[key(KeyCode::ArrowRight), wheel_down]);
+        assert_eq!(bindings.assign(Action::Attack, 1, wheel_down, Resolve::Replace), Err(BindError::NotTap(Action::Attack)));
+        bindings.assign(Action::ChangeView, 1, wheel_down, Resolve::Replace).unwrap();
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::ChangeView), &[key(KeyCode::KeyV), wheel_down]);
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::NextPower), &[key(KeyCode::ArrowRight)]);
+        // Change View swapping its Wheel Down for Attack's Space would hand
+        // Attack the wheel, so Attack only loses Space
+        bindings.assign(Action::ChangeView, 1, key(KeyCode::Space), Resolve::Swap).unwrap();
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::ChangeView), &[key(KeyCode::KeyV), key(KeyCode::Space)]);
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Attack), &[Source::Mouse(MouseButton::Left)]);
+    }
+
+    /// a Wheel Notch saved on an action that holds is dropped on load.
+    #[test]
+    fn a_saved_wheel_on_a_held_action_is_dropped() {
+        let text = "[keyboard_mouse]\nattack = [{ Wheel = \"Up\" }, { Mouse = \"Left\" }]\n";
+        let bindings: ActionBindings = toml::from_str(text).unwrap();
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Attack), &[Source::Mouse(MouseButton::Left)]);
     }
 
     /// the bindings are kept between runs.

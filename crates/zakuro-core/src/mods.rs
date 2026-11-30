@@ -1,4 +1,5 @@
-//! mods, in the data dir's mods folder under the title id, laid out the way Luma3DS and Citra take them
+//! mods, in the data dir's mods folder under the title id, each a subfolder laid out the way Luma3DS and Citra take one,
+//! and the files loose at the top one more, laid in the Load Order its mods.toml keeps (docs/adr/0010-mod-load-order.md)
 
 use std::path::{Path, PathBuf};
 
@@ -14,12 +15,12 @@ pub fn dir(data_dir: &Path, program_id: u64) -> PathBuf {
     if !upper.exists() && lower.exists() { lower } else { upper }
 }
 
-/// a title's texture pack folder inside its mods folder, laid out like Citra's load/textures/<title id>
+/// the texture pack folder of the title's loose files, laid out like Citra's load/textures/<title id>, where edited textures go
 pub fn textures(data_dir: &Path, program_id: u64) -> PathBuf {
     dir(data_dir, program_id).join("textures")
 }
 
-/// a title's Dynamic Input Textures folder inside its mods folder, its configs and pictures, like Dolphin's Load/DynamicInputTextures/<game id>
+/// the Dynamic Input Textures folder of the title's loose files, its configs and pictures, like Dolphin's Load/DynamicInputTextures/<game id>
 pub fn dynamic_input_textures(data_dir: &Path, program_id: u64) -> PathBuf {
     dir(data_dir, program_id).join("dynamic_input_textures")
 }
@@ -30,18 +31,232 @@ const CODE: [&str; 3] = ["code.bin", "code.ips", "code.bps"];
 /// the exheader a mod gives instead of the title's, in its folder, needed by mods that grow the code
 const EXHEADER: &str = "exheader.bin";
 
-/// does the title's mods folder hold a mod
-pub fn present(data_dir: &Path, program_id: u64) -> bool {
-    let dir = dir(data_dir, program_id);
-    let files = ["romfs", "romfs_ext"].iter().any(|part| std::fs::read_dir(dir.join(part)).is_ok_and(|mut entries| entries.next().is_some()));
-    files || CODE.iter().any(|name| find(&dir, name).is_some()) || dir.join(EXHEADER).is_file()
+/// the folders a mod is made of, a subfolder of the mods folder w/ another name is a mod of its own
+const PARTS: [&str; 5] = ["romfs", "romfs_ext", "exefs", "textures", "dynamic_input_textures"];
+
+/// the name the files loose at the top of the mods folder go by
+pub const LOOSE: &str = "(loose files)";
+
+/// the file keeping a title's Load Order
+const ORDER: &str = "mods.toml";
+
+/// a mod of a title
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mod {
+    /// its folder's name, or LOOSE
+    pub name: String,
+    /// its folder, the mods folder itself for the loose files
+    pub dir: PathBuf,
+    pub enabled: bool,
 }
 
-/// the title mods' exheader.bin (the 0x400 bytes describing the program) and what it says
+impl Mod {
+    /// is this the files loose at the top of the mods folder
+    pub fn loose(&self) -> bool {
+        self.name == LOOSE
+    }
+
+    /// does it change the game's code or its modules, so the game gets recompiled when it's switched on or off
+    pub fn changes_code(&self) -> bool {
+        let mut files = Vec::new();
+        romfs_files(&self.dir.join("romfs"), "", &mut files);
+        romfs_files(&self.dir.join("romfs_ext"), "", &mut files);
+        let module = |path: &String| {
+            let path = path.to_lowercase();
+            let path = [".ips", ".bps", ".stub"].iter().find_map(|patch| path.strip_suffix(patch)).unwrap_or(&path);
+            path.ends_with(".cro") || path.ends_with("static.crs")
+        };
+        CODE.iter().any(|name| find(&self.dir, name).is_some()) || self.dir.join(EXHEADER).is_file() || files.iter().any(module)
+    }
+
+    /// does it change the game's files or code, what a recompile can need
+    fn changes_game(&self) -> bool {
+        let files = ["romfs", "romfs_ext"].iter().any(|part| not_empty(&self.dir.join(part)));
+        files || CODE.iter().any(|name| find(&self.dir, name).is_some()) || self.dir.join(EXHEADER).is_file()
+    }
+
+    /// does it hold anything a mod is made of
+    fn holds_any(&self) -> bool {
+        self.changes_game() || ["textures", "dynamic_input_textures"].iter().any(|part| not_empty(&self.dir.join(part)))
+    }
+}
+
+fn not_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// mods.toml, the Load Order top first
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Order {
+    #[serde(default, rename = "mod")]
+    mods: Vec<Entry>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Entry {
+    name: String,
+    #[serde(default = "enabled")]
+    enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+/// the title's mods in their Load Order, the top (the one that wins) first:
+/// those mods.toml doesn't name yet, then those it names in its order, then the loose files when it doesn't name them
+pub fn list(data_dir: &Path, program_id: u64) -> Vec<Mod> {
+    let dir = dir(data_dir, program_id);
+    let mut found: Vec<Mod> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && !PARTS.iter().any(|part| part.eq_ignore_ascii_case(name)))
+        .map(|name| Mod { dir: dir.join(&name), name, enabled: true })
+        .collect();
+    found.sort_by_key(|found| found.name.to_lowercase());
+    let loose = Mod { name: LOOSE.to_owned(), dir: dir.clone(), enabled: true };
+    if loose.holds_any() {
+        found.push(loose);
+    }
+    let order = match std::fs::read_to_string(dir.join(ORDER)) {
+        Ok(text) => toml::from_str::<Order>(&text).unwrap_or_else(|error| {
+            log::warn!("mods: {} can't be read, {error}, every mod is enabled", dir.join(ORDER).display());
+            Order::default()
+        }),
+        Err(_) => Order::default(),
+    };
+    let mut listed = Vec::new();
+    for entry in order.mods {
+        if let Some(at) = found.iter().position(|found| found.name == entry.name) {
+            let mut listed_mod = found.remove(at);
+            listed_mod.enabled = entry.enabled;
+            listed.push(listed_mod);
+        }
+    }
+    let unlisted_loose = found.iter().position(Mod::loose).map(|at| found.remove(at));
+    found.extend(listed);
+    found.extend(unlisted_loose);
+    found
+}
+
+/// keeps mods, top first, as the title's Load Order
+pub fn save(data_dir: &Path, program_id: u64, mods: &[Mod]) -> std::io::Result<()> {
+    let dir = dir(data_dir, program_id);
+    std::fs::create_dir_all(&dir)?;
+    let order = Order { mods: mods.iter().map(|each| Entry { name: each.name.clone(), enabled: each.enabled }).collect() };
+    let text = toml::to_string(&order).map_err(std::io::Error::other)?;
+    std::fs::write(dir.join(ORDER), format!("# the Load Order, the top mod wins where two change the same thing\n{text}"))
+}
+
+/// a name for a Mod of the title's loose files, after the ones the port's docs had put there:
+/// the 60 FPS patch's code.ips alone, or the C-Stick & Gyro Patch's code.bin
+pub fn loose_name(data_dir: &Path, program_id: u64) -> String {
+    let dir = dir(data_dir, program_id);
+    let code_bin = find(&dir, "code.bin").is_some();
+    let ips_only = find(&dir, "code.ips").is_some() && !code_bin && !["romfs", "romfs_ext"].iter().any(|part| not_empty(&dir.join(part)));
+    let name = if code_bin { "Gyro" } else if ips_only { "60 FPS" } else { "Loose files" };
+    // one free, a Mod of that name can be there
+    (1..).map(|n| if n == 1 { name.to_owned() } else { format!("{name} {n}") }).find(|name| !dir.join(name).exists()).unwrap_or_default()
+}
+
+/// moves the title's loose files into a Mod named name, which takes their place in the Load Order
+pub fn gather_loose(data_dir: &Path, program_id: u64, name: &str) -> std::io::Result<()> {
+    let dir = dir(data_dir, program_id);
+    let bad = name.trim().is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || name == LOOSE || PARTS.iter().any(|part| part.eq_ignore_ascii_case(name));
+    if bad {
+        return Err(std::io::Error::other(format!("\"{name}\" can't be a Mod's name")));
+    }
+    let target = dir.join(name);
+    if target.exists() {
+        return Err(std::io::Error::other(format!("there's a Mod named \"{name}\" already")));
+    }
+    let before = list(data_dir, program_id);
+    std::fs::create_dir_all(&target)?;
+    let loose: Vec<PathBuf> = PARTS.iter().map(|part| dir.join(part)).chain(CODE.iter().map(|code| dir.join(code))).chain([dir.join(EXHEADER)]).collect();
+    for path in loose.into_iter().filter(|path| path.exists()) {
+        let Some(file_name) = path.file_name() else { continue };
+        std::fs::rename(&path, target.join(file_name))?;
+    }
+    let after: Vec<Mod> = before
+        .into_iter()
+        .map(|each| if each.loose() { Mod { name: name.to_owned(), dir: target.clone(), enabled: each.enabled } } else { each })
+        .collect();
+    save(data_dir, program_id, &after)
+}
+
+/// the folders of the title's enabled mods, the lowest in the Load Order first, the order they get laid in
+pub fn laid(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
+    list(data_dir, program_id).into_iter().rev().filter(|each| each.enabled).map(|each| each.dir).collect()
+}
+
+/// the texture pack folders of the title's enabled mods, the lowest first
+pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
+    laid(data_dir, program_id).into_iter().map(|dir| dir.join("textures")).filter(|dir| dir.is_dir()).collect()
+}
+
+/// the Dynamic Input Textures folders of the title's enabled mods, the lowest first
+pub fn dynamic_input_texture_dirs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
+    laid(data_dir, program_id).into_iter().map(|dir| dir.join("dynamic_input_textures")).filter(|dir| dir.is_dir()).collect()
+}
+
+/// two or more enabled mods replacing the same thing, where only the top one's is taken
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// the file in the RomFS, / separated, or code.bin
+    pub path: String,
+    /// the mods replacing it, top first
+    pub mods: Vec<String>,
+}
+
+/// what the enabled mods in mods (top first) replace more than one of
+pub fn conflicts(mods: &[Mod]) -> Vec<Conflict> {
+    let mut by_path: Vec<(String, String, Vec<String>)> = Vec::new();
+    let mut add = |path: String, name: &str| {
+        let key = path.to_lowercase();
+        match by_path.iter_mut().find(|(known, ..)| *known == key) {
+            Some((_, _, names)) => names.push(name.to_owned()),
+            None => by_path.push((key, path, vec![name.to_owned()])),
+        }
+    };
+    for each in mods.iter().filter(|each| each.enabled) {
+        if find(&each.dir, "code.bin").is_some() {
+            add("code.bin".to_owned(), &each.name);
+        }
+        let mut files = Vec::new();
+        romfs_files(&each.dir.join("romfs"), "", &mut files);
+        for path in files {
+            add(path, &each.name);
+        }
+    }
+    by_path.into_iter().filter(|(.., names)| names.len() > 1).map(|(_, path, mods)| Conflict { path, mods }).collect()
+}
+
+/// the files under dir, / separated from it
+fn romfs_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+        if entry.path().is_dir() {
+            romfs_files(&entry.path(), &path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// does an enabled mod of the title change its files or code
+pub fn present(data_dir: &Path, program_id: u64) -> bool {
+    list(data_dir, program_id).iter().any(|each| each.enabled && each.changes_game())
+}
+
+/// the exheader.bin of the title's top enabled mod that has one (the 0x400 bytes describing the program) and what it says
 /// when it looks like the title's (code starting where the title's does, an encrypted one wouldn't)
 /// the ExeFS code is the game's own, so compression stays as the game's exheader says
 pub fn exheader(title: &Title, data_dir: &Path) -> Option<(Vec<u8>, ExHeader)> {
-    let path = dir(data_dir, title.program_id()).join(EXHEADER);
+    let path = laid(data_dir, title.program_id()).into_iter().rev().map(|dir| dir.join(EXHEADER)).find(|path| path.is_file())?;
     let mut bytes = std::fs::read(&path).ok()?;
     let Some(described) = bytes.get(..ExHeader::HASHED_SIZE) else {
         log::warn!("mods: {} is {} bytes, an exheader has {}", path.display(), bytes.len(), ExHeader::HASHED_SIZE);
@@ -72,15 +287,16 @@ fn find(dir: &Path, name: &str) -> Option<PathBuf> {
 /// a patch format, applies a patch to data
 type Patch = fn(&[u8], &[u8]) -> Result<Vec<u8>, FsError>;
 
-/// the title's code w/ its mods' changes, a code.bin instead of it, then a code.ips or code.bps patch on top, plus whether there were any
+/// the title's code w/ its enabled mods' changes, plus whether there were any:
+/// the top mod's code.bin instead of it, then every mod's code.ips and code.bps on top, the lowest mod first
 pub fn code(title: &Title, data_dir: Option<&Path>) -> Result<(Vec<u8>, bool), FsError> {
     let original = title.code()?;
     let Some(data_dir) = data_dir else {
         return Ok((original, false));
     };
     let mut code = original.clone();
-    let dir = dir(data_dir, title.program_id());
-    if let Some(path) = find(&dir, "code.bin") {
+    let dirs = laid(data_dir, title.program_id());
+    if let Some(path) = dirs.iter().rev().find_map(|dir| find(dir, "code.bin")) {
         match std::fs::read(&path) {
             Ok(bytes) => {
                 code = decompressed(bytes, title);
@@ -90,19 +306,22 @@ pub fn code(title: &Title, data_dir: Option<&Path>) -> Result<(Vec<u8>, bool), F
         }
     }
     let patches: [(&str, Patch); 2] = [("code.ips", patch::ips), ("code.bps", patch::bps)];
-    for (name, apply) in patches {
-        let Some(path) = find(&dir, name) else { continue };
-        match std::fs::read(&path).map_err(FsError::from).and_then(|patch| apply(&patch, &code)) {
-            Ok(patched) => {
-                code = patched;
-                log::info!("mods: {} patched the game's code", path.display());
+    for dir in &dirs {
+        for (name, apply) in patches {
+            let Some(path) = find(dir, name) else { continue };
+            match std::fs::read(&path).map_err(FsError::from).and_then(|patch| apply(&patch, &code)) {
+                Ok(patched) => {
+                    code = patched;
+                    log::info!("mods: {} patched the game's code", path.display());
+                }
+                Err(error) => log::warn!("mods: {}: {error}", path.display()),
             }
-            Err(error) => log::warn!("mods: {}: {error}", path.display()),
         }
     }
     let modded = code != original;
     Ok((code, modded))
 }
+
 
 /// a code.bin as the game runs it, most are kept decompressed, one too short for the exheader's segments is still compressed
 fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
@@ -114,34 +333,35 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
     lz77::decompress(&bytes).unwrap_or(bytes)
 }
 
-/// lays the title's mods over it, logging what they changed
+/// lays the title's enabled mods over it in their Load Order, logging what they changed
 pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
     let Some(data_dir) = data_dir else {
         return;
     };
-    let dir = dir(data_dir, title.program_id());
-    if !dir.is_dir() {
+    let dirs = laid(data_dir, title.program_id());
+    if dirs.is_empty() {
         return;
     }
+    let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    let names = dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(", ");
     if let Some((_, exheader)) = exheader(title, data_dir) {
-        log::info!("mods: the game's exheader is {}", dir.join(EXHEADER).display());
+        log::info!("mods: the game's exheader is a mod's");
         title.exheader = exheader;
     }
-    match title.lay_mods(&dir) {
+    match title.lay_mod_stack(&dirs) {
         Ok(Some(changes)) => log::info!(
-            "mods from {}: {} files replaced, {} added, {} patched, {} removed",
-            dir.display(),
+            "mods from {names}: {} files replaced, {} added, {} patched, {} removed",
             changes.replaced,
             changes.added,
             changes.patched,
             changes.removed
         ),
-        Ok(None) => log::info!("mods: {} changes nothing in the game's files", dir.display()),
-        Err(error) => log::warn!("mods: {} can't be laid over the game: {error}", dir.display()),
+        Ok(None) => log::info!("mods: {names} change nothing in the game's files"),
+        Err(error) => log::warn!("mods: {names} can't be laid over the game: {error}"),
     }
     // and over the update's files, a game reads those besides its own
     if let Some(update) = title.update_mut() {
-        match update.title.lay_mods(&dir) {
+        match update.title.lay_mod_stack(&dirs) {
             Ok(Some(changes)) => log::info!(
                 "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
                 changes.replaced,
@@ -150,7 +370,144 @@ pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
                 changes.removed
             ),
             Ok(None) => {}
-            Err(error) => log::warn!("mods: {} can't be laid over the update: {error}", dir.display()),
+            Err(error) => log::warn!("mods: {names} can't be laid over the update: {error}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM_ID: u64 = 0x0004_0000_0FF3_DE02;
+
+    /// a data folder for one test, empty
+    fn data_dir(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zakuro-mods-order-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put(dir: &Path, path: &str, data: &[u8]) {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    }
+
+    fn names(mods: &[Mod]) -> Vec<(&str, bool)> {
+        mods.iter().map(|each| (each.name.as_str(), each.enabled)).collect()
+    }
+
+    /// new mods go to the top enabled, the listed ones keep their order and state, and the loose files sit at the bottom
+    #[test]
+    fn the_load_order_keeps_what_mods_toml_says() {
+        let data = data_dir("order");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "Undub/romfs/sound.bin", b"jp");
+        put(&mods, "60 FPS/code.ips", b"PATCHEOF");
+        put(&mods, "Zeta/romfs/z.bin", b"z");
+        put(&mods, "romfs/loose.bin", b"loose");
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("60 FPS", true), ("Undub", true), ("Zeta", true), (LOOSE, true)]);
+
+        let mut order = list(&data, PROGRAM_ID);
+        order.swap(0, 1);
+        order[1].enabled = false;
+        save(&data, PROGRAM_ID, &order[1..]).unwrap();
+        put(&mods, "New/romfs/n.bin", b"n");
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("New", true), ("Undub", true), ("60 FPS", false), ("Zeta", true), (LOOSE, true)]);
+        assert_eq!(laid(&data, PROGRAM_ID), [mods.clone(), mods.join("Zeta"), mods.join("Undub"), mods.join("New")]);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// the loose files move into a Mod of their own, which takes their place in the Load Order, and the other Mods stay
+    #[test]
+    fn loose_files_move_into_a_mod_of_their_own() {
+        let data = data_dir("gather");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "code.ips", b"PATCHEOF");
+        assert_eq!(loose_name(&data, PROGRAM_ID), "60 FPS");
+        put(&mods, "exefs/code.bin", b"code");
+        put(&mods, "exheader.bin", b"exheader");
+        put(&mods, "romfs/a.bin", b"a");
+        assert_eq!(loose_name(&data, PROGRAM_ID), "Gyro");
+        put(&mods, "Undub/romfs/sound.bin", b"jp");
+        let mut order = list(&data, PROGRAM_ID);
+        order.reverse();
+        order[0].enabled = false;
+        save(&data, PROGRAM_ID, &order).unwrap();
+
+        assert!(gather_loose(&data, PROGRAM_ID, "Undub").is_err(), "a Mod of that name is there already");
+        gather_loose(&data, PROGRAM_ID, "Gyro").unwrap();
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Gyro", false), ("Undub", true)]);
+        assert!(mods.join("Gyro/exefs/code.bin").is_file() && mods.join("Gyro/code.ips").is_file() && mods.join("Gyro/romfs/a.bin").is_file());
+        assert!(!mods.join("romfs").exists() && !mods.join("code.ips").exists());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// a folder with the name of a mod's part is the loose files' part, and with no loose files there's no loose mod
+    #[test]
+    fn parts_of_a_mod_are_not_mods() {
+        let data = data_dir("parts");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "Undub/romfs/sound.bin", b"jp");
+        std::fs::create_dir_all(mods.join("textures")).unwrap();
+        std::fs::create_dir_all(mods.join("RomFS_ext")).unwrap();
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Undub", true)]);
+        put(&mods, "textures/pack.json", b"{}");
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Undub", true), (LOOSE, true)]);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// two enabled mods replacing a file or both bringing a code.bin conflict, a disabled one doesn't
+    #[test]
+    fn conflicts_name_the_mods_top_first() {
+        let data = data_dir("conflicts");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "A/romfs/Data/model.bin", b"a");
+        put(&mods, "A/code.bin", b"a");
+        put(&mods, "B/romfs/data/MODEL.bin", b"b");
+        put(&mods, "B/exefs/code.bin", b"b");
+        put(&mods, "C/romfs/Data/model.bin", b"c");
+        put(&mods, "C/romfs/Data/other.bin", b"c");
+        let mut order = list(&data, PROGRAM_ID);
+        order[2].enabled = false;
+        assert_eq!(
+            conflicts(&order),
+            [
+                Conflict { path: "code.bin".to_owned(), mods: vec!["A".to_owned(), "B".to_owned()] },
+                Conflict { path: "Data/model.bin".to_owned(), mods: vec!["A".to_owned(), "B".to_owned()] },
+            ]
+        );
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// a mod changing the code, an exheader or a module changes the code, one changing other files doesn't
+    #[test]
+    fn code_mods_are_told_apart() {
+        let data = data_dir("changes-code");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "Fps/exefs/code.ips", b"PATCHEOF");
+        put(&mods, "Battle/romfs_ext/cro/Battle.CRO.ips", b"PATCHEOF");
+        put(&mods, "Undub/romfs/sound/voice.bcwav", b"jp");
+        let changes: Vec<(String, bool)> = list(&data, PROGRAM_ID).into_iter().map(|each| (each.name.clone(), each.changes_code())).collect();
+        assert_eq!(changes, [("Battle".to_owned(), true), ("Fps".to_owned(), true), ("Undub".to_owned(), false)]);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// only an enabled mod that changes the game's files or code needs it recompiled
+    #[test]
+    fn a_disabled_mod_is_not_present() {
+        let data = data_dir("present");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "60 FPS/code.ips", b"PATCHEOF");
+        put(&mods, "Pack/textures/a.png", b"png");
+        assert!(present(&data, PROGRAM_ID));
+        let mut order = list(&data, PROGRAM_ID);
+        order[0].enabled = false;
+        save(&data, PROGRAM_ID, &order).unwrap();
+        assert!(!present(&data, PROGRAM_ID));
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [mods.join("Pack/textures")]);
+        std::fs::remove_dir_all(data).unwrap();
     }
 }
