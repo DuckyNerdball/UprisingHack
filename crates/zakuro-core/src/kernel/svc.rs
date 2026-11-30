@@ -96,6 +96,7 @@ pub fn dispatch(system: &mut System, number: u32) {
         0x3A => get_resource_limit_current_values(system),
         0x3C => svc_break(system),
         0x3D => output_debug_string(system),
+        0x70 => control_process_memory(system),
         // cache maintenance
         0x54..=0x56 => {
             system.cpu.regs[0] = 0;
@@ -243,6 +244,28 @@ fn control_memory(system: &mut System) {
             system.cpu.regs[0] = errors::INVALID_ENUM_VALUE.0;
         }
     }
+}
+
+/// svcControlProcessMemory, r0 = process, r1 = addr0, r2 = addr1, r3 = size, r4 = op, r5 = permission
+/// the only process is the title's own, so it's svcControlMemory's map, unmap and protect on it.
+/// code mods use it to make a code cave outside .text executable before jumping there
+fn control_process_memory(system: &mut System) {
+    let [process, addr0, addr1, size, operation, permission] = system.cpu.regs[..6].try_into().unwrap();
+    let is_process = system
+        .kernel
+        .resolve(process)
+        .is_some_and(|object| matches!(system.kernel.objects.get(object), Some(KObject::Process)));
+    if !is_process {
+        system.cpu.regs[0] = invalid_handle(system, process, "svcControlProcessMemory");
+        return;
+    }
+    if !matches!(operation, MEMOP_MAP | MEMOP_UNMAP | MEMOP_PROTECT) {
+        log::warn!("svcControlProcessMemory with unknown operation 0x{operation:X}");
+        system.cpu.regs[0] = errors::INVALID_ENUM_VALUE.0;
+        return;
+    }
+    system.cpu.regs[..5].copy_from_slice(&[operation, addr0, addr1, size, permission]);
+    control_memory(system);
 }
 
 /// svcQueryMemory, r2 = addr
@@ -1160,6 +1183,30 @@ mod tests {
         };
         let first = read();
         assert_eq!(read() - first, SYSTEM_TICK_COST);
+    }
+
+    /// Darkshade's C-Stick & Gyro Patch starts by duplicating the process handle and making its code cave in the data segment
+    /// read, write and execute, and ends the process if that fails
+    #[test]
+    fn a_mod_can_make_its_own_pages_executable() {
+        let mut system = System::new(crate::Config::default());
+        system.cpu.regs[1] = CURRENT_PROCESS;
+        dispatch(&mut system, 0x27);
+        assert_eq!(system.cpu.regs[0], 0);
+        let process = system.cpu.regs[1];
+        system.cpu.regs[..6].copy_from_slice(&[process, 0x00F3_6000, 0, 0x2_0000, MEMOP_PROTECT, 7]);
+        dispatch(&mut system, 0x70);
+        assert_eq!(system.cpu.regs[0], 0);
+        assert!(system.unimplemented_svcs.is_empty());
+    }
+
+    /// svcControlProcessMemory takes nothing but a process
+    #[test]
+    fn controlling_a_process_memory_needs_a_process() {
+        let mut system = System::new(crate::Config::default());
+        system.cpu.regs[..6].copy_from_slice(&[0x1234, 0x00F3_6000, 0, 0x2_0000, MEMOP_PROTECT, 7]);
+        dispatch(&mut system, 0x70);
+        assert_eq!(system.cpu.regs[0], errors::INVALID_HANDLE.0);
     }
 
     /// svcControlMemory w/ an op, gives back r0 and r1
