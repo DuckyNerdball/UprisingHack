@@ -3,8 +3,21 @@
   "format": 1,
   "name": "Kid Icarus: Uprising — PC",
   "repo": "patricksmill/UprisingHack",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your decrypted dump of Kid Icarus: Uprising (USA)",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "cia"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["UprisingHack.exe", "UprisingHack"],
+    "args": ["--recompile", "{input:game}"],
+    "label": "Recompiling Kid Icarus: Uprising, about ten minutes"
+  },
   "start": {
-    "program": ["UprisingHack.exe", "UprisingHack"]
+    "program": ["UprisingHack.exe", "UprisingHack"],
+    "args": ["{input:game}"]
   },
   "config": [
     {

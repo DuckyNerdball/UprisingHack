@@ -225,6 +225,16 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         report::to_file(dir);
         bring_saves(dir);
     }
+    // RecompLauncher's setup step: the game gets recompiled, no window opens
+    if let (true, Some(rom)) = (options.recompile, &options.rom) {
+        match recompile::prepare(Path::new(rom), data_dir.as_deref()) {
+            Ok(()) => std::process::exit(0),
+            Err(error) => {
+                eprintln!("UprisingHack could not recompile {rom}: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     let menu_editor = options.menu_editor;
     let mut app = App {

@@ -151,6 +151,51 @@ impl Job {
     }
 }
 
+/// recompiles the game at rom w/ the update beside it and the mods in data_dir, w/o a window, for RecompLauncher's setup step
+/// it prints how far it is as `progress <0 to 1> <what>` lines, the launcher shows them under the step,
+/// and downloads Zig first when the computer has no C compiler, the player having asked for the setup
+pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
+    let title = zakuro_fs::Title::load(rom).map_err(|error| format!("it is not a decrypted 3DS game UprisingHack can read, {error}"))?;
+    let program_id = title.program_id();
+    drop(title);
+    let update = crate::library::addons_beside(rom).and_then(|(update, _, _)| update).map(|update| update.path);
+    let toolchain = match recomp3ds::compile::check(None) {
+        Ok(compiler) => Toolchain::Ready(compiler),
+        Err(error) => match crate::zig::tools_dir(data_dir) {
+            Some(tools) => match crate::zig::installed(&tools) {
+                Some(compiler) => Toolchain::Ready(compiler),
+                None if crate::zig::download_size().is_some() && crate::zig::can_download() => Toolchain::Download(tools),
+                None => return Err(format!("recompiling needs a C compiler, gcc or clang, or curl or wget to download one: {error}")),
+            },
+            None => return Err(format!("recompiling needs a C compiler: {error}")),
+        },
+    };
+    let name = rom.file_stem().map_or_else(|| "the game".to_owned(), |stem| stem.to_string_lossy().into_owned());
+    let job = Job::start(rom, update.as_deref(), program_id, &name, data_dir, toolchain);
+    let mut said = String::new();
+    loop {
+        let stage = job.stage();
+        let what = match &stage {
+            Stage::Downloading(arrived) => format!("Downloading the compiler, {:.0}%", arrived * 100.0),
+            Stage::Generating => "Finding the code".to_owned(),
+            Stage::Compiling { done, total } => format!("Compiling {done} of {total}"),
+            Stage::Installing => "Installing".to_owned(),
+            Stage::Done => "Recompiled".to_owned(),
+            Stage::Failed(error) => return Err(error.clone()),
+        };
+        let line = format!("progress {:.3} {what}", stage.fraction());
+        if line != said {
+            println!("{line}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            said = line;
+        }
+        if stage == Stage::Done {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// recompiles the game at rom, its code and its modules the way its update and its mods in data_dir leave them when they change any
 #[allow(clippy::too_many_arguments)]
 fn recompile(

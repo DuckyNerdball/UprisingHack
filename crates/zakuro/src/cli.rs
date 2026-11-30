@@ -28,6 +28,8 @@ pub struct Options {
     pub mute: bool,
     /// open the developer layout editor over the game.
     pub menu_editor: bool,
+    /// recompile the game w/o a window and quit, printing how far it is for RecompLauncher's setup step
+    pub recompile: bool,
 }
 
 const USAGE: &str = "\
@@ -61,6 +63,9 @@ options:
                                    code around
   --mute                           play no sound
   --menu-editor                    open the developer layout editor (F2 toggles)
+  --recompile                      recompile the game without a window and
+                                   quit, printing progress lines (downloads
+                                   Zig first when there is no C compiler)
   --data <dir>                     where saves live (default: the system's
                                    place for data, ~/.local/share/UprisingHack,
                                    ~/Library/Application Support/UprisingHack or
@@ -88,6 +93,7 @@ pub fn parse() -> Result<Options, String> {
         interpreter: false,
         mute: false,
         menu_editor: false,
+        recompile: false,
     };
 
     let mut args = std::env::args().skip(1);
@@ -133,6 +139,7 @@ pub fn parse() -> Result<Options, String> {
             "--interpreter" => options.interpreter = true,
             "--mute" => options.mute = true,
             "--menu-editor" => options.menu_editor = true,
+            "--recompile" => options.recompile = true,
             "--profile" => options.profile = true,
             "--test-pattern" => options.test_pattern = true,
             // macOS hands an app it hasn't run b4 a process number
@@ -148,6 +155,10 @@ pub fn parse() -> Result<Options, String> {
     if options.headless.is_some() && options.rom.is_none() && !options.test_pattern {
         print!("{USAGE}");
         return Err("--headless needs a game".to_owned());
+    }
+    if options.recompile && options.rom.is_none() {
+        print!("{USAGE}");
+        return Err("--recompile needs a game".to_owned());
     }
     Ok(options)
 }
