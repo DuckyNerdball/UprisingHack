@@ -274,6 +274,21 @@ impl Gamepads {
     }
 }
 
+/// how much harder than its lean the aiming stick turns: a power of the
+/// lean's length, so a small lean aims finely and a full one as fast.
+const STICK_CURVE: f32 = 2.0;
+
+/// an aiming stick's lean, past its dead zone already, through the
+/// response curve, keeping its direction.
+pub fn stick_response(lean: [f32; 2]) -> [f32; 2] {
+    let length = lean[0].hypot(lean[1]);
+    if !(length > 0.0) {
+        return [0.0; 2];
+    }
+    let curved = length.min(1.0).powf(STICK_CURVE);
+    lean.map(|axis| axis / length * curved)
+}
+
 /// a stick's lean past the dead zone, with the dead zone taken out, none
 /// inside it.
 pub fn lean_past(stick: [f32; 2], dead_zone: f32) -> Option<[f32; 2]> {
@@ -396,6 +411,17 @@ mod tests {
         assert!(state.circle_x > 0.0 && state.circle_y > 0.0);
         assert!(state.c_stick_x < 0.0 && state.c_stick_y > 0.0);
         assert_eq!(state.c_stick_x, -state.c_stick_y);
+    }
+
+    /// the aiming stick's response keeps its direction, a full lean stays
+    /// full, a half lean turns a quarter as fast, and none turns nothing.
+    #[test]
+    fn the_aiming_stick_responds_on_a_curve() {
+        assert_eq!(stick_response([0.0, 0.0]), [0.0, 0.0]);
+        assert_eq!(stick_response([1.0, 0.0]), [1.0, 0.0]);
+        assert_eq!(stick_response([0.0, -0.5]), [0.0, -0.25]);
+        let [x, y] = stick_response([0.6, 0.8]);
+        assert!((x - 0.6).abs() < 1e-6 && (y - 0.8).abs() < 1e-6);
     }
 
     /// a prompt shows the controller button the console's is bound to, by

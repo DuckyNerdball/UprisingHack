@@ -157,7 +157,7 @@ pub fn loose_name(data_dir: &Path, program_id: u64) -> String {
     let dir = dir(data_dir, program_id);
     let code_bin = find(&dir, "code.bin").is_some();
     let ips_only = find(&dir, "code.ips").is_some() && !code_bin && !["romfs", "romfs_ext"].iter().any(|part| not_empty(&dir.join(part)));
-    let name = if code_bin { "Gyro" } else if ips_only { "60 FPS" } else { "Loose files" };
+    let name = if code_bin { "C-Stick & Gyro Patch" } else if ips_only { "60 FPS" } else { "Loose files" };
     // one free, a Mod of that name can be there
     (1..).map(|n| if n == 1 { name.to_owned() } else { format!("{name} {n}") }).find(|name| !dir.join(name).exists()).unwrap_or_default()
 }
@@ -430,7 +430,7 @@ mod tests {
         put(&mods, "exefs/code.bin", b"code");
         put(&mods, "exheader.bin", b"exheader");
         put(&mods, "romfs/a.bin", b"a");
-        assert_eq!(loose_name(&data, PROGRAM_ID), "Gyro");
+        assert_eq!(loose_name(&data, PROGRAM_ID), "C-Stick & Gyro Patch");
         put(&mods, "Undub/romfs/sound.bin", b"jp");
         let mut order = list(&data, PROGRAM_ID);
         order.reverse();

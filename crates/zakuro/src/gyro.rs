@@ -1,7 +1,8 @@
 //! a controller's gyroscope, read through SDL, which knows the motion
 //! sensors of DualShock 4, DualSense and Switch controllers. gilrs reads
 //! the buttons and sticks; this reads only the turning, given to the
-//! console's own gyroscope for the titles and patches that aim with it.
+//! console's own gyroscope for titles that read it, and in Kid Icarus:
+//! Uprising's battles to the port's own Gyro Aim.
 
 use std::time::{Duration, Instant};
 

@@ -2782,20 +2782,44 @@ impl App {
         let sticks = match self.keyboard.acting() {
             true => gamepad::Sticks {
                 dead_zone: aim.dead_zone,
-                right_scale: aim.stick_sensitivity,
+                right_scale: 1.0,
                 right_invert: [aim.stick_invert_x, aim.stick_invert_y],
             },
             false => gamepad::Sticks::default(),
         };
+        // Stick Aim and Gyro Aim are set again every frame, nothing when
+        // they are not aiming
+        let analog_battle = battle && self.keyboard.acting() && !self.menus.any_open();
+        if let Some(mouse) = game.system.aim_mouse.as_mut() {
+            mouse.analog = zakuro_core::aim_mouse::AnalogAim::default();
+        }
         let input = match &mut game.replay {
             Some(replay) => replay.input(game.frame),
             // with --focus-pad, a window in front of the game keeps the controller
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
                 let mut input = self.gamepads.apply(self.keyboard.state(), sticks, self.keyboard.acting());
-                // Kid Icarus's gyro aims only in a battle, as its preferences say
-                if self.keyboard.acting() {
-                    input.gyro = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
+                let turning = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
+                match game.system.aim_mouse.as_mut() {
+                    // in Kid Icarus's battles the aiming stick (and the Aim
+                    // keys) and the gyro aim through the port's own hooks,
+                    // and the game sees neither: the C-stick and gyroscope
+                    // would only aim again through a patch made for them
+                    Some(mouse) if analog_battle => {
+                        let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
+                        (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
+                        // the console's y is up and its gyro turns left and
+                        // up positive; the reticle's go right and down
+                        let [pitch, yaw, _] = turning;
+                        mouse.analog = zakuro_core::aim_mouse::AnalogAim {
+                            stick: [lean[0], -lean[1]],
+                            stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
+                            gyro: [-yaw, -pitch],
+                        };
+                    }
+                    Some(_) => {}
+                    None if self.keyboard.acting() => input.gyro = turning,
+                    None => {}
                 }
                 // on Idols the Idol View Orbit binding's stick Orbits in
                 // place of what the game makes of it

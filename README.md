@@ -33,7 +33,7 @@ Found a bug or want a change? [Open an issue](https://github.com/patricksmill/Up
 ## Features
 
 - Mouse aim: an absolute reticle in air battles and mouse-look on the ground.
-- Rebindable keyboard, mouse and controller input, with optional gyro aim ([see below](#gyro-aim)).
+- Rebindable keyboard, mouse and controller input: the right stick aims, and so can a controller's gyro ([see below](#stick-and-gyro-aim)).
 - Menus work with the mouse, using the game's own cursor and confirm logic.
 - The battle HUD, dialogue, pause menu and scripted menus are moved from the bottom screen onto the main view.
 - Widescreen. 16:9 is recommended for menus; ultrawide works in battle.
@@ -67,15 +67,13 @@ Set any of these environment variables to `0` to show that part as the 3DS does:
 | `ZAKURO_MIRROR_BOTTOM` | Bottom-screen mirroring |
 | `ZAKURO_MENU_HOVER` | Mouse hover in menus |
 
-### Gyro aim
+### Stick and gyro aim
 
-The port passes a controller's gyroscope to the game, but the game only aims with it once Darkshade's [Kid Icarus: Uprising C-Stick & Gyro Patch](https://gbatemp.net/posts/10932751/) is installed. It isn't included, and with the port it's experimental and untested.
+A controller's right stick aims in battle: in the air it moves the reticle, on the ground it turns the camera. Air and Land Battle each have their own stick sensitivity under the controller's Aim settings, with the dead zone and inversion.
 
-1. Download the patch from its GBAtemp thread and pick its **Base Patch**, not a widescreen option. The port handles widescreen itself.
-2. Make a folder for it in the game's mods folder, such as `mods/0004000000030100/Gyro/` (see [Mods](#mods)), and copy the patch's `code.bin`, `exheader.bin` and `romfs/` folder into it.
-3. Recompile the game.
+Gyro aim adds a controller's gyroscope (DualShock 4, DualSense, Switch Pro and Joy-Con), off by default. Set it to **Always on** or **Hold to aim** (ZL / L2 by default), and press **Calibrate** with the controller lying still. Gyro aim hasn't been checked on every controller yet; if it turns the wrong way, use the invert boxes and [open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose).
 
-The patch replaces `code.bin`, and the 60 FPS patch is made for the original one, so switch the 60 FPS Mod off in the Mod List: the two can't be combined.
+Both are built in. Darkshade's C-Stick & Gyro Patch isn't needed: if it's in your mods folder, the Mod List suggests switching it off, since it keeps code patches such as 60 FPS from working.
 
 ### Mods
 
@@ -98,9 +96,9 @@ Changes take effect the next time the game starts. A Mod that changes the game's
 Before, a game took one Mod, its files put straight in `mods/0004000000030100/`. Those installs keep working: the files show up in the Mod List as "(loose files)". To name and order them like other Mods:
 
 1. Open the Mod List with the **Mods** button.
-2. Under the list, check the suggested name ("60 FPS" for the 60 FPS patch's `code.ips`, "Gyro" for the C-Stick & Gyro Patch) and press **Move into its own Mod**.
+2. Under the list, check the suggested name ("60 FPS" for the 60 FPS patch's `code.ips`, "C-Stick & Gyro Patch" for that patch) and press **Move into its own Mod**.
 
-Or by hand: make a folder in the mods folder, such as `60 FPS`, and move `code.ips`, `code.bin`, `exheader.bin`, `exefs/`, `romfs/`, `romfs_ext/`, `textures/` and `dynamic_input_textures/` into it. Moving a Mod doesn't change the game's code, so there's no need to recompile. If both the 60 FPS patch and the C-Stick & Gyro Patch were in the folder together, they couldn't be combined before either: move them into two Mods and switch one off.
+Or by hand: make a folder in the mods folder, such as `60 FPS`, and move `code.ips`, `code.bin`, `exheader.bin`, `exefs/`, `romfs/`, `romfs_ext/`, `textures/` and `dynamic_input_textures/` into it. Moving a Mod doesn't change the game's code, so there's no need to recompile. If both the 60 FPS patch and the C-Stick & Gyro Patch were in the folder together, move them into two Mods and switch the C-Stick & Gyro Patch off: stick and gyro aim are built in now.
 
 ## How it works
 
@@ -111,7 +109,7 @@ Port-specific code lives in `kiu/` and `crates/zakuro-core/src/aim_mouse/`. See 
 ## Credits
 
 - [fearkov](https://github.com/fearkov), for [Zakuro](https://github.com/fearkov/zakuro) and [3dsrecomp](https://github.com/fearkov/3dsrecomp).
-- Darkshade, for the C-Stick & Gyro Patch, whose widescreen hooks helped map the projection, HUD and reticle code.
+- Darkshade, for the C-Stick & Gyro Patch, whose hooks helped map the projection, HUD, reticle and aim code.
 
 ## License
 
