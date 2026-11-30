@@ -4837,6 +4837,7 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror 2.0.20",
+ "toml",
  "zakuro-common",
  "zakuro-cpu",
  "zakuro-fs",

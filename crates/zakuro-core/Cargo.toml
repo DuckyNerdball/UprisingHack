@@ -26,6 +26,8 @@ rayon.workspace = true
 ab_glyph = "0.2"
 # Dynamic Input Textures configs
 serde_json = "1"
+# a game's mods.toml, its Load Order
+toml = "1.1.6"
 
 [dev-dependencies]
 env_logger = "0.11"

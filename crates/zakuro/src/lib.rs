@@ -2258,7 +2258,10 @@ impl App {
         if !std::mem::take(&mut watch.changed) { return; }
         let Some(game) = self.game.as_mut() else { return };
         if !game.system.config.texture_packs { return; }
-        let pack = zakuro_gpu::pack::Pack::open(&watch.pack).map(std::sync::Arc::new);
+        let Some(program_id) = game.system.title.as_ref().map(|title| title.program_id()) else { return };
+        // the edited pack, with every enabled mod's, in the Load Order
+        let dirs = self.data_dir.as_deref().map(|data_dir| zakuro_core::mods::texture_packs(data_dir, program_id)).unwrap_or_default();
+        let pack = zakuro_gpu::pack::Pack::stack(&dirs).map(std::sync::Arc::new);
         if game.system.gpu.set_texture_pack(pack) {
             self.menus.toast = Some(("Texture pack reloaded".to_owned(), Instant::now()));
         }
@@ -2353,11 +2356,56 @@ impl App {
             }
             Action::Recompile(games) => self.recompile(games, false),
             Action::DownloadCompiler(games) => self.recompile(games, true),
-            Action::Mods(program_id) => {
+            Action::Mods(wanted) => {
+                let Some(data_dir) = &self.data_dir else {
+                    self.menus.message = Some("Mods need a data folder.".to_owned());
+                    return;
+                };
+                let name = self.library.games.iter().find(|game| game.program_id == wanted.program_id).map_or_else(|| format!("{:016X}", wanted.program_id), |game| game.name.clone());
+                let mods = zakuro_core::mods::list(data_dir, wanted.program_id);
+                // a refresh keeps what the open list knew changed the code, so a recompile is still asked for
+                let code_at_open = self.menus.mod_list.as_ref().filter(|list| list.wanted.program_id == wanted.program_id).map(|list| list.code_at_open.clone());
+                let gather_name = zakuro_core::mods::loose_name(data_dir, wanted.program_id);
+                let mut list = menus::ModList::new(wanted, name, mods);
+                list.gather_name = gather_name;
+                if let Some(code_at_open) = code_at_open {
+                    list.code_at_open = code_at_open;
+                }
+                self.menus.mod_list = Some(list);
+            }
+            Action::SaveMods(program_id, mods) => {
+                let Some(data_dir) = &self.data_dir else { return };
+                if let Err(error) = zakuro_core::mods::save(data_dir, program_id, &mods) {
+                    self.menus.message = Some(format!("The Load Order can't be kept: {error}"));
+                }
+                if let Some(list) = self.menus.mod_list.as_mut().filter(|list| list.wanted.program_id == program_id) {
+                    list.conflicts = zakuro_core::mods::conflicts(&mods);
+                }
+                let modded = zakuro_core::mods::present(data_dir, program_id);
+                for game in self.library.games.iter_mut().filter(|game| game.program_id == program_id) {
+                    game.modded = modded;
+                }
+            }
+            Action::GatherLoose(wanted, name) => {
+                let Some(data_dir) = &self.data_dir else { return };
+                match zakuro_core::mods::gather_loose(data_dir, wanted.program_id, &name) {
+                    // the code is the same, only where it comes from moved, so the list doesn't take the new name for a change
+                    Ok(()) => {
+                        if let Some(list) = self.menus.mod_list.as_mut() {
+                            for known in list.code_at_open.iter_mut().filter(|known| *known == zakuro_core::mods::LOOSE) {
+                                known.clone_from(&name);
+                            }
+                        }
+                        self.act(Action::Mods(wanted), event_loop);
+                    }
+                    Err(error) => self.menus.message = Some(format!("The loose files can't be moved: {error}")),
+                }
+            }
+            Action::ModsFolder(program_id) => {
                 if let Some(data_dir) = &self.data_dir {
                     let folder = zakuro_core::mods::dir(data_dir, program_id);
-                    let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
-                    match made {
+                    // each Mod gets a folder of its own, so none are made for loose files
+                    match std::fs::create_dir_all(&folder) {
                         Ok(()) => show_folder(&folder),
                         Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                     }
@@ -3051,6 +3099,7 @@ impl App {
             actions.extend(menus.settings(ui.ctx(), settings, own));
             actions.extend(menus.uprising(ui.ctx(), settings));
             actions.extend(menus.game_settings(ui.ctx(), settings));
+            actions.extend(menus.mod_list(ui.ctx()));
             if menus.multiplayer_open {
                 actions.extend(menus.multiplayer(ui.ctx(), settings, room.as_ref()));
             }

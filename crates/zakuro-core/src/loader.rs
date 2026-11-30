@@ -209,19 +209,19 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         }
     }
     if let Some(data_dir) = system.config.data_dir.as_deref().filter(|_| system.config.texture_packs) {
-        let dir = crate::mods::textures(data_dir, title.program_id());
+        let dirs = crate::mods::texture_packs(data_dir, title.program_id());
         if !on_gpu {
-            if std::fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_some()) {
-                log::warn!("the texture pack in {} needs the 3D drawn on the GPU, it is left out", dir.display());
+            if dirs.iter().any(|dir| std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())) {
+                log::warn!("texture packs need the 3D drawn on the GPU, they are left out");
             }
-        } else if let Some(pack) = zakuro_gpu::pack::Pack::open(&dir) {
+        } else if let Some(pack) = zakuro_gpu::pack::Pack::stack(&dirs) {
             system.gpu.set_texture_pack(Some(std::sync::Arc::new(pack)));
         }
     }
     if system.config.texture_packs {
         // the title's textures showing the console's buttons, drawn with the player's inputs
-        let dir = system.config.data_dir.as_deref().map(|data_dir| crate::mods::dynamic_input_textures(data_dir, title.program_id()));
-        let config = crate::dynamic_textures::Config::for_title(title.program_id(), dir.as_deref());
+        let dirs = system.config.data_dir.as_deref().map(|data_dir| crate::mods::dynamic_input_texture_dirs(data_dir, title.program_id())).unwrap_or_default();
+        let config = crate::dynamic_textures::Config::for_title(title.program_id(), &dirs);
         if !config.is_empty() && !on_gpu {
             log::warn!("Dynamic Input Textures need the 3D drawn on the GPU, they are left out");
         } else if !config.is_empty() {
@@ -484,6 +484,39 @@ mod tests {
         let path = std::env::temp_dir().join(format!("zakuro-loader-{}-{test}.cxi", std::process::id()));
         std::fs::write(&path, out).unwrap();
         path
+    }
+
+    /// the top mod's code.bin is the code, and every enabled mod's code.ips goes on top of it, the lowest first
+    #[test]
+    fn code_mods_stack_in_their_load_order() {
+        let rom = rom("code-stack", &[0; 8]);
+        let data_dir = std::env::temp_dir().join(format!("zakuro-loader-{}-code-stack", std::process::id()));
+        let mods = crate::mods::dir(&data_dir, PROGRAM_ID);
+        let ips = |offset: u8, byte: u8| [b"PATCH".as_slice(), &[0, 0, offset, 0, 1, byte], b"EOF"].concat();
+        std::fs::create_dir_all(mods.join("A")).unwrap();
+        std::fs::create_dir_all(mods.join("B/exefs")).unwrap();
+        std::fs::create_dir_all(mods.join("C")).unwrap();
+        std::fs::write(mods.join("A/code.ips"), ips(0, 0xA0)).unwrap();
+        std::fs::write(mods.join("B/exefs/code.bin"), [0xBB; 8]).unwrap();
+        std::fs::write(mods.join("B/code.ips"), ips(1, 0xB1)).unwrap();
+        std::fs::write(mods.join("C/code.bin"), [0xCC; 8]).unwrap();
+        let title = zakuro_fs::Title::load(&rom).unwrap();
+
+        // B on top, so its code.bin wins over C's, and A at the bottom patches first
+        let mut order = crate::mods::list(&data_dir, PROGRAM_ID);
+        order.rotate_left(1);
+        crate::mods::save(&data_dir, PROGRAM_ID, &order).unwrap();
+        let (code, modded) = crate::mods::code(&title, Some(&data_dir)).unwrap();
+        assert!(modded);
+        assert_eq!(code, [0xA0, 0xB1, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB]);
+
+        // disabled, A's patch is left out
+        order[2].enabled = false;
+        crate::mods::save(&data_dir, PROGRAM_ID, &order).unwrap();
+        assert_eq!(crate::mods::code(&title, Some(&data_dir)).unwrap().0, [0xBB, 0xB1, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB]);
+
+        std::fs::remove_dir_all(data_dir).unwrap();
+        std::fs::remove_file(rom).unwrap();
     }
 
     /// a mod's code past .data, in a BSS its exheader.bin grows, is in memory once the game loads, like Magikoopa mods put it
