@@ -92,8 +92,12 @@ _Avoid_: 3DS mapping (for action-based assignments)
 A game texture whose button pictures are drawn again with the player's own Action Binding inputs, after Dolphin's feature of the same name; configs give each button's regions of the texture.
 _Avoid_: Button skin, input texture pack, prompt texture
 
+**Stick Aim**:
+A controller's aiming stick moving the reticle in an air battle and turning the camera as Ground Look does on the ground, the port's own rather than a patch's.
+_Avoid_: C-stick aim, right-stick patch
+
 **Gyro Aim**:
-Optional controller-motion aiming that supplements stick aiming during gameplay.
+Optional controller-motion aiming that supplements Stick Aim during gameplay.
 _Avoid_: Motion controls (when referring specifically to aiming)
 
 **Air Aim**:

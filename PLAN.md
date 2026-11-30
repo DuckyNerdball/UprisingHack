@@ -30,6 +30,7 @@ native Screens were abandoned ([ADR 0007](docs/adr/0007-kiu-native-options-for-p
 | Pause menu on top | pause screen and dialogs replayed in the top passes, touches mapped | working headless, built |
 | Widescreen, any aspect | lens aspect at 0x003901C4, top 2D squeezed by pass (0x0092E4F8), mouse scaled | working, tested |
 | Mouse hover in menus | pause input 0x0060DC7C, dialog input 0x007226C4: hover as a held touch, -1 lights none | pause menu, Options, dialogs working headless, built; menus outside battle to map |
+| Stick and gyro aim | right stick and gyroscope as reticle pixels through the mouse's hooks ([plan](docs/NATIVE_AIM_PLAN.md), [ADR 0011](docs/adr/0011-native-stick-and-gyro-aim.md)) | planned; today needs Darkshade's patch |
 
 ## What the dialog looks like to the game
 
