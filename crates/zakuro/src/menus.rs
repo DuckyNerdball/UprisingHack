@@ -34,13 +34,15 @@ pub struct ModList {
     pub conflicts: Vec<zakuro_core::mods::Conflict>,
     /// the enabled Mods changing the code when the list was opened or last recompiled, to tell when a recompile is wanted
     pub code_at_open: Vec<String>,
+    /// the name the loose files' Mod gets when they're moved into one
+    pub gather_name: String,
 }
 
 impl ModList {
     pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>) -> ModList {
         let conflicts = zakuro_core::mods::conflicts(&mods);
         let code_at_open = code_mods(&mods);
-        ModList { wanted, name, mods, conflicts, code_at_open }
+        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new() }
     }
 }
 
@@ -63,6 +65,8 @@ pub enum Action {
     ModsFolder(u64),
     /// keep these mods, top first, as the Load Order of the game w/ this program id
     SaveMods(u64, Vec<zakuro_core::mods::Mod>),
+    /// move the loose files of this game's mods folder into a Mod of this name
+    GatherLoose(Wanted, String),
     /// stop recompiling the game w/ this id, or waiting to
     CancelRecompile(u64),
     /// leave only the game recompiling now, none of those waiting
@@ -1916,6 +1920,19 @@ impl Menus {
                 }
                 if let Some((from, to)) = moved {
                     list.mods.swap(from, to);
+                }
+                if list.mods.iter().any(zakuro_core::mods::Mod::loose) {
+                    ui.separator();
+                    ui.label(
+                        RichText::new("The loose files are the files at the top of the mods folder, put there the way Mods went before. Move them into a Mod of their own so they can be named and ordered like the rest.")
+                            .weak(),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut list.gather_name).desired_width(160.0).hint_text("Mod name"));
+                        if ui.add_enabled(!list.gather_name.trim().is_empty(), egui::Button::new("Move into its own Mod")).clicked() {
+                            actions.push(Action::GatherLoose(list.wanted.clone(), list.gather_name.trim().to_owned()));
+                        }
+                    });
                 }
                 if !list.conflicts.is_empty() {
                     ui.separator();

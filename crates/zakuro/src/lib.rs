@@ -2300,7 +2300,9 @@ impl App {
                 let mods = zakuro_core::mods::list(data_dir, wanted.program_id);
                 // a refresh keeps what the open list knew changed the code, so a recompile is still asked for
                 let code_at_open = self.menus.mod_list.as_ref().filter(|list| list.wanted.program_id == wanted.program_id).map(|list| list.code_at_open.clone());
+                let gather_name = zakuro_core::mods::loose_name(data_dir, wanted.program_id);
                 let mut list = menus::ModList::new(wanted, name, mods);
+                list.gather_name = gather_name;
                 if let Some(code_at_open) = code_at_open {
                     list.code_at_open = code_at_open;
                 }
@@ -2319,11 +2321,26 @@ impl App {
                     game.modded = modded;
                 }
             }
+            Action::GatherLoose(wanted, name) => {
+                let Some(data_dir) = &self.data_dir else { return };
+                match zakuro_core::mods::gather_loose(data_dir, wanted.program_id, &name) {
+                    // the code is the same, only where it comes from moved, so the list doesn't take the new name for a change
+                    Ok(()) => {
+                        if let Some(list) = self.menus.mod_list.as_mut() {
+                            for known in list.code_at_open.iter_mut().filter(|known| *known == zakuro_core::mods::LOOSE) {
+                                known.clone_from(&name);
+                            }
+                        }
+                        self.act(Action::Mods(wanted), event_loop);
+                    }
+                    Err(error) => self.menus.message = Some(format!("The loose files can't be moved: {error}")),
+                }
+            }
             Action::ModsFolder(program_id) => {
                 if let Some(data_dir) = &self.data_dir {
                     let folder = zakuro_core::mods::dir(data_dir, program_id);
-                    let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
-                    match made {
+                    // each Mod gets a folder of its own, so none are made for loose files
+                    match std::fs::create_dir_all(&folder) {
                         Ok(()) => show_folder(&folder),
                         Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                     }

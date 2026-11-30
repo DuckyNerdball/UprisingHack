@@ -89,6 +89,15 @@ The **Mods** button next to the game in the library opens the Mod List. Switch e
 
 Changes take effect the next time the game starts. A Mod that changes the game's code needs the game recompiled, and the Mod List offers that when the code Mods change. Cheats stay in the `cheats/` folder, in Citra's format.
 
+#### Upgrading from 0.1.1 or earlier
+
+Before, a game took one Mod, its files put straight in `mods/0004000000030100/`. Those installs keep working: the files show up in the Mod List as "(loose files)". To name and order them like other Mods:
+
+1. Open the Mod List with the **Mods** button.
+2. Under the list, check the suggested name ("60 FPS" for the 60 FPS patch's `code.ips`, "Gyro" for the C-Stick & Gyro Patch) and press **Move into its own Mod**.
+
+Or by hand: make a folder in the mods folder, such as `60 FPS`, and move `code.ips`, `code.bin`, `exheader.bin`, `exefs/`, `romfs/`, `romfs_ext/`, `textures/` and `dynamic_input_textures/` into it. Moving a Mod doesn't change the game's code, so there's no need to recompile. If both the 60 FPS patch and the C-Stick & Gyro Patch were in the folder together, they couldn't be combined before either: move them into two Mods and switch one off.
+
 ## How it works
 
 The game's ARM code is recompiled ahead of time into native code by [3dsrecomp](https://github.com/patricksmill/3dsrecomp), and runs on a fork of the [Zakuro](https://github.com/fearkov/zakuro) runtime. A few game functions are replaced or hooked for the PC changes; the rest is the original game logic.

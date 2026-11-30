@@ -151,6 +151,42 @@ pub fn save(data_dir: &Path, program_id: u64, mods: &[Mod]) -> std::io::Result<(
     std::fs::write(dir.join(ORDER), format!("# the Load Order, the top mod wins where two change the same thing\n{text}"))
 }
 
+/// a name for a Mod of the title's loose files, after the ones the port's docs had put there:
+/// the 60 FPS patch's code.ips alone, or the C-Stick & Gyro Patch's code.bin
+pub fn loose_name(data_dir: &Path, program_id: u64) -> String {
+    let dir = dir(data_dir, program_id);
+    let code_bin = find(&dir, "code.bin").is_some();
+    let ips_only = find(&dir, "code.ips").is_some() && !code_bin && !["romfs", "romfs_ext"].iter().any(|part| not_empty(&dir.join(part)));
+    let name = if code_bin { "Gyro" } else if ips_only { "60 FPS" } else { "Loose files" };
+    // one free, a Mod of that name can be there
+    (1..).map(|n| if n == 1 { name.to_owned() } else { format!("{name} {n}") }).find(|name| !dir.join(name).exists()).unwrap_or_default()
+}
+
+/// moves the title's loose files into a Mod named name, which takes their place in the Load Order
+pub fn gather_loose(data_dir: &Path, program_id: u64, name: &str) -> std::io::Result<()> {
+    let dir = dir(data_dir, program_id);
+    let bad = name.trim().is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || name == LOOSE || PARTS.iter().any(|part| part.eq_ignore_ascii_case(name));
+    if bad {
+        return Err(std::io::Error::other(format!("\"{name}\" can't be a Mod's name")));
+    }
+    let target = dir.join(name);
+    if target.exists() {
+        return Err(std::io::Error::other(format!("there's a Mod named \"{name}\" already")));
+    }
+    let before = list(data_dir, program_id);
+    std::fs::create_dir_all(&target)?;
+    let loose: Vec<PathBuf> = PARTS.iter().map(|part| dir.join(part)).chain(CODE.iter().map(|code| dir.join(code))).chain([dir.join(EXHEADER)]).collect();
+    for path in loose.into_iter().filter(|path| path.exists()) {
+        let Some(file_name) = path.file_name() else { continue };
+        std::fs::rename(&path, target.join(file_name))?;
+    }
+    let after: Vec<Mod> = before
+        .into_iter()
+        .map(|each| if each.loose() { Mod { name: name.to_owned(), dir: target.clone(), enabled: each.enabled } } else { each })
+        .collect();
+    save(data_dir, program_id, &after)
+}
+
 /// the folders of the title's enabled mods, the lowest in the Load Order first, the order they get laid in
 pub fn laid(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
     list(data_dir, program_id).into_iter().rev().filter(|each| each.enabled).map(|each| each.dir).collect()
@@ -381,6 +417,31 @@ mod tests {
         put(&mods, "New/romfs/n.bin", b"n");
         assert_eq!(names(&list(&data, PROGRAM_ID)), [("New", true), ("Undub", true), ("60 FPS", false), ("Zeta", true), (LOOSE, true)]);
         assert_eq!(laid(&data, PROGRAM_ID), [mods.clone(), mods.join("Zeta"), mods.join("Undub"), mods.join("New")]);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    /// the loose files move into a Mod of their own, which takes their place in the Load Order, and the other Mods stay
+    #[test]
+    fn loose_files_move_into_a_mod_of_their_own() {
+        let data = data_dir("gather");
+        let mods = dir(&data, PROGRAM_ID);
+        put(&mods, "code.ips", b"PATCHEOF");
+        assert_eq!(loose_name(&data, PROGRAM_ID), "60 FPS");
+        put(&mods, "exefs/code.bin", b"code");
+        put(&mods, "exheader.bin", b"exheader");
+        put(&mods, "romfs/a.bin", b"a");
+        assert_eq!(loose_name(&data, PROGRAM_ID), "Gyro");
+        put(&mods, "Undub/romfs/sound.bin", b"jp");
+        let mut order = list(&data, PROGRAM_ID);
+        order.reverse();
+        order[0].enabled = false;
+        save(&data, PROGRAM_ID, &order).unwrap();
+
+        assert!(gather_loose(&data, PROGRAM_ID, "Undub").is_err(), "a Mod of that name is there already");
+        gather_loose(&data, PROGRAM_ID, "Gyro").unwrap();
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Gyro", false), ("Undub", true)]);
+        assert!(mods.join("Gyro/exefs/code.bin").is_file() && mods.join("Gyro/code.ips").is_file() && mods.join("Gyro/romfs/a.bin").is_file());
+        assert!(!mods.join("romfs").exists() && !mods.join("code.ips").exists());
         std::fs::remove_dir_all(data).unwrap();
     }
 
