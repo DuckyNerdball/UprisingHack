@@ -3129,7 +3129,7 @@ dependencies = [
 [[package]]
 name = "recomp-abi"
 version = "0.1.0"
-source = "git+https://github.com/patricksmill/3dsrecomp?branch=kiu#3e69962e9590519636722c9ddc992492693951cf"
+source = "git+https://github.com/patricksmill/3dsrecomp?branch=kiu#86e79247ac8648a4669e34c137471e233ccac8de"
 dependencies = [
  "libloading",
 ]
@@ -3137,7 +3137,7 @@ dependencies = [
 [[package]]
 name = "recomp3ds"
 version = "0.1.0"
-source = "git+https://github.com/patricksmill/3dsrecomp?branch=kiu#3e69962e9590519636722c9ddc992492693951cf"
+source = "git+https://github.com/patricksmill/3dsrecomp?branch=kiu#86e79247ac8648a4669e34c137471e233ccac8de"
 dependencies = [
  "libc",
  "recomp-abi",
