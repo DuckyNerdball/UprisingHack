@@ -2,12 +2,14 @@
 //! sensors of DualShock 4, DualSense and Switch controllers. gilrs reads
 //! the buttons and sticks; this reads only the turning, given to the
 //! console's own gyroscope for the titles and patches that aim with it.
+//! A Pro Controller SDL opens is read whole from it, see Gyro::report.
 
 use std::time::{Duration, Instant};
 
 use sdl3::sensor::SensorType;
 
 use crate::preferences::{Aim, GyroMode};
+use crate::pro_controller::{is_pro_controller, Report};
 
 /// how long a calibration averages a controller lying still.
 const CALIBRATION: Duration = Duration::from_secs(1);
@@ -98,6 +100,49 @@ impl Gyro {
                 return;
             }
         }
+    }
+
+    /// the buttons and sticks of a Pro Controller, or one made like it,
+    /// SDL holds open for its gyroscope. Opening it puts it in the mode
+    /// gilrs reads wrong, so it is read from SDL instead. Never on macOS,
+    /// which reads these from their reports.
+    pub fn report(&self) -> Option<Report> {
+        if cfg!(target_os = "macos") {
+            return None;
+        }
+        let (pad, name) = self.pad.as_ref()?;
+        if !(is_pro_controller(pad.vendor_id(), pad.product_id(), name) || name.contains("Pro Controller")) {
+            return None;
+        }
+        use gilrs::Button as To;
+        use sdl3::gamepad::{Axis, Button as From};
+        let pairs = [
+            (From::South, To::South),
+            (From::East, To::East),
+            (From::West, To::West),
+            (From::North, To::North),
+            (From::LeftShoulder, To::LeftTrigger),
+            (From::RightShoulder, To::RightTrigger),
+            (From::Back, To::Select),
+            (From::Start, To::Start),
+            (From::Guide, To::Mode),
+            (From::LeftStick, To::LeftThumb),
+            (From::RightStick, To::RightThumb),
+            (From::DPadUp, To::DPadUp),
+            (From::DPadDown, To::DPadDown),
+            (From::DPadLeft, To::DPadLeft),
+            (From::DPadRight, To::DPadRight),
+        ];
+        let mut buttons: Vec<To> = pairs.iter().filter(|(from, _)| pad.button(*from)).map(|&(_, to)| to).collect();
+        // ZL and ZR are buttons that SDL gives as triggers
+        for (axis, to) in [(Axis::TriggerLeft, To::LeftTrigger2), (Axis::TriggerRight, To::RightTrigger2)] {
+            if pad.axis(axis) > i16::MAX / 2 {
+                buttons.push(to);
+            }
+        }
+        // SDL has down positive, the report up
+        let lean = |axis: Axis| (pad.axis(axis) as f32 / i16::MAX as f32).clamp(-1.0, 1.0);
+        Some(Report { buttons, left: [lean(Axis::LeftX), -lean(Axis::LeftY)], right: [lean(Axis::RightX), -lean(Axis::RightY)] })
     }
 
     /// reads the controller, every pass of the host's loop whether the game

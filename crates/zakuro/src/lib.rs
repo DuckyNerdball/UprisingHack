@@ -1569,6 +1569,7 @@ impl App {
             self.gyro.calibrate();
         }
         self.gyro.update();
+        self.gamepads.set_sdl_reports(self.gyro.report().into_iter().collect());
         self.menus.gyro_status = match (self.gyro.status(), self.gyro.controller()) {
             (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}"),
             (gyro::Status::Calibrating, _) => "Gyroscope: calibrating, keep the controller still".to_owned(),
@@ -1585,6 +1586,10 @@ impl App {
         let navigating = self.pad_navigates();
         let (confirm, back) = self.menu_buttons();
         for (button, pressed) in buttons {
+            if let Some((action, device, _)) = self.menus.rebinding_action.filter(|_| pressed) {
+                // what a waiting binding is offered, should one never take
+                log::info!("{} waits for a {device:?} input, the controller pressed {button:?}", action.name());
+            }
             if pressed && button == gilrs::Button::Mode && self.menus.rebinding_action.take().is_some() {
                 continue;
             }
