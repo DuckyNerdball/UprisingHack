@@ -35,7 +35,7 @@
 //!   watch <addr> <len>            add a range to the trace
 //!   trace <frames>                run instruction by instruction, printing each write to a watched range
 //!   aim <dx> <dy> <frames>        run with Zakuro's own mouse aiming captured, moving dx, dy a frame
-//!   power                         press the power key as Zakuro does: in a battle, uses the current power
+//!   power                         press Use Power: the current power, or an Air Battle's special attack
 //!   mirror [0|1]                  mirror battle UI, dialogue images and boss cards on top (default on)
 //!   camdist <scale>               the PC Preference Land Battle camera distance, with Zakuro's hook
 //!   portraits <scale>             draw the portraits on the top screen too at scale, with Zakuro's hook
@@ -340,13 +340,10 @@ fn main() {
                 println!("  [{frame}] vehicle {}: {accepted}", if exit { "exit" } else { "ability" });
             }
             "power" => {
+                // as the Use Power Action Binding: the hook decides what it uses
                 let frame = system.frames;
-                let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
-                let in_battle = aim_mouse.in_battle(frame);
-                if in_battle {
-                    aim_mouse.use_power(frame);
-                }
-                println!("  [{frame}] power key: {}", if in_battle { "uses the current power" } else { "ZL, not in a battle" });
+                system.aim_mouse.get_or_insert_with(Default::default).use_power(frame);
+                println!("  [{frame}] power key");
             }
             "fov" => system.aim_mouse.get_or_insert_with(Default::default).field_of_view = float(1),
             "camdist" => system.aim_mouse.get_or_insert_with(Default::default).land_camera_distance = float(1),

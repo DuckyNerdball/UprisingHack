@@ -11,9 +11,8 @@ use zakuro_core::services::keyboard::Request;
 
 use crate::library::{Game, Library, ICON_SIZE};
 use crate::recompile::{Job, Stage, Wanted};
-use crate::gamepad::button_name;
 use crate::settings::{
-    game_key, CameraSource, Filter, GameSettings, Keys, Language, MicrophoneSource, Orientation, PadButtons, Renderer, Screens, Settings, TopShape,
+    game_key, CameraSource, Filter, GameSettings, Language, MicrophoneSource, Orientation, Renderer, Screens, Settings, TopShape,
 };
 
 /// the rules of the Screen the layout editor edits, which pick its window.
@@ -236,10 +235,6 @@ pub struct Menus {
     uprising_tab: UprisingTab,
     /// the game whose own settings are open, its id and its name
     pub game_settings: Option<(u64, String)>,
-    /// the binding waiting for a key, by its place in Keys::all_mut
-    pub rebinding: Option<usize>,
-    /// the controller binding waiting for a button, by its place in PadButtons::all_mut
-    pub rebinding_pad: Option<usize>,
     /// Kid Icarus's Action Binding waiting for an input: the action, the
     /// device and the slot, 0 primary or 1 secondary.
     pub rebinding_action: Option<(crate::bindings::Action, crate::bindings::Device, usize)>,
@@ -1593,55 +1588,8 @@ impl Menus {
                         .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
                 );
 
-
-                ui.separator();
-                ui.heading("Controls");
-                egui::Grid::new("controls").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for (i, (name, key)) in settings.keys.all_mut().into_iter().enumerate() {
-                        ui.label(name);
-                        let text = if self.rebinding == Some(i) { "press a key…".to_owned() } else { key_name(*key) };
-                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {
-                            self.rebinding = Some(i);
-                            self.rebinding_pad = None;
-                        }
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                if ui.button("Default controls").clicked() {
-                    settings.keys = Keys::default();
-                    self.rebinding = None;
-                }
-                ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
-
-                ui.separator();
-                ui.heading("Controller");
-                egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for (i, (name, button)) in settings.pad.all_mut().into_iter().enumerate() {
-                        ui.label(name);
-                        let text = if self.rebinding_pad == Some(i) { "press a button…" } else { button_name(*button) };
-                        if ui.add_sized([110.0, 20.0], egui::Button::new(text)).clicked() {
-                            self.rebinding_pad = Some(i);
-                            self.rebinding = None;
-                        }
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                ui.label(RichText::new("The circle pad is the left stick, and Home opens the menu over the game. In the menu and its windows the d-pad or left stick moves, Confirm (A) presses and Back (B) closes the window on top.").weak());
-                if ui.button("Default controller").clicked() {
-                    settings.pad = PadButtons::default();
-                    self.rebinding_pad = None;
-                }
-
             });
         self.settings_open = open;
-        if !open {
-            self.rebinding = None;
-            self.rebinding_pad = None;
-        }
         if *settings != before {
             actions.push(Action::Settings);
         }

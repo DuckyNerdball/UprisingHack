@@ -20,6 +20,8 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
 4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
 
+To keep everything in the unzipped folder, put an empty `portable.txt` next to `UprisingHack.exe`. Its settings, mods, recompiled game and downloaded compiler then stay in that folder rather than in `%APPDATA%` (Linux: `~/.config` and `~/.local/share`).
+
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
 Found a bug or want a change? [Open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose). To help out, see [CONTRIBUTING.md](CONTRIBUTING.md).

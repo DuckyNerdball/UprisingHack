@@ -9,6 +9,20 @@ pub const NAME: &str = "UprisingHack";
 /// the name the port used before, shared with stock Zakuro
 const OLD: &str = "zakuro";
 
+/// the file beside the program that makes it portable
+pub const MARKER: &str = "portable.txt";
+
+/// the program's own folder when it is portable, a `portable.txt` beside it:
+/// its settings, data and tools stay there, the system's places untouched
+pub fn portable() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_beside(exe.parent()?)
+}
+
+fn portable_beside(dir: &Path) -> Option<PathBuf> {
+    dir.join(MARKER).is_file().then(|| dir.to_path_buf())
+}
+
 /// `base`/UprisingHack, first copied from `base`/zakuro when only that one exists,
 /// so a player's settings, mods and recompiled games come along; Zakuro's stays
 pub fn in_place(base: &Path) -> PathBuf {
@@ -70,6 +84,18 @@ mod tests {
         in_place(&base);
         assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "a");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn portable_only_with_the_marker() {
+        let dir = scratch("portable");
+        assert_eq!(portable_beside(&dir), None);
+        std::fs::create_dir_all(dir.join(MARKER)).unwrap();
+        assert_eq!(portable_beside(&dir), None, "a folder by the marker's name is not the marker");
+        std::fs::remove_dir(dir.join(MARKER)).unwrap();
+        std::fs::write(dir.join(MARKER), "").unwrap();
+        assert_eq!(portable_beside(&dir), Some(dir.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
