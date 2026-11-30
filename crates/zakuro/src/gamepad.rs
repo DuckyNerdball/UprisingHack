@@ -1,5 +1,6 @@
 //! game controllers, any the system knows, read thru gilrs,
-//! plus the Switch's Pro Controller on macOS read from its reports, see pro_controller
+//! plus the Switch's Pro Controller on macOS read from its reports, see pro_controller,
+//! and elsewhere thru SDL once it holds one open, see gyro
 
 use gilrs::{Axis, Button, EventType, Gamepad, Gilrs};
 use zakuro_core::services::hid::{InputState, PadState};
@@ -46,6 +47,9 @@ pub struct Gamepads {
     gone: bool,
     /// Pro Controllers read from their own reports, on macOS
     pro: Controllers,
+    /// Pro Controllers read thru SDL, which holds them open for their
+    /// gyroscopes, elsewhere than macOS
+    sdl: Vec<Report>,
     /// the buttons they held at the last poll, to tell which got pressed and let go since
     pro_held: Vec<Button>,
 }
@@ -66,6 +70,13 @@ impl Default for Sticks {
     }
 }
 
+/// a controller as the log names it: its name, USB ids and where its
+/// button layout comes from, none for one gilrs only knows by number.
+fn describe(pad: &Gamepad) -> String {
+    let id = |id: Option<u16>| id.map_or("?".to_owned(), |id| format!("{id:04x}"));
+    format!("{}, {}:{}, mapping {:?}", pad.name(), id(pad.vendor_id()), id(pad.product_id()), pad.mapping_source())
+}
+
 /// is gilrs's reading of a controller left out, a Pro Controller's while one is read from its reports
 fn left_out(pad: &Gamepad, reports: &[Report]) -> bool {
     !reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name())
@@ -76,7 +87,26 @@ impl Gamepads {
         let gilrs = Gilrs::new()
             .inspect_err(|error| log::warn!("controllers are not available, {error}"))
             .ok();
-        Gamepads { gilrs, buttons, used: None, dpad_axes: [false; 4], gone: false, pro: Controllers::new(), pro_held: Vec::new() }
+        // what the system offers, so a controller that does nothing shows why in the log
+        match &gilrs {
+            Some(gilrs) if gilrs.gamepads().next().is_none() => log::info!("no controller connected"),
+            Some(gilrs) => gilrs.gamepads().for_each(|(_, pad)| log::info!("controller connected, {}", describe(&pad))),
+            None => {}
+        }
+        Gamepads { gilrs, buttons, used: None, dpad_axes: [false; 4], gone: false, pro: Controllers::new(), sdl: Vec::new(), pro_held: Vec::new() }
+    }
+
+    /// the Pro Controllers SDL read this pass, which gilrs's readings of
+    /// them give way to.
+    pub fn set_sdl_reports(&mut self, reports: Vec<Report>) {
+        self.sdl = reports;
+    }
+
+    /// every Pro Controller read past gilrs, from its reports or thru SDL.
+    fn reports(&self) -> Vec<Report> {
+        let mut reports = self.pro.reports();
+        reports.extend(self.sdl.iter().cloned());
+        reports
     }
 
     pub fn set_buttons(&mut self, buttons: PadButtons) {
@@ -88,17 +118,21 @@ impl Gamepads {
     /// d-pad's as its buttons, and a Pro Controller's read from its reports.
     pub fn poll(&mut self) -> Vec<(Button, bool)> {
         let mut changed = Vec::new();
-        let reports = self.pro.reports();
+        let reports = self.reports();
         if let Some(gilrs) = &mut self.gilrs {
             while let Some(event) = gilrs.next_event() {
                 // a Pro Controller read from its reports isn't read thru gilrs too
                 let left_out = left_out(&gilrs.gamepad(event.id), &reports);
                 match event.event {
+                    EventType::ButtonPressed(Button::Unknown, code) if !left_out => {
+                        // a button the controller's mapping leaves out, which nothing can bind
+                        log::info!("{} pressed a button it has no mapping for, {code}", describe(&gilrs.gamepad(event.id)));
+                    }
                     EventType::ButtonPressed(button, _) if !left_out => {
                         changed.push((button, true));
                         self.used = Some(Faces::of(gilrs.gamepad(event.id).name()));
                     }
-                    EventType::ButtonReleased(button, _) if !left_out => changed.push((button, false)),
+                    EventType::ButtonReleased(button, _) if !left_out && button != Button::Unknown => changed.push((button, false)),
                     EventType::AxisChanged(axis @ (Axis::DPadX | Axis::DPadY), value, _) if !left_out => {
                         let ways = match axis {
                             Axis::DPadY => [(0, Button::DPadUp, value > 0.5), (1, Button::DPadDown, value < -0.5)],
@@ -118,7 +152,7 @@ impl Gamepads {
                         self.used = Some(Faces::of(gilrs.gamepad(event.id).name()));
                     }
                     EventType::Connected => {
-                        log::info!("controller connected, {}", gilrs.gamepad(event.id).name());
+                        log::info!("controller connected, {}", describe(&gilrs.gamepad(event.id)));
                     }
                     EventType::Disconnected => {
                         log::info!("controller disconnected");
@@ -184,7 +218,7 @@ impl Gamepads {
 
     /// does a controller hold button down
     pub fn holding(&self, button: Button) -> bool {
-        let reports = self.pro.reports();
+        let reports = self.reports();
         reports.iter().any(|report| report.buttons.contains(&button))
             || self.gilrs.as_ref().is_some_and(|gilrs| {
                 gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports) && pad.is_pressed(button))
@@ -195,7 +229,7 @@ impl Gamepads {
     /// buttons as the console's unless Action Bindings take them, and the
     /// sticks as the circle pad and C-stick.
     pub fn apply(&self, mut state: InputState, sticks: Sticks, acting: bool) -> InputState {
-        let reports = self.pro.reports();
+        let reports = self.reports();
         for report in &reports {
             if !acting {
                 for (button, bound) in self.buttons.map() {
@@ -249,7 +283,7 @@ impl Gamepads {
                 furthest = lean;
             }
         };
-        let reports = self.pro.reports();
+        let reports = self.reports();
         for report in &reports {
             take(match stick { Stick::Left => report.left, Stick::Right => report.right });
         }
