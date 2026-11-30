@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recomp3ds::build::{self, Event};
-use recomp3ds::compile::Compiler;
+use recomp3ds::compile::{Compiler, Pace};
 use recomp3ds::overrides::Pinned;
 
 /// the compiler a recompile uses, one that's there, or Zig, downloaded first into this tools folder
@@ -79,16 +79,28 @@ pub struct Job {
     started: Instant,
     state: Arc<Mutex<State>>,
     cancel: Arc<AtomicBool>,
+    /// a game is being played, the compilers leave it a core while it is
+    playing: Arc<AtomicBool>,
 }
 
 impl Job {
     /// starts recompiling the game at rom w/ toolchain's compiler, w/ what its mods in data_dir change
-    /// the compilers run below normal priority, so a game can be played meanwhile
-    pub fn start(rom: &Path, update: Option<&Path>, program_id: u64, name: &str, data_dir: Option<&Path>, toolchain: Toolchain) -> Job {
+    /// the compilers run below normal priority on every core, but for one left free while playing says a game is being played
+    pub fn start(
+        rom: &Path,
+        update: Option<&Path>,
+        program_id: u64,
+        name: &str,
+        data_dir: Option<&Path>,
+        toolchain: Toolchain,
+        playing: bool,
+    ) -> Job {
         let first = if matches!(toolchain, Toolchain::Download(_)) { Stage::Downloading(0.0) } else { Stage::Generating };
         let state = Arc::new(Mutex::new(State { stage: first, finished_at: None }));
         let cancel = Arc::new(AtomicBool::new(false));
+        let playing = Arc::new(AtomicBool::new(playing));
         let (progress, stop, rom, update) = (state.clone(), cancel.clone(), rom.to_owned(), update.map(Path::to_owned));
+        let played = playing.clone();
         let (game, data_dir) = (name.to_owned(), data_dir.map(Path::to_owned));
         std::thread::spawn(move || {
             let events = |event: Event| {
@@ -113,7 +125,7 @@ impl Job {
             };
             // a bug on the way fails this game and the ones waiting get their turn, instead of this one never ending
             let result = compiler.and_then(|compiler| {
-                let build = AssertUnwindSafe(|| recompile(&rom, update.as_deref(), program_id, &game, data_dir.as_deref(), compiler, &stop, &events));
+                let build = AssertUnwindSafe(|| recompile(&rom, update.as_deref(), program_id, &game, data_dir.as_deref(), compiler, &stop, &played, &events));
                 std::panic::catch_unwind(build).unwrap_or_else(|_| Err("UprisingHack hit a bug recompiling it, please report it".to_owned()))
             });
             if let Ok(mut state) = progress.lock() {
@@ -125,14 +137,15 @@ impl Job {
                 state.finished_at = Some(Instant::now());
             }
         });
-        Job { program_id, name: name.to_owned(), announced: false, started: Instant::now(), state, cancel }
+        Job { program_id, name: name.to_owned(), announced: false, started: Instant::now(), state, cancel, playing }
     }
 
     /// a job at a stage, w/ no build behind it
     #[cfg(test)]
     pub fn at_stage(program_id: u64, stage: Stage) -> Job {
         let state = Arc::new(Mutex::new(State { stage, finished_at: None }));
-        Job { program_id, name: String::new(), announced: false, started: Instant::now(), state, cancel: Arc::new(AtomicBool::new(false)) }
+        let flag = || Arc::new(AtomicBool::new(false));
+        Job { program_id, name: String::new(), announced: false, started: Instant::now(), state, cancel: flag(), playing: flag() }
     }
 
     pub fn stage(&self) -> Stage {
@@ -148,6 +161,11 @@ impl Job {
     /// stops it after the files being compiled, the C being written first if it's at that
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// says whether a game is being played, a core gets left free for it from the next file on
+    pub fn set_playing(&self, playing: bool) {
+        self.playing.store(playing, Ordering::Relaxed);
     }
 }
 
@@ -171,7 +189,7 @@ pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
         },
     };
     let name = rom.file_stem().map_or_else(|| "the game".to_owned(), |stem| stem.to_string_lossy().into_owned());
-    let job = Job::start(rom, update.as_deref(), program_id, &name, data_dir, toolchain);
+    let job = Job::start(rom, update.as_deref(), program_id, &name, data_dir, toolchain, false);
     let mut said = String::new();
     loop {
         let stage = job.stage();
@@ -206,13 +224,14 @@ fn recompile(
     data_dir: Option<&Path>,
     compiler: Compiler,
     cancel: &AtomicBool,
+    playing: &AtomicBool,
     events: &(dyn Fn(Event) + Sync),
 ) -> Result<PathBuf, String> {
     let changes = Changes::read(rom, update, program_id, data_dir);
     let files = |path: &str| changes.as_ref()?.module(path);
     log::info!("recompiling {name} with {}", compiler.describe());
-    let mut options =
-        build::Options { cancel: Some(cancel), compiler: Some(compiler), background: true, pinned: PINNED, ..build::Options::default() };
+    let pace = Pace::Background { playing: Some(playing) };
+    let mut options = build::Options { cancel: Some(cancel), compiler: Some(compiler), pace, pinned: PINNED, ..build::Options::default() };
     if let Some(changes) = &changes {
         log::info!(
             "recompiling {name} with its update or mods, which change {}. the library replaces one made without them, and should they go, the functions they changed run in the interpreter",
@@ -365,7 +384,7 @@ mod tests {
         for ((_, source), name) in set.files.iter().zip(&sources) {
             std::fs::write(dir.join(name), source).unwrap();
         }
-        let built = recomp3ds::compile::objects(&compiler, &dir, &sources, &|_, _| true, false);
+        let built = recomp3ds::compile::objects(&compiler, &dir, &sources, &|_, _| true, Pace::Full);
         std::fs::remove_dir_all(&dir).ok();
         built.unwrap();
     }
