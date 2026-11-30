@@ -79,9 +79,9 @@ impl HighRefreshCap {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Screens {
-    #[default]
     Stacked,
     SideBySide,
+    #[default]
     TopOnly,
     BottomOnly,
     LargeTop,
@@ -195,11 +195,11 @@ impl Filter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TopShape {
-    #[default]
     Console,
     Wide16x9,
     Wide21x9,
     /// the window's shape, with the top screen alone, see App::top_width.
+    #[default]
     Fit,
 }
 
@@ -687,11 +687,11 @@ impl Default for Settings {
             high_refresh_cap: HighRefreshCap::Off,
             recompiled: true,
             scale: 2,
-            layout: Screens::Stacked,
+            layout: Screens::TopOnly,
             orientation: Orientation::North,
             filter: Filter::Smooth,
             integer_scale: false,
-            top_shape: TopShape::Console,
+            top_shape: TopShape::Fit,
             stereo: Stereo3d::Off,
             depth_3d: 50,
             swap_eyes: false,
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings =
-            Settings { games: Some("/games".into()), show_fps: true, layout: Screens::TopOnly, language: Language::German, ..Settings::default() };
+            Settings { games: Some("/games".into()), show_fps: true, layout: Screens::Stacked, language: Language::German, ..Settings::default() };
         settings.keys.a = KeyCode::KeyK;
         settings.pad.a = Button::South;
         let text = toml::to_string_pretty(&settings).unwrap();
@@ -883,7 +883,8 @@ mod tests {
         assert_eq!(settings.keys.a, KeyCode::KeyK);
         assert_eq!(settings.keys.b, Keys::default().b);
         assert_eq!(settings.scale, 2);
-        assert_eq!(settings.layout, Screens::Stacked);
+        assert_eq!(settings.layout, Screens::TopOnly);
+        assert_eq!(settings.top_shape, TopShape::Fit);
     }
 
     /// a game plays w/ what it has of its own and w/ the general settings in everything else, and no other game gets touched

@@ -1378,6 +1378,14 @@ const POWER_COUNT: u32 = 0x184;
 const POWER_LIST: u32 = 0x188;
 /// what of the command word 0x00A17A10 keeps when it writes one.
 const POWER_COMMAND_KEPT: u32 = 0x007E_7FEE;
+/// the Air Battle's special attack orbs, a float count at +0x1B4, the
+/// lower left of the panel. 0x00A171B4 finds no orb while the panel is off
+/// (first word 0x100000) or its second word has 0x06000000; a touch of the
+/// first orb writes 2 into the command word, the next ones 2 | n << 15.
+const SPECIAL_ORBS: u32 = 0x1B4;
+const PANEL_OFF: u32 = 0x0010_0000;
+const ORBS_HIDDEN: u32 = 0x0600_0000;
+const SPECIAL_COMMAND: u32 = 2;
 
 /// the battle UI's input while paused, 0x0060DC7C, with the pause screen
 /// in r9: where it hands the key pressed, r5, to 0x00A0C5A8, its keys'
@@ -2712,6 +2720,9 @@ fn power_command(system: &mut System) {
     }
     let object = system.cpu.regs[0];
     let panel = read_word(system, object + 0x140) + POWER_PANEL;
+    if special_command(system, panel) {
+        return;
+    }
     let (locked, busy) = (read_word(system, panel), read_word(system, panel + 4));
     let (current, count) = (read_word(system, panel + CURRENT_POWER), read_word(system, panel + POWER_COUNT));
     if locked & POWERS_LOCKED != 0 || busy & POWER_PANEL_BUSY != 0 || current >= count {
@@ -2728,6 +2739,19 @@ fn power_command(system: &mut System) {
     let kept = read_word(system, panel + POWER_COMMAND) & POWER_COMMAND_KEPT;
     let command = kept | (id as u32) << 23 | (current & 0x3F) << 17 | 1 << 15 | 1;
     system.memory.write_bytes(panel + POWER_COMMAND, &command.to_le_bytes());
+}
+
+/// in an Air Battle, uses the first special attack orb as touching it does,
+/// when one is shown; false when there is none and a power may be asked for.
+fn special_command(system: &mut System, panel: u32) -> bool {
+    let orbs = f32::from_bits(read_word(system, panel + SPECIAL_ORBS)) as i32;
+    let (flags, held) = (read_word(system, panel), read_word(system, panel + 4));
+    if orbs <= 0 || flags & PANEL_OFF != 0 || held & ORBS_HIDDEN != 0 {
+        return false;
+    }
+    let command = read_word(system, panel + POWER_COMMAND) | SPECIAL_COMMAND;
+    system.memory.write_bytes(panel + POWER_COMMAND, &command.to_le_bytes());
+    true
 }
 
 /// a key pressed on the pause screen gives the keys the menu back, and
