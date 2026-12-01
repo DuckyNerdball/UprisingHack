@@ -854,11 +854,6 @@ fn frame_time(game: Option<&Running>) -> Duration {
 /// the shortest guest frame the variable step runs, 1/480 s: a refresh can't be shorter than the guest needs to present
 const VARIABLE_SHORTEST_CYCLES: u64 = zakuro_core::kernel::thread::CPU_CLOCK_HZ / 480;
 
-/// whether ZAKURO_VARIABLE_STEP asks for High Refresh Mode by a variable step (research)
-fn variable_step_requested() -> bool {
-    std::env::var("ZAKURO_VARIABLE_STEP").is_ok_and(|value| value != "0")
-}
-
 /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
 const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
 /// frames that may go unshown in a row while catching up
@@ -1309,8 +1304,9 @@ impl App {
             system.set_refresh_hz(hz);
             log::info!("screens refresh at {hz} Hz");
         }
-        // research: ZAKURO_VARIABLE_STEP=1 runs a guest frame a host refresh, the game moving by the time it lasted
-        if variable_step_requested() && system.aim_mouse.is_some() {
+        // Kid Icarus runs a guest frame a host refresh, the game moving by the time it lasted, with the 60 FPS patch
+        // written in for it: no Mod needed
+        if system.aim_mouse.is_some() {
             system.set_variable_step(true);
             // no pictures in between: the game draws one a refresh itself, and recording draws to redraw them is ADR 0006's cost
             system.set_interpolation(false);
@@ -1378,11 +1374,13 @@ impl App {
         }
         self.high_refresh_applied = self.settings.high_refresh_mode;
         self.reset_host_pace();
+        self.apply_present_mode();
         Ok(())
     }
 
     fn back_to_library(&mut self) {
         self.game = None;
+        self.apply_present_mode();
         self.overlay_corner = None;
         if let Some(room) = &self.room {
             room.playing("");
@@ -2003,10 +2001,23 @@ impl App {
         }
     }
 
+    /// whether the game running moves by a variable step, Kid Icarus does
+    fn variable_step(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.system.variable_step())
+    }
+
     /// the present mode the Presentation setting asks for: under Auto, what the variable step's frame rate needs, or
     /// the backend's default
     fn present_mode(&self) -> Option<zakuro_gpu::PresentMode> {
-        self.settings.presentation.mode().or_else(|| variable_step_requested().then(|| self.settings.frame_rate.present_mode()))
+        self.settings.presentation.mode().or_else(|| self.variable_step().then(|| self.settings.frame_rate.present_mode()))
+    }
+
+    /// presents as present_mode says, after a game starts or stops changed what Auto picks
+    fn apply_present_mode(&mut self) {
+        let mode = self.present_mode();
+        if let Some(backend) = &mut self.backend {
+            backend.set_present_mode(mode);
+        }
     }
 
     /// saves the settings and puts to use what can change right away.
@@ -3309,7 +3320,8 @@ impl App {
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
         let display_hz = 1.0 / self.display_step.as_secs_f64().max(1e-3);
-        let variable = variable_step_requested();
+        // the frame rate is for Kid Icarus, shown in the library and while it plays
+        let variable = self.game.as_ref().map_or(true, |game| game.system.variable_step());
         let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {

@@ -60,7 +60,7 @@ impl Presentation {
 }
 
 /// how often the game updates and shows a picture in High Refresh Mode by a
-/// variable step (research, ZAKURO_VARIABLE_STEP=1). A lock runs one game
+/// variable step, Kid Icarus's. A lock runs one game
 /// frame every one, two or three refreshes of the display, which is smooth
 /// on any display; a cap or Uncapped runs as often as it can up to the rate,
 /// which is smooth only where the display follows the game (VRR).
