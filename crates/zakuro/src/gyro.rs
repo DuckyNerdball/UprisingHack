@@ -25,9 +25,6 @@ const STILL_SPREAD: f32 = 1.5;
 /// controller is turning slowly, not resting.
 const REST_MOST: f32 = 6.0;
 
-/// how often the log says what the gyroscope reads.
-const LOG_EVERY: Duration = Duration::from_secs(5);
-
 /// what the gyro can do now, to tell the player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -52,9 +49,6 @@ pub struct Gyro {
     /// a run of still readings: when it started, the first, their sum and
     /// how many.
     still: Option<(Instant, [f32; 3], [f32; 3], u32)>,
-    /// for the log: when it last said, the last raw reading, and how many
-    /// readings there were and how many differed from the one before.
-    logged: (Instant, [f32; 3], u32, u32),
 }
 
 impl Gyro {
@@ -65,7 +59,6 @@ impl Gyro {
             calibrating: None,
             reading: [0.0; 3],
             still: None,
-            logged: (Instant::now(), [0.0; 3], 0, 0),
         }
     }
 
@@ -127,7 +120,6 @@ impl Gyro {
             return;
         }
         self.rest(now, reading);
-        self.log(now, reading);
         self.reading = [0, 1, 2].map(|axis| reading[axis] - self.bias[axis]);
     }
 
@@ -150,22 +142,6 @@ impl Gyro {
                 }
             }
             _ => self.still = resting.then_some((now, reading, reading, 1)),
-        }
-    }
-
-    /// says in the log, now and then, what the gyroscope reads, so a report
-    /// shows whether it turns with the controller.
-    fn log(&mut self, now: Instant, reading: [f32; 3]) {
-        let (at, last, count, changed) = &mut self.logged;
-        *count += 1;
-        if reading != *last {
-            *changed += 1;
-        }
-        *last = reading;
-        if now >= *at + LOG_EVERY {
-            let fixed = |values: [f32; 3]| values.map(|value| format!("{value:.1}")).join(", ");
-            log::info!("gyroscope reads ({}) °/s, rest ({}), {changed} of {count} readings new", fixed(reading), fixed(self.bias));
-            (*at, *count, *changed) = (now, 0, 0);
         }
     }
 
@@ -206,7 +182,6 @@ mod tests {
             calibrating: None,
             reading: [0.0; 3],
             still: None,
-            logged: (Instant::now(), [0.0; 3], 0, 0),
         }
     }
 
