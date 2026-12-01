@@ -7,6 +7,8 @@ use sdl3::sensor::SensorType;
 use zakuro_core::services::hid::InputState;
 use zakuro_core::services::prompts::{Direction, Input, Label, Prompts};
 
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 use crate::settings::PadButtons;
@@ -18,6 +20,17 @@ pub const DEADZONE: f32 = 0.15;
 /// how far a stick has to lean before the player counts as using the
 /// controller rather than the keyboard.
 const USE_LEAN: f32 = 0.5;
+
+/// a gyroscope's readings stop counting when none is new for this long:
+/// one held or lying still still trembles, so a reading that stays the
+/// same is one that stopped, as after Steam's Big Picture took the
+/// controller and turned its sensor off.
+const GYRO_STALE: Duration = Duration::from_millis(300);
+
+/// after this long without a new reading the sensor is turned on again,
+/// and after REOPEN the controller is opened again.
+const GYRO_RESTART: Duration = Duration::from_secs(1);
+const GYRO_REOPEN: Duration = Duration::from_secs(3);
 
 /// a controller button, by where it sits: South is the bottom face button
 /// whatever is printed on it. Saved bindings name them as gilrs, which read
@@ -115,6 +128,9 @@ struct Pad {
     gyroscope: bool,
     /// a stick leaned past USE_LEAN at the last poll.
     leaning: bool,
+    /// the gyroscope's last reading, when it last changed, and whether its
+    /// sensor was turned on again since.
+    gyro: Option<([f32; 3], Instant, bool)>,
 }
 
 impl Pad {
@@ -215,7 +231,8 @@ impl Gamepads {
             // SAFETY: the gamepad is open, as SDL_GamepadHasSensor needs
             let gyroscope = unsafe { pad.has_sensor(SensorType::Gyroscope) } && pad.sensor_set_enabled(SensorType::Gyroscope, true).is_ok();
             log::info!("controller connected, {name}{}", if gyroscope { ", with a gyroscope" } else { "" });
-            self.pads.push(Pad { faces: Faces::of(&name), pad, name, gyroscope, leaning: false });
+            let gyro = gyroscope.then(|| ([f32::NAN; 3], Instant::now(), false));
+            self.pads.push(Pad { faces: Faces::of(&name), pad, name, gyroscope, leaning: false, gyro });
         }
     }
 
@@ -223,6 +240,7 @@ impl Gamepads {
     /// the buttons pressed (true) and let go (false) meanwhile.
     pub fn poll(&mut self) -> Vec<(Button, bool)> {
         self.scan();
+        self.revive_gyroscopes();
         self.reports = self.pads.iter().map(Pad::report).collect();
         let mut changed = Vec::new();
         let mut held = Vec::new();
@@ -248,7 +266,39 @@ impl Gamepads {
         changed
     }
 
-    /// what the controllers' gyroscopes give, the first one's that has one.
+    /// takes each gyroscope's reading, and brings back one that stopped
+    /// giving new ones: its sensor turned on again, then the controller
+    /// opened again.
+    fn revive_gyroscopes(&mut self) {
+        let now = Instant::now();
+        let mut reopen = Vec::new();
+        for (index, pad) in self.pads.iter_mut().enumerate() {
+            let Some((last, changed, restarted)) = &mut pad.gyro else { continue };
+            let mut reading = [0.0f32; 3];
+            if pad.pad.sensor_get_data(SensorType::Gyroscope, &mut reading).is_ok() && reading != *last {
+                (*last, *changed, *restarted) = (reading, now, false);
+                continue;
+            }
+            let quiet = now.duration_since(*changed);
+            if quiet >= GYRO_REOPEN {
+                log::info!("{}'s gyroscope still gives nothing new, opening it again", pad.name);
+                reopen.push(index);
+            } else if quiet >= GYRO_RESTART && !*restarted {
+                log::info!("{}'s gyroscope stopped giving new readings, turning it on again", pad.name);
+                let _ = pad.pad.sensor_set_enabled(SensorType::Gyroscope, false);
+                let _ = pad.pad.sensor_set_enabled(SensorType::Gyroscope, true);
+                *restarted = true;
+            }
+        }
+        // closed, it is opened again at the next poll, without letting go
+        // of the buttons it holds
+        for index in reopen.into_iter().rev() {
+            self.pads.remove(index);
+        }
+    }
+
+    /// what the controllers' gyroscopes give, the first one's that has one,
+    /// with no reading while it gives none new.
     pub fn gyroscope(&self) -> Gyroscope {
         if self.sdl.is_none() {
             return Gyroscope::Unavailable;
@@ -256,9 +306,8 @@ impl Gamepads {
         let Some(pad) = self.pads.iter().find(|pad| pad.gyroscope) else {
             return if self.pads.is_empty() { Gyroscope::NoController } else { Gyroscope::None };
         };
-        let mut reading = [0.0f32; 3];
-        let read = pad.pad.sensor_get_data(SensorType::Gyroscope, &mut reading).is_ok();
-        Gyroscope::Reading(pad.name.clone(), read.then_some(reading))
+        let fresh = pad.gyro.filter(|&(last, changed, _)| !last[0].is_nan() && changed.elapsed() < GYRO_STALE);
+        Gyroscope::Reading(pad.name.clone(), fresh.map(|(last, ..)| last))
     }
 
     /// whether a controller went away since the last call, whose buttons
