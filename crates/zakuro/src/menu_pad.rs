@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gilrs::Button;
+use crate::gamepad::Button;
 
 /// how long a direction is held before it repeats.
 const REPEAT_DELAY: Duration = Duration::from_millis(400);

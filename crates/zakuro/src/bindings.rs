@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use gilrs::Button;
+use crate::gamepad::Button;
 use serde::{Deserialize, Serialize};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;

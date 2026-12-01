@@ -9,7 +9,24 @@ other Mod.
 
 Addresses are for the USA build. Anchors stay in `kiu/analysis/FINDINGS.md`.
 
-## Where things stand
+## Progress (30 November 2026)
+
+Slices 2, 3, 5 and 6 are built, and slice 4's sensitivity split. Stick and
+gyro reach `AimMouse::analog` as a speed (`AnalogAim`, `STICK_TURN` 120°/s in
+the air and 225°/s on the ground at full lean, 1.5 times the first guess
+after play-testing, and up and down on the ground at 2/3 of that
+(`LAND_PITCH`), response curve power 2) and
+`add_delta` adds it beside the mouse. In a Kid Icarus battle the game gets
+no C-stick and no gyroscope. Measured in the air on a Chapter 8 state:
+half a lean for 0.5 s moved the reticle 99.8 px (101 expected), 20°/s of
+gyro 51.3 px (50.6 expected), with 5.06 px a degree. Not yet checked: a
+Land Battle (no state in the current format loads one), the Exo Tank, and
+a physical gyroscope's signs on Windows.
+
+## Where things stood before this plan
+
+Kept as a record: the patch rows below no longer hold, since the game gets
+no C-stick and no gyroscope in a Kid Icarus battle (see Progress).
 
 | Piece | Today | Where |
 | --- | --- | --- |

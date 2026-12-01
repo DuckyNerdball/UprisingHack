@@ -16,7 +16,6 @@ mod menus;
 mod preferences;
 mod microphone;
 mod present;
-mod pro_controller;
 mod recompile;
 mod report;
 mod settings;
@@ -287,6 +286,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         idol_panning: false,
         idol_orbit_from: None,
         aim_captured: false,
+        menu_chord: false,
         released_for_pause: false,
         battle_seen: false,
         focused: true,
@@ -688,6 +688,8 @@ struct App {
     /// bottom screen is held touched in its middle and the left button
     /// fires.
     aim_captured: bool,
+    /// whether a controller held Select and Start together at the last poll.
+    menu_chord: bool,
     /// the mouse was let go for the pause menu on the top screen, and is
     /// held again once it is gone.
     released_for_pause: bool,
@@ -922,6 +924,14 @@ const GPU_FALLBACK: &str = "The 3D can't be drawn on the GPU, as Vulkan isn't wo
 Games run much slower that way, and texture packs are left out. Updating the graphics driver usually fixes it; the log says \
 what went wrong. To draw in software without this message, turn off \"Draw the 3D on the GPU\" in Settings, Graphics.";
 
+/// the title bar and taskbar icon; the exe's own icon (build.rs) only shows in Explorer
+fn window_icon() -> Option<winit::window::Icon> {
+    let png = include_bytes!("../../../kiu/branding/icon.png");
+    let image = image::load_from_memory(png).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -929,7 +939,10 @@ impl ApplicationHandler for App {
         }
 
         let size = self.window_size();
-        let mut attributes = Window::default_attributes().with_title("UprisingHack").with_inner_size(size);
+        let mut attributes = Window::default_attributes()
+            .with_title("UprisingHack")
+            .with_inner_size(size)
+            .with_window_icon(window_icon());
         if let Some((x, y)) = self.options.at {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }
@@ -1471,7 +1484,7 @@ impl App {
 
     /// the buttons that press and go back in Zakuro's windows: the player's
     /// Confirm and Back with Action Bindings, the console's A and B without.
-    fn menu_buttons(&self) -> (Vec<gilrs::Button>, Vec<gilrs::Button>) {
+    fn menu_buttons(&self) -> (Vec<gamepad::Button>, Vec<gamepad::Button>) {
         if !self.keyboard.acting() {
             return (vec![self.settings.pad.a], vec![self.settings.pad.b]);
         }
@@ -1568,16 +1581,15 @@ impl App {
         if std::mem::take(&mut self.menus.calibrate_gyro) {
             self.gyro.calibrate();
         }
-        self.gyro.update();
-        self.gamepads.set_sdl_reports(self.gyro.report().into_iter().collect());
+        let buttons = self.gamepads.poll();
+        self.gyro.update(self.gamepads.gyroscope());
         self.menus.gyro_status = match (self.gyro.status(), self.gyro.controller()) {
-            (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}"),
+            (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}, turning {:.0}°/s", self.gyro.speed()),
             (gyro::Status::Calibrating, _) => "Gyroscope: calibrating, keep the controller still".to_owned(),
             (gyro::Status::NoGyroscope, _) => "Gyro unavailable for this controller".to_owned(),
             (gyro::Status::NoController, _) => "No controller connected".to_owned(),
             (gyro::Status::Unavailable, _) | (gyro::Status::Ready, None) => "Controller gyroscopes can't be read on this system".to_owned(),
         };
-        let buttons = self.gamepads.poll();
         if self.menus.rebinding_action.is_some_and(|(action, ..)| action.stick()) {
             if let Some(stick) = self.gamepads.stick_leaning() {
                 self.capture_binding(bindings::Source::Stick(stick));
@@ -1585,12 +1597,21 @@ impl App {
         }
         let navigating = self.pad_navigates();
         let (confirm, back) = self.menu_buttons();
+        // Select and Start together open and close the Frontend Menu, for a
+        // controller whose Home button is the system's
+        let chord = self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
+        let chord_started = chord && !self.menu_chord;
+        self.menu_chord = chord;
         for (button, pressed) in buttons {
+            // the second of the two going down is the chord's, not a press
+            if pressed && chord && matches!(button, gamepad::Button::Select | gamepad::Button::Start) {
+                continue;
+            }
             if let Some((action, device, _)) = self.menus.rebinding_action.filter(|_| pressed) {
                 // what a waiting binding is offered, should one never take
                 log::info!("{} waits for a {device:?} input, the controller pressed {button:?}", action.name());
             }
-            if pressed && button == gilrs::Button::Mode && self.menus.rebinding_action.take().is_some() {
+            if pressed && button == gamepad::Button::Mode && self.menus.rebinding_action.take().is_some() {
                 continue;
             }
             if pressed && self.menus.rebinding_action.is_some_and(|(action, ..)| action.stick()) {
@@ -1600,13 +1621,13 @@ impl App {
             if pressed && self.capture_binding(bindings::Source::Pad(button)) {
                 continue;
             }
-            if navigating && button != gilrs::Button::Mode {
+            if navigating && button != gamepad::Button::Mode {
                 if let Some(nav) = self.menu_pad.button(button, pressed, &confirm, &back) {
                     self.menu_nav(nav);
                     continue;
                 }
             }
-            if pressed && button == gilrs::Button::Mode && self.game.is_some() {
+            if pressed && button == gamepad::Button::Mode && self.game.is_some() {
                 self.toggle_frontend_menu();
             } else if self.keyboard.acting() {
                 let to_game = !self.menus.any_open();
@@ -1615,6 +1636,9 @@ impl App {
                     self.do_actions(started);
                 }
             }
+        }
+        if chord_started && self.game.is_some() && self.menus.rebinding_action.is_none() {
+            self.toggle_frontend_menu();
         }
         if navigating && self.menus.rebinding_action.is_none() {
             if let Some(nav) = self.menu_pad.tick(self.gamepads.stick(bindings::Stick::Left), Instant::now()) {
@@ -2615,11 +2639,11 @@ impl App {
             self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
         // Tab or a controller's right trigger, or the right stick's click
         // while ZR has the trigger, whichever no binding is on
-        let free = |button: gilrs::Button| match self.keyboard.acting() {
+        let free = |button: gamepad::Button| match self.keyboard.acting() {
             true => !self.settings.pc.bindings.binds(bindings::Source::Pad(button)),
             false => self.settings.pad.map().iter().all(|&(_, bound)| bound != button),
         };
-        let trigger = [gilrs::Button::RightTrigger2, gilrs::Button::RightThumb].into_iter().find(|&button| free(button));
+        let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
         let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
@@ -2787,20 +2811,44 @@ impl App {
         let sticks = match self.keyboard.acting() {
             true => gamepad::Sticks {
                 dead_zone: aim.dead_zone,
-                right_scale: aim.stick_sensitivity,
+                right_scale: 1.0,
                 right_invert: [aim.stick_invert_x, aim.stick_invert_y],
             },
             false => gamepad::Sticks::default(),
         };
+        // Stick Aim and Gyro Aim are set again every frame, nothing when
+        // they are not aiming
+        let analog_battle = battle && self.keyboard.acting() && !self.menus.any_open();
+        if let Some(mouse) = game.system.aim_mouse.as_mut() {
+            mouse.analog = zakuro_core::aim_mouse::AnalogAim::default();
+        }
         let input = match &mut game.replay {
             Some(replay) => replay.input(game.frame),
             // with --focus-pad, a window in front of the game keeps the controller
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
                 let mut input = self.gamepads.apply(self.keyboard.state(), sticks, self.keyboard.acting());
-                // Kid Icarus's gyro aims only in a battle, as its preferences say
-                if self.keyboard.acting() {
-                    input.gyro = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
+                let turning = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
+                match game.system.aim_mouse.as_mut() {
+                    // in Kid Icarus's battles the aiming stick (and the Aim
+                    // keys) and the gyro aim through the port's own hooks,
+                    // and the game sees neither: the C-stick and gyroscope
+                    // would only aim again through a patch made for them
+                    Some(mouse) if analog_battle => {
+                        let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
+                        (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
+                        // the console's y is up and its gyro turns left and
+                        // up positive; the reticle's go right and down
+                        let [pitch, yaw, _] = turning;
+                        mouse.analog = zakuro_core::aim_mouse::AnalogAim {
+                            stick: [lean[0], -lean[1]],
+                            stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
+                            gyro: [-yaw, -pitch],
+                        };
+                    }
+                    Some(_) => {}
+                    None if self.keyboard.acting() => input.gyro = turning,
+                    None => {}
                 }
                 // on Idols the Idol View Orbit binding's stick Orbits in
                 // place of what the game makes of it

@@ -35,6 +35,9 @@
 //!   watch <addr> <len>            add a range to the trace
 //!   trace <frames>                run instruction by instruction, printing each write to a watched range
 //!   aim <dx> <dy> <frames>        run with Zakuro's own mouse aiming captured, moving dx, dy a frame
+//!   stick <x> <y> <frames>        run with Stick Aim leaning x, y (right and down, -1..1, past the curve)
+//!                                 at sensitivity 1, the mouse captured as in a focused battle
+//!   gyro <x> <y> <frames>         run with Gyro Aim turning x, y degrees a second (right and down)
 //!   power                         press Use Power: the current power, or an Air Battle's special attack
 //!   mirror [0|1]                  mirror battle UI, dialogue images and boss cards on top (default on)
 //!   camdist <scale>               the PC Preference Land Battle camera distance, with Zakuro's hook
@@ -325,6 +328,25 @@ fn main() {
                     if !run_frame(&mut system, input, &mut frame) {
                         return;
                     }
+                }
+            }
+            "stick" | "gyro" => {
+                let speed = [float(1), float(2)];
+                let analog = match words[0] {
+                    "stick" => zakuro_core::aim_mouse::AnalogAim { stick: speed, stick_sensitivity: [1.0; 2], gyro: [0.0; 2] },
+                    _ => zakuro_core::aim_mouse::AnalogAim { gyro: speed, ..Default::default() },
+                };
+                system.aim_mouse.get_or_insert_with(Default::default).captured = true;
+                for _ in 0..num(3) {
+                    if let Some(aim_mouse) = &mut system.aim_mouse {
+                        aim_mouse.analog = analog;
+                    }
+                    if !run_frame(&mut system, input, &mut frame) {
+                        return;
+                    }
+                }
+                if let Some(aim_mouse) = &mut system.aim_mouse {
+                    aim_mouse.analog = Default::default();
                 }
             }
             // queues a mouse movement for the next frame, as "trace" runs it

@@ -2,12 +2,14 @@
 
 Status (16 Nov): closed. Native PC Settings Screens were not worth the effort and are abandoned; PC Preferences stay in the UprisingHack Window of the Frontend Menu ([ADR 0007](adr/0007-kiu-native-options-for-pc-preferences.md)). Slices 2–4 were built and stay; the rest of this plan is kept as a record and will not be done.
 
+The C-Stick & Gyro Patch is no longer the controller starting point: [ADR 0011](adr/0011-native-stick-and-gyro-aim.md) replaced it with the port's own Stick Aim and Gyro Aim. Lines below that build on the patch are history.
+
 | Slice | State |
 | --- | --- |
 | 1. Audit | Options inventory, patch overlap (3 of 344 hook addresses), battle button probe and the font-string mechanism recorded in `kiu/analysis/FINDINGS.md`. No new native Control built yet. Patch not yet installed as a mod. |
 | 2. Settings store | Built: `PcPreferences` (aim, presentation, Action Bindings) in the settings file; old files migrate; category Restore Defaults; saves written beside and renamed over, failures shown; the migration notice stays until acknowledged; recovery resets ask first. `ZAKURO_AIM_SENSITIVITY`, `ZAKURO_HUD_SCALE`, `ZAKURO_PORTRAIT_SCALE` removed. Display rollback not built: no Display/Graphics Screen yet. |
 | 3. Action Bindings | Built for keyboard, mouse and controller: contexts, primary/secondary, conflicts with Swap/Replace/Cancel, required actions, press-context rule, one start per action across its inputs, release on capture loss, focus loss and controller disconnect, dead zone and right-stick sensitivity (Kid Icarus only). Battle has no held-item input (pickups take effect at once). A, B, Y, ZR and D-pad Up attack as L does, so Attack covers them; X is the game's own Change View, now an action (V, controller top face); R and ZL show no role and are not bound. Vertical inversion stays the game's own. |
-| 4. Gyro | SDL3 (static, controllers and sensors only) reads the gyroscope into the console's HID gyroscope, off by default, Always/Hold, calibration, inversion. Aiming with it needs the patch installed. Not checked on physical hardware. |
+| 4. Gyro | SDL3 (static, controllers and sensors only) reads the gyroscope, off by default, Always/Hold, calibration, inversion. It aims through the port's own hooks ([NATIVE_AIM_PLAN](NATIVE_AIM_PLAN.md)), no patch needed. Not checked on physical hardware. |
 | 5. Native Screens | Escape/Start reach the game's Pause; F12 or Home opens the Frontend Menu. Abandoned: no native PC Settings Screen (the PC Settings Row prototype was removed). |
 | 6. Instructions | The game's button prompts show the inputs bound to Confirm, Back, Attack, the menu directions and Move, per device. Touch-screen instructions, control diagrams and presentation settings in KIU's Screens not started. |
 
@@ -65,7 +67,7 @@ These are starting anchors, not claims that the new Screens or input behavior al
 | `crates/zakuro/src/settings.rs` | Existing host preferences, virtual-button `Keys`/`PadButtons`, TOML load/save; new preferences must reuse the persistence convention |
 | `crates/zakuro/src/lib.rs` | Applies host settings, creates AimMouse, reads environment preferences, handles Esc, gamepad polling and save-state loads |
 | `crates/zakuro/src/input.rs` | Current keyboard-to-3DS mapping; migrate affected consumers to action bindings |
-| `crates/zakuro/src/gamepad.rs` | gilrs buttons/axes, fixed dead zone, device-family hints; physical gyro acquisition not established |
+| `crates/zakuro/src/gamepad.rs` | SDL3 buttons, sticks and gyroscopes (gilrs until 1 December), fixed dead zone, device-family hints |
 | `crates/zakuro/src/menus.rs` | Existing Frontend Menu settings and rebinding; remove the normal-player duplicate path after cutover, retain explicit diagnostic/recovery functions |
 | `crates/zakuro-core/src/aim_mouse.rs` | Native input hooks, camera behavior, host gestures and Screen interaction |
 | `crates/zakuro-core/src/aim_mouse/screen_transform.rs` | Existing ScreenSpec registry and Placement contract |

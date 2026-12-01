@@ -46,6 +46,19 @@ impl ModList {
     }
 }
 
+/// how long Kid Icarus: Uprising's own code.bin is (USA). The C-Stick &
+/// Gyro Patch's is longer, its code added after the game's.
+const KIU_CODE_SIZE: u64 = 0x00C6_4000;
+
+/// does a Kid Icarus Mod bring a code.bin longer than the game's, code
+/// added to it, as the C-Stick & Gyro Patch does
+fn grown_code(each: &zakuro_core::mods::Mod) -> bool {
+    [each.dir.join("exefs").join("code.bin"), each.dir.join("code.bin")]
+        .iter()
+        .find_map(|path| std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file))
+        .is_some_and(|metadata| metadata.len() > KIU_CODE_SIZE)
+}
+
 /// the enabled Mods changing the code, top first
 fn code_mods(mods: &[zakuro_core::mods::Mod]) -> Vec<String> {
     mods.iter().filter(|each| each.enabled && each.changes_code()).map(|each| each.name.clone()).collect()
@@ -1825,7 +1838,8 @@ impl Menus {
             }
             (Device::Controller, Section::Aim) => {
                 ui.label(RichText::new("The right stick always aims. These add buttons that aim too.").weak());
-                ui.add(egui::Slider::new(&mut aim.stick_sensitivity, 0.25..=3.0).text("Right stick sensitivity"));
+                ui.add(egui::Slider::new(&mut aim.air_stick_sensitivity, 0.25..=3.0).text("Air Battle stick sensitivity"));
+                ui.add(egui::Slider::new(&mut aim.land_stick_sensitivity, 0.25..=3.0).text("Land Battle stick sensitivity"));
                 ui.add(egui::Slider::new(&mut aim.dead_zone, 0.0..=0.5).text("Stick dead zone"));
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut aim.stick_invert_x, "Invert right stick horizontally");
@@ -1939,6 +1953,17 @@ impl Menus {
                             actions.push(Action::GatherLoose(list.wanted.clone(), list.gather_name.trim().to_owned()));
                         }
                     });
+                }
+                let patches: Vec<&str> = match list.wanted.program_id == zakuro_core::aim_mouse::PROGRAM_ID {
+                    true => list.mods.iter().filter(|each| each.enabled && grown_code(each)).map(|each| each.name.as_str()).collect(),
+                    false => Vec::new(),
+                };
+                if !patches.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new(format!(
+                        "{} adds code to the game, as the C-Stick & Gyro Patch does. Stick Aim and Gyro Aim are built in now and don't need it, and it keeps code patches such as 60 FPS from working: switch it off unless you want it for something else.",
+                        patches.join(", ")
+                    )).color(Color32::from_rgb(220, 180, 100)));
                 }
                 if !list.conflicts.is_empty() {
                     ui.separator();

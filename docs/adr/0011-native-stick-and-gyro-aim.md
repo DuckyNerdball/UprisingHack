@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # 11. Stick Aim and Gyro Aim Are the Port's Own, Through the Mouse's Aim Path

@@ -113,6 +113,15 @@ State 2 smoke reached the native ability request store at `0x006E891C`
 and showed the activated effect and completed dismount after 40 frames.
 `kiutrace` commands `vehicle ability` / `vehicle exit` exercise this path.
 
+Stick Aim and Gyro Aim (30 November, a Chapter 8 air state saved in format
+1): `AimMouse::analog` adds a speed, reticle pixels a second, at
+`AFTER_AIM_DELTA` without dividing by the step's time. At 5:3 a degree is
+200 / tan(half width) × π/180 = 5.06 reticle pixels. kiutrace `stick 0.5 0
+30` moved the reticle at +0xA4 by 99.8 px, `gyro 20 0 30` by 51.3 and
+`gyro 0 20 30` down by 50.6, against an idle drift of about 4 px; `aim 2 0
+30` moved it 60. So 30 System frames are 0.5 s of aim. The States in
+`trace/` were saved by Zakuro 0.2.30 and no longer load.
+
 Ground camera pitch (`trace/s8.state`, found 5 November by tracing writes and
 disassembling with capstone): the game camera's matrix object is at
 camera+0x278 with yaw at +0x34 and pitch at +0x38 (camera+0x2B0, radians,

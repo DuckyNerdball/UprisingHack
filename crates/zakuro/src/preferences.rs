@@ -31,12 +31,15 @@ pub struct Aim {
     pub land_mouse_sensitivity: f32,
     /// how fast a mouse drag Orbits the Idol View, 1 for 0.3° a window pixel.
     pub idol_view_sensitivity: f32,
-    /// how far the right stick turns, 1 as the game's own C-stick does.
-    pub stick_sensitivity: f32,
+    /// how fast a full lean of the aiming stick turns in an Air Battle, 1
+    /// for the port's own speed (`aim_mouse::STICK_TURN`).
+    pub air_stick_sensitivity: f32,
+    /// and in a Land Battle, where it turns the camera.
+    pub land_stick_sensitivity: f32,
     /// how far either stick leans before it counts, 0 to 1.
     pub dead_zone: f32,
     pub gyro: GyroMode,
-    /// how far a turn of the controller turns, 1 as the game's own gyro.
+    /// how far a turn of the controller turns the aim, 1 for as far.
     pub gyro_sensitivity: f32,
     pub gyro_invert_x: bool,
     pub gyro_invert_y: bool,
@@ -58,7 +61,9 @@ struct StoredAim {
     air_mouse_sensitivity: Option<f32>,
     land_mouse_sensitivity: Option<f32>,
     idol_view_sensitivity: f32,
-    stick_sensitivity: f32,
+    stick_sensitivity: Option<f32>,
+    air_stick_sensitivity: Option<f32>,
+    land_stick_sensitivity: Option<f32>,
     dead_zone: f32,
     gyro: GyroMode,
     gyro_sensitivity: f32,
@@ -78,7 +83,9 @@ impl Default for StoredAim {
             air_mouse_sensitivity: None,
             land_mouse_sensitivity: None,
             idol_view_sensitivity: aim.idol_view_sensitivity,
-            stick_sensitivity: aim.stick_sensitivity,
+            stick_sensitivity: None,
+            air_stick_sensitivity: None,
+            land_stick_sensitivity: None,
             dead_zone: aim.dead_zone,
             gyro: aim.gyro,
             gyro_sensitivity: aim.gyro_sensitivity,
@@ -93,15 +100,18 @@ impl Default for StoredAim {
 }
 
 impl From<StoredAim> for Aim {
-    /// the one sensitivity an older file has goes to both kinds of battle.
+    /// the one sensitivity an older file has, the mouse's or the stick's,
+    /// goes to both kinds of battle.
     fn from(stored: StoredAim) -> Self {
         let fresh = Aim::default();
         let old = stored.mouse_sensitivity;
+        let old_stick = stored.stick_sensitivity;
         Aim {
             air_mouse_sensitivity: stored.air_mouse_sensitivity.or(old).unwrap_or(fresh.air_mouse_sensitivity),
             land_mouse_sensitivity: stored.land_mouse_sensitivity.or(old).unwrap_or(fresh.land_mouse_sensitivity),
             idol_view_sensitivity: stored.idol_view_sensitivity,
-            stick_sensitivity: stored.stick_sensitivity,
+            air_stick_sensitivity: stored.air_stick_sensitivity.or(old_stick).unwrap_or(fresh.air_stick_sensitivity),
+            land_stick_sensitivity: stored.land_stick_sensitivity.or(old_stick).unwrap_or(fresh.land_stick_sensitivity),
             dead_zone: stored.dead_zone,
             gyro: stored.gyro,
             gyro_sensitivity: stored.gyro_sensitivity,
@@ -121,7 +131,8 @@ impl Default for Aim {
             air_mouse_sensitivity: 0.5,
             land_mouse_sensitivity: 0.5,
             idol_view_sensitivity: 1.0,
-            stick_sensitivity: 1.0,
+            air_stick_sensitivity: 1.0,
+            land_stick_sensitivity: 1.0,
             dead_zone: 0.15,
             gyro: GyroMode::Off,
             gyro_sensitivity: 1.0,
@@ -279,14 +290,15 @@ mod tests {
         settings.keys.a = KeyCode::KeyK;
         let bindings = &mut settings.pc.bindings;
         bindings.assign(Action::Attack, 0, Source::Key(KeyCode::KeyK), Resolve::Replace).unwrap();
-        bindings.assign(Action::Attack, 0, Source::Pad(gilrs::Button::West), Resolve::Replace).unwrap();
+        bindings.assign(Action::Attack, 0, Source::Pad(crate::gamepad::Button::West), Resolve::Replace).unwrap();
         settings.volume = 0.3;
         settings.scale = 4;
         settings.pc.aim = Aim {
             air_mouse_sensitivity: 2.0,
             land_mouse_sensitivity: 1.5,
             idol_view_sensitivity: 2.5,
-            stick_sensitivity: 1.5,
+            air_stick_sensitivity: 1.5,
+            land_stick_sensitivity: 0.75,
             dead_zone: 0.3,
             gyro: GyroMode::Hold,
             gyro_sensitivity: 2.0,
@@ -324,14 +336,14 @@ mod tests {
         assert_eq!(settings.pc.aim.idol_view_sensitivity, 1.0);
         assert!(!settings.pc.aim.mouse_invert_x, "the mouse's inversion is the keyboard's");
         assert!(settings.pc.aim.stick_invert_y, "the stick's is the controller's");
-        assert_eq!(attack(&settings, Device::Controller), Source::Pad(gilrs::Button::West));
+        assert_eq!(attack(&settings, Device::Controller), Source::Pad(crate::gamepad::Button::West));
         assert_eq!(settings.pc.aim.dead_zone, 0.3);
         assert_eq!(settings.pc.aim.gyro, GyroMode::Hold, "the gyro is the controller's");
         assert_eq!(settings.keys.a, KeyCode::KeyK, "other titles' console keys are not the PC Preferences");
 
         let mut settings = customised();
         Category::Controller.restore_defaults(&mut settings);
-        assert_eq!(attack(&settings, Device::Controller), Source::Pad(gilrs::Button::RightTrigger2));
+        assert_eq!(attack(&settings, Device::Controller), Source::Pad(crate::gamepad::Button::RightTrigger2));
         assert_eq!(settings.pc.aim.dead_zone, 0.15);
         assert_eq!(attack(&settings, Device::KeyboardMouse), Source::Key(KeyCode::KeyK));
         assert_eq!(settings.pc.aim.air_mouse_sensitivity, 2.0);
@@ -376,6 +388,20 @@ mod tests {
         assert_eq!(fresh.pc.aim, Aim::default());
     }
 
+    /// an older file's one stick sensitivity goes to both kinds of battle,
+    /// and the two are kept apart once saved.
+    #[test]
+    fn one_stick_sensitivity_becomes_air_and_land() {
+        let settings = Settings::parse("[pc.aim]\nstick_sensitivity = 1.5\n").unwrap();
+        assert_eq!((settings.pc.aim.air_stick_sensitivity, settings.pc.aim.land_stick_sensitivity), (1.5, 1.5));
+        let mut changed = settings.clone();
+        changed.pc.aim.land_stick_sensitivity = 0.5;
+        let saved = toml::to_string_pretty(&changed).unwrap();
+        assert!(!saved.contains("\nstick_sensitivity"), "the old name is not written again");
+        let back = Settings::parse(&saved).unwrap();
+        assert_eq!((back.pc.aim.air_stick_sensitivity, back.pc.aim.land_stick_sensitivity), (1.5, 0.5));
+    }
+
     /// Walk's lean is kept, comes as half from a file without it, and stays
     /// short of a dash and past the dead zone whatever a file says.
     #[test]
@@ -405,7 +431,7 @@ mod tests {
         assert_eq!(settings.volume, 0.4);
         let bindings = &settings.pc.bindings;
         assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Attack)[0], Source::Key(KeyCode::KeyK));
-        assert_eq!(bindings.sources(Device::Controller, Action::Confirm), &[Source::Pad(gilrs::Button::South)]);
+        assert_eq!(bindings.sources(Device::Controller, Action::Confirm), &[Source::Pad(crate::gamepad::Button::South)]);
         assert_eq!(settings.pc.review, vec!["R".to_owned()]);
         assert_eq!(settings.pc.presentation, Presentation::default());
 

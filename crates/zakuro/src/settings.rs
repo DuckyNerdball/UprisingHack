@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gilrs::Button;
+use crate::gamepad::Button;
 use serde::{Deserialize, Serialize};
 use winit::keyboard::KeyCode;
 use zakuro_core::services::hid::PadState;

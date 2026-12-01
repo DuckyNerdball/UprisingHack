@@ -1516,9 +1516,58 @@ struct Hovering {
     found: bool,
 }
 
+/// how fast a full lean of the aiming stick turns the aim at sensitivity 1,
+/// in degrees a second: in an Air Battle, of the view the reticle crosses,
+/// and in a Land Battle, of the camera's turn. Play-testing found 80 and
+/// 150 too slow at 1, and 1.5 right.
+pub const STICK_TURN: [f32; 2] = [120.0, 225.0];
+
+/// how fast Stick Aim and Gyro Aim turn the camera up and down in a Land
+/// Battle, against side to side: play-testing found the same speed too
+/// quick, the pitch's narrow reach crossed in a moment.
+pub const LAND_PITCH: f32 = 2.0 / 3.0;
+
+/// Stick Aim and Gyro Aim, as the frontend has them this frame. They are
+/// speeds, set again every frame, not movements to add up: a frame run
+/// twice or a controller let go of turns nothing extra.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AnalogAim {
+    /// the aiming stick's lean, right and down positive, -1 to 1, past its
+    /// dead zone and through its response curve.
+    pub stick: [f32; 2],
+    /// how fast a full lean turns, times STICK_TURN, in an Air Battle and
+    /// a Land Battle.
+    pub stick_sensitivity: [f32; 2],
+    /// how fast the controller turns, degrees a second, right and down
+    /// positive, its sensitivity and inversion already in.
+    pub gyro: [f32; 2],
+}
+
+impl AnalogAim {
+    /// the degrees a second it turns the aim by, right and down, in a
+    /// Land Battle when ground.
+    pub fn turning(&self, ground: bool) -> [f32; 2] {
+        let stick = STICK_TURN[ground as usize] * self.stick_sensitivity[ground as usize];
+        let [x, y] = [0, 1].map(|axis| self.stick[axis] * stick + self.gyro[axis]);
+        [x, if ground { y * LAND_PITCH } else { y }]
+    }
+}
+
+/// reticle pixels a degree of turning moves, at the middle of a view
+/// whose half width has tangent half_width over the top screen's 200
+/// pixels. The game points the reticle where it aims and, on the ground,
+/// turns the camera by the reticle's share of the view, so a degree is
+/// these many pixels in both kinds of battle.
+fn pixels_per_degree(half_width: f32) -> f32 {
+    200.0 / half_width * std::f32::consts::PI / 180.0
+}
+
 pub struct AimMouse {
     /// reticle pixels moved since the game last took them.
     pub pending: [f32; 2],
+    /// how fast Stick Aim and Gyro Aim turn the aim now, which the game
+    /// takes beside the mouse's movement.
+    pub analog: AnalogAim,
     /// how far a pending pixel moves, in the air and on the ground: the
     /// PC Preferences' Air and Land Battle mouse sensitivity.
     pub sensitivity: [f32; 2],
@@ -1701,6 +1750,7 @@ impl Default for AimMouse {
     fn default() -> AimMouse {
         AimMouse {
             pending: [0.0; 2],
+            analog: AnalogAim::default(),
             sensitivity: [1.0; 2],
             captured: false,
             local_aim: None,
@@ -2697,7 +2747,8 @@ fn keep_zoom_unscaled(system: &mut System) {
 }
 
 /// adds what the mouse moved to the local player's aim delta, divided by
-/// the time the step covers since the delta is a speed.
+/// the time the step covers since the delta is a speed, and Stick Aim's
+/// and Gyro Aim's speed as it is.
 fn add_delta(system: &mut System) {
     let Some(aim_mouse) = &mut system.aim_mouse else { return };
     let aim = system.cpu.regs[4];
@@ -2708,16 +2759,19 @@ fn add_delta(system: &mut System) {
     let (widen, half_width) = (aim_mouse.widen, aim_mouse.half_width);
     let mut ground = [0u8];
     system.memory.read_bytes(aim + 0x81, &mut ground);
-    let sensitivity = aim_mouse.sensitivity[(ground[0] != 0) as usize];
-    let (dx, dy) = (dx * sensitivity, dy * sensitivity);
+    let ground = ground[0] != 0;
+    let sensitivity = aim_mouse.sensitivity[ground as usize];
+    // Stick Aim and Gyro Aim are already a speed, in reticle pixels a second
+    let [turn_x, turn_y] = aim_mouse.analog.turning(ground).map(|degrees| degrees * pixels_per_degree(half_width));
     // on a wider top screen the mouse moves as far: in the air the reticle
     // as far across the window, on the ground the camera by as many degrees,
     // where the game turns by the reticle's share of the view's width
-    let dx = match (widen == 1.0, ground[0] != 0) {
+    let widened = |dx: f32| match (widen == 1.0, ground) {
         (true, _) => dx,
         (false, true) => dx * half_width.atan() / (half_width * widen).atan(),
         (false, false) => dx / widen,
     };
+    let (dx, dy) = (widened(dx * sensitivity), dy * sensitivity);
     let dt = f32::from_bits(system.cpu.vfp.regs[16]);
     if dt <= 0.0 {
         return;
@@ -2725,8 +2779,8 @@ fn add_delta(system: &mut System) {
     let out = system.cpu.regs[13] + 8;
     let mut delta = [0u8; 8];
     system.memory.read_bytes(out, &mut delta);
-    let x = f32::from_le_bytes(delta[0..4].try_into().unwrap()) + dx / dt;
-    let y = f32::from_le_bytes(delta[4..8].try_into().unwrap()) + dy / dt;
+    let x = f32::from_le_bytes(delta[0..4].try_into().unwrap()) + dx / dt + widened(turn_x);
+    let y = f32::from_le_bytes(delta[4..8].try_into().unwrap()) + dy / dt + turn_y;
     delta[0..4].copy_from_slice(&x.to_le_bytes());
     delta[4..8].copy_from_slice(&y.to_le_bytes());
     system.memory.write_bytes(out, &delta);
@@ -4839,6 +4893,46 @@ mod tests {
             let delta = [read_word(&mut system, stack + 8), read_word(&mut system, stack + 12)].map(f32::from_bits);
             assert_eq!(delta, expected, "ground flag {ground}");
         }
+    }
+
+    /// Stick Aim and Gyro Aim reach the aim delta as a speed: the step's
+    /// time does not divide them, a full lean turns STICK_TURN degrees a
+    /// second times its sensitivity, a degree of gyro one degree, and on a
+    /// wider top screen the air reticle moves as many degrees across it.
+    #[test]
+    fn stick_and_gyro_aim_add_a_speed() {
+        let mut system = armory_test_system();
+        let aim = 0x1400_0000;
+        let stack = 0x1400_1000;
+        system.cpu.regs[4] = aim;
+        system.cpu.regs[0] = 0;
+        system.cpu.regs[13] = stack;
+        system.cpu.vfp.regs[16] = (1.0f32 / 30.0).to_bits();
+        let per_degree = pixels_per_degree(AimMouse::default().half_width);
+        let analog = AnalogAim { stick: [1.0, -0.5], stick_sensitivity: [1.0, 2.0], gyro: [10.0, 4.0] };
+        for (ground, widen, expected) in [
+            (0u8, 1.0, [STICK_TURN[0] + 10.0, -STICK_TURN[0] * 0.5 + 4.0]),
+            (1, 1.0, [STICK_TURN[1] * 2.0 + 10.0, (-STICK_TURN[1] + 4.0) * LAND_PITCH]),
+            (0, 2.0, [(STICK_TURN[0] + 10.0) / 2.0, -STICK_TURN[0] * 0.5 + 4.0]),
+        ] {
+            system.aim_mouse = Some(AimMouse { analog, widen, ..AimMouse::default() });
+            apply(&mut system, AIM_OWNERSHIP);
+            system.memory.write_bytes(aim + 0x81, &[ground]);
+            system.memory.write_bytes(stack + 8, &[0; 8]);
+            apply(&mut system, AFTER_AIM_DELTA);
+            let delta = [read_word(&mut system, stack + 8), read_word(&mut system, stack + 12)].map(f32::from_bits);
+            for axis in 0..2 {
+                let wanted = expected[axis] * per_degree;
+                assert!((delta[axis] - wanted).abs() < 1e-3 * wanted.abs().max(1.0), "ground {ground} widen {widen}: {delta:?}, wanted {wanted}");
+            }
+        }
+        // a remote aim takes none of it
+        system.aim_mouse = Some(AimMouse { analog, ..AimMouse::default() });
+        system.cpu.regs[0] = 1;
+        apply(&mut system, AIM_OWNERSHIP);
+        system.memory.write_bytes(stack + 8, &[0; 8]);
+        apply(&mut system, AFTER_AIM_DELTA);
+        assert_eq!([read_word(&mut system, stack + 8), read_word(&mut system, stack + 12)], [0, 0]);
     }
 
     /// whatever the save says, the game applies the Circle Pad scheme, and
