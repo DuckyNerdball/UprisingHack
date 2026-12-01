@@ -1617,6 +1617,9 @@ impl Menus {
                 ui.separator();
                 ui.heading("Interface");
                 ui.checkbox(&mut settings.show_fps, "Show the frame rate");
+                if cfg!(windows) {
+                    ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+                }
                 ui.horizontal(|ui| {
                     ui.label("Library background");
                     match &settings.background {
@@ -1954,7 +1957,7 @@ impl Menus {
                         }
                     });
                 }
-                let patches: Vec<&str> = match list.wanted.program_id == zakuro_core::aim_mouse::PROGRAM_ID {
+                let patches: Vec<&str> = match zakuro_core::aim_mouse::ported(list.wanted.program_id) {
                     true => list.mods.iter().filter(|each| each.enabled && grown_code(each)).map(|each| each.name.as_str()).collect(),
                     false => Vec::new(),
                 };

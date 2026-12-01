@@ -176,6 +176,32 @@ pub fn run(linked: Option<Linked>) {
     run_with(linked, None)
 }
 
+/// shows or hides the console window the log scrolls in; only Windows has one.
+/// Windows Terminal hosts it in a tab behind a pseudo window that ShowWindow can't hide, so hiding lets the console go
+/// (its window closes once no program is left on it) and showing makes a new one
+fn show_log_window(show: bool) {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+            fn AllocConsole() -> i32;
+            fn FreeConsole() -> i32;
+        }
+        // SAFETY: none take pointers; the log writes to stderr by its handle each time, a gone console only loses lines
+        unsafe {
+            let attached = !GetConsoleWindow().is_null();
+            if show && !attached {
+                AllocConsole();
+            } else if !show && attached {
+                FreeConsole();
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = show;
+}
+
 /// runs the emulator like run does, w/ an overlay over the game
 pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     report::init();
@@ -196,6 +222,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         settings.console_id = hasher.finish() | 1;
         let _ = settings.save();
     }
+    show_log_window(settings.show_log);
 
     let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
     // the editor works on the data folder's layout; a normal launch, the port's
@@ -1237,7 +1264,7 @@ impl App {
         let mut system = loader::load(path, config).map_err(|error| format!("could not open {}, {error}", path.display()))?;
         // the mouse aims through stops the interpreter makes, which the
         // recompiled code doesn't: the functions they are in are left to it
-        if system.title.as_ref().is_some_and(|title| title.program_id() == zakuro_core::aim_mouse::PROGRAM_ID) {
+        if system.title.as_ref().is_some_and(|title| zakuro_core::aim_mouse::ported(title.program_id())) {
             if let Some(library) = &mut system.recompiled {
                 if !zakuro_core::aim_mouse::PLACES.iter().all(|&address| library.interpret_at(address) > 0) {
                     log::warn!("the recompiled code lacks a function mouse aiming stops in, interpreting all of it");
@@ -1369,6 +1396,7 @@ impl App {
         }
         self.save_settings();
         self.active = self.settings.for_game(self.program_id());
+        show_log_window(self.settings.show_log);
         self.apply_layout();
     }
 

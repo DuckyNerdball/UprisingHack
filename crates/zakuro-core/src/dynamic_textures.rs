@@ -41,7 +41,10 @@ use zakuro_gpu::dynamic::{DynamicTextures, Image, Patch, Texture};
 use crate::services::prompts::{Host, Input, Label, MouseButton, Prompts};
 
 /// the configs Zakuro carries for a title, read before the mods folder's.
-const BUILT_IN: [(u64, &str, &str); 1] = [(0x0004_0000_0003_0100, "Kid Icarus: Uprising", include_str!("../../../kiu/dynamic_input_textures/kiu.json"))];
+const BUILT_IN: [(u64, &str, &str); 2] = [
+    (crate::aim_mouse::PROGRAM_ID, "Kid Icarus: Uprising", include_str!("../../../kiu/dynamic_input_textures/kiu.json")),
+    (crate::aim_mouse::UNDUB_PROGRAM_ID, "Kid Icarus: Uprising", include_str!("../../../kiu/dynamic_input_textures/kiu.json")),
+];
 
 /// the scale a texture is drawn at when the game's own is its base.
 const DEFAULT_SCALE: u32 = 4;

@@ -643,6 +643,9 @@ pub struct Settings {
     pub volume: f32,
     pub mute: bool,
     pub show_fps: bool,
+    /// the console window beside the game, where the log scrolls (Windows)
+    #[serde(default = "yes")]
+    pub show_log: bool,
     /// a picture behind the library
     pub background: Option<PathBuf>,
     /// how much of it shows, 0 to 1
@@ -698,6 +701,7 @@ impl Default for Settings {
             volume: 1.0,
             mute: false,
             show_fps: false,
+            show_log: true,
             background: None,
             background_opacity: 0.35,
             keys: Keys::default(),
@@ -1020,4 +1024,8 @@ mod tests {
         assert_eq!(back.volume, 0.25);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+fn yes() -> bool {
+    true
 }

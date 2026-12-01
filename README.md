@@ -15,7 +15,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 Get [**v0.2.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.2.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
-You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included.
+You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Press **Choose folder…** and pick the folder with your dump.
