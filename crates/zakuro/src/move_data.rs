@@ -133,6 +133,11 @@ impl Plan {
         let bytes = files.iter().map(|file| file.size).sum();
         (!files.is_empty()).then(|| Plan { places: places.clone(), files, bytes })
     }
+
+    /// the same places looked at again, for files that changed, came or went since
+    pub fn again(&self) -> Option<Plan> {
+        Plan::find(&self.places)
+    }
 }
 
 /// logs, and the files 3dsrecomp and the program step aside to (`*.old*`), stay behind
@@ -180,7 +185,7 @@ fn partial_dir(root: &Path) -> PathBuf {
 /// a failure or a cancel removes the copy and leaves the sources untouched
 pub fn move_into(plan: &Plan, root: &Path, delete: bool, progress: &Progress) -> Result<(), Failure> {
     let partial = partial_dir(root);
-    let copied = remove(&partial).and_then(|()| copy_all(plan, &partial, progress)).and_then(|()| check(plan, &partial));
+    let copied = remove(&partial).and_then(|()| copy_all(plan, &partial, progress)).and_then(|sizes| check(plan, &partial, &sizes));
     if let Err(error) = copied {
         let _ = remove(&partial);
         return Err(if progress.cancel.load(Ordering::Relaxed) { Failure::Cancelled } else { Failure::Failed(error.to_string()) });
@@ -196,22 +201,27 @@ pub fn move_into(plan: &Plan, root: &Path, delete: bool, progress: &Progress) ->
     Ok(())
 }
 
-fn copy_all(plan: &Plan, partial: &Path, progress: &Progress) -> std::io::Result<()> {
+/// copies each file, giving back how many bytes each one had when it was read, which may not be what the plan saw:
+/// a file can change after the window opened (another UprisingHack running writes its hints)
+fn copy_all(plan: &Plan, partial: &Path, progress: &Progress) -> std::io::Result<Vec<u64>> {
+    let mut sizes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
         let to = partial.join(&file.to);
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        copy_file(&file.from, &to, progress).map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", file.from.display())))?;
+        let size = copy_file(&file.from, &to, progress).map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", file.from.display())))?;
+        sizes.push(size);
     }
-    Ok(())
+    Ok(sizes)
 }
 
 /// a file copied a piece at a time, so the bar moves and a cancel stops it
-fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()> {
+fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<u64> {
     let mut reader = std::fs::File::open(from)?;
     let mut writer = std::fs::File::create(to)?;
     let mut buffer = vec![0; 1 << 20];
+    let mut size = 0;
     loop {
         if progress.cancel.load(Ordering::Relaxed) {
             return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
@@ -221,17 +231,19 @@ fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()>
             break;
         }
         writer.write_all(&buffer[..read])?;
+        size += read as u64;
         progress.copied.fetch_add(read as u64, Ordering::Relaxed);
     }
-    writer.flush()
+    writer.sync_all()?;
+    Ok(size)
 }
 
-/// each copied file has the size it had when the plan was made
-fn check(plan: &Plan, partial: &Path) -> std::io::Result<()> {
-    for file in &plan.files {
+/// each copy on disk has all the bytes read from its source
+fn check(plan: &Plan, partial: &Path, sizes: &[u64]) -> std::io::Result<()> {
+    for (file, &read) in plan.files.iter().zip(sizes) {
         let size = std::fs::metadata(partial.join(&file.to))?.len();
-        if size != file.size {
-            let message = format!("{} came out {size} bytes, not {}", file.from.display(), file.size);
+        if size != read {
+            let message = format!("the copy of {} came out {size} bytes, not {read}", file.from.display());
             return Err(std::io::Error::other(message));
         }
     }
@@ -483,6 +495,19 @@ mod tests {
         move_into(&Plan::find(&places).unwrap(), &root, true, &Progress::default()).unwrap();
         assert_eq!(read(&home.join(".local/share/UprisingHack/other.txt")), "not ours to move");
         assert!(!home.join(".local/share/UprisingHack/user").exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_file_that_changes_after_the_plan_still_moves() {
+        let home = scratch("changes");
+        let places = old_install(&home);
+        let root = home.join("portable/UserData");
+        let plan = Plan::find(&places).unwrap();
+        // another UprisingHack still running adds to its hints while the window is open
+        write(&home.join(".local/share/3dsrecomp/0004000000030100.hints"), "hints and more");
+        move_into(&plan, &root, false, &Progress::default()).unwrap();
+        assert_eq!(read(&root.join("3dsrecomp/0004000000030100.hints")), "hints and more");
         let _ = std::fs::remove_dir_all(&home);
     }
 
