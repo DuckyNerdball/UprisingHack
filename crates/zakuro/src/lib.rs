@@ -924,6 +924,14 @@ const GPU_FALLBACK: &str = "The 3D can't be drawn on the GPU, as Vulkan isn't wo
 Games run much slower that way, and texture packs are left out. Updating the graphics driver usually fixes it; the log says \
 what went wrong. To draw in software without this message, turn off \"Draw the 3D on the GPU\" in Settings, Graphics.";
 
+/// the title bar and taskbar icon; the exe's own icon (build.rs) only shows in Explorer
+fn window_icon() -> Option<winit::window::Icon> {
+    let png = include_bytes!("../../../kiu/branding/icon.png");
+    let image = image::load_from_memory(png).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -931,7 +939,10 @@ impl ApplicationHandler for App {
         }
 
         let size = self.window_size();
-        let mut attributes = Window::default_attributes().with_title("UprisingHack").with_inner_size(size);
+        let mut attributes = Window::default_attributes()
+            .with_title("UprisingHack")
+            .with_inner_size(size)
+            .with_window_icon(window_icon());
         if let Some((x, y)) = self.options.at {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }

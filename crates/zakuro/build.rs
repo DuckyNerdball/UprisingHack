@@ -8,5 +8,12 @@ fn main() {
             Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:{stack}"),
             _ => println!("cargo:rustc-link-arg-bins=-Wl,--stack,{stack}"),
         }
+        // the exe's icon in Explorer and the taskbar, from kiu/branding
+        let icon = "../../kiu/branding/icon.ico";
+        println!("cargo:rerun-if-changed={icon}");
+        winresource::WindowsResource::new()
+            .set_icon(icon)
+            .compile()
+            .expect("embed the Windows icon");
     }
 }
