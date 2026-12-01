@@ -1617,6 +1617,9 @@ impl Menus {
                 ui.separator();
                 ui.heading("Interface");
                 ui.checkbox(&mut settings.show_fps, "Show the frame rate");
+                if cfg!(windows) {
+                    ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+                }
                 ui.horizontal(|ui| {
                     ui.label("Library background");
                     match &settings.background {

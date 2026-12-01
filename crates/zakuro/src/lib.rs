@@ -176,6 +176,30 @@ pub fn run(linked: Option<Linked>) {
     run_with(linked, None)
 }
 
+/// shows or hides the console window the log scrolls in; only Windows has one.
+fn show_log_window(show: bool) {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
+        }
+        // SAFETY: both take no pointers of ours; a null window means no console
+        unsafe {
+            let window = GetConsoleWindow();
+            if !window.is_null() {
+                ShowWindow(window, if show { 5 } else { 0 }); // SW_SHOW, SW_HIDE
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = show;
+}
+
 /// runs the emulator like run does, w/ an overlay over the game
 pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     report::init();
@@ -196,6 +220,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         settings.console_id = hasher.finish() | 1;
         let _ = settings.save();
     }
+    show_log_window(settings.show_log);
 
     let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
     // the editor works on the data folder's layout; a normal launch, the port's
@@ -1369,6 +1394,7 @@ impl App {
         }
         self.save_settings();
         self.active = self.settings.for_game(self.program_id());
+        show_log_window(self.settings.show_log);
         self.apply_layout();
     }
 
