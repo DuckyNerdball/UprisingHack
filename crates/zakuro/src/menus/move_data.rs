@@ -35,7 +35,7 @@ impl MoveData {
     }
 
     /// how many more bytes UserData's drive needs, none when it has room or can't say
-    fn short_by(&self) -> Option<u64> {
+    pub fn short_by(&self) -> Option<u64> {
         self.free.filter(|&free| free < self.plan.bytes).map(|free| self.plan.bytes - free)
     }
 }

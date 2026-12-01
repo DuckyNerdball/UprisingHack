@@ -1284,6 +1284,20 @@ impl App {
         if self.moving.is_some() {
             return;
         }
+        // what's there now, not when the window opened
+        match data.plan.again() {
+            Some(plan) => data.plan = std::sync::Arc::new(plan),
+            None => {
+                data.state = menus::MoveState::Failed("the system's folders have nothing to move any more".to_owned());
+                return;
+            }
+        }
+        data.free = move_data::free_space(&data.root);
+        if data.short_by().is_some() {
+            // the window says how much more it needs
+            data.state = menus::MoveState::Asking;
+            return;
+        }
         let progress = std::sync::Arc::new(move_data::Progress::default());
         let (plan, root, delete, shared) = (data.plan.clone(), data.root.clone(), data.delete, progress.clone());
         data.state = menus::MoveState::Moving(progress);
