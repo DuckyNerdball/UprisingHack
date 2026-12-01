@@ -177,22 +177,24 @@ pub fn run(linked: Option<Linked>) {
 }
 
 /// shows or hides the console window the log scrolls in; only Windows has one.
+/// Windows Terminal hosts it in a tab behind a pseudo window that ShowWindow can't hide, so hiding lets the console go
+/// (its window closes once no program is left on it) and showing makes a new one
 fn show_log_window(show: bool) {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetConsoleWindow() -> *mut std::ffi::c_void;
+            fn AllocConsole() -> i32;
+            fn FreeConsole() -> i32;
         }
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
-        }
-        // SAFETY: both take no pointers of ours; a null window means no console
+        // SAFETY: none take pointers; the log writes to stderr by its handle each time, a gone console only loses lines
         unsafe {
-            let window = GetConsoleWindow();
-            if !window.is_null() {
-                ShowWindow(window, if show { 5 } else { 0 }); // SW_SHOW, SW_HIDE
+            let attached = !GetConsoleWindow().is_null();
+            if show && !attached {
+                AllocConsole();
+            } else if !show && attached {
+                FreeConsole();
             }
         }
     }
