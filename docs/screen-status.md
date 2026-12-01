@@ -65,7 +65,7 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Offering | ◐ | ✅ | ✅ | ✅ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. |
 | Records | ◐ | ✅ | ✅ | ✅ | Screen 31. A click picks a Row; the wheel scrolls the List. |
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
-| Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | Own F2 editor; dial drag checked. |
+| Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | Own F2 editor. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. |
 
 ## Not registered yet
 

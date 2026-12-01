@@ -1333,6 +1333,8 @@ impl System {
     }
 
     pub fn memory_fill(&mut self, start: u32, end: u32, value: u32, width: u32) {
+        let frames = self.frames;
+        let value = self.aim_mouse.as_mut().map_or(value, |aim_mouse| aim_mouse.memory_fill_value(frames, start, width, value));
         let linear_base = self.kernel.linear_base;
         let mut guest = GuestMemory {
             writes: 0,
