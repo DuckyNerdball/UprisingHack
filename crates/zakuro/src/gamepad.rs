@@ -1,11 +1,14 @@
-//! game controllers, any the system knows, read thru gilrs,
-//! plus the Switch's Pro Controller on macOS read from its reports, see pro_controller
+//! game controllers, read thru SDL3, which knows the layouts of Xbox,
+//! PlayStation and Switch controllers and their motion sensors, and the
+//! controllers Steam Input hands a game in place of the real ones.
 
-use gilrs::{Axis, Button, EventType, Gamepad, Gilrs};
-use zakuro_core::services::hid::{InputState, PadState};
+use sdl3::gamepad::{Axis, Button as SdlButton};
+use sdl3::sensor::SensorType;
+use zakuro_core::services::hid::InputState;
 use zakuro_core::services::prompts::{Direction, Input, Label, Prompts};
 
-use crate::pro_controller::{is_pro_controller, Controllers, Report};
+use serde::{Deserialize, Serialize};
+
 use crate::settings::PadButtons;
 
 /// how far a stick has to lean before it counts by default, some rest a
@@ -15,6 +18,53 @@ pub const DEADZONE: f32 = 0.15;
 /// how far a stick has to lean before the player counts as using the
 /// controller rather than the keyboard.
 const USE_LEAN: f32 = 0.5;
+
+/// a controller button, by where it sits: South is the bottom face button
+/// whatever is printed on it. Saved bindings name them as gilrs, which read
+/// the controllers before SDL, did, so the names stay.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum Button {
+    South,
+    East,
+    North,
+    West,
+    C,
+    Z,
+    LeftTrigger,
+    LeftTrigger2,
+    RightTrigger,
+    RightTrigger2,
+    Select,
+    Start,
+    Mode,
+    LeftThumb,
+    RightThumb,
+    DPadUp,
+    DPadDown,
+    DPadLeft,
+    DPadRight,
+    #[default]
+    Unknown,
+}
+
+/// the buttons SDL has, as the port names them. The triggers are axes.
+const BUTTONS: [(Button, SdlButton); 15] = [
+    (Button::South, SdlButton::South),
+    (Button::East, SdlButton::East),
+    (Button::North, SdlButton::North),
+    (Button::West, SdlButton::West),
+    (Button::LeftTrigger, SdlButton::LeftShoulder),
+    (Button::RightTrigger, SdlButton::RightShoulder),
+    (Button::Select, SdlButton::Back),
+    (Button::Start, SdlButton::Start),
+    (Button::Mode, SdlButton::Guide),
+    (Button::LeftThumb, SdlButton::LeftStick),
+    (Button::RightThumb, SdlButton::RightStick),
+    (Button::DPadUp, SdlButton::DPadUp),
+    (Button::DPadDown, SdlButton::DPadDown),
+    (Button::DPadLeft, SdlButton::DPadLeft),
+    (Button::DPadRight, SdlButton::DPadRight),
+];
 
 /// the names a controller's face buttons have printed on them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,23 +83,74 @@ impl Faces {
     }
 }
 
+/// what a controller holds at a moment: its buttons, and the left and
+/// right sticks, x and y from -1 to 1, up positive.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Report {
+    pub buttons: Vec<Button>,
+    pub left: [f32; 2],
+    pub right: [f32; 2],
+}
+
+/// what can be said of the controllers' gyroscopes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Gyroscope {
+    /// SDL could not start, so no controller can be read.
+    Unavailable,
+    NoController,
+    /// controllers, none with a gyroscope.
+    None,
+    /// the first controller with one, by name, and how fast it turns,
+    /// radians a second about its x (pitch), y (yaw) and z (roll), none
+    /// when it gave no reading.
+    Reading(String, Option<[f32; 3]>),
+}
+
+/// a controller SDL opened.
+struct Pad {
+    pad: sdl3::gamepad::Gamepad,
+    name: String,
+    faces: Faces,
+    /// it has a gyroscope, turned on.
+    gyroscope: bool,
+    /// a stick leaned past USE_LEAN at the last poll.
+    leaning: bool,
+}
+
+impl Pad {
+    fn report(&self) -> Report {
+        let pad = &self.pad;
+        let mut buttons: Vec<Button> = BUTTONS.iter().filter(|&&(_, button)| pad.button(button)).map(|&(button, _)| button).collect();
+        let pushed = |axis: Axis| pad.axis(axis) > i16::MAX / 2;
+        if pushed(Axis::TriggerLeft) {
+            buttons.push(Button::LeftTrigger2);
+        }
+        if pushed(Axis::TriggerRight) {
+            buttons.push(Button::RightTrigger2);
+        }
+        // SDL's y goes down, a Report's up
+        let lean = |axis: Axis| (pad.axis(axis) as f32 / i16::MAX as f32).clamp(-1.0, 1.0);
+        Report {
+            buttons,
+            left: [lean(Axis::LeftX), -lean(Axis::LeftY)],
+            right: [lean(Axis::RightX), -lean(Axis::RightY)],
+        }
+    }
+}
+
 pub struct Gamepads {
-    /// none when the system couldn't be asked for controllers
-    gilrs: Option<Gilrs>,
+    /// SDL and its gamepads, none when it could not start
+    sdl: Option<(sdl3::Sdl, sdl3::GamepadSubsystem)>,
+    pads: Vec<Pad>,
     buttons: PadButtons,
     /// the controller pressed or leaned since the last look, see used.
     used: Option<Faces>,
-    /// the d-pad directions an axis d-pad holds, up, down, left, right, so
-    /// it presses and lets go as a d-pad of buttons does.
-    dpad_axes: [bool; 4],
     /// a controller went away since the last look, see disconnected.
     gone: bool,
-    /// Pro Controllers read from their own reports, on macOS
-    pro: Controllers,
-    /// the buttons they held at the last poll, to tell which got pressed and let go since
-    pro_held: Vec<Button>,
-    /// the controller SDL reads, which gilrs's reading of gives way to
-    sdl: Option<SdlPad>,
+    /// the buttons held at the last poll, to tell which got pressed and let go since
+    held: Vec<Button>,
+    /// what each controller held at the last poll, read once a poll
+    reports: Vec<Report>,
 }
 
 /// how the sticks read: how far one leans before it counts, and how far the
@@ -68,109 +169,96 @@ impl Default for Sticks {
     }
 }
 
-/// the controller SDL reads for its gyroscope, as SDL reads its buttons
-/// and sticks, with its ids and name to tell gilrs's reading of it.
-#[derive(Debug, Clone)]
-pub struct SdlPad {
-    pub report: Report,
-    pub vendor: Option<u16>,
-    pub product: Option<u16>,
-    pub name: String,
-}
-
-/// is gilrs's reading of a controller left out: a Pro Controller's while
-/// one is read from its reports, and the one SDL reads, by its ids, or by
-/// gilrs knowing neither them nor its layout (a Pro Controller on Windows)
-fn left_out(pad: &Gamepad, reports: &[Report], sdl: Option<&SdlPad>) -> bool {
-    let pro = sdl.map_or(reports.len(), |_| reports.len() - 1) > 0;
-    (pro && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))
-        || sdl.is_some_and(|sdl| {
-            let same = pad.vendor_id().is_some() && pad.vendor_id() == sdl.vendor && pad.product_id() == sdl.product;
-            same || is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()) && is_pro_controller(sdl.vendor, sdl.product, &sdl.name)
-                || pad.uuid() == [0; 16]
-        })
-}
-
 impl Gamepads {
     pub fn new(buttons: PadButtons) -> Gamepads {
-        let gilrs = Gilrs::new()
+        // the window is winit's, not SDL's: SDL is to read the controllers
+        // whichever window has the focus, the frontend deciding what to do
+        // with them
+        sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+        let sdl = sdl3::init()
+            .and_then(|sdl| sdl.gamepad().map(|gamepads| (sdl, gamepads)))
             .inspect_err(|error| log::warn!("controllers are not available, {error}"))
             .ok();
-        Gamepads { gilrs, buttons, used: None, dpad_axes: [false; 4], gone: false, pro: Controllers::new(), pro_held: Vec::new(), sdl: None }
-    }
-
-    /// the controller SDL reads now, as it reads it, before each poll
-    pub fn set_sdl(&mut self, pad: Option<SdlPad>) {
-        self.sdl = pad;
-    }
-
-    /// the controllers read other than thru gilrs: Pro Controllers from
-    /// their reports on macOS, then the one SDL reads, last
-    fn reports(&self) -> Vec<Report> {
-        let mut reports = self.pro.reports();
-        reports.extend(self.sdl.as_ref().map(|sdl| sdl.report.clone()));
-        reports
+        let mut gamepads = Gamepads { sdl, pads: Vec::new(), buttons, used: None, gone: false, held: Vec::new(), reports: Vec::new() };
+        gamepads.scan();
+        gamepads
     }
 
     pub fn set_buttons(&mut self, buttons: PadButtons) {
         self.buttons = buttons;
     }
 
+    /// lets go of the controllers that went away and opens the ones that
+    /// came, each with its gyroscope turned on when it has one.
+    fn scan(&mut self) {
+        let Some((_, subsystem)) = &self.sdl else { return };
+        subsystem.update();
+        let before = self.pads.len();
+        self.pads.retain(|pad| pad.pad.connected());
+        if self.pads.len() < before {
+            log::info!("controller disconnected");
+            self.gone = true;
+        }
+        let open: Vec<_> = self.pads.iter().filter_map(|pad| pad.pad.id().ok()).collect();
+        for id in subsystem.gamepads().unwrap_or_default() {
+            if open.contains(&id) {
+                continue;
+            }
+            let pad = match subsystem.open(id) {
+                Ok(pad) => pad,
+                Err(error) => {
+                    log::warn!("a controller can't be opened, {error}");
+                    continue;
+                }
+            };
+            let name = pad.name().unwrap_or_else(|| "a controller".to_owned());
+            // SAFETY: the gamepad is open, as SDL_GamepadHasSensor needs
+            let gyroscope = unsafe { pad.has_sensor(SensorType::Gyroscope) } && pad.sensor_set_enabled(SensorType::Gyroscope, true).is_ok();
+            log::info!("controller connected, {name}{}", if gyroscope { ", with a gyroscope" } else { "" });
+            self.pads.push(Pad { faces: Faces::of(&name), pad, name, gyroscope, leaning: false });
+        }
+    }
+
     /// takes in what the controllers did since the last call, and returns
-    /// the buttons pressed (true) and let go (false) meanwhile, an axis
-    /// d-pad's as its buttons, and a Pro Controller's read from its reports.
+    /// the buttons pressed (true) and let go (false) meanwhile.
     pub fn poll(&mut self) -> Vec<(Button, bool)> {
+        self.scan();
+        self.reports = self.pads.iter().map(Pad::report).collect();
         let mut changed = Vec::new();
-        let reports = self.reports();
-        if let Some(gilrs) = &mut self.gilrs {
-            while let Some(event) = gilrs.next_event() {
-                // a Pro Controller read from its reports isn't read thru gilrs too
-                let left_out = left_out(&gilrs.gamepad(event.id), &reports, self.sdl.as_ref());
-                match event.event {
-                    EventType::ButtonPressed(button, _) if !left_out => {
-                        changed.push((button, true));
-                        self.used = Some(Faces::of(gilrs.gamepad(event.id).name()));
-                    }
-                    EventType::ButtonReleased(button, _) if !left_out => changed.push((button, false)),
-                    EventType::AxisChanged(axis @ (Axis::DPadX | Axis::DPadY), value, _) if !left_out => {
-                        let ways = match axis {
-                            Axis::DPadY => [(0, Button::DPadUp, value > 0.5), (1, Button::DPadDown, value < -0.5)],
-                            _ => [(2, Button::DPadLeft, value < -0.5), (3, Button::DPadRight, value > 0.5)],
-                        };
-                        for (at, button, held) in ways {
-                            if self.dpad_axes[at] != held {
-                                self.dpad_axes[at] = held;
-                                changed.push((button, held));
-                            }
-                        }
-                        if value.abs() > USE_LEAN {
-                            self.used = Some(Faces::of(gilrs.gamepad(event.id).name()));
-                        }
-                    }
-                    EventType::AxisChanged(_, value, _) if !left_out && value.abs() > USE_LEAN => {
-                        self.used = Some(Faces::of(gilrs.gamepad(event.id).name()));
-                    }
-                    EventType::Connected => {
-                        log::info!("controller connected, {}", gilrs.gamepad(event.id).name());
-                    }
-                    EventType::Disconnected => {
-                        log::info!("controller disconnected");
-                        self.gone = true;
-                        self.dpad_axes = [false; 4];
-                    }
-                    _ => {}
+        let mut held = Vec::new();
+        for (pad, report) in self.pads.iter_mut().zip(&self.reports) {
+            for &button in &report.buttons {
+                if held.contains(&button) {
+                    continue;
+                }
+                held.push(button);
+                if !self.held.contains(&button) {
+                    changed.push((button, true));
+                    self.used = Some(pad.faces);
                 }
             }
+            let leaning = [report.left, report.right].iter().any(|lean| lean[0].hypot(lean[1]) > USE_LEAN);
+            if leaning && !pad.leaning {
+                self.used = Some(pad.faces);
+            }
+            pad.leaning = leaning;
         }
-        // a Pro Controller's buttons pressed and let go since the last poll, as its reports have them
-        let held: Vec<Button> = reports.iter().flat_map(|report| report.buttons.iter().copied()).collect();
-        if held.iter().any(|button| !self.pro_held.contains(button)) {
-            self.used = Some(self.sdl.as_ref().map_or(Faces::Letters, |sdl| Faces::of(&sdl.name)));
-        }
-        changed.extend(held.iter().filter(|button| !self.pro_held.contains(button)).map(|&button| (button, true)));
-        changed.extend(self.pro_held.iter().filter(|button| !held.contains(button)).map(|&button| (button, false)));
-        self.pro_held = held;
+        changed.extend(self.held.iter().filter(|button| !held.contains(button)).map(|&button| (button, false)));
+        self.held = held;
         changed
+    }
+
+    /// what the controllers' gyroscopes give, the first one's that has one.
+    pub fn gyroscope(&self) -> Gyroscope {
+        if self.sdl.is_none() {
+            return Gyroscope::Unavailable;
+        }
+        let Some(pad) = self.pads.iter().find(|pad| pad.gyroscope) else {
+            return if self.pads.is_empty() { Gyroscope::NoController } else { Gyroscope::None };
+        };
+        let mut reading = [0.0f32; 3];
+        let read = pad.pad.sensor_get_data(SensorType::Gyroscope, &mut reading).is_ok();
+        Gyroscope::Reading(pad.name.clone(), read.then_some(reading))
     }
 
     /// whether a controller went away since the last call, whose buttons
@@ -215,21 +303,16 @@ impl Gamepads {
         prompts
     }
 
-    /// does a controller hold button down
+    /// does a controller hold button down, as of the last poll
     pub fn holding(&self, button: Button) -> bool {
-        let reports = self.reports();
-        reports.iter().any(|report| report.buttons.contains(&button))
-            || self.gilrs.as_ref().is_some_and(|gilrs| {
-                gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports, self.sdl.as_ref()) && pad.is_pressed(button))
-            })
+        self.held.contains(&button)
     }
 
     /// what the controllers hold down, over what the keyboard does: their
     /// buttons as the console's unless Action Bindings take them, and the
     /// sticks as the circle pad and C-stick.
     pub fn apply(&self, mut state: InputState, sticks: Sticks, acting: bool) -> InputState {
-        let reports = self.reports();
-        for report in &reports {
+        for report in &self.reports {
             if !acting {
                 for (button, bound) in self.buttons.map() {
                     if report.buttons.contains(&bound) {
@@ -239,59 +322,18 @@ impl Gamepads {
             }
             lean_sticks(&mut state, report.left, report.right, sticks);
         }
-        let Some(gilrs) = &self.gilrs else { return state };
-        for (_, pad) in gilrs.gamepads() {
-            if left_out(&pad, &reports, self.sdl.as_ref()) {
-                continue;
-            }
-            if !acting {
-                for (button, bound) in self.buttons.map() {
-                    if pad.is_pressed(bound) {
-                        state.buttons.set(button, true);
-                    }
-                }
-                // the d-pad of some controllers is a pair of axes
-                let dpad = [
-                    (PadState::RIGHT, pad.value(Axis::DPadX) > 0.5),
-                    (PadState::LEFT, pad.value(Axis::DPadX) < -0.5),
-                    (PadState::UP, pad.value(Axis::DPadY) > 0.5),
-                    (PadState::DOWN, pad.value(Axis::DPadY) < -0.5),
-                ];
-                for (button, held) in dpad {
-                    if held {
-                        state.buttons.set(button, true);
-                    }
-                }
-            }
-            let left = [pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY)];
-            let right = [pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)];
-            lean_sticks(&mut state, left, right, sticks);
-        }
         state
     }
-}
 
-impl Gamepads {
     /// a stick as it leans on the controller leaning it furthest, up
     /// positive, before any dead zone.
     pub fn stick(&self, stick: crate::bindings::Stick) -> [f32; 2] {
         use crate::bindings::Stick;
         let mut furthest = [0.0f32; 2];
-        let mut take = |lean: [f32; 2]| {
+        for report in &self.reports {
+            let lean = match stick { Stick::Left => report.left, Stick::Right => report.right };
             if lean[0].hypot(lean[1]) > furthest[0].hypot(furthest[1]) {
                 furthest = lean;
-            }
-        };
-        let reports = self.reports();
-        for report in &reports {
-            take(match stick { Stick::Left => report.left, Stick::Right => report.right });
-        }
-        if let Some(gilrs) = &self.gilrs {
-            for (_, pad) in gilrs.gamepads().filter(|(_, pad)| !left_out(pad, &reports, self.sdl.as_ref())) {
-                take(match stick {
-                    Stick::Left => [pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY)],
-                    Stick::Right => [pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)],
-                });
             }
         }
         furthest
@@ -420,14 +462,12 @@ pub fn label(button: Button, faces: Faces) -> Label {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zakuro_core::services::hid::PadState;
 
     /// w/ no controller, or no way to ask for one, the keyboard's input goes thru as it was
     #[test]
     fn no_controller_leaves_the_keyboard_alone() {
         let gamepads = Gamepads::new(PadButtons::default());
-        if gamepads.gilrs.as_ref().is_some_and(|gilrs| gilrs.gamepads().next().is_some()) {
-            return;
-        }
         let state = InputState { buttons: PadState::A, circle_x: 1.0, circle_y: 0.0, touch: Some((1, 2)), ..InputState::default() };
         let applied = gamepads.apply(state, Sticks::default(), false);
         assert_eq!(applied.buttons, PadState::A);
@@ -472,6 +512,20 @@ mod tests {
         assert_eq!(prompts.get(Input::A), &Label::Round("A".into()));
         assert_eq!(prompts.get(Input::DPad), &Input::DPad.console(), "a d-pad apart stays the console's");
         assert_eq!(prompts.get(Input::Up), &Label::Round("Y".into()));
+    }
+
+    /// bindings saved when gilrs read the controllers name buttons as it
+    /// did, and load as the same buttons.
+    #[test]
+    fn saved_buttons_keep_their_names() {
+        #[derive(Serialize, Deserialize, PartialEq, Debug)]
+        struct Saved {
+            pad: Vec<Button>,
+        }
+        let text = "pad = [\"South\", \"LeftTrigger2\", \"DPadUp\", \"Mode\", \"Select\", \"RightThumb\"]\n";
+        let saved: Saved = toml::from_str(text).unwrap();
+        assert_eq!(saved.pad, [Button::South, Button::LeftTrigger2, Button::DPadUp, Button::Mode, Button::Select, Button::RightThumb]);
+        assert_eq!(toml::to_string(&saved).unwrap(), text.replace("\", \"", "\", \""));
     }
 
     #[test]

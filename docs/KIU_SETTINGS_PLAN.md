@@ -65,7 +65,7 @@ These are starting anchors, not claims that the new Screens or input behavior al
 | `crates/zakuro/src/settings.rs` | Existing host preferences, virtual-button `Keys`/`PadButtons`, TOML load/save; new preferences must reuse the persistence convention |
 | `crates/zakuro/src/lib.rs` | Applies host settings, creates AimMouse, reads environment preferences, handles Esc, gamepad polling and save-state loads |
 | `crates/zakuro/src/input.rs` | Current keyboard-to-3DS mapping; migrate affected consumers to action bindings |
-| `crates/zakuro/src/gamepad.rs` | gilrs buttons/axes, fixed dead zone, device-family hints; physical gyro acquisition not established |
+| `crates/zakuro/src/gamepad.rs` | SDL3 buttons, sticks and gyroscopes (gilrs until 1 December), fixed dead zone, device-family hints |
 | `crates/zakuro/src/menus.rs` | Existing Frontend Menu settings and rebinding; remove the normal-player duplicate path after cutover, retain explicit diagnostic/recovery functions |
 | `crates/zakuro-core/src/aim_mouse.rs` | Native input hooks, camera behavior, host gestures and Screen interaction |
 | `crates/zakuro-core/src/aim_mouse/screen_transform.rs` | Existing ScreenSpec registry and Placement contract |

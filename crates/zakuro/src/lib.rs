@@ -16,7 +16,6 @@ mod menus;
 mod preferences;
 mod microphone;
 mod present;
-mod pro_controller;
 mod recompile;
 mod report;
 mod settings;
@@ -1474,7 +1473,7 @@ impl App {
 
     /// the buttons that press and go back in Zakuro's windows: the player's
     /// Confirm and Back with Action Bindings, the console's A and B without.
-    fn menu_buttons(&self) -> (Vec<gilrs::Button>, Vec<gilrs::Button>) {
+    fn menu_buttons(&self) -> (Vec<gamepad::Button>, Vec<gamepad::Button>) {
         if !self.keyboard.acting() {
             return (vec![self.settings.pad.a], vec![self.settings.pad.b]);
         }
@@ -1571,9 +1570,8 @@ impl App {
         if std::mem::take(&mut self.menus.calibrate_gyro) {
             self.gyro.calibrate();
         }
-        self.gyro.update();
-        // the controller SDL opened for its gyroscope is read through SDL
-        self.gamepads.set_sdl(self.gyro.report());
+        let buttons = self.gamepads.poll();
+        self.gyro.update(self.gamepads.gyroscope());
         self.menus.gyro_status = match (self.gyro.status(), self.gyro.controller()) {
             (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}, turning {:.0}°/s", self.gyro.speed()),
             (gyro::Status::Calibrating, _) => "Gyroscope: calibrating, keep the controller still".to_owned(),
@@ -1581,7 +1579,6 @@ impl App {
             (gyro::Status::NoController, _) => "No controller connected".to_owned(),
             (gyro::Status::Unavailable, _) | (gyro::Status::Ready, None) => "Controller gyroscopes can't be read on this system".to_owned(),
         };
-        let buttons = self.gamepads.poll();
         if self.menus.rebinding_action.is_some_and(|(action, ..)| action.stick()) {
             if let Some(stick) = self.gamepads.stick_leaning() {
                 self.capture_binding(bindings::Source::Stick(stick));
@@ -1591,16 +1588,15 @@ impl App {
         let (confirm, back) = self.menu_buttons();
         // Select and Start together open and close the Frontend Menu, for a
         // controller whose Home button is the system's
-        let held = |app: &Self, button: gilrs::Button| app.gamepads.holding(button) || app.gyro.holding(button);
-        let chord = held(self, gilrs::Button::Select) && held(self, gilrs::Button::Start);
+        let chord = self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
         let chord_started = chord && !self.menu_chord;
         self.menu_chord = chord;
         for (button, pressed) in buttons {
             // the second of the two going down is the chord's, not a press
-            if pressed && chord && matches!(button, gilrs::Button::Select | gilrs::Button::Start) {
+            if pressed && chord && matches!(button, gamepad::Button::Select | gamepad::Button::Start) {
                 continue;
             }
-            if pressed && button == gilrs::Button::Mode && self.menus.rebinding_action.take().is_some() {
+            if pressed && button == gamepad::Button::Mode && self.menus.rebinding_action.take().is_some() {
                 continue;
             }
             if pressed && self.menus.rebinding_action.is_some_and(|(action, ..)| action.stick()) {
@@ -1610,13 +1606,13 @@ impl App {
             if pressed && self.capture_binding(bindings::Source::Pad(button)) {
                 continue;
             }
-            if navigating && button != gilrs::Button::Mode {
+            if navigating && button != gamepad::Button::Mode {
                 if let Some(nav) = self.menu_pad.button(button, pressed, &confirm, &back) {
                     self.menu_nav(nav);
                     continue;
                 }
             }
-            if pressed && button == gilrs::Button::Mode && self.game.is_some() {
+            if pressed && button == gamepad::Button::Mode && self.game.is_some() {
                 self.toggle_frontend_menu();
             } else if self.keyboard.acting() {
                 let to_game = !self.menus.any_open();
@@ -2628,11 +2624,11 @@ impl App {
             self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
         // Tab or a controller's right trigger, or the right stick's click
         // while ZR has the trigger, whichever no binding is on
-        let free = |button: gilrs::Button| match self.keyboard.acting() {
+        let free = |button: gamepad::Button| match self.keyboard.acting() {
             true => !self.settings.pc.bindings.binds(bindings::Source::Pad(button)),
             false => self.settings.pad.map().iter().all(|&(_, bound)| bound != button),
         };
-        let trigger = [gilrs::Button::RightTrigger2, gilrs::Button::RightThumb].into_iter().find(|&button| free(button));
+        let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
         let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
@@ -2817,13 +2813,7 @@ impl App {
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
                 let mut input = self.gamepads.apply(self.keyboard.state(), sticks, self.keyboard.acting());
-                // Gyro Aim's hold, a key's or a button's as gilrs or SDL reads it
-                let gyro = &self.gyro;
-                let held = self.keyboard.gyro_held()
-                    || self.settings.pc.bindings.sources(bindings::Device::Controller, bindings::Action::GyroAim).iter().any(|&source| {
-                        matches!(source, bindings::Source::Pad(button) if gyro.holding(button))
-                    });
-                let turning = self.gyro.turning(aim, battle, held);
+                let turning = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
                 match game.system.aim_mouse.as_mut() {
                     // in Kid Icarus's battles the aiming stick (and the Aim
                     // keys) and the gyro aim through the port's own hooks,

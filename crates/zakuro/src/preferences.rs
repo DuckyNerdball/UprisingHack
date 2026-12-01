@@ -290,7 +290,7 @@ mod tests {
         settings.keys.a = KeyCode::KeyK;
         let bindings = &mut settings.pc.bindings;
         bindings.assign(Action::Attack, 0, Source::Key(KeyCode::KeyK), Resolve::Replace).unwrap();
-        bindings.assign(Action::Attack, 0, Source::Pad(gilrs::Button::West), Resolve::Replace).unwrap();
+        bindings.assign(Action::Attack, 0, Source::Pad(crate::gamepad::Button::West), Resolve::Replace).unwrap();
         settings.volume = 0.3;
         settings.scale = 4;
         settings.pc.aim = Aim {
@@ -336,14 +336,14 @@ mod tests {
         assert_eq!(settings.pc.aim.idol_view_sensitivity, 1.0);
         assert!(!settings.pc.aim.mouse_invert_x, "the mouse's inversion is the keyboard's");
         assert!(settings.pc.aim.stick_invert_y, "the stick's is the controller's");
-        assert_eq!(attack(&settings, Device::Controller), Source::Pad(gilrs::Button::West));
+        assert_eq!(attack(&settings, Device::Controller), Source::Pad(crate::gamepad::Button::West));
         assert_eq!(settings.pc.aim.dead_zone, 0.3);
         assert_eq!(settings.pc.aim.gyro, GyroMode::Hold, "the gyro is the controller's");
         assert_eq!(settings.keys.a, KeyCode::KeyK, "other titles' console keys are not the PC Preferences");
 
         let mut settings = customised();
         Category::Controller.restore_defaults(&mut settings);
-        assert_eq!(attack(&settings, Device::Controller), Source::Pad(gilrs::Button::RightTrigger2));
+        assert_eq!(attack(&settings, Device::Controller), Source::Pad(crate::gamepad::Button::RightTrigger2));
         assert_eq!(settings.pc.aim.dead_zone, 0.15);
         assert_eq!(attack(&settings, Device::KeyboardMouse), Source::Key(KeyCode::KeyK));
         assert_eq!(settings.pc.aim.air_mouse_sensitivity, 2.0);
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(settings.volume, 0.4);
         let bindings = &settings.pc.bindings;
         assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Attack)[0], Source::Key(KeyCode::KeyK));
-        assert_eq!(bindings.sources(Device::Controller, Action::Confirm), &[Source::Pad(gilrs::Button::South)]);
+        assert_eq!(bindings.sources(Device::Controller, Action::Confirm), &[Source::Pad(crate::gamepad::Button::South)]);
         assert_eq!(settings.pc.review, vec!["R".to_owned()]);
         assert_eq!(settings.pc.presentation, Presentation::default());
 
