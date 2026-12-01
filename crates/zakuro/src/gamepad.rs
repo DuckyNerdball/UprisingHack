@@ -48,6 +48,8 @@ pub struct Gamepads {
     pro: Controllers,
     /// the buttons they held at the last poll, to tell which got pressed and let go since
     pro_held: Vec<Button>,
+    /// the controller SDL reads, which gilrs's reading of gives way to
+    sdl: Option<SdlPad>,
 }
 
 /// how the sticks read: how far one leans before it counts, and how far the
@@ -66,9 +68,27 @@ impl Default for Sticks {
     }
 }
 
-/// is gilrs's reading of a controller left out, a Pro Controller's while one is read from its reports
-fn left_out(pad: &Gamepad, reports: &[Report]) -> bool {
-    !reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name())
+/// the controller SDL reads for its gyroscope, as SDL reads its buttons
+/// and sticks, with its ids and name to tell gilrs's reading of it.
+#[derive(Debug, Clone)]
+pub struct SdlPad {
+    pub report: Report,
+    pub vendor: Option<u16>,
+    pub product: Option<u16>,
+    pub name: String,
+}
+
+/// is gilrs's reading of a controller left out: a Pro Controller's while
+/// one is read from its reports, and the one SDL reads, by its ids, or by
+/// gilrs knowing neither them nor its layout (a Pro Controller on Windows)
+fn left_out(pad: &Gamepad, reports: &[Report], sdl: Option<&SdlPad>) -> bool {
+    let pro = sdl.map_or(reports.len(), |_| reports.len() - 1) > 0;
+    (pro && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))
+        || sdl.is_some_and(|sdl| {
+            let same = pad.vendor_id().is_some() && pad.vendor_id() == sdl.vendor && pad.product_id() == sdl.product;
+            same || is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()) && is_pro_controller(sdl.vendor, sdl.product, &sdl.name)
+                || pad.uuid() == [0; 16]
+        })
 }
 
 impl Gamepads {
@@ -76,7 +96,20 @@ impl Gamepads {
         let gilrs = Gilrs::new()
             .inspect_err(|error| log::warn!("controllers are not available, {error}"))
             .ok();
-        Gamepads { gilrs, buttons, used: None, dpad_axes: [false; 4], gone: false, pro: Controllers::new(), pro_held: Vec::new() }
+        Gamepads { gilrs, buttons, used: None, dpad_axes: [false; 4], gone: false, pro: Controllers::new(), pro_held: Vec::new(), sdl: None }
+    }
+
+    /// the controller SDL reads now, as it reads it, before each poll
+    pub fn set_sdl(&mut self, pad: Option<SdlPad>) {
+        self.sdl = pad;
+    }
+
+    /// the controllers read other than thru gilrs: Pro Controllers from
+    /// their reports on macOS, then the one SDL reads, last
+    fn reports(&self) -> Vec<Report> {
+        let mut reports = self.pro.reports();
+        reports.extend(self.sdl.as_ref().map(|sdl| sdl.report.clone()));
+        reports
     }
 
     pub fn set_buttons(&mut self, buttons: PadButtons) {
@@ -88,11 +121,11 @@ impl Gamepads {
     /// d-pad's as its buttons, and a Pro Controller's read from its reports.
     pub fn poll(&mut self) -> Vec<(Button, bool)> {
         let mut changed = Vec::new();
-        let reports = self.pro.reports();
+        let reports = self.reports();
         if let Some(gilrs) = &mut self.gilrs {
             while let Some(event) = gilrs.next_event() {
                 // a Pro Controller read from its reports isn't read thru gilrs too
-                let left_out = left_out(&gilrs.gamepad(event.id), &reports);
+                let left_out = left_out(&gilrs.gamepad(event.id), &reports, self.sdl.as_ref());
                 match event.event {
                     EventType::ButtonPressed(button, _) if !left_out => {
                         changed.push((button, true));
@@ -132,7 +165,7 @@ impl Gamepads {
         // a Pro Controller's buttons pressed and let go since the last poll, as its reports have them
         let held: Vec<Button> = reports.iter().flat_map(|report| report.buttons.iter().copied()).collect();
         if held.iter().any(|button| !self.pro_held.contains(button)) {
-            self.used = Some(Faces::Letters);
+            self.used = Some(self.sdl.as_ref().map_or(Faces::Letters, |sdl| Faces::of(&sdl.name)));
         }
         changed.extend(held.iter().filter(|button| !self.pro_held.contains(button)).map(|&button| (button, true)));
         changed.extend(self.pro_held.iter().filter(|button| !held.contains(button)).map(|&button| (button, false)));
@@ -184,10 +217,10 @@ impl Gamepads {
 
     /// does a controller hold button down
     pub fn holding(&self, button: Button) -> bool {
-        let reports = self.pro.reports();
+        let reports = self.reports();
         reports.iter().any(|report| report.buttons.contains(&button))
             || self.gilrs.as_ref().is_some_and(|gilrs| {
-                gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports) && pad.is_pressed(button))
+                gilrs.gamepads().any(|(_, pad)| !left_out(&pad, &reports, self.sdl.as_ref()) && pad.is_pressed(button))
             })
     }
 
@@ -195,7 +228,7 @@ impl Gamepads {
     /// buttons as the console's unless Action Bindings take them, and the
     /// sticks as the circle pad and C-stick.
     pub fn apply(&self, mut state: InputState, sticks: Sticks, acting: bool) -> InputState {
-        let reports = self.pro.reports();
+        let reports = self.reports();
         for report in &reports {
             if !acting {
                 for (button, bound) in self.buttons.map() {
@@ -208,7 +241,7 @@ impl Gamepads {
         }
         let Some(gilrs) = &self.gilrs else { return state };
         for (_, pad) in gilrs.gamepads() {
-            if left_out(&pad, &reports) {
+            if left_out(&pad, &reports, self.sdl.as_ref()) {
                 continue;
             }
             if !acting {
@@ -249,12 +282,12 @@ impl Gamepads {
                 furthest = lean;
             }
         };
-        let reports = self.pro.reports();
+        let reports = self.reports();
         for report in &reports {
             take(match stick { Stick::Left => report.left, Stick::Right => report.right });
         }
         if let Some(gilrs) = &self.gilrs {
-            for (_, pad) in gilrs.gamepads().filter(|(_, pad)| !left_out(pad, &reports)) {
+            for (_, pad) in gilrs.gamepads().filter(|(_, pad)| !left_out(pad, &reports, self.sdl.as_ref())) {
                 take(match stick {
                     Stick::Left => [pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY)],
                     Stick::Right => [pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)],

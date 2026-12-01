@@ -30,6 +30,29 @@ const STILL_SPREAD: f32 = 1.5;
 /// controller is turning slowly, not resting.
 const REST_MOST: f32 = 6.0;
 
+/// gilrs's buttons as SDL names them, both by where they sit.
+const BUTTONS: [(gilrs::Button, sdl3::gamepad::Button); 15] = {
+    use gilrs::Button as G;
+    use sdl3::gamepad::Button as S;
+    [
+        (G::South, S::South),
+        (G::East, S::East),
+        (G::North, S::North),
+        (G::West, S::West),
+        (G::LeftTrigger, S::LeftShoulder),
+        (G::RightTrigger, S::RightShoulder),
+        (G::Select, S::Back),
+        (G::Start, S::Start),
+        (G::Mode, S::Guide),
+        (G::LeftThumb, S::LeftStick),
+        (G::RightThumb, S::RightStick),
+        (G::DPadUp, S::DPadUp),
+        (G::DPadDown, S::DPadDown),
+        (G::DPadLeft, S::DPadLeft),
+        (G::DPadRight, S::DPadRight),
+    ]
+};
+
 /// how often the log says what the gyroscope reads.
 const LOG_EVERY: Duration = Duration::from_secs(5);
 
@@ -234,30 +257,36 @@ impl Gyro {
     /// reads it. gilrs may not know a controller's layout (a Pro Controller
     /// on Windows goes by a default mapping) where SDL does.
     pub fn holding(&self, button: gilrs::Button) -> bool {
-        use gilrs::Button as G;
-        use sdl3::gamepad::{Axis, Button as S};
-        let Some((pad, _)) = &self.pad else { return false };
-        let pressed = |button: S| pad.button(button);
-        match button {
-            G::South => pressed(S::South),
-            G::East => pressed(S::East),
-            G::North => pressed(S::North),
-            G::West => pressed(S::West),
-            G::LeftTrigger => pressed(S::LeftShoulder),
-            G::RightTrigger => pressed(S::RightShoulder),
-            G::LeftTrigger2 => pad.axis(Axis::TriggerLeft) > i16::MAX / 2,
-            G::RightTrigger2 => pad.axis(Axis::TriggerRight) > i16::MAX / 2,
-            G::Select => pressed(S::Back),
-            G::Start => pressed(S::Start),
-            G::Mode => pressed(S::Guide),
-            G::LeftThumb => pressed(S::LeftStick),
-            G::RightThumb => pressed(S::RightStick),
-            G::DPadUp => pressed(S::DPadUp),
-            G::DPadDown => pressed(S::DPadDown),
-            G::DPadLeft => pressed(S::DPadLeft),
-            G::DPadRight => pressed(S::DPadRight),
-            _ => false,
+        self.report().is_some_and(|pad| pad.report.buttons.contains(&button))
+    }
+
+    /// the controller read for its gyroscope, its buttons and sticks as
+    /// SDL reads them. Opening it for its gyroscope switches a Pro
+    /// Controller to reports its HID descriptor doesn't describe, so gilrs
+    /// can no longer read it, and this reading takes the place of gilrs's.
+    pub fn report(&self) -> Option<crate::gamepad::SdlPad> {
+        use sdl3::gamepad::Axis;
+        let (pad, name) = self.pad.as_ref()?;
+        let mut buttons: Vec<gilrs::Button> = BUTTONS.iter().filter(|&&(_, button)| pad.button(button)).map(|&(button, _)| button).collect();
+        let pushed = |axis: Axis| pad.axis(axis) > i16::MAX / 2;
+        if pushed(Axis::TriggerLeft) {
+            buttons.push(gilrs::Button::LeftTrigger2);
         }
+        if pushed(Axis::TriggerRight) {
+            buttons.push(gilrs::Button::RightTrigger2);
+        }
+        // SDL's y goes down, a Report's up
+        let lean = |axis: Axis| (pad.axis(axis) as f32 / i16::MAX as f32).clamp(-1.0, 1.0);
+        Some(crate::gamepad::SdlPad {
+            report: crate::pro_controller::Report {
+                buttons,
+                left: [lean(Axis::LeftX), -lean(Axis::LeftY)],
+                right: [lean(Axis::RightX), -lean(Axis::RightY)],
+            },
+            vendor: pad.vendor_id(),
+            product: pad.product_id(),
+            name: name.clone(),
+        })
     }
 }
 

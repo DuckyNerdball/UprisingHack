@@ -1572,6 +1572,8 @@ impl App {
             self.gyro.calibrate();
         }
         self.gyro.update();
+        // the controller SDL opened for its gyroscope is read through SDL
+        self.gamepads.set_sdl(self.gyro.report());
         self.menus.gyro_status = match (self.gyro.status(), self.gyro.controller()) {
             (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}, turning {:.0}°/s", self.gyro.speed()),
             (gyro::Status::Calibrating, _) => "Gyroscope: calibrating, keep the controller still".to_owned(),
