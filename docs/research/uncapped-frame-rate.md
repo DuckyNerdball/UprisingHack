@@ -229,7 +229,7 @@ That gives two results:
     Under the variable step, Auto uses FIFO for locks and caps and mailbox for Uncapped. Otherwise Auto keeps the
     old default, mailbox where there is one. `ZAKURO_PRESENT_MODE` still overrides it.
 
-**Fallback and save states (1 December, [ADR 0015](../adr/0015-high-refresh-mode-by-a-variable-step-on-by-default.md)).**
+**Fallback and save states (1 December, [ADR 0016](../adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).**
 A build the patch's words don't match keeps the variable step off and the console's pacing; before, the frontend still
 ran a guest frame a host refresh, and the unpatched game counted those vblanks as console frames (2.4× fast at 144 Hz).
 The vsync manager's rate and interval are set once at boot, so a state saved at 30 FPS kept 30 and 2 under the patched

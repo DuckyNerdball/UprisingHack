@@ -15,7 +15,7 @@
 //! presents on every vblank: turning the variable step on writes the
 //! patch's words itself, so the 60 FPS Mod isn't needed. A build of the
 //! game they don't match is left alone, and the variable step stays off so
-//! the game keeps the console's timing (docs/adr/0015).
+//! the game keeps the console's timing (docs/adr/0016).
 
 use super::{read_word, System};
 use crate::CYCLES_PER_FRAME;

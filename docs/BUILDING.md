@@ -81,6 +81,10 @@ well below full speed.
 
 ## 5. Optional: the 60 FPS patch
 
+Since 0.3.0 you don't need this step: High Refresh Mode writes the same
+words into the game's code when it starts ([ADR 0016](adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
+An installed 60 FPS Mod still works and is used as it is.
+
 The patch is generated from your own `code.bin`, after the script checks
 that the words it changes are the original ones. From `kiu/`:
 
