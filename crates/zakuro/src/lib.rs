@@ -1502,7 +1502,7 @@ impl App {
         }
         // Kid Icarus runs a guest frame a host refresh, the game moving by the time it lasted, with the 60 FPS patch
         // written in for it: no Mod needed
-        // a build the patch doesn't match keeps the game's own timing (ADR 0015)
+        // a build the patch doesn't match keeps the game's own timing (ADR 0016)
         if system.aim_mouse.is_some() {
             system.set_variable_step(true);
             if system.variable_step() {
