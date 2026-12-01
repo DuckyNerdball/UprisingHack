@@ -73,7 +73,7 @@ fn stage_text(job: &Job) -> String {
 }
 
 const WIDTH: f32 = 520.0;
-const BUTTON: Vec2 = Vec2::new(360.0, 38.0);
+const BUTTON: Vec2 = Vec2::new(360.0, 34.0);
 const SMALL: Vec2 = Vec2::new(112.0, 30.0);
 
 impl Menus {
@@ -122,15 +122,15 @@ impl Menus {
                     ctx.load_texture("uprisinghack logo", pixels, egui::TextureOptions::LINEAR)
                 });
                 let logo = logo.id();
-                egui::ScrollArea::vertical().max_height((screen.height() - 72.0).max(180.0)).auto_shrink([false, true]).show(ui, |ui| {
+                ui.scope(|ui| {
                     ui.vertical_centered(|ui| {
-                        ui.add(egui::Image::new((logo, Vec2::splat(56.0))).corner_radius(12));
+                        ui.add(egui::Image::new((logo, Vec2::splat(48.0))).corner_radius(12));
                         ui.add_space(6.0);
                         look::title(ui, "Kid Icarus: Uprising");
                         ui.add_space(4.0);
                         ui.label(RichText::new("UprisingHack setup").size(14.0).color(SOFT));
                     });
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
 
                     if let Some(problem) = &self.setup.problem {
                         look::panel(ui, PROBLEM, |ui| {
@@ -152,7 +152,7 @@ impl Menus {
                             ui.label("UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file.");
                             ui.add_space(4.0);
                             ui.label(RichText::new("Drop it on this window or choose it below. UprisingHack remembers where it is, so leave it there. Its update can sit next to it.").color(SOFT));
-                            ui.add_space(14.0);
+                            ui.add_space(10.0);
                             if centred(ui, |ui| look::button(ui, "Choose your dump…", BUTTON, true)).clicked() {
                                 actions.push(Action::ChooseDump);
                             }
@@ -163,7 +163,7 @@ impl Menus {
                             ui.label("UprisingHack turns the game's code into native code once, and again after each update. It takes about ten minutes, and the game starts when it's done.");
                             ui.add_space(12.0);
                             look::progress(ui, job.stage().fraction(), &stage_text(job));
-                            ui.add_space(14.0);
+                            ui.add_space(10.0);
                             if let Some(wanted) = &wanted {
                                 if centred(ui, |ui| look::button(ui, "Play now, slower until it's done", BUTTON, false)).clicked() {
                                     actions.push(Action::Play(wanted.path.clone()));
@@ -185,7 +185,7 @@ impl Menus {
                                 ui.add_space(4.0);
                                 ui.label(error.as_str());
                             });
-                            ui.add_space(14.0);
+                            ui.add_space(10.0);
                             if let Some(wanted) = &wanted {
                                 if centred(ui, |ui| look::button(ui, "Try again", BUTTON, true)).clicked() {
                                     actions.push(Action::Recompile(vec![wanted.clone()]));
@@ -204,7 +204,7 @@ impl Menus {
                                     Built::No => ("Not recompiled yet. Recompiling takes about ten minutes, and the game runs much slower without it.", "Recompile", "Play without recompiling (slower)"),
                                 };
                                 ui.label(line);
-                                ui.add_space(14.0);
+                                ui.add_space(10.0);
                                 let (first, second) = if *built == Built::Current {
                                     (Action::Play(wanted.path.clone()), Action::Recompile(vec![wanted.clone()]))
                                 } else {
@@ -222,7 +222,7 @@ impl Menus {
                     }
 
                     if let Some(dump) = dump {
-                        ui.add_space(14.0);
+                        ui.add_space(10.0);
                         look::panel(ui, Color32::TRANSPARENT, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("Dump").strong());
@@ -235,7 +235,7 @@ impl Menus {
                             });
                     }
 
-                    ui.add_space(16.0);
+                    ui.add_space(12.0);
                     let (rule, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
                     ui.painter().hline(rule.x_range(), rule.center().y, egui::Stroke::new(1.0, Color32::from_white_alpha(40)));
                     ui.add_space(12.0);
@@ -302,11 +302,11 @@ mod tests {
         assert!(matches!(step(dump, Some(&cancelled), false, Built::No), Step::Ready(Built::No)));
     }
 
-    /// each step of the card draws, and the card stays inside a short window, scrolling in it
+    /// each step of the card draws, whole and w/o scrolling, inside a 640 by 480 window
     #[test]
-    fn every_step_draws_inside_a_short_window() {
+    fn every_step_draws_inside_a_small_window() {
         let ctx = egui::Context::default();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 360.0));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 480.0));
         let id = 0x0004_0000_0003_0100;
         let jobs = [
             vec![],
@@ -322,7 +322,7 @@ mod tests {
             (Some("kiu.cia"), Built::Current, None),
         ] {
             for jobs in &jobs {
-                let setup = Setup { problem: problem.map(str::to_owned), dropping: true, program_id: dump.map(|_| id), built, ..Setup::default() };
+                let setup = Setup { problem: problem.map(str::to_owned), dropping: false, program_id: dump.map(|_| id), built, ..Setup::default() };
                 let mut menus = Menus { setup, ..Menus::default() };
                 let settings = Settings { dump: dump.map(std::path::PathBuf::from), ..Settings::default() };
                 for _ in 0..3 {
