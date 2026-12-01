@@ -183,7 +183,8 @@ A fixed N Hz is only a test setting, never a player option. The prototype skips 
 - **Frontend** (`crates/zakuro/src/lib.rs`, `ZAKURO_VARIABLE_STEP=1`): `step_at_variable_rate` runs one guest frame
   per host refresh. The frame lasts as long as the real time since the last one, capped at 200 ms with a 1/480 s
   floor, then is presented. The pace is the display's, or the High Refresh Mode cap's; a display that doesn't wait
-  (VRR, mailbox) gets frames as fast as the game runs, up to the cap. Fast forward keeps the old fixed-step path.
+  (VRR, mailbox) gets frames as fast as the game runs, up to the cap. Fast forward and pauses run the console's fixed frames again (1 December: before that, fast forward kept
+  the last refresh's length and ran n refreshes, not n console frames, in a frame's time).
 - **kiutrace**: `variable 1` turns the variable step on; `refresh <hz>` sets a fixed refresh length;
   `vrun <frames> <name> <hz>...` cycles through refresh lengths as a VRR display might and writes out/<name>.wav.
 
@@ -227,6 +228,14 @@ That gives two results:
     changes the present mode while playing, by rebuilding the swapchain; OpenGL only switches V-Sync on or off.
     Under the variable step, Auto uses FIFO for locks and caps and mailbox for Uncapped. Otherwise Auto keeps the
     old default, mailbox where there is one. `ZAKURO_PRESENT_MODE` still overrides it.
+
+**Fallback and save states (1 December, [ADR 0015](../adr/0015-high-refresh-mode-by-a-variable-step-on-by-default.md)).**
+A build the patch's words don't match keeps the variable step off and the console's pacing; before, the frontend still
+ran a guest frame a host refresh, and the unpatched game counted those vblanks as console frames (2.4× fast at 144 Hz).
+The vsync manager's rate and interval are set once at boot, so a state saved at 30 FPS kept 30 and 2 under the patched
+code and presented every other refresh; turning the step on, or loading such a state, now sets them to 60 and 1.
+Refresh locks never run under 30 fps, the longest step: on a 60 Hz display Every 3rd refresh (20 fps) was clamped to a
+two-frame step and ran the game at two thirds speed.
 
 **Not yet done:** update-counting sites still need a 60-vs-variable diff harness to find, starting with the script
 fades: `script_fades.rs` assumes a constant step under 2.0, and the lip clamp, whose word assumes the 1/60

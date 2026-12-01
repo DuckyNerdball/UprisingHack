@@ -254,10 +254,21 @@ impl System {
             state.used = None;
             state.seconds_used = None;
         }
-        // and a state saved without the 60 FPS patch gets it again
-        if self.variable_step.is_some() && crate::aim_mouse::variable_step::write_sixty_fps(self) {
-            if let Some(state) = &mut self.variable_step {
-                state.wrote_sixty_fps = true;
+        // and a state saved without the 60 FPS patch, or at 30 FPS, gets them again; one whose code doesn't match
+        // them goes back to the game's own timing
+        if self.variable_step.is_some() {
+            match crate::aim_mouse::variable_step::engage(self) {
+                Some(true) => {
+                    if let Some(state) = &mut self.variable_step {
+                        state.wrote_sixty_fps = true;
+                    }
+                }
+                Some(false) => {}
+                None => {
+                    log::warn!("High Refresh Mode is off: the loaded state's code doesn't match the 60 FPS patch");
+                    self.variable_step = None;
+                    self.restore_frame_cycles();
+                }
             }
         }
         self.next_audio_frame = console.next_audio_frame;

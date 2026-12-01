@@ -340,6 +340,8 @@ pub struct System {
     next_frame_boundary: u64,
     /// cycles between vblanks, CYCLES_PER_FRAME on a 3DS, fewer in High Refresh Mode, see set_refresh_hz
     cycles_per_frame: u64,
+    /// cycles between vblanks at the fixed rate, CYCLES_PER_FRAME unless set_refresh_hz changed it
+    refresh_cycles: u64,
     /// cycle the last vblank fired at
     pub(crate) vblank_cycle: u64,
     /// High Refresh Mode by a variable step: the game's updates move by the guest time between vblanks, see set_variable_step
@@ -454,6 +456,7 @@ impl System {
             boot_clock,
             next_frame_boundary: CYCLES_PER_FRAME,
             cycles_per_frame: CYCLES_PER_FRAME,
+            refresh_cycles: CYCLES_PER_FRAME,
             vblank_cycle: 0,
             variable_step: None,
             next_audio_frame: CYCLES_PER_AUDIO_FRAME,
@@ -512,6 +515,7 @@ impl System {
     pub fn set_refresh_hz(&mut self, hz: f64) {
         let hz = if hz.is_finite() && hz > 0.0 { hz } else { CONSOLE_REFRESH_HZ };
         self.cycles_per_frame = ((kernel::thread::CPU_CLOCK_HZ as f64 / hz).round() as u64).max(1);
+        self.refresh_cycles = self.cycles_per_frame;
     }
 
     /// the next frame, the one run_frame runs next, lasts this many cycles, and the ones after it too until changed.
@@ -527,15 +531,34 @@ impl System {
     pub fn set_variable_step(&mut self, on: bool) {
         match (on, self.variable_step.take()) {
             (true, Some(state)) => self.variable_step = Some(state),
-            (true, None) => {
-                let wrote_sixty_fps = aim_mouse::variable_step::write_sixty_fps(self);
-                if wrote_sixty_fps {
-                    log::info!("the variable step wrote the 60 FPS patch into the game's code");
+            (true, None) => match aim_mouse::variable_step::engage(self) {
+                Some(wrote_sixty_fps) => {
+                    if wrote_sixty_fps {
+                        log::info!("the variable step wrote the 60 FPS patch into the game's code");
+                    }
+                    self.variable_step = Some(aim_mouse::variable_step::VariableStep { wrote_sixty_fps, ..Default::default() });
                 }
-                self.variable_step = Some(aim_mouse::variable_step::VariableStep { wrote_sixty_fps, ..Default::default() });
+                // the game's own timing, at the console's pace: the patch's words aren't this build's
+                None => {
+                    log::warn!("High Refresh Mode is off: the game's code doesn't match the 60 FPS patch");
+                    self.restore_frame_cycles();
+                }
+            },
+            (false, Some(state)) => {
+                if state.wrote_sixty_fps {
+                    aim_mouse::variable_step::unwrite_sixty_fps(self);
+                }
+                self.restore_frame_cycles();
             }
-            (false, Some(state)) if state.wrote_sixty_fps => aim_mouse::variable_step::unwrite_sixty_fps(self),
-            (false, _) => {}
+            (false, None) => {}
+        }
+    }
+
+    /// vblanks at the fixed rate again, the console's or set_refresh_hz's, after set_next_frame_cycles: for fast
+    /// forward, a pause, or the variable step going off
+    pub fn restore_frame_cycles(&mut self) {
+        if self.cycles_per_frame != self.refresh_cycles {
+            self.set_next_frame_cycles(self.refresh_cycles);
         }
     }
 

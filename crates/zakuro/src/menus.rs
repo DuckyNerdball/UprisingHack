@@ -1959,7 +1959,8 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
         egui::ComboBox::from_label("Frame rate")
             .selected_text(settings.frame_rate.name(display_hz))
             .show_ui(ui, |ui| {
-                for rate in FrameRate::ALL {
+                // a lock under 30 fps would slow the game, the step being at most two console frames
+                for rate in FrameRate::ALL.into_iter().filter(|rate| rate.fits(display_hz)) {
                     ui.selectable_value(&mut settings.frame_rate, rate, rate.name(display_hz));
                 }
             })

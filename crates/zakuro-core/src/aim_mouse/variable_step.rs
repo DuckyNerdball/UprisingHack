@@ -14,7 +14,8 @@
 //! by the time that really passed. It needs the 60 FPS patch, which
 //! presents on every vblank: turning the variable step on writes the
 //! patch's words itself, so the 60 FPS Mod isn't needed. A build of the
-//! game they don't match is left alone.
+//! game they don't match is left alone, and the variable step stays off so
+//! the game keeps the console's timing (docs/adr/0015).
 
 use super::{read_word, System};
 use crate::CYCLES_PER_FRAME;
@@ -74,6 +75,44 @@ fn sixty(system: &mut System) -> Sixty {
     }
 }
 
+/// the vsync manager, where it is kept, and its frame rate and swap
+/// interval, which 0x0048A794 sets once at boot from the patch's first two
+/// words: a state saved at 30 FPS keeps the game's 30 and 2.
+const VSYNC_MANAGER: u32 = 0x00D6_3824;
+const RATE: u32 = 0x50;
+const INTERVAL: u32 = 0x54;
+const GAME_PACING: (u32, u32) = (30, 2);
+const PATCH_PACING: (u32, u32) = (60, 1);
+
+/// sets the vsync manager's frame rate and swap interval from one pacing to
+/// the other, where it is made and holds `from`; anything else stays.
+fn set_pacing(system: &mut System, from: (u32, u32), to: (u32, u32)) -> bool {
+    let manager = read_word(system, VSYNC_MANAGER);
+    if manager == 0 || (read_word(system, manager + RATE), read_word(system, manager + INTERVAL)) != from {
+        return false;
+    }
+    system.memory.write_bytes(manager + RATE, &to.0.to_le_bytes());
+    system.memory.write_bytes(manager + INTERVAL, &to.1.to_le_bytes());
+    true
+}
+
+/// readies the game for the variable step: the 60 FPS patch's words, written
+/// where the game holds its own, and the vsync manager at 60 FPS, for a game
+/// already running or a state saved at 30 FPS. Some(whether it wrote the
+/// words) when the game holds the patch now; None for a build they don't
+/// match, which is left as it is.
+pub(crate) fn engage(system: &mut System) -> Option<bool> {
+    let wrote = match sixty(system) {
+        Sixty::Original => write_sixty_fps(system),
+        Sixty::Patched => false,
+        Sixty::Other => return None,
+    };
+    if set_pacing(system, GAME_PACING, PATCH_PACING) {
+        log::info!("the vsync manager was at 30 FPS, set it to the 60 FPS patch's");
+    }
+    Some(wrote)
+}
+
 /// writes the patch's words into the game's own and has the interpreter run
 /// the functions they are in, whose recompiled code is the game's. true if
 /// it wrote them; a game already patched, or not the build they are for, is
@@ -91,12 +130,14 @@ pub(crate) fn write_sixty_fps(system: &mut System) -> bool {
     true
 }
 
-/// puts back the game's words where they are still the patch's
+/// puts back the game's words where they are still the patch's, and the
+/// vsync manager's 30 FPS
 pub(crate) fn unwrite_sixty_fps(system: &mut System) {
     if sixty(system) == Sixty::Patched {
         for &(at, original, _) in &SIXTY_FPS {
             system.memory.write32_privileged(at, original);
         }
+        set_pacing(system, PATCH_PACING, GAME_PACING);
     }
 }
 
@@ -224,11 +265,69 @@ mod tests {
     }
 
     #[test]
-    fn another_build_is_left_alone() {
+    fn another_build_is_left_alone_at_the_consoles_pace() {
         let mut system = game(|&(at, original, _)| if at == STEP_FRAMES { 0 } else { original });
+        system.set_next_frame_cycles(CYCLES_PER_FRAME / 2);
         system.set_variable_step(true);
         assert_eq!(sixty(&mut system), Sixty::Other);
         assert!(!patched(&mut system));
+        assert!(!system.variable_step(), "the game's own timing stays");
+        assert_eq!(system.cycles_per_frame(), CYCLES_PER_FRAME);
+    }
+
+    /// the vsync manager at 0x00F2E918, as boot or a saved state left it
+    fn with_manager(system: &mut System, pacing: (u32, u32)) -> u32 {
+        let manager: u32 = 0x00F2_E918;
+        system.memory.map(0x00D6_3000, 0x2000_4000, 0x1000, Permission::RW, MemoryState::Private);
+        system.memory.map(0x00F2_E000, 0x2000_5000, 0x1000, Permission::RW, MemoryState::Private);
+        system.memory.write_bytes(VSYNC_MANAGER, &manager.to_le_bytes());
+        system.memory.write_bytes(manager + RATE, &pacing.0.to_le_bytes());
+        system.memory.write_bytes(manager + INTERVAL, &pacing.1.to_le_bytes());
+        manager
+    }
+
+    fn pacing(system: &mut System, manager: u32) -> (u32, u32) {
+        (read_word(system, manager + RATE), read_word(system, manager + INTERVAL))
+    }
+
+    #[test]
+    fn a_game_running_at_30_fps_presents_every_vblank_once_on() {
+        let mut system = game(|&(_, original, _)| original);
+        let manager = with_manager(&mut system, GAME_PACING);
+        system.set_variable_step(true);
+        assert_eq!(pacing(&mut system, manager), PATCH_PACING);
+        system.set_variable_step(false);
+        assert_eq!(pacing(&mut system, manager), GAME_PACING);
+    }
+
+    #[test]
+    fn a_state_saved_at_30_fps_gets_the_patch_and_its_pacing() {
+        // the 60 FPS Mod's words in code, but a manager from a boot without it
+        let mut system = game(|&(_, _, patched)| patched);
+        let manager = with_manager(&mut system, GAME_PACING);
+        assert_eq!(engage(&mut system), Some(false));
+        assert_eq!(pacing(&mut system, manager), PATCH_PACING);
+    }
+
+    #[test]
+    fn a_manager_holding_something_else_is_left_alone() {
+        let mut system = game(|&(_, original, _)| original);
+        let manager = with_manager(&mut system, (50, 1));
+        system.set_variable_step(true);
+        assert_eq!(pacing(&mut system, manager), (50, 1));
+    }
+
+    #[test]
+    fn going_off_puts_back_the_fixed_frame() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_variable_step(true);
+        system.set_next_frame_cycles(CYCLES_PER_FRAME / 3);
+        system.set_variable_step(false);
+        assert_eq!(system.cycles_per_frame(), CYCLES_PER_FRAME);
+        system.set_refresh_hz(120.0);
+        system.set_next_frame_cycles(7);
+        system.restore_frame_cycles();
+        assert_eq!(system.cycles_per_frame(), (crate::kernel::thread::CPU_CLOCK_HZ as f64 / 120.0).round() as u64);
     }
 
     #[test]

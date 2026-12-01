@@ -886,6 +886,11 @@ fn frame_time(game: Option<&Running>) -> Duration {
         Duration::from_nanos(game.system.cycles_per_frame() * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ)
     })
 }
+/// the display's refresh rate from the length of its refresh
+fn display_hz(step: Duration) -> f64 {
+    1.0 / step.as_secs_f64().max(1e-4)
+}
+
 /// the shortest guest frame the variable step runs, 1/480 s: a refresh can't be shorter than the guest needs to present
 const VARIABLE_SHORTEST_CYCLES: u64 = zakuro_core::kernel::thread::CPU_CLOCK_HZ / 480;
 
@@ -1409,11 +1414,14 @@ impl App {
         }
         // Kid Icarus runs a guest frame a host refresh, the game moving by the time it lasted, with the 60 FPS patch
         // written in for it: no Mod needed
+        // a build the patch doesn't match keeps the game's own timing (ADR 0015)
         if system.aim_mouse.is_some() {
             system.set_variable_step(true);
-            // no pictures in between: the game draws one a refresh itself, and recording draws to redraw them is ADR 0006's cost
-            system.set_interpolation(false);
-            log::info!("High Refresh Mode by a variable step, a guest frame a host refresh");
+            if system.variable_step() {
+                // no pictures in between: the game draws one a refresh itself, and recording draws to redraw them is ADR 0006's cost
+                system.set_interpolation(false);
+                log::info!("High Refresh Mode by a variable step, a guest frame a host refresh");
+            }
         }
         let outdated = system.recompiled.as_ref().is_some_and(|code| code.outdated());
         // the settings ask for the 3D on the GPU but Vulkan didn't start, only the log said so while the game ran slow
@@ -2866,6 +2874,17 @@ impl App {
 
         // a picture on every refresh of the display, or one a console frame
         let variable = playing && !fast && self.game.as_ref().is_some_and(|game| game.system.variable_step());
+        if !variable {
+            // fast forward and pauses run the console's fixed frames, not the last refresh's length: fast forward
+            // ran n refreshes, not n console frames, in a frame's time
+            if let Some(game) = &mut self.game {
+                game.system.restore_frame_cycles();
+            }
+            // and the variable step starts over when it comes back, not owing the time it was away
+            self.last_vblank = Instant::now();
+            self.variable_carry = 0.0;
+            self.repeats_left = 0;
+        }
         let host_rate = !variable && playing && draws_in_between(self.high_refresh(), fast);
         if variable {
             self.step_at_variable_rate(event_loop);
@@ -2967,8 +2986,9 @@ impl App {
     /// game runs, up to the cap.
     fn step_at_variable_rate(&mut self, event_loop: &ActiveEventLoop) {
         let rate = self.settings.frame_rate;
+        let refreshes = rate.refreshes_at(display_hz(self.display_step));
         // a lock counts the display's refreshes, which only a presenter that waits for them can
-        let lock = rate.refreshes().filter(|_| self.backend.as_ref().is_some_and(Backend::waits_for_display));
+        let lock = refreshes.filter(|_| self.backend.as_ref().is_some_and(Backend::waits_for_display));
         if lock.is_some() && self.repeats_left > 0 {
             // the last game frame stays up another refresh, the present waiting for it
             self.repeats_left -= 1;
@@ -3027,7 +3047,8 @@ impl App {
             // idled ~7 ms after every late frame at 144 Hz
             (None, Some(hz)) => (self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz))).max(Instant::now()),
             // Uncapped, or a lock without a presenter that waits: as soon as the last is done
-            (None, None) => (self.next_host + if rate.refreshes().is_some() { self.display_step } else { Duration::ZERO }).max(Instant::now()),
+            // a lock without one keeps the lock's rate on a timer, a picture every n refreshes' time
+            (None, None) => (self.next_host + self.display_step * refreshes.unwrap_or(0)).max(Instant::now()),
         };
         self.next_frame = self.next_host;
     }

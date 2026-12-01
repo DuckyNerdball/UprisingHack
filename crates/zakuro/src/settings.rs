@@ -59,6 +59,11 @@ impl Presentation {
     }
 }
 
+/// the fewest frames a second a refresh lock runs: two console frames a
+/// step, the most an update covers, a little under to take a 59.94 Hz
+/// display's every 2nd refresh
+const LOCK_SLOWEST_FPS: f64 = 29.9;
+
 /// how often the game updates and shows a picture in High Refresh Mode by a
 /// variable step, Kid Icarus's. A lock runs one game
 /// frame every one, two or three refreshes of the display, which is smooth
@@ -99,7 +104,8 @@ impl FrameRate {
 
     /// its name, with what a lock comes to at the display's rate
     pub fn name(self, display_hz: f64) -> String {
-        match self.refreshes() {
+        // a lock past 30 fps reads as the one that runs
+        match self.refreshes_at(display_hz) {
             Some(1) => format!("Every refresh, {display_hz:.0} fps"),
             Some(n) => format!("Every {} refresh, {:.0} fps", if n == 2 { "2nd" } else { "3rd" }, display_hz / f64::from(n)),
             None => match self.cap() {
@@ -117,6 +123,23 @@ impl FrameRate {
             FrameRate::Every3rdRefresh => Some(3),
             _ => None,
         }
+    }
+
+    /// the refreshes a lock shows each game frame for on a display of this
+    /// rate: the fewest it runs is 30 fps, the longest step the game takes
+    /// (two console frames), so a lock past it (every 3rd refresh at 60 Hz,
+    /// 20 fps) shows a frame each refresh it can instead of slowing the game
+    pub fn refreshes_at(self, display_hz: f64) -> Option<u32> {
+        self.refreshes().map(|n| {
+            let most = (display_hz / LOCK_SLOWEST_FPS).floor().max(1.0) as u32;
+            n.min(most)
+        })
+    }
+
+    /// whether it runs as labeled on a display of this rate: a cap or
+    /// Uncapped always, a lock if it keeps to at least 30 fps
+    pub fn fits(self, display_hz: f64) -> bool {
+        self.refreshes().is_none_or(|n| self.refreshes_at(display_hz) == Some(n))
     }
 
     /// the most frames a second, for a cap
@@ -996,6 +1019,19 @@ fn path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_lock_never_runs_under_30_fps() {
+        assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(144.0), Some(3));
+        assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(60.0), Some(2));
+        assert_eq!(FrameRate::Every2ndRefresh.refreshes_at(59.94), Some(2));
+        assert_eq!(FrameRate::Every2ndRefresh.refreshes_at(50.0), Some(1));
+        assert_eq!(FrameRate::EveryRefresh.refreshes_at(24.0), Some(1));
+        assert!(FrameRate::Every2ndRefresh.fits(60.0));
+        assert!(!FrameRate::Every3rdRefresh.fits(60.0));
+        assert!(FrameRate::Cap240.fits(60.0));
+        assert_eq!(FrameRate::Uncapped.refreshes_at(60.0), None);
+    }
 
     #[test]
     fn settings_come_back_as_they_were_saved() {
