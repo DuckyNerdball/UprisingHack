@@ -331,6 +331,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         fast_forwarding: false,
         next_shown: Instant::now(),
         display_step: Duration::from_nanos(1_000_000_000_000 / 60_000),
+        display_checked: Instant::now(),
         host_step: Duration::from_nanos(1_000_000_000_000 / 60_000),
         next_host: Instant::now(),
         last_vblank: Instant::now(),
@@ -761,6 +762,9 @@ struct App {
     next_shown: Instant,
     /// the display's own refresh interval, before the High Refresh Mode cap.
     display_step: Duration,
+    /// when the variable step last read the display's refresh rate again: it changes without a window event when the
+    /// player sets the monitor to another rate
+    display_checked: Instant,
     /// the refresh interval High Refresh Mode shows a picture at, the
     /// display's own or the cap's, whichever is slower.
     host_step: Duration,
@@ -886,6 +890,23 @@ fn frame_time(game: Option<&Running>) -> Duration {
         Duration::from_nanos(game.system.cycles_per_frame() * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ)
     })
 }
+/// how often the variable step reads the display's refresh rate again
+const DISPLAY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// a refresh lock's game frame: the time owed in whole refreshes, the rest carried to the next frame. Under half a
+/// refresh owed, the display refreshes faster than it was read as (set to 144 Hz from 60, say): the frame is the time
+/// itself, never a refresh the display didn't take, which ran the game 2.4 times fast
+fn lock_length(owed: f64, refresh: f64, carry: &mut f64) -> f64 {
+    let refreshes = (owed / refresh).round();
+    if refreshes < 1.0 {
+        *carry = 0.0;
+        return owed.max(0.0);
+    }
+    let length = refreshes * refresh;
+    *carry = (owed - length).clamp(-refresh, refresh);
+    length
+}
+
 /// the display's refresh rate from the length of its refresh
 fn display_hz(step: Duration) -> f64 {
     1.0 / step.as_secs_f64().max(1e-4)
@@ -2986,6 +3007,17 @@ impl App {
     /// game runs, up to the cap.
     fn step_at_variable_rate(&mut self, event_loop: &ActiveEventLoop) {
         let rate = self.settings.frame_rate;
+        if self.display_checked.elapsed() >= DISPLAY_CHECK_INTERVAL {
+            self.display_checked = Instant::now();
+            if let Some(window) = &self.window {
+                let step = monitor_step(window);
+                if step != self.display_step {
+                    log::info!("the display refreshes at {:.2} Hz now", display_hz(step));
+                    self.display_step = step;
+                    self.host_step = self.settings.high_refresh_cap.step(step);
+                }
+            }
+        }
         let refreshes = rate.refreshes_at(display_hz(self.display_step));
         // a lock counts the display's refreshes, which only a presenter that waits for them can
         let lock = refreshes.filter(|_| self.backend.as_ref().is_some_and(Backend::waits_for_display));
@@ -3013,9 +3045,7 @@ impl App {
             Some(_) => {
                 let refresh = self.display_step.as_secs_f64();
                 let owed = real + self.variable_carry;
-                let length = (owed / refresh).round().max(1.0) * refresh;
-                self.variable_carry = (owed - length).clamp(-refresh, refresh);
-                length
+                lock_length(owed, refresh, &mut self.variable_carry)
             }
             None => {
                 self.variable_carry = 0.0;
@@ -3932,6 +3962,22 @@ mod tests {
 
     /// fast forward shows the title's own frames only, never a picture
     /// drawn in between, whether the mode was on or off.
+    #[test]
+    fn a_lock_never_runs_the_game_faster_than_the_display() {
+        // read as 60 Hz, the display at 144: each frame is the time it took, not a 60th
+        let (refresh, real) = (1.0 / 60.0, 1.0 / 144.0);
+        let mut carry = 0.0;
+        let mut game = 0.0;
+        for _ in 0..144 {
+            game += lock_length(real + carry, refresh, &mut carry);
+        }
+        assert!((game - 1.0).abs() < 0.02, "{game}");
+        // at the rate it was read as, whole refreshes with the jitter carried
+        let mut carry = 0.0;
+        assert_eq!(lock_length(refresh * 1.1, refresh, &mut carry), refresh);
+        assert!((carry - refresh * 0.1).abs() < 1e-9);
+    }
+
     #[test]
     fn fast_forward_shows_real_frames_only() {
         assert!(draws_in_between(true, false));
