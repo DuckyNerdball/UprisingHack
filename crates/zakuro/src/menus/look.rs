@@ -45,6 +45,45 @@ pub fn visuals(visuals: &mut egui::Visuals) {
     visuals.panel_fill = DEEP;
     visuals.selection.bg_fill = SKY;
     visuals.selection.stroke = Stroke::new(1.0, NIGHT);
+    visuals.extreme_bg_color = NIGHT;
+    visuals.faint_bg_color = DEEP;
+    let widgets = &mut visuals.widgets;
+    for (state, fill, edge) in [
+        (&mut widgets.inactive, DEEP, EDGE),
+        (&mut widgets.hovered, EDGE, SKY),
+        (&mut widgets.active, EDGE, SKY_LIT),
+        (&mut widgets.open, DEEP, SKY),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1.0, edge);
+        state.fg_stroke.color = TEXT;
+    }
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0, EDGE);
+    widgets.noninteractive.fg_stroke.color = SOFT;
+}
+
+/// a tab down the side of a window: the one shown is navy w/ a sky-blue bar at its left
+pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let lit = response.hovered() || response.has_focus();
+        let painter = ui.painter();
+        let fill = match (shown, lit) {
+            (true, _) => NAVY,
+            (false, true) => Color32::from_white_alpha(14),
+            (false, false) => Color32::TRANSPARENT,
+        };
+        painter.rect_filled(rect, CornerRadius::same(5), fill);
+        if shown {
+            let bar = egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height()));
+            painter.rect_filled(bar, CornerRadius::same(1), SKY);
+        }
+        let color = if shown || lit { TEXT } else { SOFT };
+        let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(14.0), color);
+        painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// a button: sky blue w/ navy letters for the one to press, else an outline in white
