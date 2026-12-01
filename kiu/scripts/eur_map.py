@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Maps code addresses of Kid Icarus: Uprising USA Rev 1 (0004000000030100,
+the build this port targets) to the European build (0004000000030200).
+
+usage:
+  eur_map.py build USA_CODE EUR_CODE [-o segments.json]
+  eur_map.py map   USA_CODE EUR_CODE ADDR... [-s segments.json]
+  eur_map.py check USA_CODE EUR_CODE [FINDINGS.md] [-s segments.json]
+
+USA_CODE and EUR_CODE are each build's code.bin (or the text segment read
+from memory, 0x00100000 up). Only the text segment is read.
+
+build  Finds every 4-word run (no branches, at most one zero word) that
+       occurs once in each build, and groups the runs by their shift
+       (USA address - EUR address). A segment is a stretch of EUR text
+       between runs of one shift. Prints the segment count and the words
+       covered by each shift; -o saves the segments.
+map    Each ADDR (hex, USA) becomes an EUR address, with the words and a
+       context score: of the 17 words from 8 before to 8 after, how many
+       are equal, are the same branch to a target that maps too, or are a
+       pointer into rodata, data or bss whose pair is known. A word in a
+       block the linker moved is tried at every known shift.
+       An address from 0x00C96000 up (rodata, data, bss) is looked up in the
+       pointers read in mapped code instead: its EUR value and how many
+       reads agree.
+check  Reads the table under "## European build (EUR)" in FINDINGS.md and
+       maps each USA address: the EUR address, the words and the score
+       (at least 14 of 17; data rows: the literal count) must match. Exits
+       1 on any miss.
+"""
+import bisect
+import collections
+import json
+import os
+import re
+import struct
+import sys
+
+BASE = 0x00100000
+TEXT_MAX = 0x00C96000      # rodata starts here in both builds
+DATA_MAX = 0x00F40000      # past data and bss
+MIN_SCORE = 14
+
+
+def load(path):
+    """The text segment's words: code.bin from its start, up to rodata."""
+    with open(path, "rb") as f:
+        b = f.read(TEXT_MAX - BASE)
+    b = b[:len(b) // 4 * 4]
+    return struct.unpack("<%dI" % (len(b) // 4), b)
+
+
+def text_words(w):
+    """Words in use: the text segment ends at its last nonzero word."""
+    n = len(w)
+    while n and w[n - 1] == 0:
+        n -= 1
+    return n
+
+
+def isbr(w):
+    return (w >> 25) & 7 == 5 and (w >> 28) != 0xF
+
+
+def brtarget(at, w):
+    off = w & 0xFFFFFF
+    if off & 0x800000:
+        off -= 0x1000000
+    return at + 8 + off * 4
+
+
+def build(E, U):
+    """Segments [eur_first_index, eur_last_index, shift_words], USA = EUR + shift."""
+    def keys(W):
+        d = collections.defaultdict(list)
+        for i in range(text_words(W) - 3):
+            k = W[i:i + 4]
+            if any(isbr(x) for x in k) or k.count(0) > 1:
+                continue
+            d[k].append(i)
+        return d
+    kE, kU = keys(E), keys(U)
+    anchors = sorted((li[0], kU[k][0] - li[0]) for k, li in kE.items()
+                     if len(li) == 1 and len(kU.get(k, ())) == 1)
+    # drop a lone anchor whose shift no neighbour shares
+    good = [a for j, a in enumerate(anchors)
+            if (j > 0 and anchors[j - 1][1] == a[1])
+            or (j + 1 < len(anchors) and anchors[j + 1][1] == a[1])]
+    segs = []
+    for i, s in good:
+        if segs and segs[-1][2] == s:
+            segs[-1][1] = i
+        else:
+            segs.append([i, i, s])
+    return segs, len(anchors), len(good)
+
+
+class Map:
+    def __init__(self, E, U, segs):
+        self.E, self.U, self.segs = E, U, segs
+        self.inv = sorted((a + s, b + s, s) for a, b, s in segs)
+        self.starts = [x[0] for x in self.inv]
+        self.shifts = {x[2] for x in self.inv}
+        # rodata/data/bss pointers read in mapped code, EUR value -> USA value
+        votes = collections.defaultdict(collections.Counter)
+        for a, b, s in segs:
+            for i in range(a, b + 1):
+                e = E[i]
+                if 0xC96000 <= e < DATA_MAX and i + s < len(U):
+                    votes[e][U[i + s] - e] += 1
+        self.pairs = {e: e + c.most_common(1)[0][0] for e, c in votes.items()}
+        # USA value -> [(EUR value, reads agreeing, reads)]
+        self.rev = collections.defaultdict(list)
+        for e, c in votes.items():
+            d, n = c.most_common(1)[0]
+            self.rev[e + d].append((e, n, sum(c.values())))
+
+    def usa_to_eur(self, ua):
+        """(EUR address, "in" | "gap-same" | "gap") by the segments alone."""
+        i = (ua - BASE) // 4
+        j = bisect.bisect_right(self.starts, i) - 1
+        if j < 0:
+            return ua, "before"
+        a, b, s = self.inv[j]
+        how = "in" if i <= b else (
+            "gap-same" if j + 1 < len(self.inv) and self.inv[j + 1][2] == s else "gap")
+        return BASE + (i - s) * 4, how
+
+    def _word(self, W, addr):
+        i = (addr - BASE) // 4
+        return W[i] if 0 <= i < len(W) else None
+
+    def _corresponds(self, ea, ua):
+        """Two code addresses correspond: by the segments, or 8 words around
+        match (branches at the same places, the other words equal)."""
+        if self.usa_to_eur(ua)[0] == ea:
+            return True
+        n = t = 0
+        for k in range(8):
+            e, u = self._word(self.E, ea + 4 * k), self._word(self.U, ua + 4 * k)
+            if e is None or u is None or isbr(e) != isbr(u):
+                return False
+            if not isbr(e) and not 0xC96000 <= e < DATA_MAX:
+                t += 1
+                n += e == u
+        return n == t and t >= 3
+
+    def same(self, ea, ua):
+        e, u = self._word(self.E, ea), self._word(self.U, ua)
+        if e is None or u is None:
+            return False
+        if isbr(e) and isbr(u):
+            return (e >> 24) == (u >> 24) and self._corresponds(brtarget(ea, e), brtarget(ua, u))
+        if e == u:
+            return True
+        return 0xC96000 <= e < DATA_MAX and self.pairs.get(e) == u
+
+    def score(self, ea, ua):
+        return sum(self.same(ea + 4 * k, ua + 4 * k) for k in range(-8, 9))
+
+    def lookup(self, ua):
+        """(eur address, how, context score 0..17, usa word, eur word)."""
+        ea, how = self.usa_to_eur(ua)
+        n = self.score(ea, ua)
+        if how != "in":       # a block the linker moved: try each known shift
+            for s in sorted(self.shifts):
+                c = ua - 4 * s
+                k = self.score(c, ua) if BASE + 64 < c < TEXT_MAX else 0
+                if k > n:
+                    ea, how, n = c, "by-shift", k
+        return ea, how, n, self._word(self.U, ua), self._word(self.E, ea)
+
+
+def data_lookup(m, ua):
+    """A rodata, data or bss address: its EUR pair from the pointers read in
+    mapped code, as [(EUR address, "literal n/t")]."""
+    return [(e, f"literal {n}/{t}") for e, n, t in m.rev.get(ua, [])]
+
+
+def segments_json(m):
+    return [{"eur": BASE + a * 4, "eur_end": BASE + b * 4, "usa_minus_eur": s * 4}
+            for a, b, s in m.segs]
+
+
+def get_map(args, opts):
+    E, U = load(args[1]), load(args[0])
+    if "-s" in opts:
+        with open(opts["-s"]) as f:
+            segs = [[(d["eur"] - BASE) // 4, (d["eur_end"] - BASE) // 4,
+                     d["usa_minus_eur"] // 4] for d in json.load(f)]
+    else:
+        segs = build(E, U)[0]
+    return Map(E, U, segs)
+
+
+def cmd_build(args, opts):
+    E, U = load(args[1]), load(args[0])
+    segs, na, ng = build(E, U)
+    print(f"text words: USA {text_words(U)}, EUR {text_words(E)}")
+    print(f"anchors {na}, kept {ng}, segments {len(segs)}")
+    cov = collections.Counter()
+    for a, b, s in segs:
+        cov[s * 4] += b - a + 1
+    print(f"anchor words by shift (USA - EUR), top 10 of {len(cov)}:")
+    for k, v in cov.most_common(10):
+        print(f"  {'-' if k < 0 else '+'}{abs(k):#x}  {v}")
+    if "-o" in opts:
+        with open(opts["-o"], "w") as f:
+            json.dump(segments_json(Map(E, U, segs)), f, indent=1)
+        print("saved", opts["-o"])
+    return 0
+
+
+def cmd_map(args, opts):
+    m = get_map(args, opts)
+    for a in args[2:]:
+        ua = int(a, 16)
+        if ua >= TEXT_MAX:
+            r = data_lookup(m, ua)
+            print(f"USA {ua:#010x} -> " + (", ".join(f"EUR {e:#010x} ({w})" for e, w in r) or "no literal reads it"))
+            continue
+        ea, how, n, u, e = m.lookup(ua)
+        print(f"USA {ua:#010x} {u:08X} -> EUR {ea:#010x} {e:08X}  {how}  context {n}/17")
+    return 0
+
+
+def table_rows(path):
+    inside, rows = False, []
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("## "):
+            inside = line.startswith("## European build (EUR)")
+        if inside:
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(c) >= 4 and re.fullmatch(r"0x[0-9A-Fa-f]+", c[0]) and re.fullmatch(r"0x[0-9A-Fa-f]+", c[1]):
+                rows.append(c)
+    return rows
+
+
+def cmd_check(args, opts):
+    here = os.path.dirname(os.path.abspath(__file__))
+    md = args[2] if len(args) > 2 else os.path.join(here, "..", "analysis", "FINDINGS.md")
+    rows = table_rows(md)
+    if not rows:
+        print("no rows under '## European build (EUR)' in", md)
+        return 1
+    m = get_map(args, opts)
+    bad = 0
+    for usa, eur, word, ctx, what in (r[:5] for r in rows):
+        ua, want = int(usa, 16), int(eur, 16)
+        if ua >= TEXT_MAX:     # data: the paired literals
+            r = data_lookup(m, ua)
+            ok = any(e == want and w == ctx for e, w in r)
+            bad += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {usa} -> {eur}  {ctx}" + ("" if ok else f"  got {r}"))
+            continue
+        ea, how, n, u, e = m.lookup(ua)
+        words = [int(x, 16) for x in word.replace("/", " ").split()]
+        wu, we = words[0], words[-1]
+        problems = []
+        if ea != want:
+            problems.append(f"maps to {ea:#x}")
+        if (u, e) != (wu, we):
+            problems.append(f"words {u:08X} / {e:08X}")
+        if n < MIN_SCORE or f"{n}/17" != ctx:
+            problems.append(f"context {n}/17")
+        bad += bool(problems)
+        print(f"{'ok  ' if not problems else 'FAIL'} {usa} -> {eur}  {n}/17  {how}"
+              + ("  " + "; ".join(problems) if problems else ""))
+    print(f"{len(rows) - bad}/{len(rows)} rows verified")
+    return 1 if bad else 0
+
+
+def main(argv):
+    if not argv or argv[0] not in ("build", "map", "check"):
+        print(__doc__)
+        return 2
+    cmd, rest, args, opts = argv[0], argv[1:], [], {}
+    it = iter(rest)
+    for a in it:
+        if a in ("-o", "-s"):
+            opts[a] = next(it, None)
+        else:
+            args.append(a)
+    if len(args) < 2:
+        print(__doc__)
+        return 2
+    return {"build": cmd_build, "map": cmd_map, "check": cmd_check}[cmd](args, opts)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
