@@ -593,6 +593,8 @@ pub struct GameSettings {
 pub struct Settings {
     /// the folder the library lists games from
     pub games: Option<PathBuf>,
+    /// the player's Kid Icarus dump, which UprisingHack boots on launch
+    pub dump: Option<PathBuf>,
     /// the console's system language, titles pick their localized text and files by it
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
@@ -681,6 +683,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             games: None,
+            dump: None,
             language: Language::English,
             renderer: Renderer::Vulkan,
             hardware_rasterizer: true,

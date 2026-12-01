@@ -37,7 +37,7 @@ cd UprisingHack
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA,
 `0004000000030100`), as `.cci` or `.3ds`. Place it at `kiu/dumps/kiu.cci`
-(git ignores that folder), then build and open the library:
+(git ignores that folder), then build and run:
 
 ```sh
 cargo run --release -p zakuro
@@ -71,12 +71,13 @@ rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 
 ## 4. Recompile the game
 
-In the library, press **Choose folder…**, pick `kiu/dumps/`, and press
-**Recompile** next to the game. It takes around ten minutes and needs a C
-compiler. Zakuro uses gcc or clang when it finds one, and otherwise offers
-to download Zig into its own folder. Recompile again after each update to
-the port. Until then the game runs in the interpreter, well below full
-speed.
+On the setup screen, drop `kiu/dumps/kiu.cci` on the window or press
+**Choose your dump…**. UprisingHack remembers it and recompiles it, which
+takes around ten minutes and needs a C compiler. Zakuro uses gcc or clang
+when it finds one, and otherwise offers to download Zig into its own folder.
+When 3dsrecomp or the C Overrides change, the next launch recompiles again
+by itself. Until a recompile is done the game can run in the interpreter,
+well below full speed.
 
 ## 5. Optional: the 60 FPS patch
 
@@ -91,7 +92,7 @@ python3 scripts/make_60fps_ips.py build/kiu/code.bin build/code.ips
 Copy `kiu/build/code.ips` into a Mod folder of its own in the game's mods
 folder, `mods/0004000000030100/60 FPS/`, inside UprisingHack's data folder
 (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux).
-The **Mods** button next to the game in the library opens the Mod List, whose
+The **Mods** button on the setup screen opens the Mod List, whose
 **Open folder** shows it (see [Mods](../README.md#mods)). Then recompile
 the game, so the patched code runs at full speed. When the script changes
 (it gained a sixth word for Chapter 8's jump pad), generate and copy
@@ -103,7 +104,7 @@ the game, so the patched code runs at full speed. When the script changes
 git pull
 ```
 
-Then rebuild, and press **Recompile** again.
+Then rebuild. The next launch recompiles the game if the update needs it.
 
 ## Working on the recompiler
 

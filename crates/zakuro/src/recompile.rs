@@ -128,6 +128,13 @@ impl Job {
                 let build = AssertUnwindSafe(|| recompile(&rom, update.as_deref(), program_id, &game, data_dir.as_deref(), compiler, &stop, &played, &events));
                 std::panic::catch_unwind(build).unwrap_or_else(|_| Err("UprisingHack hit a bug recompiling it, please report it".to_owned()))
             });
+            if result.is_ok() {
+                if let Some(code) = zakuro_core::recompiled::installed(program_id) {
+                    if let Err(error) = std::fs::write(stamp_path(&code), stamp()) {
+                        log::warn!("the recompiled build's stamp can't be written, {error}");
+                    }
+                }
+            }
             if let Ok(mut state) = progress.lock() {
                 state.stage = match result {
                     Ok(_) => Stage::Done,
@@ -252,6 +259,40 @@ const PINNED_FILES: &[(&str, &str)] = &[
     ("scalar.c", include_str!("../../../kiu/overrides/scalar.c")),
     ("string.c", include_str!("../../../kiu/overrides/string.c")),
 ];
+
+/// what a recompiled build was made w/: the 3dsrecomp and the C Overrides. a build stamped otherwise is outdated, though its generation is current
+pub fn stamp() -> String {
+    // FNV-1a, the same on every Rust
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (name, text) in PINNED_FILES {
+        for byte in name.bytes().chain(text.bytes()) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("3dsrecomp {} overrides {hash:016x}", env!("RECOMP3DS_REV"))
+}
+
+/// where the stamp of the build at `code` is kept, next to it
+fn stamp_path(code: &Path) -> PathBuf {
+    let mut name = code.as_os_str().to_owned();
+    name.push(".stamp");
+    PathBuf::from(name)
+}
+
+/// the build at `code` was made by this UprisingHack's 3dsrecomp and C Overrides. a build from b4 stamps were kept
+/// has none, and is taken as this one's and stamped, so the player's recompile is kept; it's the generation that tells it's too old
+pub fn stamped(code: &Path) -> bool {
+    match std::fs::read_to_string(stamp_path(code)) {
+        Ok(kept) => kept.trim() == stamp(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(error) = std::fs::write(stamp_path(code), stamp()) {
+                log::warn!("the recompiled build's stamp can't be written, {error}");
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
 
 /// the USA cartridge's code, and the Undub's, which is the same bytes.
 const PINNED: &[Pinned] = &[
@@ -500,6 +541,22 @@ mod tests {
 
         std::fs::remove_dir_all(data_dir).unwrap();
         std::fs::remove_file(rom).unwrap();
+    }
+
+    #[test]
+    fn a_build_is_current_w_this_stamp_or_none_yet() {
+        let dir = std::env::temp_dir().join(format!("zakuro-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = dir.join("0004000000030100.so");
+        std::fs::write(&code, b"code").unwrap();
+        assert!(stamped(&code), "a build from b4 stamps were kept is taken as this one's");
+        assert_eq!(std::fs::read_to_string(stamp_path(&code)).unwrap(), stamp(), "and stamped");
+        std::fs::write(stamp_path(&code), "3dsrecomp older overrides 0000000000000000").unwrap();
+        assert!(!stamped(&code), "another 3dsrecomp or other C Overrides");
+        std::fs::write(stamp_path(&code), stamp()).unwrap();
+        assert!(stamped(&code));
+        assert_eq!(stamp_path(&code), dir.join("0004000000030100.so.stamp"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

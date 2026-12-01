@@ -1,4 +1,4 @@
-//! Zakuro's frontend, a window showing the game library or a game w/ a menu over it,
+//! Zakuro's frontend, a window showing the Setup Screen or the game w/ a menu over it,
 //! plus the loop that drives the emulated console one frame at a time
 
 mod app_dir;
@@ -302,6 +302,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         jobs: Vec::new(),
         waiting: Vec::new(),
         download_compiler: false,
+        boot_when_built: false,
+        adopting_dump: false,
         gui: None,
         backend: None,
         window: None,
@@ -375,8 +377,10 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         return;
     }
 
-    if let Some(folder) = app.settings.games.clone() {
+    // the library's games folder is only read for the dump in it, when none is remembered yet
+    if let (None, Some(folder)) = (&app.settings.dump, app.settings.games.clone()) {
         app.library.scan(&folder);
+        app.adopting_dump = true;
     }
     app.audio = if app.options.mute {
         None
@@ -668,6 +672,10 @@ struct App {
     waiting: Vec<Wanted>,
     /// the player said yes to downloading a compiler for the next recompile
     download_compiler: bool,
+    /// the remembered dump boots once its recompile is done
+    boot_when_built: bool,
+    /// the library is scanning the games folder for a dump to remember, for a player from b4 UprisingHack remembered one
+    adopting_dump: bool,
     gui: Option<Gui>,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
@@ -1118,6 +1126,14 @@ impl ApplicationHandler for App {
                 if self.idol_panning { self.idol_pan(true); }
                 self.tilt();
             }
+            WindowEvent::HoveredFile(_) => self.menus.setup.dropping = self.game.is_none(),
+            WindowEvent::HoveredFileCancelled => self.menus.setup.dropping = false,
+            WindowEvent::DroppedFile(path) => {
+                self.menus.setup.dropping = false;
+                if self.game.is_none() {
+                    self.choose_dump(path);
+                }
+            }
             WindowEvent::RedrawRequested => self.step(event_loop),
             _ => {}
         }
@@ -1180,7 +1196,65 @@ impl App {
         }
     }
 
-    /// starts what the command line asks for, the test pattern or a game
+    /// reads the remembered dump again, and how far its recompiled code is, for the Setup Screen; its program id when it boots
+    fn check_dump(&mut self) -> Option<u64> {
+        let path = self.settings.dump.clone()?;
+        match library::read_dump(&path) {
+            Ok(program_id) => {
+                self.menus.setup.problem = None;
+                self.menus.setup.program_id = Some(program_id);
+                self.menus.setup.built = match zakuro_core::recompiled::installed(program_id) {
+                    Some(code) if zakuro_core::recompiled::outdated(&code) || !recompile::stamped(&code) => menus::Built::Outdated,
+                    Some(_) => menus::Built::Current,
+                    None => menus::Built::No,
+                };
+                Some(program_id)
+            }
+            Err(problem) => {
+                self.menus.setup.problem = Some(format!("{}: {problem}", path.display()));
+                self.menus.setup.program_id = None;
+                self.menus.setup.built = menus::Built::No;
+                None
+            }
+        }
+    }
+
+    /// boots the remembered dump when its recompiled code is this UprisingHack's, else recompiles it first, w/ the Setup Screen showing meanwhile
+    fn boot_dump(&mut self) {
+        let Some(program_id) = self.check_dump() else { return };
+        let Some(path) = self.settings.dump.clone() else { return };
+        if self.menus.setup.built == menus::Built::Current {
+            if let Err(error) = self.play(&path) {
+                self.menus.message = Some(error);
+            }
+        } else {
+            self.boot_when_built = true;
+            self.recompile(vec![Wanted { program_id, path }], false);
+        }
+    }
+
+    /// remembers the dump at path when it's Kid Icarus, and boots it; says why on the Setup Screen when it isn't
+    fn choose_dump(&mut self, path: PathBuf) {
+        let program_id = match library::read_dump(&path) {
+            Ok(program_id) => program_id,
+            Err(problem) => {
+                self.menus.setup.problem = Some(problem);
+                return;
+            }
+        };
+        // the other game being recompiled stops, it's not the one wanted any more
+        if let Some(old) = self.menus.setup.program_id.filter(|&old| old != program_id) {
+            self.waiting.retain(|waiting| waiting.program_id != old);
+            for job in self.jobs.iter().filter(|job| job.program_id == old) {
+                job.cancel();
+            }
+        }
+        self.settings.dump = Some(path);
+        self.save_settings();
+        self.boot_dump();
+    }
+
+    /// starts what the command line asks for, the test pattern or a game, or else boots the remembered dump
     fn start(&mut self) {
         if self.options.test_pattern {
             // the test pattern has no CPU program to run, paused keeps just presenting what's there
@@ -1199,6 +1273,8 @@ impl App {
                     Err(error) => println!("zakuro: state not loaded, {error}"),
                 }
             }
+        } else {
+            self.boot_dump();
         }
         if self.options.profile {
             if let Some(game) = &mut self.game {
@@ -1334,7 +1410,7 @@ impl App {
             in_software.then(|| GPU_FALLBACK.to_owned()),
             outdated.then(|| {
                 format!(
-                    "{} was recompiled by an older version of UprisingHack. Recompile it again from the library to get the newest improvements.",
+                    "{} was recompiled by an older version of UprisingHack. Back to setup, in the menu, recompiles it for the newest improvements.",
                     game.name
                 )
             }),
@@ -1371,6 +1447,20 @@ impl App {
         Ok(())
     }
 
+    /// remembers the Kid Icarus dump the library found in the games folder, once its scan is in, and boots it
+    fn adopt_dump(&mut self) {
+        if !self.adopting_dump || self.library.is_scanning() {
+            return;
+        }
+        self.adopting_dump = false;
+        if let (None, Some(found)) = (&self.settings.dump, library::ported_dump(&self.library.games)) {
+            let path = found.path.clone();
+            log::info!("remembering {} as the dump to boot", path.display());
+            self.choose_dump(path);
+        }
+    }
+
+    /// the Setup Screen in place of the game
     fn back_to_library(&mut self) {
         self.game = None;
         self.overlay_corner = None;
@@ -1385,6 +1475,7 @@ impl App {
         // what the game had of its own goes w/ it
         self.active = self.settings.clone();
         self.apply_layout();
+        self.check_dump();
     }
 
     /// arranges the screens another way, for the running game alone when it has an arrangement of its own
@@ -2209,11 +2300,17 @@ impl App {
         self.download_compiler = false;
         let wanted = self.waiting.remove(0);
         self.jobs.retain(|job| job.program_id != wanted.program_id);
-        // a scan may have taken it out of the library meanwhile
-        if let Some(game) = self.library.games.iter().find(|game| game.path == wanted.path) {
-            let update = game.update.as_ref().map(|update| update.path.as_path());
-            let playing = self.game.is_some();
-            self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain, playing));
+        let playing = self.game.is_some();
+        match self.library.games.iter().find(|game| game.path == wanted.path) {
+            Some(game) => {
+                let update = game.update.as_ref().map(|update| update.path.as_path());
+                self.jobs.push(Job::start(&game.path, update, game.program_id, &game.name, self.data_dir.as_deref(), toolchain, playing));
+            }
+            // the remembered dump, w/ the update next to it
+            None => {
+                let update = library::addons_beside(&wanted.path).and_then(|(update, _, _)| update).map(|update| update.path);
+                self.jobs.push(Job::start(&wanted.path, update.as_deref(), wanted.program_id, "Kid Icarus: Uprising", self.data_dir.as_deref(), toolchain, playing));
+            }
         }
     }
 
@@ -2228,7 +2325,7 @@ impl App {
             }
         }
         for (program_id, name, stage) in finished {
-            match stage {
+            match &stage {
                 Stage::Done => {
                     self.library.recompiled(program_id);
                     // a game told to run on the interpreter stays on it
@@ -2247,12 +2344,19 @@ impl App {
                         }
                     }
                 }
-                // others can fail b4 anyone reads this, in a long line
-                Stage::Failed(error) if error != "cancelled" => {
+                // others can fail b4 anyone reads this, in a long line; the Setup Screen says it for the dump when it shows
+                Stage::Failed(error) if error != "cancelled" && (self.game.is_some() || self.menus.setup.program_id != Some(program_id)) => {
                     let failed = format!("Recompiling {name} failed, {error}");
                     self.menus.message = Some(self.menus.message.take().map_or(failed.clone(), |earlier| format!("{earlier}\n\n{failed}")));
                 }
                 _ => {}
+            }
+            if self.menus.setup.program_id == Some(program_id) {
+                self.check_dump();
+                let boot = std::mem::take(&mut self.boot_when_built);
+                if boot && stage == Stage::Done && self.game.is_none() {
+                    self.boot_dump();
+                }
             }
         }
         self.next_recompile();
@@ -2448,6 +2552,15 @@ impl App {
             Action::Play(path) => {
                 if let Err(error) = self.play(&path) {
                     self.menus.message = Some(error);
+                }
+            }
+            Action::ChooseDump => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Your Kid Icarus: Uprising dump")
+                    .add_filter("3DS games", &["3ds", "cci", "cxi", "cia"])
+                    .pick_file();
+                if let Some(path) = picked {
+                    self.choose_dump(path);
                 }
             }
             Action::Recompile(games) => self.recompile(games, false),
@@ -2650,6 +2763,7 @@ impl App {
             self.next_frame = now;
         }
         self.library.poll();
+        self.adopt_dump();
         self.poll_jobs();
         self.watch_textures();
         self.poll_gamepads();
@@ -3207,7 +3321,7 @@ impl App {
             game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
-        let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
+        let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
             match &game {
@@ -3220,7 +3334,7 @@ impl App {
                         menus::corner(ui.ctx(), text);
                     }
                 }
-                None => actions.extend(menus.library(ui, library, settings, jobs, waiting)),
+                None => actions.extend(menus.setup(ui, settings, jobs, waiting)),
             }
             let own = program_id.is_some_and(|id| settings.has_own(id));
             actions.extend(menus.settings(ui.ctx(), settings, own));

@@ -1,4 +1,9 @@
-//! the library, the menu over a game and the settings, drawn w/ egui
+//! the Setup Screen, the menu over a game and the settings, drawn w/ egui
+
+mod look;
+mod setup;
+
+pub use setup::{Built, Setup};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,6 +73,8 @@ fn code_mods(mods: &[zakuro_core::mods::Mod]) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Play(PathBuf),
+    /// pick the Kid Icarus dump to remember and boot
+    ChooseDump,
     /// recompile these games of the library, one after another
     Recompile(Vec<Wanted>),
     /// download a compiler, then recompile these games of the library w/ it
@@ -83,7 +90,9 @@ pub enum Action {
     /// stop recompiling the game w/ this id, or waiting to
     CancelRecompile(u64),
     /// leave only the game recompiling now, none of those waiting
+    #[allow(dead_code)]
     CancelWaiting,
+    #[allow(dead_code)]
     ChooseFolder,
     ChooseBackground,
     /// pick the picture the cameras see
@@ -98,6 +107,7 @@ pub enum Action {
     /// take part in the Download Play offer at this place in the list, or leave the one taken part in
     DlpJoin(usize),
     DlpLeave,
+    #[allow(dead_code)]
     Rescan,
     Resume,
     Reset,
@@ -312,8 +322,11 @@ pub struct Menus {
     typing: Option<(Request, String)>,
     /// the library's games to recompile once the player agrees to download a compiler for them
     pub compiler_offer: Option<Vec<Wanted>>,
+    #[allow(dead_code)]
     icons: HashMap<PathBuf, egui::TextureHandle>,
     background: Background,
+    /// the Setup Screen, shown while no game runs
+    pub setup: Setup,
 }
 
 /// the room the player is in, as the multiplayer window shows it
@@ -475,6 +488,8 @@ impl Menus {
     }
 
     /// the library, filling the window, waiting are the games waiting for their turn to recompile
+    // the library stays for clean upstream merges, the port opens the Setup Screen instead (ADR 0013)
+    #[allow(dead_code)]
     pub fn library(&mut self, ui: &mut egui::Ui, library: &Library, settings: &Settings, jobs: &[Job], waiting: &[Wanted]) -> Vec<Action> {
         let mut actions = Vec::new();
         if library.changed {
@@ -780,7 +795,7 @@ impl Menus {
                     if wide(ui, "Copy info for a report") {
                         actions.push(Action::CopyReport);
                     }
-                    if wide(ui, "Back to the library") {
+                    if wide(ui, "Back to setup") {
                         actions.push(Action::Library);
                     }
                     if wide(ui, "Quit") {
@@ -1539,14 +1554,14 @@ impl Menus {
                 if own {
                     ui.label(RichText::new("This game has settings of its own, which go over these. They are in Settings for this game, in the menu.").weak());
                 }
-                ui.heading("Games");
+                ui.heading("Dump");
                 ui.horizontal(|ui| {
-                    match &settings.games {
-                        Some(folder) => ui.label(folder.display().to_string()),
+                    match &settings.dump {
+                        Some(dump) => ui.label(dump.display().to_string()),
                         None => ui.label(RichText::new("none").weak()),
                     };
                     if ui.button("Choose…").clicked() {
-                        actions.push(Action::ChooseFolder);
+                        actions.push(Action::ChooseDump);
                     }
                 });
 
@@ -2264,6 +2279,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
 }
 
 /// the games that aren't recompiling or waiting to, each once, the same game being in the folder twice as a .3ds and a .cci say
+#[allow(dead_code)]
 fn idle(games: impl Iterator<Item = Wanted>, jobs: &[Job], waiting: &[Wanted]) -> Vec<Wanted> {
     let busy = |id: u64| waiting.iter().any(|wanted| wanted.program_id == id) || jobs.iter().any(|job| job.program_id == id && !job.stage().finished());
     let mut idle: Vec<Wanted> = Vec::new();
