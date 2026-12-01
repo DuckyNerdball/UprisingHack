@@ -50,9 +50,9 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Armory — Redeem Hearts | ? | ✅ | ✅ | ? | No toml rows of its own; may share Gear's. |
 | Armory — Convert to Hearts | ? | ✅ | ✅ | ? | Same as Redeem Hearts. |
 | Armory — Fuse Weapons | ✅ | ✅ | ✅ | ✅ | Layers in code; both screens split. |
-| Armory — Powers | ✅ | ✅ | ✅ | ? | Layers in code (`POWERS_TOP`); entry froze once (fixed 16 Nov), recheck. |
-| Armory — Weapons | ✅ | ✅ | ✅ | ? | Category filter is a Dialog. |
-| Armory — Categories | ✅ | ✅ | ✅ | ? | |
+| Armory — Powers | ✅ | ✅ | ✅ | ? | Layers in code (`POWERS_TOP`); entry froze once (fixed 16 Nov), recheck. #55: paper fills the window, Board in the left half from the top-left corner, Back bottom-left, the power's top screen in the right half's middle. |
+| Armory — Weapons | ✅ | ✅ | ✅ | ? | Category filter is a Dialog. #55: paper fills the window, Board in the left half, Back bottom-left, hint to its right; stats card, name and description board top right, weapon bottom right. A one-Row List shows the paper below its Row. |
+| Armory — Categories | ✅ | ✅ | ✅ | ? | #55: paper fills the window, tiles in the left half, Back bottom-left, hint along the bottom edge to its right; emblem and label top right, weapon bottom right. Only unlocked tiles were clicked (the save has All and Blade). |
 | Practice Range | ✅ | ✅ | ✅ | ? | |
 | Idol Toss (Solo) | ◐ | ? | ◐ | ✅ | Parts are touch-only (click = touch). Mist and black ground off; `placed_scripted_text_omits_the_same_colour_offset_copy` fails. |
 | Idol Toss (Vault) | ◐ | ? | ◐ | ✅ | Same as Solo. |

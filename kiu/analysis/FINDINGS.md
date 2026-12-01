@@ -2866,3 +2866,38 @@ middle is within 1 px of the window's middle, the picture's art starts at
 x 4, and the records' box ends at the List's right edge. The records' words
 end where the score ends, left of that edge, since their values are
 left-aligned in the game.
+
+## Armory across the window (1 December)
+
+Issue #55, on the headless saves `armory-weapons.state` (Categories),
+`armory-weaponlist.state` (Weapons, one Row) and `armory-powers.state`.
+
+Native top-screen boxes, measured by overriding a layer to the whole frame
+and hiding the rest (Categories' body is the top screen below its 30-row
+hint, Weapons' above its 30-row hint): Categories' weapon with its shadow
+(159, 72)–(345, 164), emblem (0, 93)–(136, 213); Weapons' weapon with its
+shadow (1, 102)–(212, 205), stats card (0, 25)–(162, 92), description board
+(214, 49)–(400, 158), emblem (272, 175)–(331, 210).
+
+The words on the top screen are all drawn by the Details card (mesh-only
+layers skip the text pass), so a card that carries words cannot move apart
+from it: moving the Stats card alone left "Ranged/Melee/Value" behind, which
+is what the earlier layout overrides showed. The Details card, stats card,
+description board, emblem and the Powers artwork therefore share one
+Placement; only the paper and the weapon, its shadow and the equip flash
+move on their own.
+
+Clicks: in the harness, on these list-input Screens `click` is not taken;
+`mpress` then `mhover` at a Control is. Every Control on Weapons and Powers
+was pressed on the old and the new layout from the same state and the
+bottom screen compared: each changed the same way (Order Used, Equipped,
+Autofill, the power tabs, OK back to Gear), and Weapons' Back returns to
+Categories in the new layout. Powers' Back and the one-Row list's Row change
+nothing on this save in either layout. On Categories All and Blade open the
+Weapons list and Back returns to Gear; the other tiles are locked.
+
+The paper is `MenEquipUp0100`/`MenEquipUp0200` stretched from the top
+screen's body to the window. Its dark label strip (Categories) and ink band
+(Weapons, Powers) are part of it and stretch along. Under a one-Row Weapons
+List the paper shows; no black block, and no pink fringe on the List's left
+edge.

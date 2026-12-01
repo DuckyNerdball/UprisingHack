@@ -1407,7 +1407,86 @@ fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     for &(layer, _, from) in kind.map_or(&[][..], LayoutKind::texture_layers) {
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: Placement { from, to: native.to_box(from) } });
     }
+    if let Some(weapon) = armory_wide(index) {
+        native = arrange_armory(width, weapon, &mut parts);
+    }
     (native, parts)
+}
+
+/// The Armory Screens laid out across the window: Categories, Weapons and
+/// Powers, with the native top-screen box (in the 3DS top screen's pixels)
+/// that holds the weapon and its shadow, if the Screen shows one.
+fn armory_wide(index: usize) -> Option<Option<[f32; 4]>> {
+    match index {
+        18 => Some(None),
+        19 => Some(Some(ARMORY_WEAPON_LIST)),
+        20 => Some(Some(ARMORY_WEAPON_CATEGORY)),
+        _ => None,
+    }
+}
+
+/// The weapon and its shadow on Armory — Categories' and Armory — Weapons'
+/// top screens, measured by drawing them alone.
+const ARMORY_WEAPON_CATEGORY: [f32; 4] = [150.0, 64.0, 206.0, 108.0];
+const ARMORY_WEAPON_LIST: [f32; 4] = [0.0, 96.0, 220.0, 114.0];
+/// Room between the window's edges and the Armory's groups.
+const ARMORY_MARGIN: f32 = 6.0;
+
+/// Places an Armory Screen's parts across the window and returns the
+/// Details card's place: the paper fills the window; the Board takes the
+/// left half from the top-left corner, Back the bottom-left corner and the
+/// hint the bottom edge to Back's right. The top screen's words, with the
+/// cards and boards that carry them, fill the right half's top; the weapon
+/// and its shadow its bottom-right corner. Powers has no weapon, so its top
+/// screen sits in the right half's middle.
+fn arrange_armory(width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part]) -> Placement {
+    let margin = ARMORY_MARGIN;
+    let half = width * 0.5 - margin * 2.0;
+    let is_back = |part: &Part| part.model == Some("MenEquipBt9999");
+    // the Board: every Control but Back, kept together at one scale
+    let bounds = parts.iter().filter(|part| !part.top && !is_back(part)).fold(None, |bounds: Option<[f32; 4]>, part| {
+        let [x, y, w, h] = part.place.from;
+        Some(bounds.map_or([x, y, x + w, y + h], |[left, top, right, bottom]| [left.min(x), top.min(y), right.max(x + w), bottom.max(y + h)]))
+    });
+    let back = parts.iter().find(|part| is_back(part)).map(|part| part.place.from);
+    let back_size = back.map_or([0.0; 2], |from| [from[2], from[3]]);
+    let mut board_scale = 1.0_f32;
+    if let Some([left, top, right, bottom]) = bounds {
+        board_scale = (half / (right - left)).min((240.0 - margin * 3.0 - back_size[1] * 0.6) / (bottom - top)).min(1.0);
+        for part in parts.iter_mut().filter(|part| !part.top && !is_back(part)) {
+            let from = part.place.from;
+            part.place.to = [margin + (from[0] - left) * board_scale, margin + (from[1] - top) * board_scale, from[2] * board_scale, from[3] * board_scale];
+        }
+    }
+    let back_scale = board_scale.min(0.6);
+    let back_to = [margin, 240.0 - margin - back_size[1] * back_scale, back_size[0] * back_scale, back_size[1] * back_scale];
+    for part in parts.iter_mut().filter(|part| is_back(part)) { part.place.to = back_to; }
+    // the top screen's words and what carries them
+    let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
+    let info_scale = half / body[2];
+    let info_height = body[3] * info_scale;
+    let info_top = if weapon.is_some() { margin } else { (240.0 - info_height) * 0.5 };
+    let info = Placement { from: body, to: [width - margin - half, info_top, half, info_height] };
+    let weapon_place = weapon.map(|from| {
+        let top = info_top + info_height + margin;
+        let room = [half, 240.0 - margin - top];
+        let scale = (room[0] / from[2]).min(room[1] / from[3]).min(1.0);
+        Placement { from, to: [width - margin - from[2] * scale, 240.0 - margin - from[3] * scale, from[2] * scale, from[3] * scale] }
+    });
+    let hint_left = back_to[0] + back_to[2] + margin;
+    for part in parts.iter_mut().filter(|part| part.top) {
+        part.place = match part.model {
+            Some("Paper background") => Placement { from: part.place.from, to: [0.0, 0.0, width, 240.0] },
+            Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon_place.unwrap_or(info),
+            None if !part.backdrop => {
+                let from = part.place.from;
+                let scale = HINT_SCALE.min((width * 0.5 - margin - hint_left) / from[2]);
+                Placement { from, to: [hint_left, 240.0 - margin - from[3] * scale, from[2] * scale, from[3] * scale] }
+            }
+            _ => info,
+        };
+    }
+    info
 }
 
 /// Idol Toss's bowl, the fountain under it and the egg queue beside it, in
@@ -3642,9 +3721,11 @@ mod tests {
                     assert_eq!(native.from, [0.0, 0.0, 400.0, 240.0], "keep the whole top scene");
                     assert_eq!(native.to, [0.0, 0.0, width, 240.0], "background fills the viewport");
                 }
-                // Chapter Select's band and board are scenery stretched across
-                let scenery = |at: usize| index == 1 && chapter_scenery(at);
-                let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at), part.place));
+                // Chapter Select's band and board and the Armory's paper are
+                // scenery stretched across
+                let scenery = |at: usize, part: &Part| index == 1 && chapter_scenery(at)
+                    || armory_wide(index).is_some() && part.model == Some("Paper background");
+                let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at, &part), part.place));
                 for (stretched, part) in std::iter::once((false, native)).chain(places) {
                     assert!(part.to.iter().all(|value| value.is_finite()));
                     assert!(part.to[0] >= -0.001 && part.to[1] >= -0.001);
@@ -3765,6 +3846,34 @@ mod tests {
             assert!(board.to[0] <= 0.0 && board.to[0] + board.to[2] >= native.max(list[1]), "{width}: the card covers its 3DS place and the records");
             println!("{width}: picture and records at {scale:.3}, records {records_left:.1}..{:.1}, art right {art_right:.1}", list[1]);
         }
+    }
+
+    #[test]
+    fn armory_spreads_across_the_window_with_the_board_on_the_left() {
+        let overlap = |a: [f32; 4], b: [f32; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+        for index in [18, 19, 20] {
+            for width in [400.0, 240.0 * 16.0 / 9.0, 560.0] {
+                let (_, parts) = layout(index, width);
+                let named = |name: &str| parts.iter().find(|part| part.model == Some(name)).map(|part| part.place.to);
+                assert_eq!(named("Paper background"), Some([0.0, 0.0, width, 240.0]), "{index} at {width}: the paper fills the window");
+                let back = named("MenEquipBt9999").unwrap();
+                assert!(back[0] < 16.0 && back[1] + back[3] > 224.0, "{index} at {width}: Back is in the bottom-left corner");
+                let board: Vec<[f32; 4]> = parts.iter().filter(|part| !part.top && part.model != Some("MenEquipBt9999")).map(|part| part.place.to).collect();
+                let left = board.iter().map(|to| to[0]).fold(f32::MAX, f32::min);
+                assert!(left <= 16.0, "{index} at {width}: the Board starts at the left edge");
+                assert!(board.iter().all(|to| to[0] + to[2] <= width * 0.5 + 0.01), "{index} at {width}: the Board keeps to the left half");
+                for part in parts.iter().filter(|part| part.top && part.model != Some("Paper background")) {
+                    for to in board.iter().chain([&back]) {
+                        assert!(!overlap(part.place.to, *to), "{index} at {width}: {:?} overlaps the Board or Back", part.model);
+                    }
+                }
+            }
+        }
+        // the weapon under the words, in the right half's bottom corner
+        let (_, parts) = layout(19, 240.0 * 16.0 / 9.0);
+        let named = |name: &str| parts.iter().find(|part| part.model == Some(name)).unwrap().place.to;
+        let (stats, weapon) = (named("Stats card"), named("Weapon"));
+        assert!(stats[1] < weapon[1] && weapon[1] + weapon[3] > 230.0 && weapon[0] + weapon[2] > 420.0);
     }
 
     #[test]
