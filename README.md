@@ -73,7 +73,7 @@ A controller's right stick aims in battle: in the air it moves the reticle, on t
 
 Gyro aim adds a controller's gyroscope (DualShock 4, DualSense, Switch Pro and Joy-Con), off by default. Set it to **Always on** or **Hold to aim** (ZL / L2 by default), and press **Calibrate** with the controller lying still. It also recalibrates by itself whenever the controller is held still for a moment, so the aim doesn't creep. Gyro aim hasn't been checked on every controller yet; if it turns the wrong way, use the invert boxes and [open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose).
 
-Both are built in. Darkshade's C-Stick & Gyro Patch isn't needed: if it's in your mods folder, the Mod List suggests switching it off, since it keeps code patches such as 60 FPS from working.
+Both are built in, so Darkshade's C-Stick & Gyro Patch isn't needed. If you installed it, see [Coming from the C-Stick & Gyro Patch](#coming-from-the-c-stick--gyro-patch).
 
 ### Mods
 
@@ -98,7 +98,18 @@ Before, a game took one Mod, its files put straight in `mods/0004000000030100/`.
 1. Open the Mod List with the **Mods** button.
 2. Under the list, check the suggested name ("60 FPS" for the 60 FPS patch's `code.ips`, "C-Stick & Gyro Patch" for that patch) and press **Move into its own Mod**.
 
-Or by hand: make a folder in the mods folder, such as `60 FPS`, and move `code.ips`, `code.bin`, `exheader.bin`, `exefs/`, `romfs/`, `romfs_ext/`, `textures/` and `dynamic_input_textures/` into it. Moving a Mod doesn't change the game's code, so there's no need to recompile. If both the 60 FPS patch and the C-Stick & Gyro Patch were in the folder together, move them into two Mods and switch the C-Stick & Gyro Patch off: stick and gyro aim are built in now.
+Or by hand: make a folder in the mods folder, such as `60 FPS`, and move `code.ips`, `code.bin`, `exheader.bin`, `exefs/`, `romfs/`, `romfs_ext/`, `textures/` and `dynamic_input_textures/` into it. Moving a Mod doesn't change the game's code, so there's no need to recompile. If both the 60 FPS patch and the C-Stick & Gyro Patch were in the folder together, move them into two Mods.
+
+#### Coming from the C-Stick & Gyro Patch
+
+Stick and gyro aim are built in, and the patch now gets in the way: it replaces the game's whole `code.bin`, so code patches such as 60 FPS stop working while it's on. To take it out:
+
+1. Open the Mod List with the **Mods** button. If the patch's files are still "(loose files)", move them into their own Mod first (above), and the 60 FPS patch into another.
+2. Switch the C-Stick & Gyro Patch off, or delete its folder. Its `romfs/` artwork goes with it: the control pictures it draws were for the patch's presets.
+3. Recompile when the Mod List offers it. Turning a code Mod off changes the game's code.
+4. Set up aiming under the controller's Aim settings ([Stick and gyro aim](#stick-and-gyro-aim)). The patch's control presets don't apply any more.
+
+Save states made while the patch was on may not load once it's off: load your game from its save book instead.
 
 ## How it works
 

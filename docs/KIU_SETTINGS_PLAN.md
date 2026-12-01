@@ -2,6 +2,8 @@
 
 Status (16 Nov): closed. Native PC Settings Screens were not worth the effort and are abandoned; PC Preferences stay in the UprisingHack Window of the Frontend Menu ([ADR 0007](adr/0007-kiu-native-options-for-pc-preferences.md)). Slices 2–4 were built and stay; the rest of this plan is kept as a record and will not be done.
 
+The C-Stick & Gyro Patch is no longer the controller starting point: [ADR 0011](adr/0011-native-stick-and-gyro-aim.md) replaced it with the port's own Stick Aim and Gyro Aim. Lines below that build on the patch are history.
+
 | Slice | State |
 | --- | --- |
 | 1. Audit | Options inventory, patch overlap (3 of 344 hook addresses), battle button probe and the font-string mechanism recorded in `kiu/analysis/FINDINGS.md`. No new native Control built yet. Patch not yet installed as a mod. |

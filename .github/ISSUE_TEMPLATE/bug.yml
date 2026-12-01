@@ -56,5 +56,5 @@ body:
       label: Patches
       options:
         - label: 60 FPS patch installed
-        - label: Darkshade's C-Stick & Gyro Patch installed
+        - label: C-Stick & Gyro Patch still switched on in the Mod List
         - label: I recompiled after my last update

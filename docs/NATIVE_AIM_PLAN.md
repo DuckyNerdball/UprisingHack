@@ -23,7 +23,10 @@ gyro 51.3 px (50.6 expected), with 5.06 px a degree. Not yet checked: a
 Land Battle (no state in the current format loads one), the Exo Tank, and
 a physical gyroscope's signs on Windows.
 
-## Where things stand before this plan
+## Where things stood before this plan
+
+Kept as a record: the patch rows below no longer hold, since the game gets
+no C-stick and no gyroscope in a Kid Icarus battle (see Progress).
 
 | Piece | Today | Where |
 | --- | --- | --- |

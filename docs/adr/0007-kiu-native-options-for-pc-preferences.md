@@ -9,3 +9,5 @@ Action-based keyboard/mouse and controller configuration replaces the KIU-facing
 ## Status
 
 Abandoned, 16 November 2026: native PC Settings Screens were not worth the effort, and the PC Settings Row prototype was removed. PC Preferences stay in the UprisingHack Window of the Frontend Menu. The parts that did not need native Screens were built and stay: the settings store, Action Bindings and controller gyro.
+
+The Darkshade patch as controller starting point is superseded by [ADR 0011](0011-native-stick-and-gyro-aim.md): the port aims with the stick and gyro itself, and the patch is not needed.
