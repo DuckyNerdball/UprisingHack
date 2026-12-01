@@ -1954,7 +1954,7 @@ impl Menus {
                         }
                     });
                 }
-                let patches: Vec<&str> = match list.wanted.program_id == zakuro_core::aim_mouse::PROGRAM_ID {
+                let patches: Vec<&str> = match zakuro_core::aim_mouse::ported(list.wanted.program_id) {
                     true => list.mods.iter().filter(|each| each.enabled && grown_code(each)).map(|each| each.name.as_str()).collect(),
                     false => Vec::new(),
                 };
