@@ -1607,6 +1607,10 @@ impl App {
             if pressed && chord && matches!(button, gamepad::Button::Select | gamepad::Button::Start) {
                 continue;
             }
+            if let Some((action, device, _)) = self.menus.rebinding_action.filter(|_| pressed) {
+                // what a waiting binding is offered, should one never take
+                log::info!("{} waits for a {device:?} input, the controller pressed {button:?}", action.name());
+            }
             if pressed && button == gamepad::Button::Mode && self.menus.rebinding_action.take().is_some() {
                 continue;
             }

@@ -1782,6 +1782,7 @@ impl Menus {
                     let bound = settings.pc.bindings.sources(device, action).get(slot).copied();
                     let text = match (self.rebinding_action == Some((action, device, slot)), bound) {
                         (true, _) if action.stick() => "move a stick…".to_owned(),
+                        (true, _) if device == crate::bindings::Device::Controller => "press a button…".to_owned(),
                         (true, _) => "press…".to_owned(),
                         (false, Some(source)) => source.name(),
                         (false, None) => "—".to_owned(),
@@ -1832,7 +1833,11 @@ impl Menus {
             (Device::KeyboardMouse, Section::Idols) => {
                 ui.add(egui::Slider::new(&mut aim.idol_view_sensitivity, 0.25..=3.0).text("Idol View orbit sensitivity"));
             }
+            (Device::Controller, Section::Movement) => {
+                ui.label(RichText::new("The left stick always moves Pit. These add buttons that move him too.").weak());
+            }
             (Device::Controller, Section::Aim) => {
+                ui.label(RichText::new("The right stick always aims. These add buttons that aim too.").weak());
                 ui.add(egui::Slider::new(&mut aim.air_stick_sensitivity, 0.25..=3.0).text("Air Battle stick sensitivity"));
                 ui.add(egui::Slider::new(&mut aim.land_stick_sensitivity, 0.25..=3.0).text("Land Battle stick sensitivity"));
                 ui.add(egui::Slider::new(&mut aim.dead_zone, 0.0..=0.5).text("Stick dead zone"));
