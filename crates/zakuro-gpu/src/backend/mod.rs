@@ -342,6 +342,19 @@ pub enum PresentError {
     OutOfDate,
 }
 
+/// how a presented picture meets the display's refreshes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentMode {
+    /// V-Sync: each picture waits its turn for a refresh
+    Fifo,
+    /// V-Sync that lets a late picture through at once, tearing
+    FifoRelaxed,
+    /// the newest picture at each refresh, never waiting
+    Mailbox,
+    /// at once, tearing
+    Immediate,
+}
+
 pub trait Presenter {
     fn name(&self) -> &'static str;
 

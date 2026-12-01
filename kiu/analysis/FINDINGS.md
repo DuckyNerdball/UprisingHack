@@ -237,6 +237,78 @@ constant 0) over a scene that carries on behind it.
   then fades back in at the top as the unpatched game does. A state saved
   after the floor was deleted has no script left to finish.
 
+### Sound and the update rate (30 November)
+
+The sound library does not step per game update. It runs on its own thread,
+clocked by the DSP's audio frames (one every 4.9 ms, about 3.4 a refresh).
+
+- Sound thread: thread11, stack around 0x149EA3xx, loop `0x001E80C4`. Each
+  pass waits for the DSP (`nn::snd` WaitForDspSync, waiting at `0x00259480`),
+  runs the app's frame callback, then sends parameters to the DSP (`0x0021F620`
+  → `0x002590A8`, which also writes the DSP frame counter at `0x0025918C`).
+- Frame callback `0x00166728` (object +0x1C8 and +0x1D4: lists of registered
+  players, vtable +8 before and +0xC after the voice update) updates the
+  `nn::snd` voices (`0x00189594`, `0x001893D4`, `0x001894A0` →
+  `0x001B3F54`/`0x001B3FBC`/`0x001B4280`). In the Chapter 6 dialogue state it
+  ran two stream players, vtable entries `0x00906D74` (block loading through
+  `0x00B42D98`) and `0x009077F4`. The library's file magics (CSAR, CSTM, CWAV,
+  CSEQ, CWAR, CBNK, CWSD, CGRP) sit in literal pools around 0x00903600–0x00905500.
+- The main loop `0x00B6CCB0` runs each update through `0x009100A8(system, 1
+  or 2)`, which calls a list of update callbacks. In that state they were
+  `0x00BA9A50` (15 task lists), `0x00BA9C80`, `0x00BA9CB8` and `0x00BA9AF8` (7
+  lists). Each task's update opens a profiler scope `0x00916FAC(buf, name)`. One
+  update's scopes are InputTaskUpdate, SequenceTaskUpdate, ActorTaskUpdate,
+  ActorTaskEvCalc, UpdateWorld, ActorTaskPostUpdate, StageTaskPostUpdate,
+  CameraTaskUpdate, EffectTaskUpdate, psl::effect::Manager and the render
+  passes. None of them is a sound update.
+- In 4 refreshes the main thread never wrote the voice objects (0x149F2960,
+  0x149F29C0, 0x149F2B40) or the stream players (0x14A52F78, 0x14A57898). The
+  game starts sounds and sets their parameters; the sound thread plays them on
+  DSP time.
+- Acceptance (kiutrace `audio`, the user's slot 1 of 28 November, Chapter 6
+  dialogue in flight): 600 refreshes with the 60 FPS patch, then the same with
+  its words undone and the vsync manager (`0x00F2E918`) set to rate 30,
+  interval 2. `ActorTaskUpdate` then ran every other refresh. Both WAVs hold
+  328,160 samples and are bit-identical for the first 82,975 (2.54 s). After
+  that the envelopes match at 0 ms lag in every 10 ms window, correlation
+  0.92–1.00 a second. The differences are sound effects that gameplay
+  triggered differently at the other step.
+
+The 3 November spike's "sound advances once per update" was a reading of its
+WAV diverging from sample 483, not a measured step. That early divergence fits
+the changed refresh length moving when sounds started, and the dialogue desync
+seen on Windows fits frame drops: the game fell behind real time and the
+DSP-clocked voice did not. Neither has been re-run to confirm.
+
+### Variable step hooks (30 November)
+
+High Refresh Mode by a variable step (`crates/zakuro-core/src/aim_mouse/variable_step.rs`, research prototype; see
+docs/research/uncapped-frame-rate.md "Variable step prototype").
+
+- `0x00828E90`, `cmp r6,#1` in the update pacing `0x00828E34`: r6 holds the updates to run (leftover + vblanks
+  under the 60 FPS patch). The hook sets it to 1.
+- `0x00828E14`, `vstr s0,[r0,#0x20]` in the update `0x00828D68`: s0 is the step literal from `0x00828E30`, going into
+  the frame-count singleton (`0x00E174E4` in the 28 November states; `[8]` at `0x00E17504`). The hook writes the
+  guest time between vblanks in console frames.
+- `0x0082905C`, `bl 0x00A31530` at the end of the update pacing: s0 is the seconds since the last present, the
+  vblanks it covered (vsync manager +0xB0, plus the carry at pacing +0xC) times 1/60 (literal `0x008290AC`). Battle
+  subtitles run on it. `0x00A31530` reaches `0x007472BC(0x00EE3174, s0)`, which subtracts s0 from the narration
+  line timer at +0x34 and clears the line (`0x009E9B70`, the message at UI context +0x3124) once the timer reaches 0.
+  With a vblank per host refresh this ran at the host's rate: the subtitles ran 2.4× fast at 144 Hz. The hook writes
+  the guest time since the last present / 60.
+- Acceptance (subtitles, the user's slot 1 of 1 December: Chapter 8, "You've arrived at the Galactic Sea!", UI
+  context 0x14151E60): `variable 1`, `watch 0x14154F84 0x60`, `trace 400` clears the line (+4 = 0) after 131 refreshes
+  (2.19 s). With `refresh 144` it clears after 312 (2.17 s); without the hook it clears after 131 (0.91 s).
+- Other update counters: an equal-time diff at 59.83, 90 and 144 Hz (dumps of 0x00D00000 and 0x14000000) shows
+  `0x00DBC64C` (a global update count) and one integer a battle actor (around 0x141E8000–0x14247xxx) going up by one
+  per update. They need checking for whether anything times by them.
+- The 60 FPS patch's words are written by the variable step itself (`write_sixty_fps`) when the game holds the
+  originals, and the functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) go to the
+  interpreter. Their share of guest instructions (kiutrace `profile`, interpreter only, 1 December slots): 0.03% in
+  the slot 1 air battle, 0.10% in the slot 4 Land Battle, where the character controller `0x00579F80` is 0.07%.
+- Acceptance (kiutrace, the user's slot 1 of 28 November): `variable 1` then `audio 300` is bit-identical to `audio 300`
+  without it. `variable 1`, `refresh 120`, then `peek 0x00E174E4 1` reads 0.4986 two frames later.
+
 ### One-way lips and the 60 FPS patch (26 November)
 
 Chapter 8's Land Battle jump pad (user's slot 1 of 26 November: hold the

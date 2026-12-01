@@ -4,6 +4,8 @@ High Refresh Mode keeps the game updating 60 times a second (the 60 FPS patch) a
 
 ## Status
 
+Superseded, 1 December 2026, by [ADR 0015](0015-high-refresh-mode-by-a-variable-step-on-by-default.md): High Refresh Mode runs the game's own update at the host's rate by a variable step.
+
 Switched off, 4 November 2026: in play the mode slowed the emulation down until the sound ran dry. The Settings toggle and cap are hidden and the mode is always off; a saved `high_refresh_mode` (or `frame_interpolation`) is ignored. The presenter code and this decision stay for a later fix (analysis/PERFORMANCE.md).
 
 ## Consequences
