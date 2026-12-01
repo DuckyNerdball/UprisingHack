@@ -12,7 +12,7 @@ use zakuro_core::services::keyboard::Request;
 use crate::library::{Game, Library, ICON_SIZE};
 use crate::recompile::{Job, Stage, Wanted};
 use crate::settings::{
-    game_key, CameraSource, Filter, GameSettings, Language, MicrophoneSource, Orientation, Renderer, Screens, Settings, TopShape,
+    game_key, CameraSource, Filter, FrameRate, GameSettings, Presentation, Language, MicrophoneSource, Orientation, Renderer, Screens, Settings, TopShape,
 };
 
 /// the rules of the Screen the layout editor edits, which pick its window.
@@ -1523,7 +1523,7 @@ impl Menus {
     }
 
     /// the settings window, when open, own says the running game has settings of its own, which go over these
-    pub fn settings(&mut self, ctx: &egui::Context, settings: &mut Settings, own: bool) -> Vec<Action> {
+    pub fn settings(&mut self, ctx: &egui::Context, settings: &mut Settings, own: bool, display_hz: f64, variable_step: bool) -> Vec<Action> {
         let mut actions = Vec::new();
         let before = settings.clone();
         let mut open = self.settings_open;
@@ -1576,6 +1576,22 @@ impl Menus {
                     RichText::new("F9 switches them while playing, F10 between the top and the bottom screen alone.").weak(),
                 );
                 ui.label(RichText::new("The presenter changes the next time UprisingHack starts.").weak());
+                egui::ComboBox::from_label("Presentation").selected_text(settings.presentation.name()).show_ui(ui, |ui| {
+                    for presentation in Presentation::ALL {
+                        ui.selectable_value(&mut settings.presentation, presentation, presentation.name());
+                    }
+                })
+                .response
+                .on_hover_text("How pictures meet the display's refreshes. V-Sync waits for each refresh: smooth, a little more latency. Adaptive V-Sync lets a late picture through at once, tearing. Fast V-Sync shows the newest picture at each refresh without waiting. Off shows each at once, tearing. Auto is Fast V-Sync, or what the frame rate needs. OpenGL only has V-Sync on or off.");
+                if variable_step {
+                    egui::ComboBox::from_label("Frame rate").selected_text(settings.frame_rate.name(display_hz)).show_ui(ui, |ui| {
+                        for rate in FrameRate::ALL {
+                            ui.selectable_value(&mut settings.frame_rate, rate, rate.name(display_hz));
+                        }
+                    })
+                    .response
+                    .on_hover_text("How often the game updates and shows a picture. A refresh lock is smooth on any display and needs V-Sync, which Auto picks; a cap or Uncapped judders unless the display follows the game (G-Sync, FreeSync).");
+                }
 
                 ui.separator();
                 ui.heading("Emulation");
@@ -2337,7 +2353,7 @@ mod tests {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.settings(ui.ctx(), &mut settings, false);
+                menus.settings(ui.ctx(), &mut settings, false, 60.0, false);
             })
             .drop_without_applying_deltas();
         }

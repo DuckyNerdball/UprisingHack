@@ -108,6 +108,10 @@ pub struct VulkanPresenter {
     shared: Option<Arc<SharedDevice>>,
     /// does a present wait for the display, like FIFO does
     waits: bool,
+    /// the present mode the frontend asks for, None for the default
+    preferred: Option<super::PresentMode>,
+    /// the present mode the swapchain was last built with
+    mode: Option<vk::PresentModeKHR>,
 
     command_pool: vk::CommandPool,
     command_buffers: Vec<vk::CommandBuffer>,
@@ -392,6 +396,8 @@ impl VulkanPresenter {
             gpu_sets,
             shared: ManuallyDrop::into_inner(shared),
             waits: true,
+            preferred: None,
+            mode: None,
             command_pool,
             command_buffers,
             image_available,
@@ -457,15 +463,24 @@ impl VulkanPresenter {
         // and a present that waits for the display (like FIFO on Mesa under Wayland) holds the next frame back w/
         // it
         // FIFO is always there otherwise, ZAKURO_PRESENT_MODE=fifo, mailbox or immediate picks one
-        let wanted = match std::env::var("ZAKURO_PRESENT_MODE").as_deref() {
-            Ok("fifo") => vec![vk::PresentModeKHR::FIFO],
-            Ok("immediate") => vec![vk::PresentModeKHR::IMMEDIATE],
-            Ok("mailbox") => vec![vk::PresentModeKHR::MAILBOX],
-            _ => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
+        // the Presentation setting picks one otherwise, ZAKURO_PRESENT_MODE overrides it
+        let preferred = match std::env::var("ZAKURO_PRESENT_MODE").as_deref() {
+            Ok("fifo") => Some(super::PresentMode::Fifo),
+            Ok("fifo relaxed") | Ok("relaxed") => Some(super::PresentMode::FifoRelaxed),
+            Ok("immediate") => Some(super::PresentMode::Immediate),
+            Ok("mailbox") => Some(super::PresentMode::Mailbox),
+            _ => self.preferred,
+        };
+        let wanted = match preferred {
+            Some(super::PresentMode::Fifo) => vec![vk::PresentModeKHR::FIFO],
+            Some(super::PresentMode::FifoRelaxed) => vec![vk::PresentModeKHR::FIFO_RELAXED],
+            Some(super::PresentMode::Immediate) => vec![vk::PresentModeKHR::IMMEDIATE],
+            Some(super::PresentMode::Mailbox) => vec![vk::PresentModeKHR::MAILBOX],
+            None => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
         };
         let present_mode = wanted.into_iter().find(|mode| present_modes.contains(mode)).unwrap_or(vk::PresentModeKHR::FIFO);
-        self.waits = present_mode == vk::PresentModeKHR::FIFO;
-        if self.swapchain == vk::SwapchainKHR::null() {
+        self.waits = matches!(present_mode, vk::PresentModeKHR::FIFO | vk::PresentModeKHR::FIFO_RELAXED);
+        if self.mode.replace(present_mode) != Some(present_mode) {
             let name = |mode: vk::PresentModeKHR| match mode {
                 vk::PresentModeKHR::FIFO => "fifo".to_owned(),
                 vk::PresentModeKHR::MAILBOX => "mailbox".to_owned(),
@@ -599,6 +614,15 @@ impl VulkanPresenter {
     /// does a present wait for the display, instead of handing the frame over and moving on
     pub fn waits_for_display(&self) -> bool {
         self.waits
+    }
+
+    /// presents in this mode from the next frame on, rebuilding the swapchain; None for the default, mailbox where
+    /// there's one. a mode the driver lacks falls back to FIFO
+    pub fn set_present_mode(&mut self, mode: Option<super::PresentMode>) {
+        if self.preferred != mode {
+            self.preferred = mode;
+            self.stale = true;
+        }
     }
 
     /// what a screen gets drawn from this frame, pixels uploaded to its own image or one of the renderer's images the frame's set points at

@@ -264,6 +264,11 @@ init referenced at 0x0010D274; the per-update sound entry is not found). The
 boss scene missed one refresh in 180 as per-second interpreted instructions
 rose 1.79x (59.1M to 106.0M). Hands-on on Windows (default overclock 2):
 dialogue audio was not in sync with the scene, and frames dropped noticeably.
+**Correction, 30 November:** the sound library does not advance per
+update. It runs on its own DSP-clocked thread, and 30 vs 60 updates a second
+play bit-identical audio (FINDINGS.md "Sound and the update rate"). The early
+WAV divergence and the desync on Windows are still unexplained. The likeliest
+causes are when sounds started and dropped frames.
 **Decision: parked.** High Refresh Mode keeps the game at 60 updates a second
 and draws pictures in between in the presenter. Native 120 would first need
 the sound update found and kept at 60 Hz, and the frame drops profiled.

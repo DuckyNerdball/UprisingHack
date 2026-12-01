@@ -248,6 +248,12 @@ impl System {
         self.frames = console.frames;
         self.boot_clock = console.boot_clock;
         self.next_frame_boundary = console.next_frame_boundary;
+        // the variable step starts over from the loaded state's next vblank
+        self.vblank_cycle = self.cpu.cycles;
+        if let Some(state) = &mut self.variable_step {
+            state.used = None;
+            state.seconds_used = None;
+        }
         self.next_audio_frame = console.next_audio_frame;
         self.next_preempt = console.next_preempt;
         self.history = console.history;
