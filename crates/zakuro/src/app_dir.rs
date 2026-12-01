@@ -38,6 +38,18 @@ pub fn portable() -> Option<&'static Path> {
     .as_deref()
 }
 
+/// in Portable Mode, the recompiled game (and its hints) and the pipeline caches go in the one folder too,
+/// `3dsrecomp/` and `pipelines/` there, in place of the system's app data and cache folders. once, before anything looks
+pub fn keep_code_and_caches_here() {
+    let Some(root) = portable() else { return };
+    zakuro_core::recompiled::set_library_dir(root.join(RECOMPILED_DIR));
+    zakuro_gpu::set_pipeline_dir(root.join(PIPELINES_DIR));
+}
+
+/// where the recompiled game and the pipeline caches go in the one folder
+pub const RECOMPILED_DIR: &str = "3dsrecomp";
+pub const PIPELINES_DIR: &str = "pipelines";
+
 fn launcher_data(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|value| !value.is_empty()).map(PathBuf::from)
 }

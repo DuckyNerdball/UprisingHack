@@ -9,7 +9,7 @@ use crate::registers::*;
 use crate::lighting::{Lighting, Tables};
 
 #[cfg(feature = "vulkan")]
-pub(crate) mod hardware;
+pub mod hardware;
 use crate::texture::TextureFormat;
 use crate::shader::{self, ShaderUnit, Vec4};
 use crate::{format::ColorFormat, GpuMemory};

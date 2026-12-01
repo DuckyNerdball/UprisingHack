@@ -15,6 +15,10 @@ pub struct Places {
     pub data: Option<PathBuf>,
     /// where the downloaded C compiler is
     pub tools: Option<PathBuf>,
+    /// 3dsrecomp's folder, where the recompiled game is, shared w/ other 3dsrecomp builds
+    pub recompiled: Option<PathBuf>,
+    /// the UprisingHack cache folder, where the pipeline caches are
+    pub cache: Option<PathBuf>,
 }
 
 impl Places {
@@ -27,32 +31,62 @@ impl Places {
     /// the old zakuro folders don't count: app_dir::in_place copies them over only when the port isn't portable
     fn from_vars(var: impl Fn(&str) -> Option<PathBuf>) -> Places {
         let name = crate::app_dir::NAME;
+        // the recompiled game where recomp_abi::library_dir puts it, the pipelines where zakuro-gpu's pipeline_cache does
         if cfg!(windows) {
-            let roaming = var("APPDATA").map(|dir| dir.join(name));
-            Places { config: roaming.clone(), data: roaming, tools: var("LOCALAPPDATA").map(|dir| dir.join(name).join("tools")) }
+            let roaming = var("APPDATA");
+            let local = var("LOCALAPPDATA");
+            Places {
+                config: roaming.as_ref().map(|dir| dir.join(name)),
+                data: roaming.as_ref().map(|dir| dir.join(name)),
+                tools: local.as_ref().map(|dir| dir.join(name).join("tools")),
+                recompiled: roaming.map(|dir| dir.join("3dsrecomp")),
+                cache: local.map(|dir| dir.join(name)),
+            }
         } else if cfg!(target_os = "macos") {
-            let support = var("HOME").map(|home| home.join("Library/Application Support").join(name));
-            Places { config: support.clone(), tools: support.as_ref().map(|dir| dir.join("tools")), data: support }
+            let support = var("HOME").map(|home| home.join("Library/Application Support"));
+            let data = support.as_ref().map(|dir| dir.join(name));
+            Places {
+                config: data.clone(),
+                tools: data.as_ref().map(|dir| dir.join("tools")),
+                data,
+                recompiled: support.map(|dir| dir.join("3dsrecomp")),
+                cache: var("HOME").map(|home| home.join("Library/Caches").join(name)),
+            }
         } else {
-            let data = var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share"))).map(|dir| dir.join(name));
+            let share = var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")));
+            let data = share.as_ref().map(|dir| dir.join(name));
             let config = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config"))).map(|dir| dir.join(name));
-            Places { config, tools: data.as_ref().map(|dir| dir.join("tools")), data }
+            let cache = var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|home| home.join(".cache"))).map(|dir| dir.join(name));
+            Places { config, tools: data.as_ref().map(|dir| dir.join("tools")), data, recompiled: share.map(|dir| dir.join("3dsrecomp")), cache }
         }
     }
 
-    /// each thing that moves, where it is and its name in UserData
-    fn sources(&self) -> Vec<(PathBuf, &'static str)> {
+    /// each thing that moves, where it is and where it goes in UserData
+    fn sources(&self) -> Vec<(PathBuf, PathBuf)> {
         let mut sources = Vec::new();
         if let Some(config) = &self.config {
-            sources.push((config.join(SETTINGS), SETTINGS));
+            sources.push((config.join(SETTINGS), SETTINGS.into()));
         }
         if let Some(data) = &self.data {
             for name in ["menu-layout.toml", "user", "states", "mods", "cheats"] {
-                sources.push((data.join(name), name));
+                sources.push((data.join(name), name.into()));
             }
         }
         if let Some(tools) = &self.tools {
-            sources.push((tools.clone(), "tools"));
+            sources.push((tools.clone(), "tools".into()));
+        }
+        // only Kid Icarus's own files: other 3dsrecomp builds keep their games' code in the same folder
+        if let Some(recompiled) = &self.recompiled {
+            let to = Path::new(crate::app_dir::RECOMPILED_DIR);
+            for program_id in [zakuro_core::aim_mouse::PROGRAM_ID, zakuro_core::aim_mouse::UNDUB_PROGRAM_ID] {
+                let library = format!("{program_id:016X}.{}", std::env::consts::DLL_EXTENSION);
+                for name in [format!("{library}.stamp"), format!("{program_id:016X}.hints"), library] {
+                    sources.push((recompiled.join(&name), to.join(name)));
+                }
+            }
+        }
+        if let Some(cache) = &self.cache {
+            sources.push((cache.join(crate::app_dir::PIPELINES_DIR), crate::app_dir::PIPELINES_DIR.into()));
         }
         sources
     }
@@ -91,8 +125,8 @@ impl Plan {
     /// what there is to move from `places`, none when they hold nothing
     pub fn find(places: &Places) -> Option<Plan> {
         let mut files = Vec::new();
-        for (from, name) in places.sources() {
-            if let Err(error) = gather(&from, Path::new(name), &mut files) {
+        for (from, to) in places.sources() {
+            if let Err(error) = gather(&from, &to, &mut files) {
                 log::warn!("could not read {}, {error}, it isn't moved", from.display());
             }
         }
@@ -231,15 +265,22 @@ fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// after a move that went thru: what moved, the old logs, and the UprisingHack folders once nothing else is in them.
-/// 3dsrecomp's folder and the pipeline cache aren't touched, the port still reads them there
+/// after a move that went thru: what moved, the old logs, and the UprisingHack and 3dsrecomp folders once nothing else is in them.
+/// in 3dsrecomp's folder only Kid Icarus's files go, other 3dsrecomp builds share it
 fn remove_sources(plan: &Plan) {
     for (from, _) in plan.places.sources() {
         if let Err(error) = remove(&from) {
             log::warn!("could not delete {}, {error}", from.display());
         }
     }
-    let folders = [plan.places.config.clone(), plan.places.data.clone(), plan.places.tools.as_ref().and_then(|tools| tools.parent().map(Path::to_path_buf))];
+    let places = &plan.places;
+    let folders = [
+        places.config.clone(),
+        places.data.clone(),
+        places.tools.as_ref().and_then(|tools| tools.parent().map(Path::to_path_buf)),
+        places.cache.clone(),
+        places.recompiled.clone(),
+    ];
     for folder in folders.into_iter().flatten() {
         if let Ok(entries) = std::fs::read_dir(&folder) {
             for entry in entries.flatten() {
@@ -330,6 +371,8 @@ mod tests {
             config: Some(home.join(".config/UprisingHack")),
             data: Some(home.join(".local/share/UprisingHack")),
             tools: Some(home.join(".local/share/UprisingHack/tools")),
+            recompiled: Some(home.join(".local/share/3dsrecomp")),
+            cache: Some(home.join(".cache/UprisingHack")),
         };
         if cfg!(all(unix, not(target_os = "macos"))) {
             assert_eq!(Places::from_vars(vars), places);
@@ -345,13 +388,21 @@ mod tests {
         write(&data.join("tools/zig-0.14/zig.old0"), "stepped aside");
         write(&data.join("UprisingHack.log"), "log");
         write(&data.join("other.txt"), "not ours to move");
-        write(&home.join(".local/share/3dsrecomp/0004000000030100.so"), "code");
+        write(&home.join(format!(".local/share/3dsrecomp/{KIU}")), "code");
+        write(&home.join(format!(".local/share/3dsrecomp/{KIU}.stamp")), "stamp");
+        write(&home.join(".local/share/3dsrecomp/0004000000030100.hints"), "hints");
+        write(&home.join(format!(".local/share/3dsrecomp/{KIU}.old0")), "stepped aside");
         write(&home.join(".local/share/3dsrecomp/0004000000999900.so"), "another game");
         write(&home.join(".cache/UprisingHack/pipelines/0004000000030100.bin"), "pipelines");
         places
     }
 
+    /// the recompiled game's file name on this system
+    const KIU: &str = if cfg!(windows) { "0004000000030100.dll" } else if cfg!(target_os = "macos") { "0004000000030100.dylib" } else { "0004000000030100.so" };
+
     fn untouched(home: &Path) {
+        assert_eq!(read(&home.join(format!(".local/share/3dsrecomp/{KIU}"))), "code");
+        assert_eq!(read(&home.join(".cache/UprisingHack/pipelines/0004000000030100.bin")), "pipelines");
         let data = home.join(".local/share/UprisingHack");
         assert_eq!(read(&home.join(".config/UprisingHack/settings.toml")), "dump = \"kiu.3ds\"");
         assert_eq!(read(&data.join("user/sdmc/save.bin")), "save");
@@ -364,7 +415,7 @@ mod tests {
     #[test]
     fn nothing_to_move() {
         let home = scratch("nothing");
-        let places = Places { config: Some(home.join("a")), data: Some(home.join("b")), tools: Some(home.join("b/tools")) };
+        let places = Places { config: Some(home.join("a")), data: Some(home.join("b")), tools: Some(home.join("b/tools")), recompiled: Some(home.join("c")), cache: Some(home.join("d")) };
         assert!(Plan::find(&places).is_none());
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -377,8 +428,9 @@ mod tests {
         // a fresh portable start leaves its log there
         write(&root.join("UprisingHack.log"), "new log");
         let plan = Plan::find(&places).unwrap();
-        assert_eq!(plan.files.len(), 7);
-        assert_eq!(plan.bytes, ["dump = \"kiu.3ds\"", "layout", "save", "state", "ips", "cheat", "zig"].iter().map(|text| text.len() as u64).sum::<u64>());
+        assert_eq!(plan.files.len(), 11);
+        let texts = ["dump = \"kiu.3ds\"", "layout", "save", "state", "ips", "cheat", "zig", "code", "stamp", "hints", "pipelines"];
+        assert_eq!(plan.bytes, texts.iter().map(|text| text.len() as u64).sum::<u64>());
         let progress = Progress::default();
         move_into(&plan, &root, false, &progress).unwrap();
         assert_eq!(progress.copied.load(Ordering::Relaxed), plan.bytes);
@@ -390,6 +442,12 @@ mod tests {
         assert_eq!(read(&root.join("cheats/0004000000030100.txt")), "cheat");
         assert_eq!(read(&root.join("tools/zig-0.14/zig")), "zig");
         assert!(!root.join("tools/zig-0.14/zig.old0").exists(), "*.old* files stay behind");
+        assert_eq!(read(&root.join(format!("3dsrecomp/{KIU}"))), "code");
+        assert_eq!(read(&root.join(format!("3dsrecomp/{KIU}.stamp"))), "stamp");
+        assert_eq!(read(&root.join("3dsrecomp/0004000000030100.hints")), "hints");
+        assert!(!root.join(format!("3dsrecomp/{KIU}.old0")).exists());
+        assert!(!root.join("3dsrecomp/0004000000999900.so").exists(), "only Kid Icarus's code moves");
+        assert_eq!(read(&root.join("pipelines/0004000000030100.bin")), "pipelines");
         assert!(!root.join("other.txt").exists(), "only the table moves");
         assert_eq!(read(&root.join("UprisingHack.log")), "new log", "logs stay behind");
         assert!(!partial_dir(&root).exists());
@@ -408,10 +466,12 @@ mod tests {
         assert_eq!(read(&root.join("user/sdmc/save.bin")), "save");
         assert!(!home.join(".config/UprisingHack").exists());
         assert!(!home.join(".local/share/UprisingHack").exists());
-        // 3dsrecomp's folder is shared w/ other builds, and the port still reads the code and the pipelines there
-        assert_eq!(read(&home.join(".local/share/3dsrecomp/0004000000030100.so")), "code");
+        assert_eq!(read(&root.join(format!("3dsrecomp/{KIU}"))), "code");
+        // 3dsrecomp's folder is shared w/ other builds: only Kid Icarus's files go, and the folder stays for the rest
+        assert!(!home.join(format!(".local/share/3dsrecomp/{KIU}")).exists());
+        assert!(!home.join(".local/share/3dsrecomp/0004000000030100.hints").exists());
         assert_eq!(read(&home.join(".local/share/3dsrecomp/0004000000999900.so")), "another game");
-        assert_eq!(read(&home.join(".cache/UprisingHack/pipelines/0004000000030100.bin")), "pipelines");
+        assert!(!home.join(".cache/UprisingHack").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -229,6 +229,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     };
     // a portable copy's first start, w/ the player's data still in the system's folders: the Move Data Window asks first.
     // runs that don't open the Setup Screen never ask, and leave UserData w/o settings.toml so the window still comes
+    app_dir::keep_code_and_caches_here();
     let fresh = move_data::fresh_portable();
     let quiet = options.headless.is_some() || options.test_pattern || options.rom.is_some() || options.recompile;
     let offer = fresh

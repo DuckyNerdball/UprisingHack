@@ -52,15 +52,11 @@ impl Menus {
             ui.add_space(6.0);
             ui.label(format!(
                 "This copy of UprisingHack keeps everything in its UserData folder, which is empty. \
-                 Your saves, save states, settings, mods and cheats from before are still in the system's folders, {} in all.",
+                 Your saves, save states, settings, mods, cheats and recompiled game from before are still in the system's folders, {} in all.",
                 size_text(data.plan.bytes)
             ));
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("The recompiled game and the shader cache stay where they are, and UprisingHack still finds them there. To keep using the system's folders instead, close UprisingHack and delete portable.txt beside it.")
-                    .small()
-                    .weak(),
-            );
+            ui.label(RichText::new("To keep using the system's folders instead, close UprisingHack and delete portable.txt beside it.").small().weak());
             ui.add_space(8.0);
             match &data.state {
                 MoveState::Moving(progress) => {

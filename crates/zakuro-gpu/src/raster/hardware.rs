@@ -690,9 +690,21 @@ const MOST_PIPELINE_BYTES: u64 = 64 << 20;
 /// each game keeps its own, all of them in one file just grew (every game played and every Zakuro version) to
 /// hundreds of MBs read into memory at every start
 /// the tests keep none, theirs are no use to anyone playing
+/// the folder a frontend chose for the pipeline caches, see set_pipeline_dir
+static PIPELINE_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// keeps each game's pipelines in dir in place of the system's cache folder, for a frontend that keeps everything
+/// in one folder of its own (Portable Mode); set once before a game starts, false when one was set already
+pub fn set_pipeline_dir(dir: std::path::PathBuf) -> bool {
+    PIPELINE_DIR.set(dir).is_ok()
+}
+
 pub(crate) fn pipeline_cache(title: u64) -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None;
+    }
+    if let Some(dir) = PIPELINE_DIR.get() {
+        return Some(dir.join(format!("{title:016X}.bin")));
     }
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);
     let dir = if cfg!(windows) {
