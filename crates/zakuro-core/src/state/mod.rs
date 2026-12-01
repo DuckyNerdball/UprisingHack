@@ -254,6 +254,12 @@ impl System {
             state.used = None;
             state.seconds_used = None;
         }
+        // and a state saved without the 60 FPS patch gets it again
+        if self.variable_step.is_some() && crate::aim_mouse::variable_step::write_sixty_fps(self) {
+            if let Some(state) = &mut self.variable_step {
+                state.wrote_sixty_fps = true;
+            }
+        }
         self.next_audio_frame = console.next_audio_frame;
         self.next_preempt = console.next_preempt;
         self.history = console.history;

@@ -521,10 +521,22 @@ impl System {
         self.next_frame_boundary = (self.vblank_cycle + self.cycles_per_frame).max(self.cpu.cycles + 1);
     }
 
-    /// High Refresh Mode by a variable step, for Kid Icarus with the 60 FPS patch: one update a present, moving by the
-    /// guest time since the last vblank an update covered (aim_mouse::variable_step). vblanks come as set_next_frame_cycles says
+    /// High Refresh Mode by a variable step, for Kid Icarus: one update a present, moving by the guest time since the
+    /// last vblank an update covered (aim_mouse::variable_step). vblanks come as set_next_frame_cycles says. on writes
+    /// the 60 FPS patch's words where the game holds its own, off puts back the ones it wrote
     pub fn set_variable_step(&mut self, on: bool) {
-        self.variable_step = on.then(Default::default);
+        match (on, self.variable_step.take()) {
+            (true, Some(state)) => self.variable_step = Some(state),
+            (true, None) => {
+                let wrote_sixty_fps = aim_mouse::variable_step::write_sixty_fps(self);
+                if wrote_sixty_fps {
+                    log::info!("the variable step wrote the 60 FPS patch into the game's code");
+                }
+                self.variable_step = Some(aim_mouse::variable_step::VariableStep { wrote_sixty_fps, ..Default::default() });
+            }
+            (false, Some(state)) if state.wrote_sixty_fps => aim_mouse::variable_step::unwrite_sixty_fps(self),
+            (false, _) => {}
+        }
     }
 
     /// whether the variable step is on

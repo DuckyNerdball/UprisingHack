@@ -11,8 +11,10 @@
 //! With the frontend's vblanks coming once a host refresh, of whatever
 //! length, this runs one update a present and gives it the guest time since
 //! the last vblank an update was given, in console frames, so the game moves
-//! by the time that really passed. Only on top of the 60 FPS patch, which
-//! presents on every vblank; without it the game is left alone.
+//! by the time that really passed. It needs the 60 FPS patch, which
+//! presents on every vblank: turning the variable step on writes the
+//! patch's words itself, so the 60 FPS Mod isn't needed. A build of the
+//! game they don't match is left alone.
 
 use super::{read_word, System};
 use crate::CYCLES_PER_FRAME;
@@ -39,6 +41,65 @@ const PATCHED_STEP: f32 = 1.0;
 const SHORTEST: f32 = 0.25;
 const LONGEST: f32 = 2.0;
 
+/// the 60 FPS patch, `kiu/scripts/make_60fps_ips.py`'s words (see it for
+/// what each does): address, the game's word, the patch's.
+const SIXTY_FPS: [(u32, u32, u32); 6] = [
+    (0x0048_A7E4, 0xE3A0_001E, 0xE3A0_003C),
+    (0x0048_A7EC, 0xE3A0_0002, 0xE3A0_0001),
+    (0x0091_041C, 0xE202_2001, 0xE3A0_2000),
+    (0x0082_8E8C, 0xE081_60A0, 0xE081_6000),
+    (STEP_FRAMES, 0x4000_0000, 0x3F80_0000),
+    (0x0057_A98C, 0xE1D8_0FA0, 0xE1B0_0008),
+];
+
+/// what the game's code holds of the 60 FPS patch
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sixty {
+    /// all the game's own words
+    Original,
+    /// all the patch's, from the 60 FPS Mod or written here
+    Patched,
+    /// anything else: another build, or another mod's code
+    Other,
+}
+
+fn sixty(system: &mut System) -> Sixty {
+    let words: Vec<u32> = SIXTY_FPS.iter().map(|&(at, _, _)| read_word(system, at)).collect();
+    if SIXTY_FPS.iter().zip(&words).all(|(&(_, original, _), &word)| word == original) {
+        Sixty::Original
+    } else if SIXTY_FPS.iter().zip(&words).all(|(&(_, _, patched), &word)| word == patched) {
+        Sixty::Patched
+    } else {
+        Sixty::Other
+    }
+}
+
+/// writes the patch's words into the game's own and has the interpreter run
+/// the functions they are in, whose recompiled code is the game's. true if
+/// it wrote them; a game already patched, or not the build they are for, is
+/// left as it is.
+pub(crate) fn write_sixty_fps(system: &mut System) -> bool {
+    if sixty(system) != Sixty::Original {
+        return false;
+    }
+    for &(at, _, patched) in &SIXTY_FPS {
+        system.memory.write32_privileged(at, patched);
+        if let Some(library) = system.recompiled.as_mut() {
+            library.interpret_at(at);
+        }
+    }
+    true
+}
+
+/// puts back the game's words where they are still the patch's
+pub(crate) fn unwrite_sixty_fps(system: &mut System) {
+    if sixty(system) == Sixty::Patched {
+        for &(at, original, _) in &SIXTY_FPS {
+            system.memory.write32_privileged(at, original);
+        }
+    }
+}
+
 /// the variable step's state, on the System while it is on.
 #[derive(Debug, Default, Clone)]
 pub struct VariableStep {
@@ -49,6 +110,8 @@ pub struct VariableStep {
     pub(crate) step: f32,
     /// the vblank the seconds after the last present ran up to
     pub(crate) seconds_used: Option<u64>,
+    /// whether it wrote the 60 FPS patch's words, to put back when it goes off
+    pub(crate) wrote_sixty_fps: bool,
 }
 
 fn patched(system: &mut System) -> bool {
@@ -128,6 +191,45 @@ pub(super) fn set_seconds(system: &mut System) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::{MemoryState, Permission};
+
+    /// a System with the game's words where the patch goes, as read-only code
+    fn game(words: impl Fn(&(u32, u32, u32)) -> u32) -> System {
+        let mut system = System::new(crate::Config::default());
+        for (index, page) in [0x0048_A000, 0x0057_A000, 0x0082_8000, 0x0091_0000].into_iter().enumerate() {
+            system.memory.map(page, 0x2000_0000 + index as u32 * 0x1000, 0x1000, Permission::RW, MemoryState::Private);
+        }
+        for word in &SIXTY_FPS {
+            system.memory.write_bytes(word.0, &words(word).to_le_bytes());
+        }
+        system
+    }
+
+    #[test]
+    fn turning_it_on_writes_the_60_fps_patch_and_off_puts_the_game_back() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_variable_step(true);
+        assert_eq!(sixty(&mut system), Sixty::Patched);
+        assert!(patched(&mut system));
+        system.set_variable_step(false);
+        assert_eq!(sixty(&mut system), Sixty::Original);
+    }
+
+    #[test]
+    fn the_60_fps_mod_stays_when_it_goes_off() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        system.set_variable_step(false);
+        assert_eq!(sixty(&mut system), Sixty::Patched);
+    }
+
+    #[test]
+    fn another_build_is_left_alone() {
+        let mut system = game(|&(at, original, _)| if at == STEP_FRAMES { 0 } else { original });
+        system.set_variable_step(true);
+        assert_eq!(sixty(&mut system), Sixty::Other);
+        assert!(!patched(&mut system));
+    }
 
     #[test]
     fn a_console_frame_is_one_step() {

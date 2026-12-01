@@ -168,6 +168,11 @@ A fixed N Hz is only a test setting, never a player option. The prototype skips 
 - **zakuro-core** (`crates/zakuro-core/src/lib.rs`): `set_next_frame_cycles(cycles)` sets how long the next guest
   frame lasts, so a vblank can come once a host refresh of any length. `end_frame` records the vblank's cycle
   (`vblank_cycle`). The CPU clock and the DSP's audio frames keep their pace.
+- **The 60 FPS patch, built in** (1 December): turning the variable step on writes the patch's six words
+  (`kiu/scripts/make_60fps_ips.py`) where the game holds its own, so the 60 FPS Mod isn't needed. The interpreter runs
+  the four functions they are in, because their recompiled code is the unpatched game's. A game the Mod already patched
+  is left as it is. A build the words don't match isn't patched, and the hooks stay off. Turning the step off puts the
+  words back. Loading a state saved without the patch writes them again.
 - **Game hooks** (`crates/zakuro-core/src/aim_mouse/variable_step.rs`, on only with the 60 FPS patch's 1.0 literal):
   - At `0x00828E90`, the pacing's `cmp r6,#1`, it sets `r6 = 1`, so the game runs one update a present. It
     computes the step as the guest time from the last vblank an update covered to the latest one, in console frames,
@@ -190,6 +195,7 @@ A fixed N Hz is only a test setting, never a player option. The prototype skips 
 | Variable step, `refresh 120`, 600 frames (5.01 s) | 60 FPS patch, 300 frames (5.01 s) | Step 0.4986 a frame. Same camera, path, HUD and score in the final picture. 100 ms audio envelopes match within about 5% across the whole run, with no drift and 0 ms lag. |
 | Single refreshes of 144, 90, 75, 40 Hz | step probe | Each update's step is the length of the refresh that just ended: 0.4155, 0.6648, 0.7977, 1.4958. |
 | `vrun` cycling 144, 90, 165, 120, 75, 144 Hz, 570 frames (5.009 s) | 60 FPS patch, 300 frames (5.014 s) | 100 ms audio envelopes within 0.1% on average, 0.4% at most, correlation 1.000. The final picture is the same moment. |
+| Slot 1 with the patch's words put back to the game's, then `variable 1`, 300 frames | `variable 1` on the Mod's words, 300 frames | Bit-identical audio and both screens. Also bit-identical after `load` of a state saved without the patch. |
 
 That gives two results:
 - The step reaches the game's time channels. At equal elapsed time, 120 Hz and an irregular VRR-like rate match 60 in what this test checks:
