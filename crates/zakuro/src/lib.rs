@@ -13,6 +13,7 @@ mod input;
 mod library;
 mod menu_pad;
 mod menus;
+mod move_data;
 mod preferences;
 mod microphone;
 mod present;
@@ -176,6 +177,19 @@ pub fn run(linked: Option<Linked>) {
     run_with(linked, None)
 }
 
+/// gives the settings the console's own number when they have none yet, true when it's new. made the first time and kept,
+/// it tells this one apart from others over local wireless
+fn give_console_id(settings: &mut Settings) -> bool {
+    if settings.console_id != 0 {
+        return false;
+    }
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos()));
+    settings.console_id = hasher.finish() | 1;
+    true
+}
+
 /// shows or hides the console window the log scrolls in; only Windows has one.
 /// Windows Terminal hosts it in a tab behind a pseudo window that ShowWindow can't hide, so hiding lets the console go
 /// (its window closes once no program is left on it) and showing makes a new one
@@ -213,13 +227,16 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             std::process::exit(2);
         }
     };
+    // a portable copy's first start, w/ the player's data still in the system's folders: the Move Data Window asks first.
+    // runs that don't open the Setup Screen never ask, and leave UserData w/o settings.toml so the window still comes
+    app_dir::keep_code_and_caches_here();
+    let fresh = move_data::fresh_portable();
+    let quiet = options.headless.is_some() || options.test_pattern || options.rom.is_some() || options.recompile;
+    let offer = fresh
+        .filter(|_| !quiet)
+        .and_then(|root| Some(menus::MoveData::new(move_data::Plan::find(&move_data::Places::of_system())?, root.to_path_buf())));
     let mut settings = Settings::load();
-    // the console's own number, made the first time and kept, it tells this one apart from others over local wireless
-    if settings.console_id == 0 {
-        use std::hash::{BuildHasher, Hasher};
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos()));
-        settings.console_id = hasher.finish() | 1;
+    if give_console_id(&mut settings) && (fresh.is_none() || (offer.is_none() && !quiet)) {
         let _ = settings.save();
     }
     show_log_window(settings.show_log);
@@ -304,6 +321,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         download_compiler: false,
         boot_when_built: false,
         adopting_dump: false,
+        moving: None,
         gui: None,
         backend: None,
         window: None,
@@ -353,6 +371,10 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
 
     if let Some(error) = layout_error {
         app.menus.message = Some(error);
+    }
+    if let Some(offer) = offer {
+        log::info!("{} of data in the system's folders, offering to move it into {}", move_data::size_text(offer.plan.bytes), offer.root.display());
+        app.menus.move_data = Some(offer);
     }
 
     if let Some(frames) = app.options.headless {
@@ -676,6 +698,8 @@ struct App {
     boot_when_built: bool,
     /// the library is scanning the games folder for a dump to remember, for a player from b4 UprisingHack remembered one
     adopting_dump: bool,
+    /// the Move Data Window's copy, on a thread of its own
+    moving: Option<std::thread::JoinHandle<Result<(), move_data::Failure>>>,
     gui: Option<Gui>,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
@@ -1130,7 +1154,7 @@ impl ApplicationHandler for App {
             WindowEvent::HoveredFileCancelled => self.menus.setup.dropping = false,
             WindowEvent::DroppedFile(path) => {
                 self.menus.setup.dropping = false;
-                if self.game.is_none() {
+                if self.game.is_none() && self.menus.move_data.is_none() {
                     self.choose_dump(path);
                 }
             }
@@ -1252,6 +1276,49 @@ impl App {
         self.settings.dump = Some(path);
         self.save_settings();
         self.boot_dump();
+    }
+
+    /// starts copying the data the Move Data Window found into UserData
+    fn move_data(&mut self) {
+        let Some(data) = &mut self.menus.move_data else { return };
+        if self.moving.is_some() {
+            return;
+        }
+        let progress = std::sync::Arc::new(move_data::Progress::default());
+        let (plan, root, delete, shared) = (data.plan.clone(), data.root.clone(), data.delete, progress.clone());
+        data.state = menus::MoveState::Moving(progress);
+        self.moving = Some(std::thread::spawn(move || move_data::move_into(&plan, &root, delete, &shared)));
+    }
+
+    /// once the Move Data Window's copy is done: the moved settings put to use and the remembered dump booted,
+    /// or the window back w/ what went wrong
+    fn poll_move_data(&mut self) {
+        if !self.moving.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+            return;
+        }
+        let Some(moving) = self.moving.take() else { return };
+        let result = moving.join().unwrap_or_else(|_| Err(move_data::Failure::Failed("the copy stopped unexpectedly".to_owned())));
+        let Some(data) = &mut self.menus.move_data else { return };
+        match result {
+            Ok(()) => {
+                self.menus.move_data = None;
+                self.settings = Settings::load();
+                give_console_id(&mut self.settings);
+                self.apply_settings();
+                show_log_window(self.settings.show_log);
+                if self.settings.dump.is_some() {
+                    self.boot_dump();
+                } else if let Some(folder) = self.settings.games.clone() {
+                    self.library.scan(&folder);
+                    self.adopting_dump = true;
+                }
+            }
+            Err(move_data::Failure::Cancelled) => data.state = menus::MoveState::Asking,
+            Err(move_data::Failure::Failed(error)) => {
+                log::warn!("could not move the data into {}, {error}", data.root.display());
+                data.state = menus::MoveState::Failed(error);
+            }
+        }
     }
 
     /// starts what the command line asks for, the test pattern or a game, or else boots the remembered dump
@@ -2554,6 +2621,17 @@ impl App {
                     self.menus.message = Some(error);
                 }
             }
+            Action::MoveData => self.move_data(),
+            Action::CancelMoveData => {
+                if let Some(menus::MoveData { state: menus::MoveState::Moving(progress), .. }) = &self.menus.move_data {
+                    progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Action::StartFresh => {
+                log::info!("starting fresh, the system's folders stay as they are");
+                self.menus.move_data = None;
+                self.save_settings();
+            }
             Action::ChooseDump => {
                 let picked = rfd::FileDialog::new()
                     .set_title("Your Kid Icarus: Uprising dump")
@@ -3253,6 +3331,7 @@ impl App {
 
     /// the menus, and the actions they asked for, done
     fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
+        self.poll_move_data();
         // while the mouse aims the pointer stays hidden; the overlay would
         // otherwise show it again whenever it sets its own cursor
         let idol_icon = if self.aim_captured { Some(egui::CursorIcon::None) } else { self.idol_pointer_look() };
@@ -3337,6 +3416,7 @@ impl App {
                 }
                 None => actions.extend(menus.setup(ui, settings, jobs, waiting)),
             }
+            actions.extend(menus.move_data(ui.ctx()));
             let own = program_id.is_some_and(|id| settings.has_own(id));
             actions.extend(menus.settings(ui.ctx(), settings, own));
             actions.extend(menus.game_settings(ui.ctx(), settings));

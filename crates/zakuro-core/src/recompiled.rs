@@ -15,6 +15,12 @@ use crate::System;
 
 pub use recomp_abi::Linked;
 
+/// has recompiled code installed to and found in dir, the hints beside it, in place of the system's app data dir.
+/// set once, before anything looks, by a frontend that keeps everything in one folder (Portable Mode)
+pub fn set_library_dir(dir: std::path::PathBuf) -> bool {
+    recomp_abi::set_library_dir(dir)
+}
+
 /// the lib `3dsrecomp build` installed for a title, if any
 pub fn installed(program_id: u64) -> Option<std::path::PathBuf> {
     recomp_abi::installed(program_id)

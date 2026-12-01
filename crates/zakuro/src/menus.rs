@@ -1,8 +1,10 @@
 //! the Setup Screen, the menu over a game and the settings, drawn w/ egui
 
 mod look;
+mod move_data;
 mod setup;
 
+pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
 
 use std::collections::HashMap;
@@ -75,6 +77,12 @@ pub enum Action {
     Play(PathBuf),
     /// pick the Kid Icarus dump to remember and boot
     ChooseDump,
+    /// copy the data the Move Data Window found into UserData
+    MoveData,
+    /// stop that copy, leaving everything as it was
+    CancelMoveData,
+    /// leave the system's folders be and start with an empty UserData
+    StartFresh,
     /// recompile these games of the library, one after another
     Recompile(Vec<Wanted>),
     /// download a compiler, then recompile these games of the library w/ it
@@ -325,6 +333,8 @@ pub struct Menus {
     typing: Option<(Request, String)>,
     /// the library's games to recompile once the player agrees to download a compiler for them
     pub compiler_offer: Option<Vec<Wanted>>,
+    /// the Move Data Window, on a portable copy's first start while there's data to bring over
+    pub move_data: Option<MoveData>,
     #[allow(dead_code)]
     icons: HashMap<PathBuf, egui::TextureHandle>,
     background: Background,
