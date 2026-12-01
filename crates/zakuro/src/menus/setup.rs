@@ -239,7 +239,7 @@ impl Menus {
                     let (rule, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
                     ui.painter().hline(rule.x_range(), rule.center().y, egui::Stroke::new(1.0, Color32::from_white_alpha(40)));
                     ui.add_space(12.0);
-                    let count = if wanted.is_some() { 4.0 } else { 3.0 };
+                    let count = if wanted.is_some() { 3.0 } else { 2.0 };
                     let gap = 10.0;
                     let lead = ((ui.available_width() - (SMALL.x * count + gap * (count - 1.0))) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
@@ -252,9 +252,6 @@ impl Menus {
                         }
                         if look::button(ui, "Settings", SMALL, false).clicked() {
                             self.settings_open = true;
-                        }
-                        if look::button(ui, "UprisingHack", SMALL, false).on_hover_text("Controls, aiming and the PC's other preferences.").clicked() {
-                            self.uprising_open = true;
                         }
                         if look::button(ui, "Quit", SMALL, false).clicked() {
                             actions.push(Action::Quit);

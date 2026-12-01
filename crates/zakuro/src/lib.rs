@@ -3329,6 +3329,7 @@ impl App {
                     actions.extend(menus.game(
                     ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(), *rules,
                     editor_layers.clone(), editor_visibility.clone(), navigation_controls.clone(), navigation_directions, editor_widen, canvas, editor_open, editor_enabled,
+                    settings, program_id.is_some_and(|id| settings.has_own(id)),
                 ));
                     if let Some(text) = &corner {
                         menus::corner(ui.ctx(), text);
@@ -3338,7 +3339,6 @@ impl App {
             }
             let own = program_id.is_some_and(|id| settings.has_own(id));
             actions.extend(menus.settings(ui.ctx(), settings, own));
-            actions.extend(menus.uprising(ui.ctx(), settings));
             actions.extend(menus.game_settings(ui.ctx(), settings));
             actions.extend(menus.mod_list(ui.ctx()));
             if menus.multiplayer_open {
