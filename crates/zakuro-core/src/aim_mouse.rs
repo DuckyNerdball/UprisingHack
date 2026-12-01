@@ -2297,7 +2297,10 @@ impl AimMouse {
     /// pause_menu_shown, pressed whether the mouse's button is held. none
     /// off the Screen's Controls.
     pub fn top_screen_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
-        if self.pause_menu_shown(frame) {
+        if self.pause_menu_shown(frame) && !self.pause_on_top {
+            // the pause menu left below has nothing on the top screen to touch
+            None
+        } else if self.pause_menu_shown(frame) {
             self.pause_menu_touch(frame, x, y)
         } else if self.cauldron_on_top_shown(frame) {
             self.cauldron_touch(frame, x, y, pressed)
@@ -3214,9 +3217,6 @@ fn top_screen_pause_menu(system: &mut System, place: u32) {
         let Drawing::PauseMenu(index) = back.drawing else { return };
         next = index + 1;
     }
-    if !aim_mouse.pause_on_top {
-        return;
-    }
     let Some(index) = (next..ScreenTransform::pause_calls().len())
         .find(|&index| ScreenTransform::pause_call(index).place == place && aim_mouse.transform.has(index))
     else {
@@ -3224,6 +3224,11 @@ fn top_screen_pause_menu(system: &mut System, place: u32) {
     };
     let Some(recorded) = aim_mouse.transform.take(index) else { return };
     aim_mouse.transform.mark_drawn(system.frames, index);
+    // left on the bottom screen, Dual Screen Mode's or ZAKURO_PAUSE_TOP=0's, it is
+    // still shown: the battle is paused and the mouse let go to touch it there
+    if !aim_mouse.pause_on_top {
+        return;
+    }
     // the Midstage Loading's words come through the dialogs' text calls,
     // placed by its own Midstage Progress rule; the bottom pass draws them
     // once more after the top's last loading pass, still the loading's
@@ -5364,6 +5369,17 @@ mod tests {
         assert!(!aim_mouse.loading_rules().rule(LoadingRole::Progress).visible);
         aim_mouse.pause_on_top = false;
         assert!(aim_mouse.editor_layers().is_empty() && aim_mouse.editor_loading_rules().is_none());
+    }
+
+    /// the pause menu left on the bottom screen still pauses the battle, for
+    /// the mouse to be let go, but the top screen has nothing of it to touch.
+    #[test]
+    fn a_pause_menu_left_below_is_shown_but_not_touched_above() {
+        let mut transform = ScreenTransform::default();
+        transform.mark_drawn(10, 0);
+        let mut aim_mouse = AimMouse { transform, battle_drawn: Some(10), pause_on_top: false, menus_on_top: false, ..AimMouse::default() };
+        assert!(aim_mouse.pause_menu_shown(11) && !aim_mouse.in_battle(11));
+        assert_eq!(aim_mouse.top_screen_touch(11, 200.0, 120.0, true), None);
     }
 
     /// and the dialog's rules leave Pause alone once it is gone.

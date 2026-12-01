@@ -1944,6 +1944,7 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings) {
         texture_packs(ui, &mut settings.texture_packs);
     });
     heading(ui, "Screens");
+    dual_screen(ui, settings);
     window_scale(ui, &mut settings.scale);
     screens(ui, &mut settings.layout);
     rotation(ui, &mut settings.orientation);
@@ -2259,6 +2260,21 @@ fn texture_packs(ui: &mut egui::Ui, value: &mut bool) {
         .on_hover_text("Draw a game's texture pack, made for Citra or Azahar, put in the textures folder of the game's mods folder, and its Dynamic Input Textures: the button pictures in its textures drawn as your keys and controller buttons.");
 }
 
+/// Dual Screen Mode, which brings the bottom screen back into the window
+/// as it goes on and leaves the top screen alone as it goes off
+fn dual_screen(ui: &mut egui::Ui, settings: &mut Settings) {
+    let response = ui
+        .checkbox(&mut settings.dual_screen, "Dual screen mode")
+        .on_hover_text("Shows both screens as the 3DS does: the menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them. The top screen stays as wide as before. Turning it on shows the top over the bottom, and Screens picks another arrangement.");
+    if response.changed() {
+        settings.layout = match (settings.dual_screen, settings.layout) {
+            (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+            (false, _) => Screens::TopOnly,
+            (true, both) => both,
+        };
+    }
+}
+
 fn window_scale(ui: &mut egui::Ui, value: &mut u32) {
     ui.add(egui::Slider::new(value, 1..=6).text("Window scale"));
 }
@@ -2304,7 +2320,7 @@ fn top_shape(ui: &mut egui::Ui, value: &mut TopShape) {
             }
         })
         .response
-        .on_hover_text("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. The window's shape follows the window, with the top screen alone, up to 32:9.");
+        .on_hover_text("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. Fit the window makes the top screen as wide as the window leaves it beside or over the bottom screen, up to 32:9.");
 }
 
 
