@@ -1522,6 +1522,11 @@ struct Hovering {
 /// 150 too slow at 1, and 1.5 right.
 pub const STICK_TURN: [f32; 2] = [120.0, 225.0];
 
+/// how fast Stick Aim and Gyro Aim turn the camera up and down in a Land
+/// Battle, against side to side: play-testing found the same speed too
+/// quick, the pitch's narrow reach crossed in a moment.
+pub const LAND_PITCH: f32 = 2.0 / 3.0;
+
 /// Stick Aim and Gyro Aim, as the frontend has them this frame. They are
 /// speeds, set again every frame, not movements to add up: a frame run
 /// twice or a controller let go of turns nothing extra.
@@ -1543,7 +1548,8 @@ impl AnalogAim {
     /// Land Battle when ground.
     pub fn turning(&self, ground: bool) -> [f32; 2] {
         let stick = STICK_TURN[ground as usize] * self.stick_sensitivity[ground as usize];
-        [0, 1].map(|axis| self.stick[axis] * stick + self.gyro[axis])
+        let [x, y] = [0, 1].map(|axis| self.stick[axis] * stick + self.gyro[axis]);
+        [x, if ground { y * LAND_PITCH } else { y }]
     }
 }
 
@@ -4906,7 +4912,7 @@ mod tests {
         let analog = AnalogAim { stick: [1.0, -0.5], stick_sensitivity: [1.0, 2.0], gyro: [10.0, 4.0] };
         for (ground, widen, expected) in [
             (0u8, 1.0, [STICK_TURN[0] + 10.0, -STICK_TURN[0] * 0.5 + 4.0]),
-            (1, 1.0, [STICK_TURN[1] * 2.0 + 10.0, -STICK_TURN[1] + 4.0]),
+            (1, 1.0, [STICK_TURN[1] * 2.0 + 10.0, (-STICK_TURN[1] + 4.0) * LAND_PITCH]),
             (0, 2.0, [(STICK_TURN[0] + 10.0) / 2.0, -STICK_TURN[0] * 0.5 + 4.0]),
         ] {
             system.aim_mouse = Some(AimMouse { analog, widen, ..AimMouse::default() });
