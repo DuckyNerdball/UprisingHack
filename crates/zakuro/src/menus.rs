@@ -2721,6 +2721,8 @@ mod tests {
         mouse.show_screen(Screen::FiendsCauldron, 10);
         let mut editor = Editor::on(mouse.editor_layers(), [1000.0, 0.0, 400.0, 240.0], egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1600.0, 600.0)));
         editor.rules = Some(EditorRules::Cauldron(mouse.cauldron_rules()));
+        // the hidden ring covers the picture: as in the app, it is not hit
+        editor.visibility = mouse.editor_layer_visibility();
         editor.frame(Vec::new());
         editor.frame(Vec::new());
         assert!(editor.ctx.memory(|memory| memory.area_rect(egui::Id::new("menu_editor_cauldron"))).is_some());
