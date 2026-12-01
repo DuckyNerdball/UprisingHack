@@ -2825,3 +2825,44 @@ From a new file's Chapter 1, retreated (0 hearts; `/mnt/project-files/states/cau
 - The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. Everything outside the board is that clear once the dark frame (`polySurface45`) is hidden.
 - The pot task's value (+0x6C, `0x1403E60C` in that state) can be poked; the dial's and panel's placements follow it, though the game's own dial and panel keep the value they had. With 0 hearts the dial does not move from 2.0, by keys or drag.
 
+
+## Chapter Select's top screen for wide windows (1 December)
+
+Issue #53. Measured on the headless Chapter 1 save (`chapters.state`, one
+chapter, nothing cleared).
+
+The top model `MenStageselectUp0000` has nodes `NL_U0000`, `PN_U0000`,
+`PN_U0001` and `PN_U0002` and five meshes. Mesh 0 (node 0, material `lm03`,
+a 512x256 texture) is the whole paper: corner decorations, rainbow band and
+the grey board the picture sits on are all painted in it, so the board
+cannot be hidden on its own. Mesh 1 (node 0) is the dark rule under the band.
+Hiding `PN_U0000` or `PN_U0001` changed nothing visible on this save.
+`PN_U0002` is the picture (`Dynamic_00`).
+
+The title words are centred text. In the font hook, the record at `r0+0x24`
+holds the scale (+0x24, +0x28), the anchor x and y (+0x2C, +0x30), and at
++0x5C the alignment: 0x111 centred, 0x122 right (the records' labels), 0x100
+left (their values). "Chapter 1" is drawn at 0.65 with its anchor at
+(61.6, 43.1), the chapter's name at 0.9 at (226.6, 44.1); each is drawn twice,
+the first an offset copy 1 px to the right. Moving the anchors to x = 200 in
+the Title's replay centres the words exactly, whatever their length; they
+are stacked, "Chapter XX" above the name, on the band.
+
+New layers (indices 5 and 6, after the existing five, so saved Back and Hint
+overrides keep theirs): **Band**, the backdrop cut at [40, 27, 320, 41]
+(rainbow and rule between the corner decorations) stretched to the window's
+width at y 18..68, and **Board**, the backdrop cut at [52, 70, 320, 112]
+widened from the window's left edge past the List's right edge and the
+board's own stretched place. Both replay the backdrop's nodes and skip the
+top text pass; both sort first among the top layers. A plain-paper patch
+over the board was tried first: its tone and hard edges showed.
+
+Picture and Stats share one scale, at most 1:1, from the room between the
+List's edges (`fit * pitch`, the right edge of the last Row that fits) and
+the room between the band and the List's top. 5:3 and 16:9 both fit five
+Rows (right edge 394.4), so both get 0.75; 21:9 fits seven and gets 0.96, held by the room above the List.
+Checked at 5:3, 16:9 and 21:9: the band touches both edges, the words'
+middle is within 1 px of the window's middle, the picture's art starts at
+x 4, and the records' box ends at the List's right edge. The records' words
+end where the score ends, left of that edge, since their values are
+left-aligned in the game.

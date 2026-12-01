@@ -185,6 +185,12 @@ impl MenuTop {
         self.parts.get(self.part_index(sequence)?).filter(|part| self.enabled(part) && (!part.backdrop || !self.draw_order.is_empty()))
     }
 
+    /// Chapter Select's top layer a replay draws, by its `CHAPTER_LAYERS` index.
+    fn chapter_top_layer(&self, sequence: usize) -> Option<usize> {
+        let index = self.part_index(sequence)?;
+        self.parts.get(index).filter(|part| part.chapter && part.top).map(|_| index)
+    }
+
     fn part_index(&self, sequence: usize) -> Option<usize> {
         if self.draw_order.is_empty() && self.active.is_none() { Some(sequence) } else { self.draw_order.get(sequence).copied() }
     }
@@ -515,6 +521,8 @@ fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: b
         // counter over all of them (the Solo Hub's hall).
         if part.top {
             if part.model.is_none() && details_front { return (usize::MAX, 0); }
+            // Chapter Select's scenery is under its words and picture
+            if part.chapter && chapter_scenery(index) { return (0, 1); }
             return (0, match part.model {
                 None if part.backdrop => 1,
                 None => 2,
@@ -1099,19 +1107,97 @@ const BOARD_TEXT: &[&str] = &[
 
 /// Chapter Select's layers before its Rows, in editor order: name, whether
 /// cut from the top screen (else the bottom), and the source rectangle.
-/// The scenery behind them, rainbow band and grey board included, is the
-/// backdrop pass. Each part replays its whole screen, so the rectangle is
-/// what keeps it from showing the others: the top's three are bands across
-/// the screen (a cleared chapter's laurels and the picture's torn edges go
-/// past the art's own box), and Back reaches the screen's left edge, where
-/// its arrow starts.
-const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 5] = [
-    ("Title", true, [0.0, 18.0, 400.0, 48.0]),
-    ("Picture", true, [0.0, 66.0, 400.0, 100.0]),
-    ("Stats", true, [0.0, 166.0, 400.0, 74.0]),
+/// The scenery behind them is the backdrop pass. Each part replays its whole screen, so the rectangle is
+/// what keeps it from showing the others. The Title is the band's height
+/// across the screen (a cleared chapter's laurels go past the words); the
+/// Picture holds the art with its torn edges and shadow; the Stats hold the
+/// records' column, from the widest label to a long score; Back reaches the
+/// screen's left edge, where its arrow starts. The Band is the rainbow and
+/// its dark rule between the corner decorations, stretched across the
+/// window behind the Title. The Board is the grey board the 3DS hides
+/// behind its picture, widened into a card behind the picture and records
+/// so that it covers its own 3DS place.
+const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 7] = [
+    ("Title", true, [0.0, 18.0, 400.0, 50.0]),
+    ("Picture", true, [54.0, 68.0, 304.0, 98.0]),
+    ("Stats", true, [40.0, 168.0, 216.0, 64.0]),
     ("Back", false, [0.0, 190.0, 64.0, 50.0]),
     ("Hint strip", false, [200.0, 186.0, 90.0, 26.0]),
+    ("Band", true, [40.0, 27.0, 320.0, 41.0]),
+    ("Board", true, [52.0, 70.0, 320.0, 112.0]),
 ];
+const CHAPTER_TITLE: usize = 0;
+const CHAPTER_PICTURE: usize = 1;
+const CHAPTER_STATS: usize = 2;
+const CHAPTER_BAND: usize = 5;
+const CHAPTER_BOARD: usize = 6;
+
+/// whether a Chapter Select layer is scenery: drawn from the backdrop's
+/// nodes, without words, under the other layers.
+fn chapter_scenery(index: usize) -> bool {
+    matches!(index, CHAPTER_BAND | CHAPTER_BOARD)
+}
+/// The band's place: across the window, its top and height.
+const CHAPTER_BAND_TO: [f32; 2] = [18.0, 50.0];
+/// The picture's art inside its source rectangle: left, top, width, height.
+const CHAPTER_ART: [f32; 4] = [58.0, 71.0, 298.0, 93.0];
+/// The records' lines run from here, a cleared chapter's third included, to
+/// the right edge of the Stats rectangle; their middle is level with the
+/// art's.
+const CHAPTER_RECORDS_LEFT: f32 = 44.0;
+const CHAPTER_RECORDS_MIDDLE: f32 = 192.0;
+/// Room between the art and the records, and above the List.
+const CHAPTER_GAP: f32 = 8.0;
+/// The title words' centred anchors on the 3DS ("Chapter 1" at 0.65, the
+/// name at 0.9), and where they go: stacked, both on the window's middle.
+const CHAPTER_LABEL_ANCHOR: [f32; 2] = [61.607, 43.115];
+const CHAPTER_NAME_ANCHOR: [f32; 2] = [226.574, 44.076];
+const CHAPTER_LABEL_Y: f32 = 30.0;
+const CHAPTER_NAME_Y: f32 = 50.0;
+
+/// Chapter Select's top layers at `width`: the band across the window, the
+/// words on its middle, the picture under them from the List's left edge,
+/// and the records level with the picture's middle, ending at the List's
+/// right edge. Picture and records share one scale, at most 1:1, that
+/// keeps them apart and the picture above the List.
+fn chapter_top(width: f32) -> [(usize, Placement); 5] {
+    let at = |index: usize| CHAPTER_LAYERS[index].2;
+    let (title, picture, stats, band, board) = (at(CHAPTER_TITLE), at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BAND), at(CHAPTER_BOARD));
+    // the backdrop is stretched across the window
+    let across_window = width / 400.0;
+    let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
+    let fit = chapter_slots(width, 0, 0.0).1 as f32;
+    let (left, right) = (CHAPTER_ROW_GAP, fit * (size[0] + CHAPTER_ROW_GAP));
+    let list_top = CHAPTER_ROW_BOTTOM - size[1];
+    let band_bottom = CHAPTER_BAND_TO[0] + CHAPTER_BAND_TO[1];
+    let records = stats[0] + stats[2] - CHAPTER_RECORDS_LEFT;
+    let across = (right - left - CHAPTER_GAP) / (CHAPTER_ART[2] + records);
+    let down = (list_top - CHAPTER_GAP - band_bottom) / (picture[1] + picture[3] - CHAPTER_ART[1]);
+    let scale = across.min(down).min(1.0);
+    let picture_to = [left - (CHAPTER_ART[0] - picture[0]) * scale, band_bottom + (picture[1] - CHAPTER_ART[1]) * scale + 2.0, picture[2] * scale, picture[3] * scale];
+    let middle = picture_to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture[1]) * scale;
+    let stats_to = [right - stats[2] * scale, middle - (CHAPTER_RECORDS_MIDDLE - stats[1]) * scale, stats[2] * scale, stats[3] * scale];
+    let fit_title = (width / title[2]).min(1.0);
+    [
+        (CHAPTER_TITLE, Placement { from: title, to: [(width - title[2] * fit_title) * 0.5, title[1], title[2] * fit_title, title[3] * fit_title] }),
+        (CHAPTER_PICTURE, Placement { from: picture, to: picture_to }),
+        (CHAPTER_STATS, Placement { from: stats, to: stats_to }),
+        (CHAPTER_BAND, Placement { from: band, to: [0.0, CHAPTER_BAND_TO[0], width, CHAPTER_BAND_TO[1]] }),
+        (CHAPTER_BOARD, Placement { from: board, to: [0.0, board[1], (right + 4.0).max((board[0] + board[2]) * across_window), board[3]] }),
+    ]
+}
+
+/// Where a title word's anchor goes: a Title replay's words move from their
+/// 3DS anchors to the stacked ones, the offset copy keeping its offset.
+fn chapter_word_anchor(point: [f32; 2], scale: f32) -> Option<[f32; 2]> {
+    let (from, y) = if (scale - 0.65).abs() < 0.01 {
+        (CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)
+    } else if (scale - 0.9).abs() < 0.01 {
+        (CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)
+    } else { return None };
+    let offset = [point[0] - from[0], point[1] - from[1]];
+    (offset[0].abs() < 3.0 && offset[1].abs() < 3.0).then(|| [200.0 + offset[0], y + offset[1]])
+}
 
 /// Editor overrides are kept for a 400-wide top screen. Wider, a box keeps
 /// its share of the room between the edges, or its gap to the edge it
@@ -1160,7 +1246,9 @@ fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
             from, to: [origin[0] + from[0] * scale, origin[1] + from[1] * scale, from[2] * scale, from[3] * scale],
         };
         let part = |top: bool, place: Placement| Part { visible: true, backdrop: false, chapter: true, dialog: false, idol: None, top, model: None, place };
-        return (native, CHAPTER_LAYERS.iter().map(|&(_, top, from)| part(top, cut(if top { details } else { controls }, from))).collect());
+        let mut parts: Vec<Part> = CHAPTER_LAYERS.iter().map(|&(_, top, from)| part(top, cut(if top { details } else { controls }, from))).collect();
+        for (index, place) in chapter_top(width) { parts[index].place = place; }
+        return (native, parts);
     }
     let hint = match extra {
         Some(kind) => hint_extra(kind),
@@ -2767,6 +2855,12 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
         system.cpu.regs[15] = TOP_TEXT_DRAWN;
         return true;
     }
+    // Chapter Select's scenery has no words: the Title draws them over it.
+    if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::MenuTop(step))
+        if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.chapter_top_layer(step / 8).is_some_and(chapter_scenery))) {
+        system.cpu.regs[15] = TOP_TEXT_DRAWN;
+        return true;
+    }
     // Solo's heart count is text in layer C, separate from the bag mesh.
     // Both belong to the relocated bag, rather than the native scene.
     if place == TOP_TEXT && drawing(system).is_none()
@@ -2963,6 +3057,20 @@ pub(super) fn font(system: &mut System) {
         if system.aim_mouse.as_ref().and_then(|mouse| mouse.menu_top.part(step / 8)).is_some_and(|part| !part.top)) {
         system.cpu.regs[15] += 4;
         return;
+    }
+    // Chapter Select's Title stacks its words on the window's middle.
+    if let Some(Drawing::MenuTop(step)) = drawing(system) {
+        if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.chapter_top_layer(step / 8) == Some(CHAPTER_TITLE)) {
+            let at = system.cpu.regs[0] + 0x24;
+            let mut old = [0; 16];
+            system.memory.read_bytes(at, &mut old);
+            let value = |index: usize| f32::from_le_bytes(old[index * 4..index * 4 + 4].try_into().unwrap());
+            if let Some([x, y]) = chapter_word_anchor([value(2), value(3)], value(0)) {
+                system.memory.write_bytes(at + 8, &x.to_le_bytes());
+                system.memory.write_bytes(at + 12, &y.to_le_bytes());
+                system.aim_mouse.as_mut().unwrap().menu_top.font_back = Some((at, old));
+            }
+        }
     }
     let heart = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.drawing_text);
     // The game names the hub before its controller's input runs, so its
@@ -3235,7 +3343,9 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     if system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
         file_models(system, drawing, Some(&part), &mut moved);
     } else if part.chapter {
-        chapter_models(system, drawing, part.top, true, row, &mut moved);
+        // the Band is the scenery's rainbow: its nodes are the backdrop's
+        let scenery = system.aim_mouse.as_ref().unwrap().menu_top.chapter_top_layer(next).is_some_and(chapter_scenery);
+        chapter_models(system, drawing, part.top, !scenery, row, &mut moved);
     } else if part.top {
         // Keep the layers present so their text renderers still run, but
         // hide unrelated meshes instead of replaying scenery in each item.
@@ -3532,13 +3642,16 @@ mod tests {
                     assert_eq!(native.from, [0.0, 0.0, 400.0, 240.0], "keep the whole top scene");
                     assert_eq!(native.to, [0.0, 0.0, width, 240.0], "background fills the viewport");
                 }
-                for part in std::iter::once(native).chain(parts.into_iter().map(|part| part.place)) {
+                // Chapter Select's band and board are scenery stretched across
+                let scenery = |at: usize| index == 1 && chapter_scenery(at);
+                let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at), part.place));
+                for (stretched, part) in std::iter::once((false, native)).chain(places) {
                     assert!(part.to.iter().all(|value| value.is_finite()));
                     assert!(part.to[0] >= -0.001 && part.to[1] >= -0.001);
                     assert!(part.to[0] + part.to[2] <= width + 0.001);
                     assert!(part.to[1] + part.to[3] <= 240.001);
                     // Scenery may fill its area, controls always keep their shape.
-                    if part.from != native.from || part.to != native.to {
+                    if !stretched && (part.from != native.from || part.to != native.to) {
                         assert!((part.to[2] / part.from[2] - part.to[3] / part.from[3]).abs() < 0.001);
                     }
                     let point = [part.from[0] + part.from[2] * 0.37, part.from[1] + part.from[3] * 0.61];
@@ -3618,6 +3731,49 @@ mod tests {
         mouse.menu_looked = Some(((80.0, 40.0), 10));
         refresh_hover(&mut mouse, 11);
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
+    }
+
+    #[test]
+    fn chapter_top_lines_the_picture_and_records_up_with_the_list() {
+        for width in [400.0, 426.6667, 560.0] {
+            let places = chapter_top(width);
+            let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1;
+            let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
+            let (slots, fit) = chapter_slots(width, 26, 0.0);
+            let list = [slots[0].1[0], slots[fit - 1].1[0] + size[0], CHAPTER_ROW_BOTTOM - size[1]];
+            let picture = place(CHAPTER_PICTURE);
+            let scale = picture.to[2] / picture.from[2];
+            let art_left = picture.to[0] + (CHAPTER_ART[0] - picture.from[0]) * scale;
+            let art_right = art_left + CHAPTER_ART[2] * scale;
+            let art_bottom = picture.to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] - picture.from[1]) * scale;
+            let art_middle = picture.to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture.from[1]) * scale;
+            assert!((art_left - list[0]).abs() < 0.01, "{width}: the picture starts at the List's left edge");
+            assert!(picture.to[1] + picture.to[3] < list[2], "{width}: the picture is above the List");
+            assert!(art_bottom < list[2] && scale <= 1.0);
+            let stats = place(CHAPTER_STATS);
+            assert!((stats.to[0] + stats.to[2] - list[1]).abs() < 0.01, "{width}: the records end at the List's right edge");
+            let records_left = stats.to[0] + (CHAPTER_RECORDS_LEFT - stats.from[0]) * scale;
+            assert!(records_left > art_right, "{width}: the records stay clear of the picture");
+            let records_middle = stats.to[1] + (CHAPTER_RECORDS_MIDDLE - stats.from[1]) * scale;
+            assert!((records_middle - art_middle).abs() < 0.01, "{width}: the records are level with the picture's middle");
+            let band = place(CHAPTER_BAND);
+            assert_eq!([band.to[0], band.to[2]], [0.0, width], "the band reaches both window edges");
+            let title = place(CHAPTER_TITLE);
+            assert!((title.to[0] + (200.0 - title.from[0]) * title.to[2] / title.from[2] - width * 0.5).abs() < 0.01, "the words' anchor is the window's middle");
+            let board = place(CHAPTER_BOARD);
+            let native = (board.from[0] + board.from[2]) * width / 400.0;
+            assert!(board.to[0] <= 0.0 && board.to[0] + board.to[2] >= native.max(list[1]), "{width}: the card covers its 3DS place and the records");
+            println!("{width}: picture and records at {scale:.3}, records {records_left:.1}..{:.1}, art right {art_right:.1}", list[1]);
+        }
+    }
+
+    #[test]
+    fn chapter_title_words_stack_on_the_middle_with_their_offset_copies() {
+        assert_eq!(chapter_word_anchor(CHAPTER_LABEL_ANCHOR, 0.65), Some([200.0, CHAPTER_LABEL_Y]));
+        let copy = chapter_word_anchor([CHAPTER_NAME_ANCHOR[0] + 1.0, CHAPTER_NAME_ANCHOR[1]], 0.9).unwrap();
+        assert!((copy[0] - 201.0).abs() < 0.001 && copy[1] == CHAPTER_NAME_Y);
+        assert_eq!(chapter_word_anchor([193.0, 179.9], 0.6), None, "records keep their place");
+        assert_eq!(chapter_word_anchor([120.0, 44.0], 0.9), None, "other words at the name's size keep theirs");
     }
 
     #[test]

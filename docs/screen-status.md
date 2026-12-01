@@ -33,7 +33,7 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | Board and backdrop are separate layers. |
-| Chapter Select | ✅ | ✅ | ✅ | ✅ | Rows in one row; wheel glides it; keys pull it back to the Outline. |
+| Chapter Select | ✅ | ✅ | ✅ | ✅ | Rows in one row; wheel glides it; keys pull it back to the Outline. #53: rainbow band across the window with "Chapter XX" over the title, both centred; picture from the List's left edge, records ending at its right edge level with the picture's middle, on a grey card. A cleared chapter's laurel not rechecked: the harness save has none. |
 | Main Menu | ✅ | ✅ | ✅ | ? | StreetPass/Together/AR out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
