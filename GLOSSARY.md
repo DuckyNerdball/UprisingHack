@@ -20,9 +20,13 @@ _Avoid_: Front-end menu, out-of-battle menu, static screen, 2D scene
 Zakuro's own host-drawn interface for emulator configuration, diagnostics and recovery, containing no game UI.
 _Avoid_: Emulator menu, settings overlay, debug menu
 
-**UprisingHack Window**:
-The Frontend Menu window that shows and changes the PC Preferences: Action Bindings, aiming and presentation.
-_Avoid_: UprisingHack menu, PC settings menu, preferences overlay
+**Settings Window**:
+The Frontend Menu window that shows and changes the emulator's settings and the PC Preferences together, a tab each down its side: Game, Display, Keyboard and mouse, Controller, Sound and interface. It replaced the UprisingHack Window ([ADR 0014](docs/adr/0014-one-tabbed-settings-window.md)).
+_Avoid_: UprisingHack Window, UprisingHack menu, PC settings menu, preferences overlay
+
+**Setup Screen**:
+The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, recompiles it and starts the game. Back to setup returns to it.
+_Avoid_: Library, launcher, first-run screen
 
 **Screen**:
 One named menu surface the game enters; listed under Screens.
@@ -191,7 +195,7 @@ The ranking of a game's enabled Mods; where two Mods change the same thing, the 
 _Avoid_: Priority, mod stack
 
 **Mod List**:
-The library's list of a game's Mods, where each is enabled or disabled and given its place in the Load Order.
+The Setup Screen's list of the game's Mods, where each is enabled or disabled and given its place in the Load Order.
 _Avoid_: Mod manager, mod menu
 
 ## Screens

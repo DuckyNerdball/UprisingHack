@@ -21,6 +21,15 @@ use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROL
 /// Kid Icarus: Uprising, the USA cartridge.
 pub const PROGRAM_ID: u64 = 0x0004_0000_0003_0100;
 
+/// the homuhomu Undub, a CIA of its own whose code is the USA cartridge's,
+/// byte for byte: the same addresses, so the same hooks.
+pub const UNDUB_PROGRAM_ID: u64 = 0x0004_0000_0085_4200;
+
+/// whether the title runs the USA cartridge's code, which this module hooks.
+pub fn ported(program_id: u64) -> bool {
+    [PROGRAM_ID, UNDUB_PROGRAM_ID].contains(&program_id)
+}
+
 /// the top screen's right eye, which the game draws every frame even with
 /// the 3D off, the same draws as the left eye's (0x18080000) with the right
 /// camera: never shown, so the GPU drops them. the bottom screen draws

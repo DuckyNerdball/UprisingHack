@@ -9,7 +9,7 @@ stays sharp at any resolution and the layout follows the HUD scale.
 Addresses are for the USA build (0004000000030100). Findings so far are in
 `kiu/analysis/FINDINGS.md`.
 
-PC Preferences live in the UprisingHack Window of the Frontend Menu. The plan
+PC Preferences live in the Settings Window of the Frontend Menu. The plan
 to move them into KIU's own Options Screens ([KIU-native Options](docs/KIU_SETTINGS_PLAN.md))
 is closed: its settings store, Action Bindings and gyro input were built, the
 native Screens were abandoned ([ADR 0007](docs/adr/0007-kiu-native-options-for-pc-preferences.md)).

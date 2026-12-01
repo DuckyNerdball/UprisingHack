@@ -15,12 +15,12 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 Get [**v0.2.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.2.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
-You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included.
+You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
-2. Press **Choose folder…** and pick the folder with your dump.
-3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
-4. Launch the game. Press **F12** (or **Home**, or **Select + Start** together, on a controller) for the emulator menu.
+2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
+3. UprisingHack recompiles the game, which takes about ten minutes, and starts it when it's done. If you have no C compiler, it offers to download one.
+4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it recompiles once more first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) for the emulator menu, and **Back to setup** there for the setup screen.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
 
@@ -87,7 +87,7 @@ The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them
 | `textures/` | A texture pack made for Citra or Azahar |
 | `dynamic_input_textures/` | Dynamic Input Textures configs and pictures |
 
-The **Mods** button next to the game in the library opens the Mod List. Switch each Mod on or off there, and move it up or down. Where two Mods replace the same file or texture, or both bring a `code.bin`, the higher one wins, and the list names the files they both replace. Patches stack: every enabled Mod's patches apply, the lowest Mod's first. Files left loose in the mods folder still load, as the Mod "(loose files)" at the bottom. The Mod List keeps its order in `mods.toml` in the mods folder.
+The **Mods** button on the setup screen opens the Mod List. Switch each Mod on or off there, and move it up or down. Where two Mods replace the same file or texture, or both bring a `code.bin`, the higher one wins, and the list names the files they both replace. Patches stack: every enabled Mod's patches apply, the lowest Mod's first. Files left loose in the mods folder still load, as the Mod "(loose files)" at the bottom. The Mod List keeps its order in `mods.toml` in the mods folder.
 
 Changes take effect the next time the game starts. A Mod that changes the game's code needs the game recompiled, and the Mod List offers that when the code Mods change. Cheats stay in the `cheats/` folder, in Citra's format.
 

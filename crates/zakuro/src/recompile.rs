@@ -128,6 +128,13 @@ impl Job {
                 let build = AssertUnwindSafe(|| recompile(&rom, update.as_deref(), program_id, &game, data_dir.as_deref(), compiler, &stop, &played, &events));
                 std::panic::catch_unwind(build).unwrap_or_else(|_| Err("UprisingHack hit a bug recompiling it, please report it".to_owned()))
             });
+            if result.is_ok() {
+                if let Some(code) = zakuro_core::recompiled::installed(program_id) {
+                    if let Err(error) = std::fs::write(stamp_path(&code), stamp()) {
+                        log::warn!("the recompiled build's stamp can't be written, {error}");
+                    }
+                }
+            }
             if let Ok(mut state) = progress.lock() {
                 state.stage = match result {
                     Ok(_) => Stage::Done,
@@ -246,16 +253,52 @@ fn recompile(
 /// against its code, the files kept in the repository's overrides folder.
 /// 3dsrecomp puts them in a library only of the code with this hash, so an
 /// update or a mod that changes the code gets the generated functions.
-const PINNED: &[Pinned] = &[Pinned {
-    program_id: 0x0004_0000_0003_0100,
-    code_hash: 0xD6E0_28C6_175A_2B07,
-    files: &[
-        ("input_sample.c", include_str!("../../../kiu/overrides/input_sample.c")),
-        ("memory.c", include_str!("../../../kiu/overrides/memory.c")),
-        ("scalar.c", include_str!("../../../kiu/overrides/scalar.c")),
-        ("string.c", include_str!("../../../kiu/overrides/string.c")),
-    ],
-}];
+const PINNED_FILES: &[(&str, &str)] = &[
+    ("input_sample.c", include_str!("../../../kiu/overrides/input_sample.c")),
+    ("memory.c", include_str!("../../../kiu/overrides/memory.c")),
+    ("scalar.c", include_str!("../../../kiu/overrides/scalar.c")),
+    ("string.c", include_str!("../../../kiu/overrides/string.c")),
+];
+
+/// what a recompiled build was made w/: the 3dsrecomp and the C Overrides. a build stamped otherwise is outdated, though its generation is current
+pub fn stamp() -> String {
+    // FNV-1a, the same on every Rust
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (name, text) in PINNED_FILES {
+        for byte in name.bytes().chain(text.bytes()) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("3dsrecomp {} overrides {hash:016x}", env!("RECOMP3DS_REV"))
+}
+
+/// where the stamp of the build at `code` is kept, next to it
+fn stamp_path(code: &Path) -> PathBuf {
+    let mut name = code.as_os_str().to_owned();
+    name.push(".stamp");
+    PathBuf::from(name)
+}
+
+/// the build at `code` was made by this UprisingHack's 3dsrecomp and C Overrides. a build from b4 stamps were kept
+/// has none, and is taken as this one's and stamped, so the player's recompile is kept; it's the generation that tells it's too old
+pub fn stamped(code: &Path) -> bool {
+    match std::fs::read_to_string(stamp_path(code)) {
+        Ok(kept) => kept.trim() == stamp(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(error) = std::fs::write(stamp_path(code), stamp()) {
+                log::warn!("the recompiled build's stamp can't be written, {error}");
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// the USA cartridge's code, and the Undub's, which is the same bytes.
+const PINNED: &[Pinned] = &[
+    Pinned { program_id: zakuro_core::aim_mouse::PROGRAM_ID, code_hash: 0xD6E0_28C6_175A_2B07, files: PINNED_FILES },
+    Pinned { program_id: zakuro_core::aim_mouse::UNDUB_PROGRAM_ID, code_hash: 0xD6E0_28C6_175A_2B07, files: PINNED_FILES },
+];
 
 /// what a game's mods change in what gets recompiled.
 struct Changes {
@@ -357,7 +400,7 @@ mod tests {
     /// the twelve recovered functions, every one, for the one code.
     #[test]
     fn the_recovered_functions_are_pinned_to_their_code() {
-        let [set] = PINNED else { panic!("one set") };
+        let [set, undub] = PINNED else { panic!("the cartridge's set and the Undub's") };
         let mut addresses: Vec<u32> = set.load().unwrap().iter().flat_map(|file| file.overrides.iter().map(|item| item.address)).collect();
         addresses.sort_unstable();
         let expected = [
@@ -366,6 +409,7 @@ mod tests {
         ];
         assert_eq!(addresses, expected);
         assert_eq!((set.program_id, set.code_hash), (0x0004_0000_0003_0100, 0xD6E0_28C6_175A_2B07));
+        assert_eq!((undub.program_id, undub.code_hash, undub.files), (0x0004_0000_0085_4200, set.code_hash, set.files));
     }
 
     /// they compile against the runtime's header, the way the build lays
@@ -375,7 +419,7 @@ mod tests {
     #[test]
     fn the_recovered_functions_compile() {
         let Ok(compiler) = recomp3ds::compile::check(None) else { return };
-        let [set] = PINNED else { panic!("one set") };
+        let [set, _] = PINNED else { panic!("the cartridge's set and the Undub's") };
         let dir = std::env::temp_dir().join(format!("zakuro-recompile-{}-overrides", std::process::id()));
         std::fs::create_dir_all(dir.join("hand")).unwrap();
         std::fs::write(dir.join("recomp.h"), recomp3ds::abi::HEADER).unwrap();
@@ -497,6 +541,22 @@ mod tests {
 
         std::fs::remove_dir_all(data_dir).unwrap();
         std::fs::remove_file(rom).unwrap();
+    }
+
+    #[test]
+    fn a_build_is_current_w_this_stamp_or_none_yet() {
+        let dir = std::env::temp_dir().join(format!("zakuro-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = dir.join("0004000000030100.so");
+        std::fs::write(&code, b"code").unwrap();
+        assert!(stamped(&code), "a build from b4 stamps were kept is taken as this one's");
+        assert_eq!(std::fs::read_to_string(stamp_path(&code)).unwrap(), stamp(), "and stamped");
+        std::fs::write(stamp_path(&code), "3dsrecomp older overrides 0000000000000000").unwrap();
+        assert!(!stamped(&code), "another 3dsrecomp or other C Overrides");
+        std::fs::write(stamp_path(&code), stamp()).unwrap();
+        assert!(stamped(&code));
+        assert_eq!(stamp_path(&code), dir.join("0004000000030100.so.stamp"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
