@@ -4688,6 +4688,7 @@ dependencies = [
  "glutin",
  "glutin-winit",
  "image",
+ "libc",
  "log",
  "nokhwa",
  "raw-window-handle",

@@ -49,6 +49,10 @@ zakuro-fs = { workspace = true, features = ["testing"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l"] }
 
+# the free space on UserData's drive, for the Move Data Window
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
 
