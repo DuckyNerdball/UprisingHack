@@ -68,7 +68,6 @@ incremental = true
 
 # the port's recompiler fork: title-specific hints and the ABI's mouse hook support.
 # Cargo.lock pins the commit; `cargo update -p recomp3ds` moves it.
-# TEMPORARY: on the #34 branch until patricksmill/3dsrecomp merges set_library_dir into kiu; point back at kiu then.
 [patch."https://github.com/fearkov/3dsrecomp"]
-recomp-abi = { git = "https://github.com/patricksmill/3dsrecomp", branch = "claude/project-thread-23eqle" }
-recomp3ds = { git = "https://github.com/patricksmill/3dsrecomp", branch = "claude/project-thread-23eqle" }
+recomp-abi = { git = "https://github.com/patricksmill/3dsrecomp", branch = "kiu" }
+recomp3ds = { git = "https://github.com/patricksmill/3dsrecomp", branch = "kiu" }
