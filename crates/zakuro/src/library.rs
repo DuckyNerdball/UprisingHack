@@ -10,6 +10,8 @@ const GAME_FILES: [&str; 4] = ["3ds", "cci", "cxi", "cia"];
 /// the icon's side, in pixels
 pub const ICON_SIZE: usize = 48;
 
+// the library's list stays for clean upstream merges; the port reads only the dump from it (ADR 0013)
+#[allow(dead_code)]
 pub struct Game {
     pub path: PathBuf,
     pub name: String,
@@ -35,6 +37,7 @@ pub struct Game {
 
 impl Game {
     /// the game as a recompile wants it
+    #[allow(dead_code)]
     pub fn wanted(&self) -> Wanted {
         Wanted { program_id: self.program_id, path: self.path.clone() }
     }
@@ -209,6 +212,29 @@ pub fn addons_beside(path: &Path) -> Option<(Option<Addon>, Vec<Addon>, Option<A
     }
     dlc.sort_by(|a, b| a.path.cmp(&b.path));
     Some((update, dlc, dlp_child))
+}
+
+/// the program id of the Kid Icarus dump at path, or why UprisingHack can't boot it
+pub fn read_dump(path: &Path) -> Result<u64, String> {
+    if let Some(found) = addon(path) {
+        return Err(match found {
+            Ok(_) => "That's an update or DLC. Choose the game's own dump; its update can stay in the same folder.".to_owned(),
+            Err(problem) => problem,
+        });
+    }
+    let title = zakuro_fs::Title::load(path).map_err(|error| problem(&error))?;
+    let program_id = title.program_id();
+    if !zakuro_core::aim_mouse::ported(program_id) {
+        return Err(format!(
+            "That's {program_id:016X}, not Kid Icarus: Uprising. UprisingHack runs the USA game (0004000000030100) or the homuhomu Undub (0004000000854200)."
+        ));
+    }
+    Ok(program_id)
+}
+
+/// the first Kid Icarus dump in the scanned folder, for a player who picked their games folder b4 UprisingHack remembered a dump
+pub fn ported_dump(games: &[Game]) -> Option<&Game> {
+    games.iter().find(|game| game.problem.is_none() && zakuro_core::aim_mouse::ported(game.program_id))
 }
 
 /// the folder a file is in, the one Zakuro runs in for a bare file name, whose parent is empty
