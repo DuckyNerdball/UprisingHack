@@ -287,6 +287,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         idol_panning: false,
         idol_orbit_from: None,
         aim_captured: false,
+        menu_chord: false,
         released_for_pause: false,
         battle_seen: false,
         focused: true,
@@ -688,6 +689,8 @@ struct App {
     /// bottom screen is held touched in its middle and the left button
     /// fires.
     aim_captured: bool,
+    /// whether a controller held Select and Start together at the last poll.
+    menu_chord: bool,
     /// the mouse was let go for the pause menu on the top screen, and is
     /// held again once it is gone.
     released_for_pause: bool,
@@ -1570,7 +1573,7 @@ impl App {
         }
         self.gyro.update();
         self.menus.gyro_status = match (self.gyro.status(), self.gyro.controller()) {
-            (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}"),
+            (gyro::Status::Ready, Some(name)) => format!("Gyroscope: {name}, turning {:.0}°/s", self.gyro.speed()),
             (gyro::Status::Calibrating, _) => "Gyroscope: calibrating, keep the controller still".to_owned(),
             (gyro::Status::NoGyroscope, _) => "Gyro unavailable for this controller".to_owned(),
             (gyro::Status::NoController, _) => "No controller connected".to_owned(),
@@ -1584,7 +1587,17 @@ impl App {
         }
         let navigating = self.pad_navigates();
         let (confirm, back) = self.menu_buttons();
+        // Select and Start together open and close the Frontend Menu, for a
+        // controller whose Home button is the system's
+        let held = |app: &Self, button: gilrs::Button| app.gamepads.holding(button) || app.gyro.holding(button);
+        let chord = held(self, gilrs::Button::Select) && held(self, gilrs::Button::Start);
+        let chord_started = chord && !self.menu_chord;
+        self.menu_chord = chord;
         for (button, pressed) in buttons {
+            // the second of the two going down is the chord's, not a press
+            if pressed && chord && matches!(button, gilrs::Button::Select | gilrs::Button::Start) {
+                continue;
+            }
             if pressed && button == gilrs::Button::Mode && self.menus.rebinding_action.take().is_some() {
                 continue;
             }
@@ -1610,6 +1623,9 @@ impl App {
                     self.do_actions(started);
                 }
             }
+        }
+        if chord_started && self.game.is_some() && self.menus.rebinding_action.is_none() {
+            self.toggle_frontend_menu();
         }
         if navigating && self.menus.rebinding_action.is_none() {
             if let Some(nav) = self.menu_pad.tick(self.gamepads.stick(bindings::Stick::Left), Instant::now()) {
@@ -2799,7 +2815,13 @@ impl App {
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
                 let mut input = self.gamepads.apply(self.keyboard.state(), sticks, self.keyboard.acting());
-                let turning = self.gyro.turning(aim, battle, self.keyboard.gyro_held());
+                // Gyro Aim's hold, a key's or a button's as gilrs or SDL reads it
+                let gyro = &self.gyro;
+                let held = self.keyboard.gyro_held()
+                    || self.settings.pc.bindings.sources(bindings::Device::Controller, bindings::Action::GyroAim).iter().any(|&source| {
+                        matches!(source, bindings::Source::Pad(button) if gyro.holding(button))
+                    });
+                let turning = self.gyro.turning(aim, battle, held);
                 match game.system.aim_mouse.as_mut() {
                     // in Kid Icarus's battles the aiming stick (and the Aim
                     // keys) and the gyro aim through the port's own hooks,

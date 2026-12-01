@@ -97,7 +97,7 @@ A controller's aiming stick moving the reticle in an air battle and turning the 
 _Avoid_: C-stick aim, right-stick patch
 
 **Gyro Aim**:
-Optional controller-motion aiming that supplements Stick Aim during gameplay.
+Optional controller-motion aiming that supplements Stick Aim during gameplay. The controller's reading at rest is taken out, again whenever it is held still.
 _Avoid_: Motion controls (when referring specifically to aiming)
 
 **Air Aim**:

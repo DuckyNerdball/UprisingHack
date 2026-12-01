@@ -1518,8 +1518,9 @@ struct Hovering {
 
 /// how fast a full lean of the aiming stick turns the aim at sensitivity 1,
 /// in degrees a second: in an Air Battle, of the view the reticle crosses,
-/// and in a Land Battle, of the camera's turn.
-pub const STICK_TURN: [f32; 2] = [80.0, 150.0];
+/// and in a Land Battle, of the camera's turn. Play-testing found 80 and
+/// 150 too slow at 1, and 1.5 right.
+pub const STICK_TURN: [f32; 2] = [120.0, 225.0];
 
 /// Stick Aim and Gyro Aim, as the frontend has them this frame. They are
 /// speeds, set again every frame, not movements to add up: a frame run

@@ -20,7 +20,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Press **Choose folder…** and pick the folder with your dump.
 3. Press **Recompile** next to the game. It takes about ten minutes, and is needed again after each update. If you have no C compiler, UprisingHack offers to download one.
-4. Launch the game. Press **F12** (or **Home** on a controller) for the emulator menu.
+4. Launch the game. Press **F12** (or **Home**, or **Select + Start** together, on a controller) for the emulator menu.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
 
@@ -71,7 +71,7 @@ Set any of these environment variables to `0` to show that part as the 3DS does:
 
 A controller's right stick aims in battle: in the air it moves the reticle, on the ground it turns the camera. Air and Land Battle each have their own stick sensitivity under the controller's Aim settings, with the dead zone and inversion.
 
-Gyro aim adds a controller's gyroscope (DualShock 4, DualSense, Switch Pro and Joy-Con), off by default. Set it to **Always on** or **Hold to aim** (ZL / L2 by default), and press **Calibrate** with the controller lying still. Gyro aim hasn't been checked on every controller yet; if it turns the wrong way, use the invert boxes and [open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose).
+Gyro aim adds a controller's gyroscope (DualShock 4, DualSense, Switch Pro and Joy-Con), off by default. Set it to **Always on** or **Hold to aim** (ZL / L2 by default), and press **Calibrate** with the controller lying still. It also recalibrates by itself whenever the controller is held still for a moment, so the aim doesn't creep. Gyro aim hasn't been checked on every controller yet; if it turns the wrong way, use the invert boxes and [open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose).
 
 Both are built in. Darkshade's C-Stick & Gyro Patch isn't needed: if it's in your mods folder, the Mod List suggests switching it off, since it keeps code patches such as 60 FPS from working.
 
