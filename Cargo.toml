@@ -69,5 +69,5 @@ incremental = true
 # the port's recompiler fork: title-specific hints and the ABI's mouse hook support.
 # Cargo.lock pins the commit; `cargo update -p recomp3ds` moves it.
 [patch."https://github.com/fearkov/3dsrecomp"]
-recomp-abi = { git = "https://github.com/patricksmill/3dsrecomp", branch = "kiu" }
-recomp3ds = { git = "https://github.com/patricksmill/3dsrecomp", branch = "kiu" }
+recomp-abi = { git = "https://github.com/patricksmill/3dsrecomp", branch = "claude/hide-compiler-windows" }
+recomp3ds = { git = "https://github.com/patricksmill/3dsrecomp", branch = "claude/hide-compiler-windows" }
