@@ -19,7 +19,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
-3. UprisingHack recompiles the game, which takes about ten minutes, and starts it when it's done. If you have no C compiler, it offers to download one.
+3. UprisingHack recompiles the game, which takes about 25 minutes, and starts it when it's done. If you have no C compiler, it offers to download one.
 4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it recompiles once more first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) to pause, and **Back to setup** on the Paused tab for the setup screen.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
