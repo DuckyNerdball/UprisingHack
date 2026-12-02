@@ -1648,7 +1648,8 @@ impl App {
         // recompiled code doesn't: the functions they are in are left to it
         if system.title.as_ref().is_some_and(|title| zakuro_core::aim_mouse::ported(title.program_id())) {
             if let Some(library) = &mut system.recompiled {
-                if !zakuro_core::aim_mouse::PLACES.iter().all(|&address| library.interpret_at(address) > 0) {
+                let build = system.build;
+                if !zakuro_core::aim_mouse::PLACES.iter().all(|&address| library.interpret_at(build.game(address)) > 0) {
                     log::warn!("the recompiled code lacks a function mouse aiming stops in, interpreting all of it");
                     system.recompiled = None;
                 }

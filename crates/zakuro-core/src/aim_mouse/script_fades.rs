@@ -13,7 +13,7 @@
 //! As a script is torn down, a fade-in that one unpatched update would
 //! still have reached is applied the way the game's own fade command does.
 
-use super::{read_word, System};
+use super::{read_code, read_fixed, read_word, System};
 
 /// the clearing of a script runner's works (`0x0048C578`), as its owner
 /// tears it down; r0 is the runner's works map, 0xC into the runner.
@@ -60,18 +60,18 @@ const NATIVE_STEP: f32 = 2.0;
 /// at CLEAR_WORKS: a runner torn down on a wait one unpatched update would
 /// have finished, a fade-in next, has the fade-in applied.
 pub(super) fn finish_fade(system: &mut System) {
-    let step = f32::from_bits(read_word(system, STEP_FRAMES));
+    let step = f32::from_bits(read_fixed(system, STEP_FRAMES));
     if !(step < NATIVE_STEP) {
         return;
     }
     let works = system.cpu.regs[0];
     let wait = read_word(system, works + CURRENT);
-    if wait == 0 || read_word(system, wait) != WAIT_FRAME {
+    if wait == 0 || read_code(system, wait) != WAIT_FRAME {
         return;
     }
     let next = read_word(system, wait + NEXT);
     let fade = if next == 0 { 0 } else { read_word(system, next) };
-    if fade == 0 || read_word(system, fade) != FADE || read_byte(system, fade + FADE_IN) == 0 {
+    if fade == 0 || read_code(system, fade) != FADE || read_byte(system, fade + FADE_IN) == 0 {
         return;
     }
     let Some(work) = find_work(system, works, WAIT_WORK) else { return };
@@ -95,7 +95,7 @@ pub(super) fn finish_fade(system: &mut System) {
         return;
     }
     let slot = fader + u32::from(read_byte(system, fade + FADE_SLOT)) * SLOT_SIZE + COMMAND_SLOT;
-    let target = read_word(system, FADED_IN);
+    let target = read_fixed(system, FADED_IN);
     system.memory.write_bytes(slot + COLOR, &color.to_le_bytes());
     system.memory.write_bytes(slot + SPEED, &(-1.0 / frames).to_le_bytes());
     system.memory.write_bytes(slot + TARGET, &target.to_le_bytes());
