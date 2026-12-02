@@ -69,17 +69,14 @@ fn folder(tools: &Path) -> PathBuf {
 }
 
 /// the compiler, when it's been downloaded into tools
-/// LLVM-MinGW's clang compiles at -O1: well under half the time of -O2, with the same frame times on Kid Icarus
+/// it compiles at -O1, faster than -O2 (a lot w/ LLVM-MinGW's clang, ~20% w/ Zig) w/ the same frame times on Kid Icarus
 pub fn installed(tools: &Path) -> Option<Compiler> {
     let program = folder(tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
     if !program.is_file() {
         return None;
     }
-    if cfg!(windows) {
-        Some(Compiler::new(program, &[]).optimizing(Optimization::O1))
-    } else {
-        Some(Compiler::new(program, &["cc"]))
-    }
+    let compiler = if cfg!(windows) { Compiler::new(program, &[]) } else { Compiler::new(program, &["cc"]) };
+    Some(compiler.optimizing(Optimization::O1))
 }
 
 /// the program downloads go thru, curl, which Linux, macOS and Windows 10+ mostly have, or else wget, some Linux systems have that instead
@@ -303,11 +300,7 @@ mod tests {
         let program = folder(&tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, b"").unwrap();
-        let expected = if cfg!(windows) {
-            Compiler::new(&program, &[]).optimizing(Optimization::O1)
-        } else {
-            Compiler::new(&program, &["cc"])
-        };
+        let expected = if cfg!(windows) { Compiler::new(&program, &[]) } else { Compiler::new(&program, &["cc"]) }.optimizing(Optimization::O1);
         assert_eq!(installed(&tools), Some(expected));
         std::fs::remove_dir_all(tools).unwrap();
     }
