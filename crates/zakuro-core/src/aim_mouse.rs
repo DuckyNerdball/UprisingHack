@@ -1011,6 +1011,10 @@ const CAULDRON_RING_GROUP: usize = CAULDRON_PARTS.len() + 1;
 /// the bar and its numbers, is the bar's.
 const CAULDRON_DIAL: (&str, [&str; 3]) = ("MenBetHeartBt0002", ["ber", "cursor", "noheart"]);
 
+/// the pan's model, in the rest, and its node the native screen never shows:
+/// a white box with the dial's skull off the bottom screen's right edge.
+const CAULDRON_PAN: (&str, &str) = ("MenBetHeartBt0004", "HNKD");
+
 /// which group a model of the Cauldron's bottom screen is drawn with.
 fn cauldron_group(name: &str) -> usize {
     if name == CAULDRON_RING {
@@ -3408,14 +3412,14 @@ fn top_scene_ring(system: &mut System) {
 /// draws the Cauldron's bottom scene, bottom, in place on the top screen,
 /// top, with only the models of group, coming back as drawing: through the
 /// whole screen, moved and scaled as placed, so nothing is cut at the box's
-/// edges, but for the rest, which is cut where the bottom screen ends. the bar and the dial share their models: each draws only its own
+/// edges. the rest hides the pan's model's HNKD node, which sits off the
+/// bottom screen's right edge where the 3DS never shows it; cutting the rest
+/// there instead clipped the hearts counter, flush with that edge. the bar
+/// and the dial share their models: each draws only its own
 /// mesh nodes, and the dial alone its "Not enough hearts" tag, the banner
 /// and the text (see cauldron_text).
 fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Placement, group: usize, dial: bool, drawing: Drawing) {
-    // the rest is cut at the bottom screen's own edges: off them its models
-    // keep things the 3DS never shows (the pan's model's HNKD), which a
-    // rest placed anywhere but the right edge would bring into view
-    let place = if group == CAULDRON_REST { place } else { place.whole() };
+    let place = place.whole();
     let scene = read_word(system, top + 0x40);
     let viewport = cauldron_viewport(system, top, place.to);
     let mut moved = Vec::new();
@@ -3459,6 +3463,9 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
             change(system, &mut moved, list + 0x1C, &(start + bytes.len() as u32).to_le_bytes());
         }
         for &model in &kept {
+            if group == CAULDRON_REST && model_name(system, model) == CAULDRON_PAN.0 {
+                show_nodes(system, &mut moved, model, |node| node != CAULDRON_PAN.1);
+            }
             if model_name(system, model) == CAULDRON_DIAL.0 {
                 show_nodes(system, &mut moved, model, |node| CAULDRON_DIAL.1.contains(&node) == dial);
             }
