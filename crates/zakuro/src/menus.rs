@@ -559,7 +559,7 @@ impl Menus {
                     let outdated = idle(library.games.iter().filter(|game| game.outdated).map(Game::wanted), jobs, waiting);
                     if !outdated.is_empty() {
                         let recompile = ui.button(format!("Recompile outdated ({})", outdated.len())).on_hover_text(
-                            "These games were recompiled by an older version of UprisingHack. Recompiling them again gives them its improvements. They go one at a time, around ten minutes each, and games can be played meanwhile.",
+                            "These games were recompiled by an older version of UprisingHack. Recompiling them again gives them its improvements. They go one at a time, around 25 minutes each, and games can be played meanwhile.",
                         );
                         if recompile.clicked() {
                             actions.push(Action::Recompile(outdated));
@@ -684,7 +684,7 @@ impl Menus {
                                     }
                                     _ => {
                                         let label = if game.recompiled { "Recompile again" } else { "Recompile" };
-                                        if ui.button(label).on_hover_text("Turn the game's code into native code with 3dsrecomp, which makes it run faster. It takes around ten minutes and needs a C compiler, gcc or clang, or Zig, which UprisingHack offers to download when the computer has neither.").clicked() {
+                                        if ui.button(label).on_hover_text("Turn the game's code into native code with 3dsrecomp, which makes it run faster. It takes around 25 minutes and needs a C compiler, gcc or clang, or Zig, which UprisingHack offers to download when the computer has neither.").clicked() {
                                             actions.push(Action::Recompile(vec![game.wanted()]));
                                         }
                                         if let Some(Stage::Failed(error)) = job.map(Job::stage) {

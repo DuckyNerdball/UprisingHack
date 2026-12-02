@@ -72,7 +72,7 @@ enum Fetcher {
 impl Fetcher {
     fn find() -> Option<Fetcher> {
         let runs = |program: &str| {
-            Command::new(program).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+            hidden(program).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
         };
         [Fetcher::Curl, Fetcher::Wget].into_iter().find(|fetcher| runs(fetcher.program()))
     }
@@ -86,7 +86,7 @@ impl Fetcher {
 
     /// a command downloading url to path, or to its output w/o one, giving up after seconds
     fn command(self, url: &str, path: Option<&Path>, seconds: u32) -> Command {
-        let mut command = Command::new(self.program());
+        let mut command = hidden(self.program());
         match self {
             Fetcher::Curl => {
                 command.args(["-fL", "--silent", "--show-error", "--connect-timeout", "20", "--max-time", &seconds.to_string()]);
@@ -106,6 +106,13 @@ impl Fetcher {
         command.arg(url);
         command
     }
+}
+
+/// a command for program that opens no console window over the game on Windows
+fn hidden(program: &str) -> Command {
+    let mut command = Command::new(program);
+    recomp3ds::compile::hide_window(&mut command);
+    command
 }
 
 /// can Zakuro download Zig here, having curl or wget to do it
@@ -229,7 +236,7 @@ fn unpack(archive: &Path, tools: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
     let xz = archive.to_string_lossy().ends_with(".tar.xz.part");
-    let status = Command::new("tar")
+    let status = hidden("tar")
         .arg(if xz { "-xJf" } else { "-xf" })
         .arg(archive)
         .arg("-C")
