@@ -1605,7 +1605,7 @@ impl Menus {
     fn settings_page(&mut self, ui: &mut egui::Ui, settings: &mut Settings, tab: SettingsTab, frame_rate_display_hz: Option<f64>, actions: &mut Vec<Action>) {
         let before = settings.clone();
         match tab {
-            SettingsTab::Game => game_tab(ui, settings, actions),
+            SettingsTab::Game => game_tab(ui, settings, self.setup.program_id, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -1892,7 +1892,7 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 }
 
 /// the Game tab: the dump and how the console is emulated
-fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>, actions: &mut Vec<Action>) {
     heading(ui, "Dump");
     ui.horizontal(|ui| {
         match &settings.dump {
@@ -1904,7 +1904,7 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action
         }
     });
     heading(ui, "Emulation");
-    language(ui, &mut settings.language);
+    language(ui, &mut settings.language, program_id);
     egui::ComboBox::from_label("Cameras")
         .selected_text(settings.camera.name())
         .show_ui(ui, |ui| {
@@ -2147,7 +2147,7 @@ impl Menus {
                 own(ui, &mut game.top_shape, &general.top_shape, top_shape);
                 ui.separator();
                 ui.heading("Emulation");
-                own(ui, &mut game.language, &general.language, language);
+                own(ui, &mut game.language, &general.language, |ui, value| language(ui, value, Some(program_id)));
                 own(ui, &mut game.recompiled, &general.recompiled, code);
                 ui.separator();
                 ui.label(RichText::new("Where the 3D is drawn, its resolution, the texture packs, the language and what runs the code change the next time the game starts, or with Reset.").weak());
@@ -2358,16 +2358,33 @@ fn top_shape(ui: &mut egui::Ui, value: &mut TopShape) {
 }
 
 
-fn language(ui: &mut egui::Ui, value: &mut Language) {
-    egui::ComboBox::from_label("Language")
-        .selected_text(value.name())
-        .show_ui(ui, |ui| {
-            for language in Language::ALL {
-                ui.selectable_value(value, language, language.name());
-            }
-        })
-        .response
-        .on_hover_text("The console's system language, which titles pick their localised text and files by. It changes with the next game started, or Reset.");
+/// the console's language, offering only the languages the Kid Icarus dump
+/// of program_id has text for; one it lacks shows the language it plays in
+fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>) {
+    let has = Language::of_title(program_id);
+    let plays = value.for_title(program_id);
+    let shown = if plays == *value { plays.name().to_owned() } else { format!("{} (the game has no {})", plays.name(), value.name()) };
+    let hover = match has {
+        [only] => format!("The Japanese game is always in {}.", only.name()),
+        _ if has.len() < Language::ALL.len() => {
+            let names: Vec<&str> = has.iter().map(|language| language.name()).collect();
+            let (last, rest) = names.split_last().expect("a dump has a language");
+            format!("The console's system language. Your dump has text in {} and {last}. It changes with the next game started, or Reset.", rest.join(", "))
+        }
+        _ => "The console's system language, which titles pick their localised text and files by. It changes with the next game started, or Reset.".to_owned(),
+    };
+    ui.add_enabled_ui(has.len() > 1, |ui| {
+        egui::ComboBox::from_label("Language")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for &language in has {
+                    ui.selectable_value(value, language, language.name());
+                }
+            })
+            .response
+            .on_hover_text(&hover)
+            .on_disabled_hover_text(&hover);
+    });
 }
 
 /// what runs the game's code

@@ -468,6 +468,30 @@ impl Language {
             Language::ChineseTraditional => 11,
         }
     }
+
+    /// the languages a Kid Icarus: Uprising dump has text for, the first its
+    /// own; every language for another title, or w/o a known dump
+    pub fn of_title(program_id: Option<u64>) -> &'static [Language] {
+        use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, JPN_PROGRAM_ID, PROGRAM_ID, UNDUB_PROGRAM_ID};
+        match program_id {
+            // the USA RomFS's language folders: us, us_fr and us_es.
+            // the Undub is the USA game w/ Japanese voices, its folders are
+            // taken to be the same (unverified, no Undub dump checked)
+            Some(PROGRAM_ID | UNDUB_PROGRAM_ID) => &[Language::English, Language::French, Language::Spanish],
+            // unverified: no European dump checked yet
+            Some(EUR_PROGRAM_ID) => &[Language::English, Language::French, Language::German, Language::Italian, Language::Spanish],
+            // unverified: no Japanese dump checked yet
+            Some(JPN_PROGRAM_ID) => &[Language::Japanese],
+            _ => &Language::ALL,
+        }
+    }
+
+    /// the language the title plays in: this one when it has text for it,
+    /// else its own (English, or Japanese for the Japanese game)
+    pub fn for_title(self, program_id: Option<u64>) -> Language {
+        let has = Self::of_title(program_id);
+        if has.contains(&self) { self } else { has[0] }
+    }
 }
 
 /// what the console's cameras see
@@ -1024,6 +1048,31 @@ fn path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, JPN_PROGRAM_ID, PROGRAM_ID, UNDUB_PROGRAM_ID};
+
+    #[test]
+    fn each_kid_icarus_dump_offers_only_its_own_languages() {
+        use Language::*;
+        assert_eq!(Language::of_title(Some(PROGRAM_ID)), &[English, French, Spanish]);
+        assert_eq!(Language::of_title(Some(UNDUB_PROGRAM_ID)), &[English, French, Spanish]);
+        assert_eq!(Language::of_title(Some(EUR_PROGRAM_ID)), &[English, French, German, Italian, Spanish]);
+        assert_eq!(Language::of_title(Some(JPN_PROGRAM_ID)), &[Japanese]);
+        // another title, or no dump known, keeps all twelve
+        assert_eq!(Language::of_title(Some(0x0004_0000_0005_5D00)), &Language::ALL);
+        assert_eq!(Language::of_title(None), &Language::ALL);
+    }
+
+    #[test]
+    fn a_language_the_dump_lacks_falls_back_to_its_own() {
+        use Language::*;
+        assert_eq!(French.for_title(Some(PROGRAM_ID)), French);
+        assert_eq!(German.for_title(Some(PROGRAM_ID)), English);
+        assert_eq!(Japanese.for_title(Some(PROGRAM_ID)), English);
+        assert_eq!(German.for_title(Some(EUR_PROGRAM_ID)), German);
+        assert_eq!(Korean.for_title(Some(EUR_PROGRAM_ID)), English);
+        assert_eq!(English.for_title(Some(JPN_PROGRAM_ID)), Japanese);
+        assert_eq!(Korean.for_title(None), Korean);
+    }
 
     /// RecompLauncher's settings, from recomplauncher.json: every value it can write, a
     /// choice's or a slider's ends, has to read back as itself, never as a default the
