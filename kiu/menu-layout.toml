@@ -1957,6 +1957,58 @@ anchor_y = 0.0
 scale = "Narrow"
 visible = true
 
+[[layers]]
+screen = 10
+part = 0
+to = [
+    88.5,
+    175.0,
+    105.0,
+    43.0,
+]
+
+[[layers]]
+screen = 10
+part = 1
+to = [
+    196.5,
+    173.0,
+    117.0,
+    47.0,
+]
+
+[[layers]]
+screen = 10
+part = 2
+to = [
+    2.0,
+    196.0,
+    44.0,
+    37.0,
+]
+
+[[layers]]
+screen = 33
+part = 0
+to = [
+    208.0,
+    28.0,
+    188.0,
+    141.0,
+]
+
+[[navigation]]
+screen = 10
+from = 0
+direction = "Right"
+to = 1
+
+[[navigation]]
+screen = 10
+from = 1
+direction = "Left"
+to = 0
+
 [[navigation]]
 screen = 12
 from = 1

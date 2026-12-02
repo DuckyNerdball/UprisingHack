@@ -855,6 +855,18 @@ its head sentinel; +0x10 is node color, not a leaf marker.
     outlined by 0x002952F4. A 0x002E2F4C.
   - Profile's Yes/No 0x00CEC41C, 0x0016756C: hash +0x9C, name +0xA0, +0xF0
     bit 0; outlined in 0x00172A50. A 0x001C16D4.
+  - A new file's Birthday Entry (MENUID_SELNAME, after the name): Profile's
+    Yes/No object stays up and its update (from 0x00172AF8) runs
+    0x001948A8, which updates the picker's own object, vtable 0x00CA046C,
+    through 0x001ED480 (then 0x00174958). It draws in the scene's bottom
+    pass, so the whole bottom replays as one panel. Touch only: A doesn't
+    confirm. The notices around it ("Your Mii and name will be shared",
+    "Don't include any personal information", "There are no Mii
+    characters") are the Retreat Dialog's 2D context and already show on
+    top with ZAKURO_PAUSE_TOP. The save writes `gamecoin.dat` in the play
+    coins' shared extdata, so kiutrace needs KIUTRACE_DATA_DIR with
+    `user/extdata/shared/00000000F000000B` made, or it faults with
+    0xC8804471 once the name is typed after loading a state.
   - Subtitles 0x00CFA034, 0x001ECBBC: the outlined one an index, byte
     +0x60, into parts at +0x18 (0x2C each) of what +0x30 keeps of kind
     0x00D70E54 (the map 0x00326D74 walks: a sorted tree at +0x1A8/+0x1AC);

@@ -49,6 +49,7 @@ pub enum Screen {
     Offering,
     Records,
     ImFinished,
+    BirthdayEntry,
     FiendsCauldron,
     Pause,
     RetreatDialog,
@@ -181,14 +182,16 @@ const PROFILE_TOP: &[TopLayer] = &[
     ("Ornaments", "MenOptionTopUp0000", &[]),
     ("Picture", "MenOptionNameUp0001", &[]),
 ];
-/// Profile's question over the file card: lined paper, rainbow, the black
-/// ink splat behind the words, ornaments, the file's numeral, red border.
+/// Profile's question over the file card: lined paper, rainbow, ornaments
+/// (the black ink splat behind the words, and the file's numeral with its
+/// green ring, which must be drawn in one pass: the numeral's green fill
+/// only shows through the ring it is masked by), the birthday's zodiac sign
+/// in front of the splat, red border.
 const PROFILE_CHOICE_TOP: &[TopLayer] = &[
     ("Paper background", "MenSelFileUp0001", &["NN_U0000"]),
     ("Rainbow", "MenSelFileUp0001", &["NN_U0001"]),
-    ("Ink splat", "MenSelFileUp0001", &["NN_B0004"]),
     ("Ornaments", "MenSelFileUp0001", &[]),
-    ("File number", "MenSelFileUp0001", &["FileNum01", "FileNum02", "FileNum03"]),
+    ("Zodiac sign", "MenSelFileUp0001", &["NN_B0004"]),
     ("Red border", "MenSelFileUp0002", &[]),
 ];
 const SPOTPASS_TOP: &[TopLayer] = &[
@@ -926,11 +929,11 @@ impl ScreenSpec {
 
 /// the update function of each Scripted Menu, in registry order. Kept
 /// separately so `PLACES` can read it in a const context.
-pub(super) const SCRIPTED_UPDATES: [u32; 33] = [
+pub(super) const SCRIPTED_UPDATES: [u32; 34] = [
     0x002A3EC4, 0x002A3FCC, 0x002A3F9C, 0x00224BA0, 0x001ECB4C, 0x00224C18, 0x001B4C74, 0x001ECBBC, 0x00224BD4,
     0x001ECBF4, 0x0016756C, 0x002A4070, 0x002ECCF4, 0x002A1FD8, 0x002B6DB8, 0x00238CBC, 0x001C9734, 0x00230B5C,
     0x002BB14C, 0x0019CDC8, 0x0019BDC4, 0x0023A9FC, 0x001B4D58, 0x0018AF44, 0x00224B80, 0x001B4D4C, 0x001B4D70,
-    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4, 0x00167410,
+    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4, 0x00167410, 0x001ED480,
 ];
 
 pub(super) const SCRIPTED_COUNT: usize = SCRIPTED_UPDATES.len();
@@ -997,6 +1000,10 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     scripted!(30, Offering, 0x00CF8AC0, outline_none, Activate::Touch, LayoutKind::Board { group: OFFERING, hint: None, top_layers: OFFERING_TOP, bottom_layers: OFFERING_BOTTOM, texture_layers: &[] }),
     scripted!(31, Records, 0x00CF93B0, outline_none, Activate::Touch, LayoutKind::Board { group: RECORDS, hint: None, top_layers: RECORDS_TOP, bottom_layers: RECORDS_BOTTOM, texture_layers: &[] }),
     scripted!(32, ImFinished, 0x00CEE198, outline_continue, Activate::Call(0x001F8228), LayoutKind::Board { group: IM_FINISHED, hint: None, top_layers: IM_FINISHED_TOP, bottom_layers: IM_FINISHED_BOTTOM, texture_layers: &[] }),
+    // the birthday picker a new file asks for after its name, a mode of
+    // Profile Yes/No's class (MENUID_SELNAME) with its own object: the whole
+    // bottom screen as one panel beside the file card, a click a touch
+    scripted!(33, BirthdayEntry, 0x00CA046C, outline_none, Activate::Touch, LayoutKind::Group { group: &[], hint: HINT_BOTTOM, details: false, heart: false, top_layers: PROFILE_CHOICE_TOP }),
     ScreenSpec {
         id: Screen::FiendsCauldron,
         family: Family::Cauldron,
@@ -2301,7 +2308,7 @@ mod tests {
 
     #[test]
     fn scripted_rows_keep_their_order() {
-        assert_eq!(SCRIPTED_COUNT, 33);
+        assert_eq!(SCRIPTED_COUNT, 34);
         for (index, update) in SCRIPTED_UPDATES.iter().enumerate() {
             assert_eq!(SCREENS[index].update(), Some(*update));
         }

@@ -235,6 +235,7 @@ Canonical names for the Screens a change request can name. Use the game's visibl
 | Volume | Scripted Menu | Music, SFX, Voice, Music Gallery, Back |
 | Profile | Scripted Menu | Player and Back |
 | Profile Yes/No | Scripted Menu | Confirmation over Profile |
+| Birthday Entry | Scripted Menu | A new file's birthday picker, after its name |
 | SpotPass Dialog | Scripted Menu | Yes/No choice over Other |
 | Solo Hub | Scripted Menu | Move Out, Arms Altar, Practice Range, Idol Toss, Gear, Treasure Hunt, Back |
 | Arms Altar | Scripted Menu | Redeem Hearts, Fuse Weapons, Convert to Hearts, Gear, Back |

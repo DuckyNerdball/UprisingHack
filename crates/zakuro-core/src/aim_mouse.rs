@@ -42,7 +42,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 156] = [
+pub const PLACES: [u32; 157] = [
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
     0x00A390F0, 0x00A3872C, 0x00A38514,
@@ -133,6 +133,7 @@ pub const PLACES: [u32; 156] = [
     screen_transform::SCRIPTED_UPDATES[30],
     screen_transform::SCRIPTED_UPDATES[31],
     screen_transform::SCRIPTED_UPDATES[32],
+    screen_transform::SCRIPTED_UPDATES[33],
     0x003506C4,
     0x00321720, 0x0032178C, 0x003217F8, 0x00321864,
     0x0026E0A0, 0x0026E114, 0x0026E18C, 0x0026E204,
@@ -2003,6 +2004,11 @@ impl AimMouse {
     /// game draws in every other one, and in a slow one a little less.
     pub fn pause_menu_shown(&self, frame: u64) -> bool {
         self.transform.shown(frame)
+    }
+
+    /// the transformed Screen shown at `frame`, if any
+    pub fn active_screen(&self, frame: u64) -> Option<Screen> {
+        self.transform.active(frame)
     }
 
     /// Requests the vehicle's native touch action once, only while its
