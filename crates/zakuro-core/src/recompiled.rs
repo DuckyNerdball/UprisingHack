@@ -21,6 +21,11 @@ pub fn set_library_dir(dir: std::path::PathBuf) -> bool {
     recomp_abi::set_library_dir(dir)
 }
 
+/// where recompiled code is installed and looked for
+pub fn library_dir() -> Option<std::path::PathBuf> {
+    recomp_abi::library_dir()
+}
+
 /// the lib `3dsrecomp build` installed for a title, if any
 pub fn installed(program_id: u64) -> Option<std::path::PathBuf> {
     recomp_abi::installed(program_id)

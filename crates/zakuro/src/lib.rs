@@ -1422,10 +1422,19 @@ impl App {
             Ok(program_id) => {
                 self.menus.setup.problem = None;
                 self.menus.setup.program_id = Some(program_id);
+                // the log says why it isn't current, so a recompile nobody expected can be traced
                 self.menus.setup.built = match zakuro_core::recompiled::installed(program_id) {
-                    Some(code) if zakuro_core::recompiled::outdated(&code) || !recompile::stamped(&code) => menus::Built::Outdated,
+                    Some(code) if zakuro_core::recompiled::outdated(&code) => {
+                        log::info!("the recompiled build at {} is from an older 3dsrecomp, or doesn't load", code.display());
+                        menus::Built::Outdated
+                    }
+                    Some(code) if !recompile::stamped(&code) => menus::Built::Outdated,
                     Some(_) => menus::Built::Current,
-                    None => menus::Built::No,
+                    None => {
+                        let dir = zakuro_core::recompiled::library_dir().map_or_else(|| "nowhere".to_owned(), |dir| dir.display().to_string());
+                        log::info!("{program_id:016X} has no recompiled build in {dir}");
+                        menus::Built::No
+                    }
                 };
                 Some(program_id)
             }
@@ -1439,16 +1448,36 @@ impl App {
     }
 
     /// boots the remembered dump when its recompiled code is this UprisingHack's, else recompiles it first, w/ the Setup Screen showing meanwhile
+    /// a build made by another UprisingHack but from a 3dsrecomp generation this one runs boots as it is, w/ the
+    /// recompile going on behind the game, which switches to the new code when it's done; it costs seconds when
+    /// the C comes out the same. only no build, or one too old to run, keeps the Setup Screen up meanwhile
     fn boot_dump(&mut self) {
         let Some(program_id) = self.check_dump() else { return };
         let Some(path) = self.settings.dump.clone() else { return };
-        if self.menus.setup.built == menus::Built::Current {
-            if let Err(error) = self.play(&path) {
-                self.menus.message = Some(error);
+        let wanted = Wanted { program_id, path: path.clone() };
+        let runs = zakuro_core::recompiled::installed(program_id).is_some_and(|code| !zakuro_core::recompiled::outdated(&code));
+        let built = self.menus.setup.built;
+        match built {
+            menus::Built::Current => {
+                if let Err(error) = self.play(&path) {
+                    self.menus.message = Some(error);
+                }
             }
-        } else {
-            self.boot_when_built = true;
-            self.recompile(vec![Wanted { program_id, path }], false);
+            menus::Built::Outdated if runs => match self.play(&path) {
+                Ok(()) => {
+                    log::info!("playing on the recompiled build there is, recompiling it for this UprisingHack meanwhile");
+                    self.recompile(vec![wanted], false);
+                }
+                Err(error) => {
+                    log::warn!("the recompiled build there is didn't boot, {error}, recompiling it first");
+                    self.boot_when_built = true;
+                    self.recompile(vec![wanted], false);
+                }
+            },
+            _ => {
+                self.boot_when_built = true;
+                self.recompile(vec![wanted], false);
+            }
         }
     }
 

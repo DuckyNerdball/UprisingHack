@@ -288,7 +288,13 @@ fn stamp_path(code: &Path) -> PathBuf {
 /// has none, and is taken as this one's and stamped, so the player's recompile is kept; it's the generation that tells it's too old
 pub fn stamped(code: &Path) -> bool {
     match std::fs::read_to_string(stamp_path(code)) {
-        Ok(kept) => kept.trim() == stamp(),
+        Ok(kept) => {
+            let current = kept.trim() == stamp();
+            if !current {
+                log::info!("the recompiled build at {} was made with {}, this UprisingHack recompiles with {}", code.display(), kept.trim(), stamp());
+            }
+            current
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if let Err(error) = std::fs::write(stamp_path(code), stamp()) {
                 log::warn!("the recompiled build's stamp can't be written, {error}");
