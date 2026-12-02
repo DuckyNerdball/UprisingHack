@@ -2997,6 +2997,8 @@ in USA and 0xB95370 in EUR; both load at 0x00100000, and rodata starts at
   `build USA EUR -o segments.json` writes the 303 segments;
   `map USA EUR 0x92F408 ...` gives each EUR address, both words and the
   score; `check USA EUR` reads the table below and verifies every row.
+- Every address the port's hooks use, mapped the same way, is in
+  [eur-hooks.md](eur-hooks.md).
 
 The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the six
 addresses in the last rows, which hold the same original words as USA.
