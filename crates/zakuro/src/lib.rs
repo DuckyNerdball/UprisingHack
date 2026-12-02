@@ -201,14 +201,22 @@ fn show_log_window(show: bool) {
             fn GetConsoleWindow() -> *mut std::ffi::c_void;
             fn AllocConsole() -> i32;
             fn FreeConsole() -> i32;
+            fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
         }
+        // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE and STD_ERROR_HANDLE
+        const STD_HANDLES: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
         // SAFETY: none take pointers; the log writes to stderr by its handle each time, a gone console only loses lines
         unsafe {
             let attached = !GetConsoleWindow().is_null();
             if show && !attached {
                 AllocConsole();
-            } else if !show && attached {
-                FreeConsole();
+            } else if !show && attached && FreeConsole() != 0 {
+                // FreeConsole leaves the standard handles pointing at the console it closed, and every program started
+                // after inherits them, which fails to start w/ "the handle is invalid" (the compilers, curl, tar),
+                // so they go to none instead; AllocConsole sets them again
+                for which in STD_HANDLES {
+                    SetStdHandle(which, std::ptr::null_mut());
+                }
             }
         }
     }
