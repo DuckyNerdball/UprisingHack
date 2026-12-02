@@ -274,13 +274,14 @@ impl Menus {
 
 /// a button in the middle of the card
 /// what the Setup Screen says about a region whose code the port doesn't hook yet
+/// the note for a region whose code isn't hooked, the Japanese game's (aim_mouse::unported_region)
 fn unported_text(region: &str) -> String {
     let language = match region {
-        "Japanese" => "It's always in Japanese.",
-        _ => "Its language follows Language in Settings, under Emulation: English, French, German, Italian or Spanish.",
+        "Japanese" => " It's always in Japanese.",
+        _ => "",
     };
     format!(
-        "Mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts are made for the USA game's code, and come to the {region} one later. {language}"
+        "Mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts are made for the USA and European games' code, and come to the {region} one later.{language}"
     )
 }
 
