@@ -428,6 +428,21 @@ fn main() {
                 if !run_frame(&mut system, input, &mut frame) { return; }
                 input.touch = None;
             }
+            "tpress" => {
+                // frames with the button held at a top-screen point through
+                // the frontend's whole top-screen touch, then let go
+                for _ in 0..num(3).max(1) {
+                    let frames = system.frames;
+                    let mouse = system.aim_mouse.as_mut().expect("an aim mouse");
+                    let pointer = mouse.top_screen_touch(frames, float(1), float(2), true);
+                    mouse.hover(pointer);
+                    input.touch = mouse.menu_touch(frames, true).map(|(x, y)| (x.clamp(0.0, 319.0) as u16, y.clamp(0.0, 239.0) as u16));
+                    println!("  top ({}, {}) -> touch {:?}", float(1), float(2), input.touch);
+                    if !run_frame(&mut system, input, &mut frame) { return; }
+                }
+                input.touch = None;
+                if let Some(mouse) = system.aim_mouse.as_mut() { mouse.menu_touch(system.frames, false); }
+            }
             "mdragtop" => {
                 let (start, end, count) = ([float(1), float(2)], [float(3), float(4)], num(5).max(1));
                 // Drive host pixels directly, as the frontend does. Do not
