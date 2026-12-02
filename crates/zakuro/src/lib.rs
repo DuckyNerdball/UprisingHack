@@ -1307,16 +1307,36 @@ impl App {
     }
 
     /// boots the remembered dump when its recompiled code is this UprisingHack's, else recompiles it first, w/ the Setup Screen showing meanwhile
+    /// a build made by another UprisingHack but from a 3dsrecomp generation this one runs boots as it is, w/ the
+    /// recompile going on behind the game, which switches to the new code when it's done; it costs seconds when
+    /// the C comes out the same. only no build, or one too old to run, keeps the Setup Screen up meanwhile
     fn boot_dump(&mut self) {
         let Some(program_id) = self.check_dump() else { return };
         let Some(path) = self.settings.dump.clone() else { return };
-        if self.menus.setup.built == menus::Built::Current {
-            if let Err(error) = self.play(&path) {
-                self.menus.message = Some(error);
+        let wanted = Wanted { program_id, path: path.clone() };
+        let runs = zakuro_core::recompiled::installed(program_id).is_some_and(|code| !zakuro_core::recompiled::outdated(&code));
+        let built = self.menus.setup.built;
+        match built {
+            menus::Built::Current => {
+                if let Err(error) = self.play(&path) {
+                    self.menus.message = Some(error);
+                }
             }
-        } else {
-            self.boot_when_built = true;
-            self.recompile(vec![Wanted { program_id, path }], false);
+            menus::Built::Outdated if runs => match self.play(&path) {
+                Ok(()) => {
+                    log::info!("playing on the recompiled build there is, recompiling it for this UprisingHack meanwhile");
+                    self.recompile(vec![wanted], false);
+                }
+                Err(error) => {
+                    log::warn!("the recompiled build there is didn't boot, {error}, recompiling it first");
+                    self.boot_when_built = true;
+                    self.recompile(vec![wanted], false);
+                }
+            },
+            _ => {
+                self.boot_when_built = true;
+                self.recompile(vec![wanted], false);
+            }
         }
     }
 
