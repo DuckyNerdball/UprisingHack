@@ -258,6 +258,7 @@ const SHIPPED_SECTIONS: &[u64] = &[
     0xd9448a3d863d7d55,
     0xdfa7103e4b2bb8eb,
     0xe577fcf9a1f86dda,
+    0xf3791deb744cdd75,
 ];
 
 fn save_layout(

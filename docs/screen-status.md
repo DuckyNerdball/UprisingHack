@@ -42,7 +42,7 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Subtitles | ☐ | ✅ | ✅ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | |
 | Profile | ◐ | ✅ | ✅ | ☐ | One layer only. |
-| Profile Yes/No | ☐ | ✅ | ✅ | ☐ | |
+| Profile Yes/No | ◐ | ✅ | ✅ | ✅ | Top split into layers; Yes and No side by side under the file card, Left/Right between them. Checked at 5:3, 16:9 and 21:9 from a new file's confirmation. |
 | SpotPass Dialog | ◐ | ✅ | ✅ | ☐ | One layer. |
 | Solo Hub | ✅ | ✅ | ✅ | ✅ | Drag physics in the displayed canvas. |
 | Arms Altar | ✅ | ✅ | ✅ | ? | |

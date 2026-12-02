@@ -181,14 +181,16 @@ const PROFILE_TOP: &[TopLayer] = &[
     ("Ornaments", "MenOptionTopUp0000", &[]),
     ("Picture", "MenOptionNameUp0001", &[]),
 ];
-/// Profile's question over the file card: lined paper, rainbow, the black
-/// ink splat behind the words, ornaments, the file's numeral, red border.
+/// Profile's question over the file card: lined paper, rainbow, ornaments
+/// (the black ink splat behind the words, and the file's numeral with its
+/// green ring, which must be drawn in one pass: the numeral's green fill
+/// only shows through the ring it is masked by), the birthday's zodiac sign
+/// in front of the splat, red border.
 const PROFILE_CHOICE_TOP: &[TopLayer] = &[
     ("Paper background", "MenSelFileUp0001", &["NN_U0000"]),
     ("Rainbow", "MenSelFileUp0001", &["NN_U0001"]),
-    ("Ink splat", "MenSelFileUp0001", &["NN_B0004"]),
     ("Ornaments", "MenSelFileUp0001", &[]),
-    ("File number", "MenSelFileUp0001", &["FileNum01", "FileNum02", "FileNum03"]),
+    ("Zodiac sign", "MenSelFileUp0001", &["NN_B0004"]),
     ("Red border", "MenSelFileUp0002", &[]),
 ];
 const SPOTPASS_TOP: &[TopLayer] = &[
