@@ -1,5 +1,4 @@
-//! Zig's C compiler, zig cc, downloaded into Zakuro's own folder when the computer has no C compiler and the
-//! player says yes, so recompiling a game needs nothing installed by hand
+//! The managed C compiler and its installation in UprisingHack's tools folder.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,6 +9,19 @@ use recomp3ds::compile::Compiler;
 
 /// the release Zakuro downloads
 const VERSION: &str = "0.17.0";
+const LLVM_MINGW_VERSION: &str = "20261117";
+const CLANG_DRIVER: &str = "--recompile-clang-o1";
+
+pub fn download_name() -> &'static str {
+    if cfg!(windows) { "LLVM-MinGW Clang" } else { "Zig" }
+}
+
+pub fn system() -> Result<Compiler, String> {
+    if cfg!(windows) && !std::env::var("CC").is_ok_and(|cc| !cc.trim().is_empty()) {
+        return Err("LLVM-MinGW Clang is not installed".to_owned());
+    }
+    recomp3ds::compile::check(None)
+}
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself
 const MIRRORS: &str = "https://ziglang.org/download/community-mirrors.txt";
@@ -21,13 +33,13 @@ struct Archive {
     sha256: &'static str,
 }
 
-/// the archive for the system Zakuro runs on, none where Zig has none
+/// The managed archive for the current platform.
 fn archive() -> Option<Archive> {
     let (name, size, sha256) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => ("zig-x86_64-linux-0.17.0.tar.xz", 57_332_648, "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"),
         ("linux", "aarch64") => ("zig-aarch64-linux-0.17.0.tar.xz", 52_877_280, "9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8"),
-        ("windows", "x86_64") => ("zig-x86_64-windows-0.17.0.zip", 100_268_137, "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"),
-        ("windows", "aarch64") => ("zig-aarch64-windows-0.17.0.zip", 95_992_853, "0a59d91fa1cb40cf068e9b0954434ce973500c7a2ea749f1e01af62cdab52d26"),
+        ("windows", "x86_64") => ("llvm-mingw-20261117-ucrt-x86_64.zip", 191_082_415, "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412"),
+        ("windows", "aarch64") => ("llvm-mingw-20261117-ucrt-aarch64.zip", 186_213_427, "c7f56de1d7aca15196c19083a799205390397b8b87a825aec3485e1e4f3c2cdd"),
         ("macos", "x86_64") => ("zig-x86_64-macos-0.17.0.tar.xz", 59_317_572, "4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6"),
         ("macos", "aarch64") => ("zig-aarch64-macos-0.17.0.tar.xz", 53_985_220, "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"),
         _ => return None,
@@ -53,13 +65,45 @@ pub fn tools_dir(data_dir: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn folder(tools: &Path) -> PathBuf {
-    tools.join(format!("zig-{VERSION}"))
+    let package = if cfg!(windows) { format!("llvm-mingw-{LLVM_MINGW_VERSION}") } else { format!("zig-{VERSION}") };
+    tools.join(package)
 }
 
 /// the compiler, when it's been downloaded into tools
 pub fn installed(tools: &Path) -> Option<Compiler> {
-    let program = folder(tools).join(if cfg!(windows) { "zig.exe" } else { "zig" });
-    program.is_file().then(|| Compiler::new(program, &["cc"]))
+    let program = folder(tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
+    if !program.is_file() {
+        return None;
+    }
+    if cfg!(windows) {
+        Some(Compiler::new(std::env::current_exe().ok()?, &[CLANG_DRIVER, program.to_str()?]))
+    } else {
+        Some(Compiler::new(program, &["cc"]))
+    }
+}
+
+/// 3dsrecomp supplies -O2 itself. Translate that compile flag at the driver boundary.
+pub fn drive_clang() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if !cfg!(windows) || args.next().as_deref() != Some(std::ffi::OsStr::new(CLANG_DRIVER)) {
+        return None;
+    }
+    let Some(clang) = args.next() else { return Some(2) };
+    let args: Vec<_> = args.collect();
+    let mut command = hidden(clang.as_os_str());
+    if args.iter().any(|arg| arg == "-c") {
+        command.args(args.iter().map(|arg| if arg == "-O2" { std::ffi::OsStr::new("-O1") } else { arg.as_os_str() }));
+        command.arg("-g0");
+    } else {
+        command.args(args);
+    }
+    Some(match command.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("could not run LLVM-MinGW Clang: {error}");
+            1
+        }
+    })
 }
 
 /// the program downloads go thru, curl, which Linux, macOS and Windows 10+ mostly have, or else wget, some Linux systems have that instead
@@ -109,43 +153,47 @@ impl Fetcher {
 }
 
 /// a command for program that opens no console window over the game on Windows
-fn hidden(program: &str) -> Command {
+fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
     recomp3ds::compile::hide_window(&mut command);
     command
 }
 
-/// can Zakuro download Zig here, having curl or wget to do it
+/// Whether curl or wget is available for downloading the compiler.
 pub fn can_download() -> bool {
     Fetcher::find().is_some()
 }
 
-/// downloads Zig into tools and unpacks it, telling progress how much of the archive arrived, 0 to 1
-/// the mirrors the Zig project lists go first in a random order, and ziglang.org last like it asks of tools,
-/// and what arrives has to match the SHA256 above whichever served it
+/// Download and verify the compiler archive before unpacking it.
 pub fn download(tools: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Compiler, String> {
     let archive = archive().ok_or("UprisingHack has no compiler to download for this system")?;
     let fetcher = Fetcher::find().ok_or("UprisingHack downloads with curl or wget, and this computer has neither")?;
     std::fs::create_dir_all(tools).map_err(|error| format!("could not create {}, {error}", tools.display()))?;
     let partial = tools.join(format!("{}.part", archive.name));
-    let mut sources = mirrors(fetcher);
-    sources.push(format!("https://ziglang.org/download/{VERSION}"));
+    let sources = if cfg!(windows) {
+        vec![format!("https://github.com/mstorsjo/llvm-mingw/releases/download/{LLVM_MINGW_VERSION}")]
+    } else {
+        let mut sources = mirrors(fetcher);
+        sources.push(format!("https://ziglang.org/download/{VERSION}"));
+        sources
+    };
+    let name = download_name();
     let mut last = String::new();
     for source in sources {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let url = format!("{}/{}", source.trim_end_matches('/'), archive.name);
-        log::info!("downloading Zig from {url}");
+        log::info!("downloading {name} from {url}");
         match fetch(fetcher, &url, &partial, archive.size, progress, cancel).and_then(|()| verify(&partial, &archive)) {
             Ok(()) => {
                 let unpacked = unpack(&partial, tools);
                 let _ = std::fs::remove_file(&partial);
                 unpacked?;
-                return installed(tools).ok_or_else(|| "Zig was unpacked but its zig program is missing".to_owned());
+                return installed(tools).ok_or_else(|| format!("{name} was unpacked but its compiler is missing"));
             }
             Err(error) => {
-                log::warn!("Zig from {url}: {error}");
+                log::warn!("{name} from {url}: {error}");
                 last = error;
             }
         }
@@ -154,7 +202,7 @@ pub fn download(tools: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Re
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".to_owned());
     }
-    Err(format!("could not download Zig, from ziglang.org or any of its mirrors, the last said {last}"))
+    Err(format!("could not download {name}: {last}"))
 }
 
 /// the mirrors the Zig project lists, in a random order, none when the list can't be had
@@ -230,9 +278,11 @@ fn verify(path: &Path, archive: &Archive) -> Result<(), String> {
 }
 
 /// unpacks the archive into its folder in tools w/ tar, which reads the zip on Windows too
-/// the archive holds a single folder, renamed to `zig-<version>` once it's all there
+/// The archive holds one folder, which is moved into place after extraction.
 fn unpack(archive: &Path, tools: &Path) -> Result<(), String> {
-    let staging = tools.join(format!("zig-{VERSION}.unpacking"));
+    let mut staging = folder(tools).into_os_string();
+    staging.push(".unpacking");
+    let staging = PathBuf::from(staging);
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
     let xz = archive.to_string_lossy().ends_with(".tar.xz.part");
@@ -265,19 +315,24 @@ mod tests {
 
     #[test]
     fn every_archive_is_named_for_the_release() {
-        let archive = archive().expect("a Zig for the system the tests run on");
-        assert!(archive.name.contains(VERSION));
+        let archive = archive().expect("a compiler archive for the test platform");
+        assert!(archive.name.contains(if cfg!(windows) { LLVM_MINGW_VERSION } else { VERSION }));
         assert_eq!(archive.sha256.len(), 64);
     }
 
     #[test]
-    fn a_downloaded_zig_is_called_as_zig_cc() {
-        let tools = std::env::temp_dir().join(format!("zakuro-zig-{}", std::process::id()));
+    fn a_downloaded_compiler_is_selected() {
+        let tools = std::env::temp_dir().join(format!("zakuro-compiler-{}", std::process::id()));
         assert!(installed(&tools).is_none());
-        let program = folder(&tools).join(if cfg!(windows) { "zig.exe" } else { "zig" });
+        let program = folder(&tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, b"").unwrap();
-        assert_eq!(installed(&tools), Some(Compiler::new(&program, &["cc"])));
+        let expected = if cfg!(windows) {
+            Compiler::new(std::env::current_exe().unwrap(), &[CLANG_DRIVER, program.to_str().unwrap()])
+        } else {
+            Compiler::new(&program, &["cc"])
+        };
+        assert_eq!(installed(&tools), Some(expected));
         std::fs::remove_dir_all(tools).unwrap();
     }
 

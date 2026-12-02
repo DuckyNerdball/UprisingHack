@@ -20,7 +20,7 @@ mod present;
 mod recompile;
 mod report;
 mod settings;
-mod zig;
+mod compiler;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -369,6 +369,9 @@ fn show_log_window(show: bool) {
 
 /// runs the emulator like run does, w/ an overlay over the game
 pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+    if let Some(code) = compiler::drive_clang() {
+        std::process::exit(code);
+    }
     report::init();
 
     let options = match cli::parse() {
@@ -2599,23 +2602,21 @@ impl App {
         winit::dpi::LogicalSize::new(width * self.scale, height * self.scale).into()
     }
 
-    /// what to recompile w/, the computer's C compiler, or the Zig Zakuro downloaded,
-    /// or else Zig downloaded first when the player said yes to it
-    /// w/ none of those there's none, it asks whether to download Zig for games, or says what's missing
+    /// Select a compiler or offer to download the managed toolchain.
     fn toolchain(&mut self, games: &[Wanted]) -> Option<Toolchain> {
-        let tools = zig::tools_dir(self.data_dir.as_deref());
-        let error = match recomp3ds::compile::check(None) {
+        let tools = compiler::tools_dir(self.data_dir.as_deref());
+        let error = match compiler::system() {
             Ok(compiler) => return Some(Toolchain::Ready(compiler)),
             Err(error) => error,
         };
-        if let Some(compiler) = tools.as_deref().and_then(zig::installed) {
+        if let Some(compiler) = tools.as_deref().and_then(compiler::installed) {
             return Some(Toolchain::Ready(compiler));
         }
         match tools {
-            Some(tools) if self.download_compiler && zig::download_size().is_some() && zig::can_download() => return Some(Toolchain::Download(tools)),
-            Some(_) if zig::download_size().is_some() && zig::can_download() => self.menus.compiler_offer = Some(games.to_vec()),
-            Some(_) if zig::download_size().is_some() => {
-                self.menus.message = Some(format!("Recompiling needs a C compiler, gcc or clang, or curl or wget for UprisingHack to download one: {error}."));
+            Some(tools) if self.download_compiler && compiler::download_size().is_some() && compiler::can_download() => return Some(Toolchain::Download(tools)),
+            Some(_) if compiler::download_size().is_some() && compiler::can_download() => self.menus.compiler_offer = Some(games.to_vec()),
+            Some(_) if compiler::download_size().is_some() => {
+                self.menus.message = Some(format!("UprisingHack needs curl or wget to download {}. {error}.", compiler::download_name()));
             }
             _ => self.menus.message = Some(format!("Recompiling needs a C compiler: {error}.")),
         }
