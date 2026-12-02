@@ -4697,6 +4697,7 @@ dependencies = [
  "sdl3",
  "sdl3-sys",
  "serde",
+ "serde_json",
  "sha2",
  "toml",
  "winit",
