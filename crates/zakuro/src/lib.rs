@@ -1281,10 +1281,19 @@ impl App {
             Ok(program_id) => {
                 self.menus.setup.problem = None;
                 self.menus.setup.program_id = Some(program_id);
+                // the log says why it isn't current, so a recompile nobody expected can be traced
                 self.menus.setup.built = match zakuro_core::recompiled::installed(program_id) {
-                    Some(code) if zakuro_core::recompiled::outdated(&code) || !recompile::stamped(&code) => menus::Built::Outdated,
+                    Some(code) if zakuro_core::recompiled::outdated(&code) => {
+                        log::info!("the recompiled build at {} is from an older 3dsrecomp, or doesn't load", code.display());
+                        menus::Built::Outdated
+                    }
+                    Some(code) if !recompile::stamped(&code) => menus::Built::Outdated,
                     Some(_) => menus::Built::Current,
-                    None => menus::Built::No,
+                    None => {
+                        let dir = zakuro_core::recompiled::library_dir().map_or_else(|| "nowhere".to_owned(), |dir| dir.display().to_string());
+                        log::info!("{program_id:016X} has no recompiled build in {dir}");
+                        menus::Built::No
+                    }
                 };
                 Some(program_id)
             }
