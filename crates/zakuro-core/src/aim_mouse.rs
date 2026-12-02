@@ -30,6 +30,35 @@ pub fn ported(program_id: u64) -> bool {
     [PROGRAM_ID, UNDUB_PROGRAM_ID].contains(&program_id)
 }
 
+/// Kid Icarus: Uprising, the European cartridge: English, French, German,
+/// Italian and Spanish, picked by the console's language. its code is laid
+/// out apart from the USA cartridge's (kiu/analysis/FINDINGS.md, "European
+/// build"), so none of this module's hooks are in it yet.
+pub const EUR_PROGRAM_ID: u64 = 0x0004_0000_0003_0200;
+
+/// Kid Icarus: Uprising, the Japanese cartridge, unhooked as the European one is.
+pub const JPN_PROGRAM_ID: u64 = 0x0004_0000_0003_0000;
+
+/// every Kid Icarus: Uprising UprisingHack boots: the hooked ones, and the
+/// other regions', which play as they do on a console.
+pub const PROGRAM_IDS: [u64; 4] = [PROGRAM_ID, UNDUB_PROGRAM_ID, EUR_PROGRAM_ID, JPN_PROGRAM_ID];
+
+/// whether the title is Kid Icarus: Uprising, of any region.
+pub fn kid_icarus(program_id: u64) -> bool {
+    PROGRAM_IDS.contains(&program_id)
+}
+
+/// the region of a Kid Icarus: Uprising whose code isn't hooked yet, for
+/// telling the player why mouse aim and the rest are missing; none for the
+/// hooked ones and for other titles.
+pub fn unported_region(program_id: u64) -> Option<&'static str> {
+    match program_id {
+        EUR_PROGRAM_ID => Some("European"),
+        JPN_PROGRAM_ID => Some("Japanese"),
+        _ => None,
+    }
+}
+
 /// the top screen's right eye, which the game draws every frame even with
 /// the 3D off, the same draws as the left eye's (0x18080000) with the right
 /// camera: never shown, so the GPU drops them. the bottom screen draws
@@ -4833,6 +4862,19 @@ fn shrink_reticle(system: &mut System) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_region_boots_but_only_the_usa_code_is_hooked() {
+        for id in [PROGRAM_ID, UNDUB_PROGRAM_ID] {
+            assert!(kid_icarus(id) && ported(id) && unported_region(id).is_none());
+        }
+        assert_eq!(unported_region(EUR_PROGRAM_ID), Some("European"));
+        assert_eq!(unported_region(JPN_PROGRAM_ID), Some("Japanese"));
+        for id in [EUR_PROGRAM_ID, JPN_PROGRAM_ID] {
+            assert!(kid_icarus(id) && !ported(id));
+        }
+        assert!(!kid_icarus(0x0004_0000_0003_0700));
+    }
 
     // The text loop draws every menu's words; interpreted, each File Select
     // replay of it cost about as much as the whole frame's compiled code.

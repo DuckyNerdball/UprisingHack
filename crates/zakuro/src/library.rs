@@ -224,17 +224,23 @@ pub fn read_dump(path: &Path) -> Result<u64, String> {
     }
     let title = zakuro_fs::Title::load(path).map_err(|error| problem(&error))?;
     let program_id = title.program_id();
-    if !zakuro_core::aim_mouse::ported(program_id) {
+    if !zakuro_core::aim_mouse::kid_icarus(program_id) {
         return Err(format!(
-            "That's {program_id:016X}, not Kid Icarus: Uprising. UprisingHack runs the USA game (0004000000030100) or the homuhomu Undub (0004000000854200)."
+            "That's {program_id:016X}, not Kid Icarus: Uprising. UprisingHack runs the USA game (0004000000030100), the European (0004000000030200) or Japanese (0004000000030000) one, or the homuhomu Undub (0004000000854200)."
         ));
     }
     Ok(program_id)
 }
 
-/// the first Kid Icarus dump in the scanned folder, for a player who picked their games folder b4 UprisingHack remembered a dump
+/// the first Kid Icarus dump in the scanned folder, for a player who picked their games folder b4 UprisingHack remembered a dump:
+/// one whose code the port hooks when there is one, else another region's
 pub fn ported_dump(games: &[Game]) -> Option<&Game> {
-    games.iter().find(|game| game.problem.is_none() && zakuro_core::aim_mouse::ported(game.program_id))
+    let playable = |game: &&Game| game.problem.is_none();
+    games
+        .iter()
+        .filter(playable)
+        .find(|game| zakuro_core::aim_mouse::ported(game.program_id))
+        .or_else(|| games.iter().filter(playable).find(|game| zakuro_core::aim_mouse::kid_icarus(game.program_id)))
 }
 
 /// the folder a file is in, the one Zakuro runs in for a bare file name, whose parent is empty
