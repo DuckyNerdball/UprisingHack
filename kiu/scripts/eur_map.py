@@ -213,6 +213,7 @@ def cmd_build(args, opts):
 
 def cmd_map(args, opts):
     m = get_map(args, opts)
+    miss = 0
     for a in args[2:]:
         ua = int(a, 16)
         if ua >= TEXT_MAX:
@@ -220,8 +221,13 @@ def cmd_map(args, opts):
             print(f"USA {ua:#010x} -> " + (", ".join(f"EUR {e:#010x} ({w})" for e, w in r) or "no literal reads it"))
             continue
         ea, how, n, u, e = m.lookup(ua)
+        if u is None or e is None:
+            print(f"USA {ua:#010x}: outside the text segment "
+                  f"({BASE:#010x} to {TEXT_MAX:#010x}) of the dumps")
+            miss = 1
+            continue
         print(f"USA {ua:#010x} {u:08X} -> EUR {ea:#010x} {e:08X}  {how}  context {n}/17")
-    return 0
+    return miss
 
 
 def table_rows(path):
@@ -279,6 +285,10 @@ def main(argv):
     for a in it:
         if a in ("-o", "-s"):
             opts[a] = next(it, None)
+            if opts[a] is None:
+                print(f"{a} needs a filename\n")
+                print(__doc__)
+                return 2
         else:
             args.append(a)
     if len(args) < 2:

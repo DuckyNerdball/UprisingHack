@@ -2840,7 +2840,7 @@ in USA and 0xB95370 in EUR; both load at 0x00100000, and rodata starts at
   `map USA EUR 0x92F408 ...` gives each EUR address, both words and the
   score; `check USA EUR` reads the table below and verifies every row.
 
-The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the five
+The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the six
 addresses in the last rows, which hold the same original words as USA.
 
 | USA Rev 1 | EUR | Word (USA / EUR) | Context | What |
@@ -2898,3 +2898,4 @@ addresses in the last rows, which hold the same original words as USA.
 | 0x91041C | 0x9105B4 | E2022001 | 17/17 | 60 FPS patch: `and r2,r2,#1` → `mov r2,#0` |
 | 0x828E8C | 0x829024 | E08160A0 | 17/17 | 60 FPS patch: `add r6,r1,r0,lsr #1` → `add r6,r1,r0` |
 | 0x828E30 | 0x828FC8 | 40000000 | 17/17 | 60 FPS patch: 2.0 → 1.0 (`3F800000`) |
+| 0x57A98C | 0x57AA5C | E1D80FA0 | 17/17 | 60 FPS patch: `bics r0,r8,r0,lsr #31` → `movs r0,r8` (Chapter 8 jump-pad lip) |
