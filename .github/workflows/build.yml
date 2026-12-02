@@ -146,7 +146,7 @@ jobs:
           cat > notes.md <<'NOTES'
           On Windows, unzip the windows-x86_64 archive and run UprisingHack.exe. On Linux, extract the linux-x86_64 archive and run ./UprisingHack; it needs the ALSA library (libasound2 on Debian and Ubuntu). Linux builds are untested.
 
-          You need your own decrypted dump of Kid Icarus: Uprising (USA, 0004000000030100). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game, and recompiles once more by itself after an update that changes the recompiled code. A recompile takes about ten minutes and needs a C compiler, which UprisingHack offers to download if you have none.
+          You need your own decrypted dump of Kid Icarus: Uprising (USA, 0004000000030100). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game, and recompiles once more by itself after an update that changes the recompiled code. A recompile takes about 25 minutes and needs a C compiler, which UprisingHack offers to download if you have none.
           NOTES
           prerelease=
           case "$TAG" in *-*) prerelease=--prerelease ;; esac
@@ -175,7 +175,7 @@ jobs:
 
           On Windows, unzip the windows-x86_64 archive and run UprisingHack.exe. On Linux, extract the linux-x86_64 archive and run ./UprisingHack; it needs the ALSA library (libasound2 on Debian and Ubuntu). Linux builds are untested.
 
-          You need your own decrypted dump of Kid Icarus: Uprising (USA, 0004000000030100). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game, and recompiles once more by itself after an update that changes the recompiled code. A recompile takes about ten minutes and needs a C compiler, which UprisingHack offers to download if you have none.
+          You need your own decrypted dump of Kid Icarus: Uprising (USA, 0004000000030100). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game, and recompiles once more by itself after an update that changes the recompiled code. A recompile takes about 25 minutes and needs a C compiler, which UprisingHack offers to download if you have none.
           NOTES
           if gh release view nightly >/dev/null 2>&1; then
             old=$(gh release view nightly --json assets --jq '.assets[].name')

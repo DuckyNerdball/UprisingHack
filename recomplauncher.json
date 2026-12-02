@@ -13,7 +13,7 @@
   "prepare": {
     "program": ["UprisingHack.exe", "UprisingHack"],
     "args": ["--recompile", "{input:game}"],
-    "label": "Recompiling Kid Icarus: Uprising, about ten minutes"
+    "label": "Recompiling Kid Icarus: Uprising, about 25 minutes"
   },
   "start": {
     "program": ["UprisingHack.exe", "UprisingHack"],
