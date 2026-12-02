@@ -49,6 +49,7 @@
 //!   portraits <scale>             draw the portraits on the top screen too at scale, with Zakuro's hook
 //!   narrtop                       draw the narration on the top screen too, with Zakuro's hook
 //!   pausetop                      draw the pause menu on the top screen too, with Zakuro's hook
+//!   type <text>                   answer the open software keyboard with text and its confirm button
 //!   menutop [0|1]                 draw scripted menus on the top screen (default on)
 //!   mhover <x> <y>                hover over the top screen, in its 400 by 240 pixels
 //!   mfrom <x> <y> [button hash]   hover there using an original bottom-screen point
@@ -399,6 +400,13 @@ fn main() {
             "portraits" => system.aim_mouse.get_or_insert_with(Default::default).portrait_scale = float(1),
             "narrtop" => system.aim_mouse.get_or_insert_with(Default::default).narration_on_top = true,
             "pausetop" => system.aim_mouse.get_or_insert_with(Default::default).pause_on_top = true,
+            "type" => {
+                // answer an open software keyboard with the text and its confirm button
+                match zakuro_core::services::keyboard::request(&system).map(|request| request.buttons.len()) {
+                    Some(buttons) => zakuro_core::services::keyboard::answer(&mut system, words.get(1).copied().unwrap_or(""), buttons.saturating_sub(1)),
+                    None => println!("  no software keyboard is open"),
+                }
+            }
             "menutop" => system.aim_mouse.get_or_insert_with(Default::default).menus_on_top = words.len() == 1 || num(1) != 0,
             "mhover" | "mfrom" => {
                 let frame = system.frames;
@@ -541,6 +549,7 @@ fn main() {
                 let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 let frames = system.frames;
                 println!("battle {} pause {} cauldron {} menus {} part {:08X?}", aim_mouse.in_battle(frames), aim_mouse.pause_menu_shown(frames), aim_mouse.cauldron_shown(frames), aim_mouse.menus_on_top_shown(frames), aim_mouse.hovered_menu_part());
+                println!("active {:?}", aim_mouse.active_screen(frames));
             }
             "parts" => {
                 let owner = read32(&mut system, num(1) + 0x30);

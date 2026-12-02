@@ -43,6 +43,7 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | Volume | ✅ | ✅ | ✅ | ? | |
 | Profile | ◐ | ✅ | ✅ | ☐ | One layer only. |
 | Profile Yes/No | ◐ | ✅ | ✅ | ✅ | Top split into layers; Yes and No side by side under the file card, Left/Right between them. Checked at 5:3, 16:9 and 21:9 from a new file's confirmation. |
+| Birthday Entry | ◐ | ? | ✅ | ✅ | Screen 33. The whole bottom screen as one panel right of the file card; a click is a touch (the arrows, Cancel, Confirm). |
 | SpotPass Dialog | ◐ | ✅ | ✅ | ☐ | One layer. |
 | Solo Hub | ✅ | ✅ | ✅ | ✅ | Drag physics in the displayed canvas. |
 | Arms Altar | ✅ | ✅ | ✅ | ? | |

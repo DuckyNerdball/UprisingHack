@@ -191,6 +191,7 @@ Group rows take `top_layers` too, appended after the Top screen (or Details card
 - Options, Other, Controls, Reticle/Camera, Volume, Profile, SpotPass Dialog: Paper background, Corner flourish, Lower ornaments, Ornaments (the shared `...Up0000` backdrop), Picture (the page's `...Up0001`; SpotPass's `MenOptionOtherUp0005`, Profile's `MenOptionNameUp0001`).
 - Subtitles: Picture (the preview).
 - Profile Yes/No: Paper background, Rainbow, Ornaments (the ink splat behind the words, and the file's numeral with its ring: split apart, the numeral's green fill draws as a solid diamond), Zodiac sign (`NN_B0004`, in front of the splat), Red border. Yes and No sit side by side under the card, Left and Right moving between them.
+- Birthday Entry (Screen 33): the same top. Its bottom (the month and day pickers, Cancel and Confirm) is one panel to the right of the card, where the file numeral was; a click is a touch.
 - Solo Hub: Hall.
 - Arms Altar: Hall, Ink frame, Weapons.
 - Armory — Redeem Hearts: Paper background, Weapon showcase, Hearts, Price tag.

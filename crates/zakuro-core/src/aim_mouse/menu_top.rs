@@ -3200,11 +3200,13 @@ const MENUID_HOME: u8 = 3;
 /// each scripted Screen and the MENUIDs it is shown under, measured on the
 /// trace states. Dialogs show under their parent's MENUID, and both Idol
 /// Tosses under 44, so those take the Screen the input last confirmed.
-const SCREEN_MENUS: [(usize, &[u8]); 33] = [
+const SCREEN_MENUS: [(usize, &[u8]); 34] = [
     (0, &[2]), (1, &[1]), (2, &[4]), (3, &[17]), (4, &[22]), (5, &[19]), (6, &[25]),
     (7, &[23]), (8, &[21]), (9, &[39]), (10, &[45]), (11, &[]), (12, &[3]), (13, &[11]),
     (14, &[14]), (15, &[12]), (16, &[37]), (17, &[26]), (18, &[18]), (19, &[43]),
     (20, &[42]), (21, &[10]), (22, &[44]), (23, &[13]), (24, &[16]), (25, &[44]), (26, &[46]), (27, &[47]), (28, &[34]), (29, &[38]), (30, &[48]), (31, &[36]), (32, &[51]),
+    // Birthday Entry shows under Profile Yes/No's MENUID (45), which keeps it
+    (33, &[]),
 ];
 
 /// the MENUIDs a scripted Screen is shown under, empty for any.
