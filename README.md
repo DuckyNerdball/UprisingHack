@@ -20,7 +20,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
 3. UprisingHack recompiles the game, which takes about 25 minutes, and starts it when it's done. If you have no C compiler, it offers to download one.
-4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it recompiles once more first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) to pause, and **Back to setup** on the Paused tab for the setup screen.
+4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it still starts the game on the code it has and recompiles in the background, switching the game to the new code when that's done. Only if the old code can't run on the new version does it recompile first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) to pause, and **Back to setup** on the Paused tab for the setup screen.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
 
@@ -83,7 +83,7 @@ Both are built in, so Darkshade's C-Stick & Gyro Patch isn't needed. If you inst
 
 ### Mods
 
-The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`%APPDATA%\UprisingHack\` on Windows, `~/.local/share/UprisingHack/` on Linux, or the unzipped folder with `portable.txt`). Put each Mod in a folder of its own there:
+The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`UserData` next to `UprisingHack.exe` with the Windows zip, `%APPDATA%\UprisingHack\` on Windows without `portable.txt`, `~/.local/share/UprisingHack/` on Linux, or the launcher's folder from RecompLauncher). Put each Mod in a folder of its own there:
 
 | In a Mod's folder | What it does |
 | --- | --- |
