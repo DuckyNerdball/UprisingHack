@@ -30,14 +30,16 @@ jobs:
             use std::process::{Command, Stdio};
             use std::io::Write;
             #[link(name = "kernel32")]
-            unsafe extern "system" { fn FreeConsole() -> i32; }
+            unsafe extern "system" { fn FreeConsole() -> i32; fn AllocConsole() -> i32; fn GetStdHandle(n: u32) -> isize; }
             fn main() {
                 let args: Vec<String> = std::env::args().collect();
                 let (zig, src) = (&args[1], &args[2]);
                 let mut log = std::fs::File::create("probe.log").unwrap();
+                // like a console program started from Explorer that then hides its console, as UprisingHack does
+                unsafe { FreeConsole(); let a = AllocConsole(); writeln!(log, "alloc={a} in={} out={} err={}", GetStdHandle(-10i32 as u32), GetStdHandle(-11i32 as u32), GetStdHandle(-12i32 as u32)).unwrap(); }
                 for free in [false, true] {
-                    if free { unsafe { FreeConsole(); } }
-                    for (label, flags, null_in) in [("plain", 0u32, false), ("no_window", 0x0800_0000, false), ("no_window+below", 0x0800_4000, false), ("no_window+stdin_null", 0x0800_0000, true)] {
+                    if free { unsafe { FreeConsole(); writeln!(log, "after free in={} out={} err={}", GetStdHandle(-10i32 as u32), GetStdHandle(-11i32 as u32), GetStdHandle(-12i32 as u32)).unwrap(); } }
+                    for (label, flags, null_in) in [("plain", 0u32, false), ("no_window", 0x0800_0000, false), ("no_window+below", 0x0800_4000, false), ("no_window+stdin_null", 0x0800_0000, true), ("detached", 0x0000_0008, false), ("detached+stdin_null", 0x0000_0008, true)] {
                         let mut c = Command::new(zig);
                         c.args(["cc", "--version"]).stdout(Stdio::null()).stderr(Stdio::null());
                         if flags != 0 { c.creation_flags(flags); }
@@ -47,7 +49,8 @@ jobs:
                         c.args(["cc", "-O2", "-c", src, "-o", &format!("out-{label}-{free}.o")]);
                         if flags != 0 { c.creation_flags(flags); }
                         if null_in { c.stdin(Stdio::null()); }
-                        let o = c.output();
+                        // like the real compiles, which inherit all three
+                        let o = if null_in { c.output() } else { c.status().map(|s| std::process::Output { status: s, stdout: vec![], stderr: vec![] }) };
                         let o = o.map(|o| format!("{} stderr={}", o.status, String::from_utf8_lossy(&o.stderr).trim()));
                         writeln!(log, "freed={free} {label}: version={v:?} compile={o:?}").unwrap();
                     }
