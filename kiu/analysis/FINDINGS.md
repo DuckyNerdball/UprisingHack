@@ -2887,3 +2887,87 @@ hashes: `gm_00`, `gm_01`, `gm_02` and `gc_00` came out of
   `gc_01` panel 1; with keyboard prompts (`kiutrace` `prompts keyboard`,
   `KIUTRACE_SCALE=2`) it shows the WASD and 1234 key caps, and going back
   to `prompts console` restores the game's picture on the next frame.
+
+## European build (EUR)
+
+The code map from USA Rev 1 (CTR-P-AKDE, 0004000000030100, this port's build)
+to the European build (0004000000030200). The text segment is 0xB950F0 bytes
+in USA and 0xB95370 in EUR; both load at 0x00100000, and rodata starts at
+0x00C96000 in both.
+
+- Method: 4-word runs with no branch and at most one zero word that occur
+  once in each build are anchors (809,184 of them). An anchor whose shift
+  (USA address minus EUR address) no neighbour shares is dropped. Runs of
+  one shift make 303 segments.
+- Where the linker moved a block, an address between two segments is tried
+  at every shift in the map and the best one taken (`by-shift`).
+- Each address is checked on 17 words, 8 before and 8 after: equal, the same
+  branch to a target that maps too, or a pointer into rodata, data or bss
+  whose pair is known. 17/17 is certain; 14 to 16 is certain for the place,
+  the misses are pointers with no known pair.
+- In the data rows below, the two class pointers are 0xA0 higher in EUR;
+  the battle UI object and the current menu are at the same address in both.
+- Run `scripts/eur_map.py` on the two `code.bin`:
+  `build USA EUR -o segments.json` writes the 303 segments;
+  `map USA EUR 0x92F408 ...` gives each EUR address, both words and the
+  score; `check USA EUR` reads the table below and verifies every row.
+
+The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the six
+addresses in the last rows, which hold the same original words as USA.
+
+| USA Rev 1 | EUR | Word (USA / EUR) | Context | What |
+| --- | --- | --- | --- | --- |
+| 0x92F408 | 0x92F5A0 | E92D0070 | 17/17 | 2D sprite batch flush (r0 the 2D context) |
+| 0x92E4F8 | 0x92E690 | E92D41F0 | 17/17 | 2D pass begin (r1: 0 top, 1 bottom) |
+| 0x92EDA8 | 0x92EF40 | E5901038 | 17/17 | adds one quad (x, y, w, h, z) |
+| 0x92E214 | 0x92E3AC | E92D4FF0 | 17/17 | 2D list replay (context, from, to): makes the GPU draws |
+| 0x60D39C | 0x60D4E8 | E92D4010 | 17/17 | top battle pass: buffer flip |
+| 0x60D3EC | 0x60D538 | E92D47F0 | 17/17 | top battle pass |
+| 0x60D93C | 0x60DA88 | E92D4FF0 | 17/17 | bottom battle pass |
+| 0x60D66C | 0x60D7B8 | E1A00008 | 17/17 | top pass, after every HUD branch |
+| 0x60D6B8 | 0x60D804 | 1A00000A | 17/17 | top pass: the message belongs to the bottom screen, skip it |
+| 0x60D7E8 | 0x60D934 | E92D43F0 | 17/17 | battle UI, third function of the HUD |
+| 0x9F2F90 | 0x9F3214 | E5940004 | 17/17 | score, flush return (the call is `bl 0x9F02BC` in EUR, which ends in `b` flush) |
+| 0x9F45FC | 0x9F4880 | EDDF0A44 | 17/17 | health bar, flush return |
+| 0x9F4800 | 0x9F4A84 | EEB00A4B | 17/17 | health bar, flush return |
+| 0x9F4BD4 | 0x9F4E58 | E5940050 | 17/17 | wings, flush return |
+| 0x9F52C8 | 0x9F554C | E5967078 | 17/17 | status icon, flush return |
+| 0x9F557C | 0x9F5800 | E5960004 | 17/17 | status icon, flush return |
+| 0x725828 | 0x7259C0 | E595103C | 17/17 | console battery, flush return |
+| 0xB524B4 | 0xB52734 | E5900000 | 17/17 | test: page flag, bit 0 of [ctx+0x218C] (results page: a guess) |
+| 0x9E500C | 0x9E51A4 | E92D47F0 | 17/17 | draws the page of [ctx+0x218C] (dim band, two columns) |
+| 0x9E9A14 | 0x9E9BAC | E92D41F0 | 17/17 | narration line, bottom place |
+| 0x9E9B94 | 0x9E9D2C | E92D41F0 | 17/17 | narration line, top place (+38, +183) |
+| 0x9E2BB4 | 0x9E2D4C | E92D4FF0 | 17/17 | portraits |
+| 0x9E3068 | 0x9E3200 | E2855001 | 17/17 | portraits, flush return |
+| 0xA182C4 | 0xA18548 | E59400D8 | 17/17 | bottom battle UI: its portraits' object (+0xD8); the call after it is the only one to 0x9E2D4C (EUR) |
+| 0xA18100 | 0xA18384 | ED948A7F | 17/17 | bottom battle UI: the illustration's share (+0x1FC) |
+| 0xA17F70 | 0xA181F4 | E92D41F0 | 16/17 | bottom battle UI |
+| 0xA01A1C | 0xA01CA0 | E92D4FF0 | 17/17 | pause screen (bottom) |
+| 0xA0E6D8 | 0xA0E95C | E5902004 | 17/17 | PAUSED label (top) |
+| 0xB52774 | 0xB529F4 | E5900000 | 17/17 | test: paused, [ctx+0x243C] & 0x801 |
+| 0x722A50 | 0x722BE8 | E92D4FF0 | 17/17 | dialogs, bottom pass |
+| 0x7255AC | 0x725744 | E92D43F0 | 17/17 | dialogs, top pass |
+| 0x7226C4 | 0x72285C | E92D41F0 | 17/17 | dialogs, touch and keys |
+| 0xA3B9AC | 0xA3BC30 | E92D41F0 | 17/17 | menu holder: builds a menu of MENUID r1 |
+| 0xA377A4 | 0xA37A28 | E92D4070 | 14/17 | menu body constructor |
+| 0xA36298 | 0xA3651C | E5C5072C | 17/17 | stores MENUID at body+0x72C |
+| 0x71819C | 0x718334 | E92D4070 | 17/17 | sets the current menu holder |
+| 0xBB79F4 | 0xBB7C74 | E59F0040 | 17/17 | current menu singleton |
+| 0x950E7C | 0x951014 | E92D4070 | 17/17 | MENUID by name hash |
+| 0x60DB64 | 0x60DCB0 | E5D40000 | 17/17 | narration band, flush return |
+| 0x60DB98 | 0x60DCE4 | E3580000 | 17/17 | narration text, flush return |
+| 0xA192E4 | 0xA19568 | EE180A10 | 17/17 | chapter title text, flush return |
+| 0xA30D00 | 0xA30F84 | E92D47F0 | 17/17 | battle commands (power) |
+| 0xA17A10 | 0xA17C94 | E92D5FF0 | 17/17 | power panel update |
+| 0x6D26C0 | 0x6D280C | EB10FED4 / EB10FF21 | 17/17 | check point: a `bl` to a different target in each build (the words differ) |
+| 0xEE3098 | 0xEE3098 | - | literal 1/1 | battle UI object; `[+0x140]` is its 2D context |
+| 0xE6F928 | 0xE6F928 | - | literal 1/1 | current menu; `[+0x64]` is the holder |
+| 0xCFC5C0 | 0xCFC660 | - | literal 2/2 | the holder's class (pool of 0xA3BC30 in EUR) |
+| 0xCFC314 | 0xCFC3B4 | - | literal 3/3 | the menu body's class; MENUID is a byte at body+0x72C |
+| 0x48A7E4 | 0x48A87C | E3A0001E | 17/17 | 60 FPS patch: `mov r0,#30` → `#60` |
+| 0x48A7EC | 0x48A884 | E3A00002 | 17/17 | 60 FPS patch: `mov r0,#2` → `#1` |
+| 0x91041C | 0x9105B4 | E2022001 | 17/17 | 60 FPS patch: `and r2,r2,#1` → `mov r2,#0` |
+| 0x828E8C | 0x829024 | E08160A0 | 17/17 | 60 FPS patch: `add r6,r1,r0,lsr #1` → `add r6,r1,r0` |
+| 0x828E30 | 0x828FC8 | 40000000 | 17/17 | 60 FPS patch: 2.0 → 1.0 (`3F800000`) |
+| 0x57A98C | 0x57AA5C | E1D80FA0 | 17/17 | 60 FPS patch: `bics r0,r8,r0,lsr #31` → `movs r0,r8` (Chapter 8 jump-pad lip) |
