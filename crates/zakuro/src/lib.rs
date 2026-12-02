@@ -3476,6 +3476,12 @@ impl App {
                 if let Some(mouse) = game.system.aim_mouse.as_mut() {
                     mouse.idol_view_stick(orbit);
                 }
+                // the controls video before Chapter 1 ends on Start, which
+                // Skip holds there; Back, Escape on a keyboard, ends it too
+                use zakuro_core::services::hid::PadState;
+                if input.buttons.contains(PadState::B) && game.system.aim_mouse.as_ref().is_some_and(|mouse| mouse.quit_shown(frame)) {
+                    input.buttons.set(PadState::START, true);
+                }
                 input
             }
         };

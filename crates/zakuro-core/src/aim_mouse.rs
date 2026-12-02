@@ -42,7 +42,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 156] = [
+pub const PLACES: [u32; 157] = [
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
     0x00A390F0, 0x00A3872C, 0x00A38514,
@@ -72,6 +72,7 @@ pub const PLACES: [u32; 156] = [
     MIRRORED[5].site,
     MIRRORED[6].site,
     MIRRORED[7].site,
+    MIRRORED[8].site,
     BOTTOM_BATTLE_UI,
     PAUSE_KEY,
     PAUSE_OPTION_FOUND,
@@ -1312,8 +1313,23 @@ const BOSS_CARD: usize = 4;
 const BOSS_EFFECT: usize = 5;
 const BOSS_STATUS: usize = 6;
 const PICKUP: usize = 7;
+/// the controls video's "QUIT (START)": while bit 0x20 of the bottom UI's
+/// first word is set (the whole How to Play stage), 0x00A18440 is reached
+/// with the bottom UI in r4 and the 2D context in r6, and the game draws it
+/// by 0x00A150F4 only while its fade, +0x1160, is above 0: about five
+/// seconds, and a touch while it is faded only brings it back. The fade is
+/// held at 1 so it stays, on both screens, and the first touch of it quits;
+/// on the top screen it is drawn in the top right corner, where a click is
+/// a touch of it.
+const QUIT: usize = 8;
+const QUIT_SITE: u32 = 0x00A18440;
+const DRAW_QUIT: u32 = 0x00A150F4;
+const QUIT_FADE: u32 = 0x1160;
+/// what the bottom screen's Quit covers, and the point a click touches.
+const QUIT_BOX: UiBox = UiBox { min: [96.0, 201.0], max: [224.0, 240.0] };
+const QUIT_TOUCH: (f32, f32) = (160.0, 222.0);
 
-const MIRRORED: [Mirrored; 8] = [
+const MIRRORED: [Mirrored; 9] = [
     Mirrored { site: 0x00A181CC, from: [320.0, 0.0], to: [400.0, 0.0], below: 40.0, size: 1.0, swap_rows: None, hidden: &[0x00A192E4], last: None },
     Mirrored { site: 0x00A18400, from: [0.0, 194.0], to: [0.0, 0.0], below: 36.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
     Mirrored { site: 0x00A18430, from: [0.0, 194.0], to: [0.0, 0.0], below: 36.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
@@ -1325,6 +1341,7 @@ const MIRRORED: [Mirrored; 8] = [
     Mirrored { site: 0x00A18130, from: [0.0; 2], to: [0.0; 2], below: 0.0, size: 1.0, swap_rows: None, hidden: &[], last: None },
     Mirrored { site: 0x00A18368, from: [162.0, 118.0], to: [200.0, 0.0], below: 8.0, size: 0.75, swap_rows: None, hidden: &[0x009EAC80],
         last: Some(Apart { from: [289.0, 209.0], to: [4.0, 0.0], below: 76.0, size: 1.5 }) },
+    Mirrored { site: QUIT_SITE, from: [224.0, 201.0], to: [400.0, 0.0], below: 4.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
 ];
 
 /// A rectangle in native UI pixels, before the widescreen correction.
@@ -1629,6 +1646,9 @@ pub struct AimMouse {
     /// order.
     recorded: [Option<MirroredCall>; MIRRORED.len()],
     extras_pass: u64,
+    /// the frame the bottom pass last had the controls video's Quit to
+    /// draw, see QUIT.
+    quit_seen: Option<u64>,
     /// whether the pause menu and the dialogs over it are drawn on the top
     /// screen too.
     pub pause_on_top: bool,
@@ -1798,6 +1818,7 @@ impl Default for AimMouse {
             saved: None,
             mirror_bottom: false,
             recorded: [None; MIRRORED.len()],
+            quit_seen: None,
             extras_pass: 0,
             pause_on_top: false,
             transform: ScreenTransform::default(),
@@ -2194,7 +2215,26 @@ impl AimMouse {
     /// whether a battle is being played, not paused, frame as for
     /// pause_menu_shown.
     pub fn in_battle(&self, frame: u64) -> bool {
-        self.battle_drawn.is_some_and(|drawn| frame <= drawn + 3) && !self.pause_menu_shown(frame)
+        self.battle_drawn.is_some_and(|drawn| frame <= drawn + 3) && !self.pause_menu_shown(frame) && !self.quit_shown(frame)
+    }
+
+    /// whether the controls video before Chapter 1 is playing, with its
+    /// Quit, which Start or a touch of it ends; frame as for in_battle.
+    /// Nothing in it is played, so it is no battle: the mouse is let go to
+    /// click Quit and the Screens' inputs act.
+    pub fn quit_shown(&self, frame: u64) -> bool {
+        self.quit_seen.is_some_and(|seen| frame <= seen + 3)
+    }
+
+    /// the bottom screen pixel a click of the top screen's pixel x, y
+    /// touches, Quit's, when it is over Quit drawn there.
+    fn quit_touch(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        if !self.mirror_bottom { return None; }
+        let mirrored = &MIRRORED[QUIT];
+        let place = |[x, y]: [f32; 2]| mirrored_point(mirrored.from, mirrored.to, mirrored.below, mirrored.size, self.hud_scale, self.widen, x, y);
+        let (left, top) = place(QUIT_BOX.min);
+        let (right, bottom) = place(QUIT_BOX.max);
+        ((left..right).contains(&x) && (top..bottom).contains(&y)).then_some(QUIT_TOUCH)
     }
 
     /// whether the Fiend's Cauldron is shown, frame as for pause_menu_shown.
@@ -2303,7 +2343,9 @@ impl AimMouse {
     /// pause_menu_shown, pressed whether the mouse's button is held. none
     /// off the Screen's Controls.
     pub fn top_screen_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
-        if self.pause_menu_shown(frame) && !self.pause_on_top {
+        if self.quit_shown(frame) {
+            self.quit_touch(x, y)
+        } else if self.pause_menu_shown(frame) && !self.pause_on_top {
             // the pause menu left below has nothing on the top screen to touch
             None
         } else if self.pause_menu_shown(frame) {
@@ -3160,10 +3202,12 @@ fn top_screen_extras(system: &mut System) {
 fn record(system: &mut System, site: u32) {
     if drawing(system).is_some() { return; }
     let Some(index) = MIRRORED.iter().position(|mirrored| mirrored.site == site) else { return };
-    let Some(recorded) = recorded_call(system, site) else { return };
+    let recorded = if index == QUIT { Some(quit_call(system)) } else { recorded_call(system, site) };
+    let Some(recorded) = recorded else { return };
     let bounds = if index == ILLUSTRATION { illustration_bounds(system, recorded.regs[0]) } else { None };
     let material = [0, 1, 2, 3].map(|word| read_word(system, recorded.regs[1] + 0xEC + word * 4));
     if let Some(aim_mouse) = &mut system.aim_mouse {
+        if index == QUIT { aim_mouse.quit_seen = Some(system.frames); }
         aim_mouse.recorded[index] = Some(MirroredCall { call: recorded, pass: aim_mouse.extras_pass, bounds, material });
     }
 }
@@ -3190,6 +3234,17 @@ fn illustration_bounds(system: &mut System, ui: u32) -> Option<UiBox> {
         }
     }
     bounds.valid().then_some(bounds)
+}
+
+/// the call that draws Quit, made from QUIT_SITE: the bottom UI and the
+/// 2D context, fully faded in.
+fn quit_call(system: &mut System) -> Recorded {
+    let ui = system.cpu.regs[4];
+    system.memory.write_bytes(ui + QUIT_FADE, &1.0f32.to_le_bytes());
+    let regs = &system.cpu.regs;
+    let mut floats = [0; 8];
+    floats[0] = 1.0f32.to_bits();
+    Recorded { target: DRAW_QUIT, regs: [regs[4], regs[6], 0, 0], floats, matrices: None }
 }
 
 /// the call the bl at site is about to make, and what it is given.
@@ -4413,9 +4468,7 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     let apart = mirrored.last.as_ref().filter(|_| caller == TOP_UI_AFTER_HUD);
     let (from, to) = apart.map_or((mirrored.from, mirrored.to), |apart| (apart.from, apart.to));
     let (below, size) = apart.map_or((mirrored.below, mirrored.size), |apart| (apart.below, apart.size));
-    let down = if to[1] == 0.0 { below * scale } else { -below * scale };
-    let scale = scale * size;
-    let place = |x: f32, y: f32| (to[0] + (x - from[0]) * scale / widen, to[1] + down + (y - from[1]) * scale);
+    let place = |x: f32, y: f32| mirrored_point(from, to, below, size, scale, widen, x, y);
     for quad in (0..quads.len()).step_by(0x60) {
         let middle = (0..4).map(|corner| get(&quads, quad + corner * 0x18 + 4)).sum::<f32>() / 4.0;
         let moved = match mirrored.swap_rows {
@@ -4432,6 +4485,15 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     if !hide {
         place_scissor(system, place);
     }
+}
+
+/// where a mirrored element's bottom screen point goes on the top screen,
+/// by its corner, below what is there, at the HUD's scale and its own size.
+#[allow(clippy::too_many_arguments)]
+fn mirrored_point(from: [f32; 2], to: [f32; 2], below: f32, size: f32, hud: f32, widen: f32, x: f32, y: f32) -> (f32, f32) {
+    let down = if to[1] == 0.0 { below * hud } else { -below * hud };
+    let scale = hud * size;
+    (to[0] + (x - from[0]) * scale / widen, to[1] + down + (y - from[1]) * scale)
 }
 
 /// A flush with flag 0x08 also sets the GPU scissor from context +0xFC/+0x100,
@@ -5857,6 +5919,19 @@ mod tests {
         assert!(!aim_mouse.in_battle(14));
         aim_mouse.transform.mark_drawn(10, 0);
         assert!(!aim_mouse.in_battle(11));
+    }
+
+    /// the controls video draws the battle's UI but is no battle, and a
+    /// click on its Quit, top right, touches the bottom screen's Quit.
+    #[test]
+    fn the_controls_video_is_no_battle_and_its_quit_is_clicked() {
+        let mut aim_mouse = AimMouse { battle_drawn: Some(10), quit_seen: Some(10), mirror_bottom: true, widen: 16.0 / 9.0 / (5.0 / 3.0), ..AimMouse::default() };
+        assert!(aim_mouse.quit_shown(13) && !aim_mouse.in_battle(13));
+        assert_eq!(aim_mouse.top_screen_touch(13, 395.0, 10.0, true), Some(QUIT_TOUCH));
+        assert_eq!(aim_mouse.top_screen_touch(13, 300.0, 10.0, true), None);
+        assert_eq!(aim_mouse.top_screen_touch(13, 395.0, 60.0, true), None);
+        aim_mouse.battle_drawn = Some(20);
+        assert!(!aim_mouse.quit_shown(20) && aim_mouse.in_battle(20));
     }
 
     /// a title drawing every other refresh, as the pacer has it while it
