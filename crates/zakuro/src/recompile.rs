@@ -104,6 +104,10 @@ impl Job {
         let (game, data_dir) = (name.to_owned(), data_dir.map(Path::to_owned));
         std::thread::spawn(move || {
             let events = |event: Event| {
+                // why a recompile compiles what it does, or nothing: which files changed, the functions hints added
+                if let Event::Note(note) = &event {
+                    log::info!("recompiling: {note}");
+                }
                 if let (Some(stage), Ok(mut state)) = (Stage::after(&event), progress.lock()) {
                     state.stage = stage;
                 }
@@ -261,6 +265,7 @@ const PINNED_FILES: &[(&str, &str)] = &[
 ];
 
 /// what a recompiled build was made w/: the 3dsrecomp and the C Overrides. a build stamped otherwise is outdated, though its generation is current
+/// a recompile for a new stamp costs little when the C comes out the same: 3dsrecomp keeps the installed lib then
 pub fn stamp() -> String {
     // FNV-1a, the same on every Rust
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
