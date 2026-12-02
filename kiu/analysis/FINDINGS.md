@@ -2888,6 +2888,92 @@ hashes: `gm_00`, `gm_01`, `gm_02` and `gc_00` came out of
   `KIUTRACE_SCALE=2`) it shows the WASD and 1234 key caps, and going back
   to `prompts console` restores the game's picture on the next frame.
 
+## Fiend's Cauldron on one wide screen (1 December)
+
+From a new file's Chapter 1, retreated (0 hearts; `/mnt/project-files/states/cauldron.state` in the project thread):
+
+- The bottom scene's models by group: bar and dial `MenBetHeartBt0002`, `Bt0005`; Back `Bt9999`; Move Out `Bt0000`; the rest `Bt0003` (pot), `Bt0004` (pan and the hearts bet), `Bt0007`, `Bt0008`, `PtcCmnMenuKamaMizu`, `PtcCmnMenuKamaRestartB`; the ring `Bt0010`.
+- `Bt0004`'s nodes: `HNKD`, `Ht000`–`Ht017`, `SaraM`, `effct`, `effct1`, `line`, `num`, `saracount1`. `HNKD` sits off the bottom screen's right edge, around (330..370, 0..30), a white box with the dial's skull; the native screen never shows it. The rest replay is now cut at the bottom screen's edges so it stays hidden wherever the rest is placed.
+- The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. Everything outside the board is that clear once the dark frame (`polySurface45`) is hidden.
+- The pot task's value (+0x6C, `0x1403E60C` in that state) can be poked; the dial's and panel's placements follow it, though the game's own dial and panel keep the value they had. With 0 hearts the dial does not move from 2.0, by keys or drag.
+
+
+## Chapter Select's top screen for wide windows (1 December)
+
+Issue #53. Measured on the headless Chapter 1 save (`chapters.state`, one
+chapter, nothing cleared).
+
+The top model `MenStageselectUp0000` has nodes `NL_U0000`, `PN_U0000`,
+`PN_U0001` and `PN_U0002` and five meshes. Mesh 0 (node 0, material `lm03`,
+a 512x256 texture) is the whole paper: corner decorations, rainbow band and
+the grey board the picture sits on are all painted in it, so the board
+cannot be hidden on its own. Mesh 1 (node 0) is the dark rule under the band.
+Hiding `PN_U0000` or `PN_U0001` changed nothing visible on this save.
+`PN_U0002` is the picture (`Dynamic_00`).
+
+The title words are centred text. In the font hook, the record at `r0+0x24`
+holds the scale (+0x24, +0x28), the anchor x and y (+0x2C, +0x30), and at
++0x5C the alignment: 0x111 centred, 0x122 right (the records' labels), 0x100
+left (their values). "Chapter 1" is drawn at 0.65 with its anchor at
+(61.6, 43.1), the chapter's name at 0.9 at (226.6, 44.1); each is drawn twice,
+the first an offset copy 1 px to the right. Moving the anchors to x = 200 in
+the Title's replay centres the words exactly, whatever their length; they
+are stacked, "Chapter XX" above the name, on the band.
+
+New layers (indices 5 and 6, after the existing five, so saved Back and Hint
+overrides keep theirs): **Band**, the backdrop cut at [40, 27, 320, 41]
+(rainbow and rule between the corner decorations) stretched to the window's
+width at y 18..68, and **Board**, the backdrop cut at [52, 70, 320, 112]
+widened from the window's left edge past the List's right edge and the
+board's own stretched place. Both replay the backdrop's nodes and skip the
+top text pass; both sort first among the top layers. A plain-paper patch
+over the board was tried first: its tone and hard edges showed.
+
+Picture and Stats share one scale, at most 1:1, from the room between the
+List's edges (`fit * pitch`, the right edge of the last Row that fits) and
+the room between the band and the List's top. 5:3 and 16:9 both fit five
+Rows (right edge 394.4), so both get 0.75; 21:9 fits seven and gets 0.96, held by the room above the List.
+Checked at 5:3, 16:9 and 21:9: the band touches both edges, the words'
+middle is within 1 px of the window's middle, the picture's art starts at
+x 4, and the records' box ends at the List's right edge. The records' words
+end where the score ends, left of that edge, since their values are
+left-aligned in the game.
+
+## Armory across the window (1 December)
+
+Issue #55, on the headless saves `armory-weapons.state` (Categories),
+`armory-weaponlist.state` (Weapons, one Row) and `armory-powers.state`.
+
+Native top-screen boxes, measured by overriding a layer to the whole frame
+and hiding the rest (Categories' body is the top screen below its 30-row
+hint, Weapons' above its 30-row hint): Categories' weapon with its shadow
+(159, 72)–(345, 164), emblem (0, 93)–(136, 213); Weapons' weapon with its
+shadow (1, 102)–(212, 205), stats card (0, 25)–(162, 92), description board
+(214, 49)–(400, 158), emblem (272, 175)–(331, 210).
+
+The words on the top screen are all drawn by the Details card (mesh-only
+layers skip the text pass), so a card that carries words cannot move apart
+from it: moving the Stats card alone left "Ranged/Melee/Value" behind, which
+is what the earlier layout overrides showed. The Details card, stats card,
+description board, emblem and the Powers artwork therefore share one
+Placement; only the paper and the weapon, its shadow and the equip flash
+move on their own.
+
+Clicks: in the harness, on these list-input Screens `click` is not taken;
+`mpress` then `mhover` at a Control is. Every Control on Weapons and Powers
+was pressed on the old and the new layout from the same state and the
+bottom screen compared: each changed the same way (Order Used, Equipped,
+Autofill, the power tabs, OK back to Gear), and Weapons' Back returns to
+Categories in the new layout. Powers' Back and the one-Row list's Row change
+nothing on this save in either layout. On Categories All and Blade open the
+Weapons list and Back returns to Gear; the other tiles are locked.
+
+The paper is `MenEquipUp0100`/`MenEquipUp0200` stretched from the top
+screen's body to the window. Its dark label strip (Categories) and ink band
+(Weapons, Powers) are part of it and stretch along. Under a one-Row Weapons
+List the paper shows; no black block, and no pink fringe on the List's left
+edge.
+
 ## European build (EUR)
 
 The code map from USA Rev 1 (CTR-P-AKDE, 0004000000030100, this port's build)

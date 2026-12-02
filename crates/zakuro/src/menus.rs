@@ -1978,6 +1978,7 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
             .on_hover_text("How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks. A cap or Uncapped can judder on displays without variable refresh.");
     }
     heading(ui, "Screens");
+    dual_screen(ui, settings);
     window_scale(ui, &mut settings.scale);
     screens(ui, &mut settings.layout);
     rotation(ui, &mut settings.orientation);
@@ -2293,6 +2294,21 @@ fn texture_packs(ui: &mut egui::Ui, value: &mut bool) {
         .on_hover_text("Draw a game's texture pack, made for Citra or Azahar, put in the textures folder of the game's mods folder, and its Dynamic Input Textures: the button pictures in its textures drawn as your keys and controller buttons.");
 }
 
+/// Dual Screen Mode, which brings the bottom screen back into the window
+/// as it goes on and leaves the top screen alone as it goes off
+fn dual_screen(ui: &mut egui::Ui, settings: &mut Settings) {
+    let response = ui
+        .checkbox(&mut settings.dual_screen, "Dual screen mode")
+        .on_hover_text("Shows both screens as the 3DS does: the menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them. The top screen stays as wide as before. Turning it on shows the top over the bottom, and Screens picks another arrangement.");
+    if response.changed() {
+        settings.layout = match (settings.dual_screen, settings.layout) {
+            (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+            (false, _) => Screens::TopOnly,
+            (true, both) => both,
+        };
+    }
+}
+
 fn window_scale(ui: &mut egui::Ui, value: &mut u32) {
     ui.add(egui::Slider::new(value, 1..=6).text("Window scale"));
 }
@@ -2338,7 +2354,7 @@ fn top_shape(ui: &mut egui::Ui, value: &mut TopShape) {
             }
         })
         .response
-        .on_hover_text("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. The window's shape follows the window, with the top screen alone, up to 32:9.");
+        .on_hover_text("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. Fit the window makes the top screen as wide as the window leaves it beside or over the bottom screen, up to 32:9.");
 }
 
 
@@ -2755,6 +2771,8 @@ mod tests {
         mouse.show_screen(Screen::FiendsCauldron, 10);
         let mut editor = Editor::on(mouse.editor_layers(), [1000.0, 0.0, 400.0, 240.0], egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1600.0, 600.0)));
         editor.rules = Some(EditorRules::Cauldron(mouse.cauldron_rules()));
+        // the hidden ring covers the picture: as in the app, it is not hit
+        editor.visibility = mouse.editor_layer_visibility();
         editor.frame(Vec::new());
         editor.frame(Vec::new());
         assert!(editor.ctx.memory(|memory| memory.area_rect(egui::Id::new("menu_editor_cauldron"))).is_some());

@@ -1674,10 +1674,13 @@ impl From<Vec<PlacementRule>> for CauldronRules {
 }
 
 impl Default for CauldronRules {
-    /// the top's picture and under it the panel, the bar, its dial and Back
-    /// on the left, the pot over Move Out on the right with the ring
-    /// behind it, the hint across the top, made for 16:9 and smaller on a
-    /// narrower screen.
+    /// one wide screen: the hint across the top, the bar under it, the top's
+    /// picture nearly the whole width under that, with the pot, the pan and
+    /// the hearts bet over its middle and the panel over them, hanging under
+    /// the dial wherever it is on the bar, Move Out wide along the foot over
+    /// the picture's lower edge and Back in the corner. The ring is hidden:
+    /// the backdrop is the colour of the intensity (see AimMouse's
+    /// memory_fill_value). Made for 16:9, smaller on a narrower screen.
     fn default() -> CauldronRules {
         let rule = |to, from, anchor, anchor_y| PlacementRule {
             from,
@@ -1687,32 +1690,39 @@ impl Default for CauldronRules {
             scale: RuleScale::Fit { design_width: CAULDRON_WIDTH },
             visible: true,
         };
-        let fit = |to, from, right: bool, down: bool| rule(to, from, if right { 1.0 } else { 0.0 }, if down { 1.0 } else { 0.0 });
-        let (bar_to, bar_from) = ([40.0, 197.0, 220.0, 23.0], [14.0, 0.0, 312.0, 32.0]);
+        let middle = |width: f32| (CAULDRON_WIDTH - width) * 0.5;
+        let bar_from = [14.0, 0.0, 312.0, 32.0];
+        let bar_to = [middle(310.0), 22.0, 310.0, 32.0];
         let (along, down) = (bar_to[2] / bar_from[2], bar_to[3] / bar_from[3]);
         // at 0, the dial's arrow tip on the bar's lower edge, the panel's
-        // middle over the dial
+        // middle on the dial's, just under it
         let dial_middle = bar_to[0] + (DIAL_ZERO - bar_from[0]) * along;
         let dial = [DIAL_SIZE[0] * along * DIAL_SCALE, DIAL_SIZE[1] * down * DIAL_SCALE];
+        let dial_top = bar_to[1] + (DIAL_TOP - bar_from[1]) * down;
         let panel_width = 91.0;
-        CauldronRules([
-            fit([16.0, 24.0, 258.0, 172.0], [36.0, 22.0, 328.0, 218.0], false, false),
-            fit([dial_middle - panel_width * 0.5, 150.0, panel_width, 47.0], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], false, true),
-            fit(bar_to, bar_from, false, true),
-            fit(
-                [dial_middle - dial[0] * 0.5, bar_to[1] + (DIAL_TOP - bar_from[1]) * down, dial[0], dial[1]],
+        // the pot and the pan at 0.8, their middle (the bottom screen's 134)
+        // near the picture's
+        let rest_scale = 0.8;
+        let mut rules = CauldronRules([
+            rule([middle(360.0), 54.0, 360.0, 164.0], [36.0, 22.0, 328.0, 190.0], 0.5, 0.0),
+            rule([dial_middle - panel_width * 0.5, dial_top + dial[1] + 2.0, panel_width, 47.0], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], 0.5, 0.0),
+            rule(bar_to, bar_from, 0.5, 0.0),
+            rule(
+                [dial_middle - dial[0] * 0.5, dial_top, dial[0], dial[1]],
                 [DIAL_ZERO - DIAL_SIZE[0] * 0.5, DIAL_TOP, DIAL_SIZE[0], DIAL_SIZE[1]],
-                false,
-                true,
+                0.5,
+                0.0,
             ),
-            fit([9.0, 207.0, 33.0, 30.0], [6.0, 202.0, 42.0, 38.0], false, true),
-            fit([244.9, 192.9, 171.1, 47.5], [16.0, 160.0, 288.0, 80.0], true, true),
-            fit([188.0, 47.0, 237.4, 178.1], [0.0, 0.0, 320.0, 240.0], true, true),
-            fit([188.0, 47.0, 237.4, 178.1], [0.0, 0.0, 320.0, 240.0], true, true),
+            rule([9.0, 207.0, 33.0, 30.0], [6.0, 202.0, 42.0, 38.0], 0.0, 1.0),
+            rule([middle(230.0), 176.0, 230.0, 64.0], [16.0, 160.0, 288.0, 80.0], 0.5, 1.0),
+            rule([middle(320.0 * rest_scale), 31.0, 320.0 * rest_scale, 240.0 * rest_scale], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
+            rule([middle(320.0), 0.0, 320.0, 240.0], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
-            rule([CAULDRON_WIDTH * 0.5 - 164.0, 2.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
-        ])
+            rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
+        ]);
+        rules.rule_mut(CauldronRole::Ring).visible = false;
+        rules
     }
 }
 
@@ -2327,18 +2337,18 @@ mod tests {
         for widen in [1.0, 427.0 / 400.0, 533.0 / 400.0, 300.0 / 400.0] {
             let shown = 400.0 * widen;
             let scale = (shown / 427.0_f32).min(1.0);
-            let fitted = |to: [f32; 4], right: bool, down: bool| {
-                let x = to[0] * scale + if right { shown - 427.0 * scale } else { 0.0 };
+            let fitted = |to: [f32; 4], across: f32, down: bool| {
+                let x = to[0] * scale + across * (shown - 427.0 * scale);
                 let y = to[1] * scale + if down { 240.0 * (1.0 - scale) } else { 0.0 };
                 [x / widen, y, to[2] * scale / widen, to[3] * scale]
             };
             let layout = CauldronRules::default().layout(10, widen, Some(4.0));
             let to = |role| layout.place(role).unwrap().to;
-            assert!(near(to(CauldronRole::Top), fitted([16.0, 24.0, 258.0, 172.0], false, false)), "{widen}");
-            assert!(near(to(CauldronRole::Bar), fitted([40.0, 197.0, 220.0, 23.0], false, true)), "{widen}");
-            assert!(near(to(CauldronRole::Back), fitted([9.0, 207.0, 33.0, 30.0], false, true)), "{widen}");
-            assert!(near(to(CauldronRole::MoveOut), fitted([244.9, 192.9, 171.1, 47.5], true, true)), "{widen}");
-            assert!(near(to(CauldronRole::Rest), fitted([188.0, 47.0, 237.4, 178.1], true, true)), "{widen}");
+            assert!(near(to(CauldronRole::Top), fitted([33.5, 54.0, 360.0, 164.0], 0.5, false)), "{widen}");
+            assert!(near(to(CauldronRole::Bar), fitted([58.5, 22.0, 310.0, 32.0], 0.5, false)), "{widen}");
+            assert!(near(to(CauldronRole::Back), fitted([9.0, 207.0, 33.0, 30.0], 0.0, true)), "{widen}");
+            assert!(near(to(CauldronRole::MoveOut), fitted([98.5, 176.0, 230.0, 64.0], 0.5, true)), "{widen}");
+            assert!(near(to(CauldronRole::Rest), fitted([85.5, 31.0, 256.0, 192.0], 0.5, false)), "{widen}");
             // the dial's arrow on the bar where the bottom screen's points,
             // 33 + 28.3 per 1, its tip on the bar's lower edge
             let bar = layout.place(CauldronRole::Bar).unwrap();
@@ -2397,7 +2407,39 @@ mod tests {
         rules.rule_mut(CauldronRole::Back).visible = false;
         let layout = rules.layout(10, 1.0, Some(2.0));
         assert!(layout.place(CauldronRole::Back).is_none());
-        assert!(CauldronRole::ALL.into_iter().filter(|&role| role != CauldronRole::Back).all(|role| layout.place(role).is_some()));
+        // the ring is hidden by default: the backdrop's colour shows instead
+        assert!(layout.place(CauldronRole::Ring).is_none());
+        assert!(CauldronRole::ALL.into_iter().filter(|&role| !matches!(role, CauldronRole::Back | CauldronRole::Ring)).all(|role| layout.place(role).is_some()));
+    }
+
+    /// the one-screen layout (issue #54) at 16:9: the bar above the
+    /// picture, both centred, the pot over the picture's middle, the panel
+    /// on the dial at any intensity, Move Out centred along the foot over
+    /// the picture's lower edge.
+    #[test]
+    fn the_default_cauldron_is_one_wide_screen() {
+        let widen = 427.0 / 400.0;
+        let shown = |place: Placement| [place.to[0] * widen, place.to[1], place.to[2] * widen, place.to[3]];
+        let middle = |b: [f32; 4]| [b[0] + b[2] * 0.5, b[1] + b[3] * 0.5];
+        for value in [0.0, 2.0, 9.0] {
+            let layout = CauldronRules::default().layout(10, widen, Some(value));
+            let place = |role| shown(layout.place(role).unwrap());
+            let (bar, top, move_out) = (place(CauldronRole::Bar), place(CauldronRole::Top), place(CauldronRole::MoveOut));
+            for (name, b) in [("bar", bar), ("picture", top), ("Move Out", move_out)] {
+                assert!((middle(b)[0] - 427.0 * 0.5).abs() < 2.0, "{name} centred: {b:?}");
+            }
+            assert!(bar[1] + bar[3] <= top[1] + 0.001, "the bar above the picture");
+            assert!(top[3] / top[2] < 0.5 && top[2] > 427.0 * 0.8, "nearly the full width: {top:?}");
+            assert!(move_out[1] < top[1] + top[3] && move_out[1] + move_out[3] >= 239.0, "Move Out over the picture's foot");
+            // the pot and pan run 78..190 down the bottom screen, 160 across
+            let rest = layout.place(CauldronRole::Rest).unwrap();
+            let pot = rest.map_point([160.0, 134.0]);
+            let pot = [pot[0] * widen, pot[1]];
+            let [mx, my] = middle(top);
+            assert!(((pot[0] - mx).powi(2) + (pot[1] - my).powi(2)).sqrt() < 10.0, "pot {pot:?} picture {:?}", [mx, my]);
+            let (dial, panel) = (place(CauldronRole::Dial), place(CauldronRole::Panel));
+            assert!((middle(panel)[0] - middle(dial)[0]).abs() < 4.0, "panel on the dial at {value}");
+        }
     }
 
     #[test]

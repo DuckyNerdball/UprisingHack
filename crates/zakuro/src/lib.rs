@@ -1476,20 +1476,12 @@ impl App {
             }
             // the HUD, reticle and portraits at the PC Preferences' scales
             let hud_scale = self.settings.pc.presentation.hud_scale;
-            // the narration drawn on the top screen as well, ZAKURO_NARRATION_TOP=0 leaves it below
-            let narration_on_top = std::env::var("ZAKURO_NARRATION_TOP").map_or(true, |value| value != "0");
             let portrait_scale = self.settings.pc.presentation.portrait_scale;
-            // and the hearts, item box and power icon, ZAKURO_MIRROR_BOTTOM=0 leaves them below
-            let mirror_bottom = std::env::var("ZAKURO_MIRROR_BOTTOM").map_or(true, |value| value != "0");
-            // and the pause menu, where the mouse touches it, ZAKURO_PAUSE_TOP=0 leaves it below
-            let pause_on_top = std::env::var("ZAKURO_PAUSE_TOP").map_or(true, |value| value != "0");
             // and its options lit by the mouse over them, as on a PC, ZAKURO_MENU_HOVER=0 as a stylus
             let menu_hover = std::env::var("ZAKURO_MENU_HOVER").map_or(true, |value| value != "0");
-            let mut aim_mouse = zakuro_core::aim_mouse::AimMouse::new(hud_scale, narration_on_top, portrait_scale, mirror_bottom, pause_on_top, menu_hover);
-            // and the Fiend's Cauldron's two screens on the top screen, where
-            // the mouse touches them, ZAKURO_CAULDRON_TOP=0 leaves them as they are
-            aim_mouse.cauldron_on_top = std::env::var("ZAKURO_CAULDRON_TOP").map_or(true, |value| value != "0");
-            aim_mouse.menus_on_top = std::env::var("ZAKURO_MENUS_TOP").map_or(true, |value| value != "0");
+            let mut aim_mouse = zakuro_core::aim_mouse::AimMouse::new(hud_scale, false, portrait_scale, false, false, menu_hover);
+            // the bottom screen's parts on the top one, unless Dual Screen Mode shows both
+            set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
             aim_mouse.field_of_view = self.settings.pc.presentation.field_of_view();
             system.aim_mouse = Some(aim_mouse);
@@ -2287,6 +2279,11 @@ impl App {
                 mouse.portrait_scale = shown.portrait_scale;
                 mouse.land_camera_distance = shown.land_camera_distance();
                 mouse.field_of_view = shown.field_of_view();
+                // Dual Screen Mode switched at once: what the top screen was showing goes back below, or comes up
+                if set_screen_mode(mouse, self.settings.dual_screen) {
+                    mouse.clear_menus_top_pointer();
+                    log::info!("Dual Screen Mode {}", if self.settings.dual_screen { "on" } else { "off" });
+                }
             }
         }
         self.apply_camera();
@@ -2363,6 +2360,9 @@ impl App {
         }
         let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
         if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
+            // a window the top screen fits keeps the top screen's width, so another
+            // arrangement, Dual Screen Mode's say, leaves a wide one as wide
+            let top = if self.active.top_shape == self.top_shape { self.top_width() } else { self.active.top_shape.width() };
             self.scale = scale;
             self.layout = self.active.layout;
             self.orientation = self.active.orientation;
@@ -2375,7 +2375,7 @@ impl App {
             match &self.window {
                 Some(window) if window.fullscreen().is_some() => self.resize_after_full_screen = true,
                 Some(window) if !window.is_maximized() => {
-                    let _ = window.request_inner_size(self.window_size());
+                    let _ = window.request_inner_size(self.window_size_for(top));
                 }
                 _ => {}
             }
@@ -2387,22 +2387,25 @@ impl App {
     }
 
     /// the top screen's width at its height of 240: the shape chosen, or
-    /// with the top screen alone fitting the window, the window's, from the
-    /// console's 5:3 to 32:9.
+    /// fitting the window, as wide as the window leaves it beside or over
+    /// the bottom screen, from the console's 5:3 to 32:9.
     fn top_width(&self) -> f32 {
         if self.top_shape != settings::TopShape::Fit {
             return self.top_shape.width();
         }
         let Some(size) = self.window.as_ref().map(|window| window.inner_size()) else { return 400.0 };
-        if self.layout != Screens::TopOnly || size.width == 0 || size.height == 0 {
-            return 400.0;
-        }
-        (240.0 * size.width as f32 / size.height as f32).clamp(400.0, 240.0 * 32.0 / 9.0)
+        fit_top_width(size.width, size.height, self.layout.screens(), self.orientation.screen_orientation())
     }
 
     /// the window size that fits the screens at the chosen scale
     fn window_size(&self) -> winit::dpi::Size {
-        let (width, height) = self.layout.screens().size(self.top_shape.width());
+        self.window_size_for(self.top_shape.width())
+    }
+
+    /// the window size that fits the screens at the chosen scale, the top
+    /// one top wide at its height of 240
+    fn window_size_for(&self, top: f32) -> winit::dpi::Size {
+        let (width, height) = self.layout.screens().size(top);
         let (width, height) = match self.orientation.screen_orientation().is_portrait() {
             true => (height, width),
             false => (width, height)
@@ -3812,6 +3815,47 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
 /// keeps the renderer kind referenced even when a backend feature is off
 const _: RendererKind = RendererKind::Software;
 
+/// the top screen's width at its height of 240 that fills a window w/ the
+/// screens laid out as arrangement says, from the console's 5:3 to 32:9.
+/// the bottom screen alone keeps the console's.
+fn fit_top_width(width: u32, height: u32, arrangement: zakuro_gpu::ScreenLayout, orientation: zakuro_gpu::ScreenOrientation) -> f32 {
+    use zakuro_gpu::{ScreenLayout, ScreenOrientation};
+    if width == 0 || height == 0 {
+        return 400.0;
+    }
+    let (width, height) = match orientation {
+        ScreenOrientation::East | ScreenOrientation::West => (height as f32, width as f32),
+        _ => (width as f32, height as f32),
+    };
+    let across = 240.0 * width / height;
+    let top = match arrangement {
+        ScreenLayout::TopOnly => across,
+        // the top over the bottom: twice the height
+        ScreenLayout::Stacked => 2.0 * across,
+        // the bottom beside it, whole or half size
+        ScreenLayout::SideBySide => across - 320.0,
+        ScreenLayout::LargeTop => across - 160.0,
+        ScreenLayout::BottomOnly => 400.0,
+    };
+    top.clamp(400.0, 240.0 * 32.0 / 9.0)
+}
+
+/// turns Kid Icarus's bottom-screen parts on the top screen off for Dual
+/// Screen Mode, which shows the console's two screens, or on, each unless
+/// its environment flag is 0 (ADR 0004); whether any changed.
+fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> bool {
+    let on = |flag: &str| !dual && std::env::var(flag).map_or(true, |value| value != "0");
+    let before = (mouse.narration_on_top, mouse.mirror_bottom, mouse.pause_on_top, mouse.cauldron_on_top, mouse.menus_on_top);
+    // the narration, the hearts, item box and power icon, the pause menu, the Fiend's Cauldron's two
+    // screens and the Scripted Menus' controls, where the mouse touches them
+    mouse.narration_on_top = on("ZAKURO_NARRATION_TOP");
+    mouse.mirror_bottom = on("ZAKURO_MIRROR_BOTTOM");
+    mouse.pause_on_top = on("ZAKURO_PAUSE_TOP");
+    mouse.cauldron_on_top = on("ZAKURO_CAULDRON_TOP");
+    mouse.menus_on_top = on("ZAKURO_MENUS_TOP");
+    before != (mouse.narration_on_top, mouse.mirror_bottom, mouse.pause_on_top, mouse.cauldron_on_top, mouse.menus_on_top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4130,5 +4174,35 @@ mod tests {
         assert_eq!(game.read(second), 0.0);
         let readout = menus::FpsReadout::new(true, shown.rate(), game.rate());
         assert_eq!(readout.text(), "144 shown / 0 game");
+    }
+
+    #[test]
+    fn a_fit_top_screen_fills_the_window_beside_or_over_the_bottom_one() {
+        use zakuro_gpu::{ScreenLayout, ScreenOrientation::{East, North}};
+        // 16:9 alone, and a stacked window as tall as two 16:9 tops
+        assert!((fit_top_width(1920, 1080, ScreenLayout::TopOnly, North) - 426.67).abs() < 0.01);
+        assert!((fit_top_width(854, 960, ScreenLayout::Stacked, North) - 427.0).abs() < 0.01);
+        // the bottom screen's 320 beside it, or its half
+        assert!((fit_top_width(2988, 960, ScreenLayout::SideBySide, North) - 427.0).abs() < 0.01);
+        assert!((fit_top_width(2348, 960, ScreenLayout::LargeTop, North) - 427.0).abs() < 0.01);
+        // never narrower than the console's, nor wider than 32:9
+        assert_eq!(fit_top_width(800, 960, ScreenLayout::Stacked, North), 400.0);
+        assert_eq!(fit_top_width(4000, 480, ScreenLayout::Stacked, North), 240.0 * 32.0 / 9.0);
+        assert_eq!(fit_top_width(1920, 1080, ScreenLayout::BottomOnly, North), 400.0);
+        // turned on its side, the window's height runs across the screens
+        assert!((fit_top_width(1080, 1920, ScreenLayout::TopOnly, East) - 426.67).abs() < 0.01);
+        assert_eq!(fit_top_width(0, 1080, ScreenLayout::TopOnly, North), 400.0);
+    }
+
+    #[test]
+    fn dual_screen_mode_leaves_the_bottom_screens_parts_below() {
+        let mut mouse = zakuro_core::aim_mouse::AimMouse::new(1.0, false, 1.0, false, false, true);
+        let moved = |mouse: &zakuro_core::aim_mouse::AimMouse| [mouse.narration_on_top, mouse.mirror_bottom, mouse.pause_on_top, mouse.cauldron_on_top, mouse.menus_on_top];
+        assert!(set_screen_mode(&mut mouse, false));
+        assert_eq!(moved(&mouse), [true; 5]);
+        assert!(!set_screen_mode(&mut mouse, false), "nothing changed");
+        assert!(set_screen_mode(&mut mouse, true));
+        assert_eq!(moved(&mouse), [false; 5]);
+        assert!(mouse.menu_hover, "the mouse still lights the options under it");
     }
 }

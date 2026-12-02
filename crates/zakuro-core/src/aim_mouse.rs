@@ -976,6 +976,25 @@ const CAULDRON_RING: &str = "MenBetHeartBt0010";
 /// the pot's task's value on the bar, the intensity, a float.
 const CAULDRON_VALUE: u32 = 0x6C;
 
+/// the top screen's shown eye's colour buffer, which the game clears each
+/// frame with a fill (RGBA8, 4 bytes a pixel).
+const CAULDRON_TOP_COLOUR: u32 = 0x1808_0000;
+/// the intensity from which the Cauldron's backdrop is red, the one a
+/// chapter costs nothing at, and how many refreshes (at 60 a second) its
+/// fade from blue to red, or back, takes.
+const CAULDRON_RED: f32 = 2.0;
+const CAULDRON_FADE: f32 = 18.0;
+/// the backdrop's cool blue and red, R, G, B.
+const CAULDRON_BLUE_RGB: [f32; 3] = [16.0, 30.0, 64.0];
+const CAULDRON_RED_RGB: [f32; 3] = [64.0, 10.0, 12.0];
+
+/// the fill value of the backdrop mix of the way from blue to red, packed
+/// as the GPU's RGBA8 fills are, red in the top byte, opaque.
+fn cauldron_backdrop_colour(mix: f32) -> u32 {
+    let channel = |i: usize| (CAULDRON_BLUE_RGB[i] + (CAULDRON_RED_RGB[i] - CAULDRON_BLUE_RGB[i]) * mix).round() as u32;
+    channel(0) << 24 | channel(1) << 16 | channel(2) << 8 | 0xFF
+}
+
 /// its models drawn in places of their own: the bar's, the bar with the
 /// dial on it, the "Try This?" tag and the crown marking the intensity
 /// tried last, Back's and Move Out's. the rest, the pot, the pan and the
@@ -1629,6 +1648,9 @@ pub struct AimMouse {
     /// whether the Fiend's Cauldron's bottom screen is drawn on the top
     /// screen too, where its seated placements put each part.
     pub cauldron_on_top: bool,
+    /// the Cauldron's backdrop colour, 0 the cool blue and 1 the red, as
+    /// it fades toward the intensity's, and the refresh it was last moved.
+    cauldron_backdrop: Option<(f32, u64)>,
     /// the Control of CAULDRON_CONTROLS a press of the mouse began in,
     /// which it stays with until let go, a drag going on past it.
     touched_part: Option<usize>,
@@ -1781,6 +1803,7 @@ impl Default for AimMouse {
             pause_first_page: true,
             battle_drawn: None,
             cauldron_on_top: false,
+            cauldron_backdrop: None,
             touched_part: None,
             hovered_part: None,
             cursor_wanted: None,
@@ -2247,12 +2270,39 @@ impl AimMouse {
         self.cauldron_on_top && self.cauldron_shown(frame)
     }
 
+    /// the value a fill of the GPU's memory writes, given the game's: while
+    /// the Fiend's Cauldron is on the top screen, the shown eye's clear is
+    /// its backdrop, cool blue below CAULDRON_RED and red from it, fading
+    /// between them over CAULDRON_FADE refreshes. Every other fill is the
+    /// game's own.
+    pub fn memory_fill_value(&mut self, frame: u64, start: u32, width: u32, value: u32) -> u32 {
+        if start != CAULDRON_TOP_COLOUR || width != 4 || !self.cauldron_on_top_shown(frame) {
+            if !self.cauldron_on_top_shown(frame) {
+                self.cauldron_backdrop = None;
+            }
+            return value;
+        }
+        let red = self.transform.cauldron_seat().1.map_or(1.0, |value| if value < CAULDRON_RED { 0.0 } else { 1.0 });
+        let mix = match self.cauldron_backdrop {
+            Some((mix, last)) => {
+                let step = frame.saturating_sub(last) as f32 / CAULDRON_FADE;
+                if red > mix { (mix + step).min(red) } else { (mix - step).max(red) }
+            }
+            None => red,
+        };
+        self.cauldron_backdrop = Some((mix, frame));
+        cauldron_backdrop_colour(mix)
+    }
+
     /// the bottom screen pixel a touch of the top screen's pixel x, y, x of
     /// its 400, touches on the Screen shown there, frame as for
     /// pause_menu_shown, pressed whether the mouse's button is held. none
     /// off the Screen's Controls.
     pub fn top_screen_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
-        if self.pause_menu_shown(frame) {
+        if self.pause_menu_shown(frame) && !self.pause_on_top {
+            // the pause menu left below has nothing on the top screen to touch
+            None
+        } else if self.pause_menu_shown(frame) {
             self.pause_menu_touch(frame, x, y)
         } else if self.cauldron_on_top_shown(frame) {
             self.cauldron_touch(frame, x, y, pressed)
@@ -3172,9 +3222,6 @@ fn top_screen_pause_menu(system: &mut System, place: u32) {
         let Drawing::PauseMenu(index) = back.drawing else { return };
         next = index + 1;
     }
-    if !aim_mouse.pause_on_top {
-        return;
-    }
     let Some(index) = (next..ScreenTransform::pause_calls().len())
         .find(|&index| ScreenTransform::pause_call(index).place == place && aim_mouse.transform.has(index))
     else {
@@ -3182,6 +3229,11 @@ fn top_screen_pause_menu(system: &mut System, place: u32) {
     };
     let Some(recorded) = aim_mouse.transform.take(index) else { return };
     aim_mouse.transform.mark_drawn(system.frames, index);
+    // left on the bottom screen, Dual Screen Mode's or ZAKURO_PAUSE_TOP=0's, it is
+    // still shown: the battle is paused and the mouse let go to touch it there
+    if !aim_mouse.pause_on_top {
+        return;
+    }
     // the Midstage Loading's words come through the dialogs' text calls,
     // placed by its own Midstage Progress rule; the bottom pass draws them
     // once more after the top's last loading pass, still the loading's
@@ -3270,6 +3322,7 @@ fn cauldron_hint(system: &mut System, pc: u32) {
 /// over the top's 3D and under its 2D: the bottom's scene drawing the last
 /// bottom pass made, called here for its bar, the bar's dial, Back and then
 /// the rest, each in its place (the ring was drawn before the top's 3D),
+/// then the top picture's intensity panel, over the pot,
 /// and stopped once its layers are drawn (see cauldron_drawn). back here
 /// after each, everything is put back, as it is for the top's picture first.
 fn top_screen_cauldron(system: &mut System) {
@@ -3289,6 +3342,10 @@ fn top_screen_cauldron(system: &mut System) {
                 return;
             }
             put_back(system, &back.moved);
+            if part == 1 {
+                // the panel is drawn last, over the pot
+                return;
+            }
             part + 1
         }
         None => {
@@ -3301,16 +3358,10 @@ fn top_screen_cauldron(system: &mut System) {
             if let Some((at, projection, _)) = top_projection {
                 system.memory.write_bytes(at, &projection);
             }
-            0
+            2
         }
     };
     let Some((layout, bottom)) = cauldron_scenes(system, top) else { return };
-    if next == 0 {
-        if let Some(panel) = layout.place(CauldronRole::Panel) {
-            top_panel(system, top, panel);
-            return;
-        }
-    }
     // each of the bottom's parts shown, from the bar on, with its group of
     // CAULDRON_PARTS
     const BOTTOM_PARTS: [(CauldronRole, usize); 5] = [
@@ -3320,10 +3371,14 @@ fn top_screen_cauldron(system: &mut System) {
         (CauldronRole::MoveOut, 2),
         (CauldronRole::Rest, CAULDRON_REST),
     ];
-    let Some((next, role, place, group)) = (next.max(2)..BOTTOM_PARTS.len() + 2).find_map(|next| {
+    let Some((next, role, place, group)) = (next..BOTTOM_PARTS.len() + 2).find_map(|next| {
         let (role, group) = BOTTOM_PARTS[next - 2];
         layout.place(role).map(|place| (next, role, place, group))
     }) else {
+        // the panel last, so the intensity it names shows over the pot
+        if let Some(panel) = layout.place(CauldronRole::Panel) {
+            top_panel(system, top, panel);
+        }
         return;
     };
     // the "Not enough hearts" tag hangs under the dial and goes with it
@@ -3353,11 +3408,14 @@ fn top_scene_ring(system: &mut System) {
 /// draws the Cauldron's bottom scene, bottom, in place on the top screen,
 /// top, with only the models of group, coming back as drawing: through the
 /// whole screen, moved and scaled as placed, so nothing is cut at the box's
-/// edges. the bar and the dial share their models: each draws only its own
+/// edges, but for the rest, which is cut where the bottom screen ends. the bar and the dial share their models: each draws only its own
 /// mesh nodes, and the dial alone its "Not enough hearts" tag, the banner
 /// and the text (see cauldron_text).
 fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Placement, group: usize, dial: bool, drawing: Drawing) {
-    let place = place.whole();
+    // the rest is cut at the bottom screen's own edges: off them its models
+    // keep things the 3DS never shows (the pan's model's HNKD), which a
+    // rest placed anywhere but the right edge would bring into view
+    let place = if group == CAULDRON_REST { place } else { place.whole() };
     let scene = read_word(system, top + 0x40);
     let viewport = cauldron_viewport(system, top, place.to);
     let mut moved = Vec::new();
@@ -5187,6 +5245,33 @@ mod tests {
     /// dial over the bar, lighting the bar's cursor name, a press of it
     /// going along the bar at the dial's height and staying with it past
     /// every Control, and Move Out only on its button.
+    /// the Cauldron's backdrop: the top's clear while it is shown, cool
+    /// blue below 2.0, red from it, fading over 0.3 s; every other fill, and
+    /// every fill with it off, is the game's.
+    #[test]
+    fn the_cauldron_backdrop_fades_between_blue_and_red() {
+        let mut aim_mouse = AimMouse { cauldron_on_top: true, ..AimMouse::default() };
+        let (blue, red) = (cauldron_backdrop_colour(0.0), cauldron_backdrop_colour(1.0));
+        assert_eq!(aim_mouse.memory_fill_value(5, CAULDRON_TOP_COLOUR, 4, 0), 0, "not shown");
+        aim_mouse.transform.mark_cauldron(10, 0x1400_0000, false, 1.0, Some(1.5));
+        assert_eq!(aim_mouse.memory_fill_value(10, CAULDRON_TOP_COLOUR, 4, 0), blue);
+        assert_eq!(aim_mouse.memory_fill_value(10, 0x1808_0000 + 0x80000 * 2, 4, 0), 0, "another buffer");
+        let mut last = blue;
+        for frame in 11..=10 + CAULDRON_FADE as u64 {
+            aim_mouse.transform.mark_cauldron(frame, 0x1400_0000, false, 1.0, Some(5.0));
+            let colour = aim_mouse.memory_fill_value(frame, CAULDRON_TOP_COLOUR, 4, 0);
+            let (r, b) = (colour >> 24, (colour >> 8) & 0xFF);
+            assert!(r >= last >> 24 && b <= (last >> 8) & 0xFF, "no hard cut: {colour:08X} after {last:08X}");
+            if frame < 10 + CAULDRON_FADE as u64 {
+                assert!(colour != blue && colour != red, "between them at {frame}");
+            }
+            last = colour;
+        }
+        assert_eq!(last, red);
+        aim_mouse.cauldron_on_top = false;
+        assert_eq!(aim_mouse.memory_fill_value(31, CAULDRON_TOP_COLOUR, 4, 7), 7, "the flag off is the game's");
+    }
+
     #[test]
     fn cauldron_touches_follow_its_placements() {
         let mut transform = ScreenTransform::default();
@@ -5289,6 +5374,17 @@ mod tests {
         assert!(!aim_mouse.loading_rules().rule(LoadingRole::Progress).visible);
         aim_mouse.pause_on_top = false;
         assert!(aim_mouse.editor_layers().is_empty() && aim_mouse.editor_loading_rules().is_none());
+    }
+
+    /// the pause menu left on the bottom screen still pauses the battle, for
+    /// the mouse to be let go, but the top screen has nothing of it to touch.
+    #[test]
+    fn a_pause_menu_left_below_is_shown_but_not_touched_above() {
+        let mut transform = ScreenTransform::default();
+        transform.mark_drawn(10, 0);
+        let mut aim_mouse = AimMouse { transform, battle_drawn: Some(10), pause_on_top: false, menus_on_top: false, ..AimMouse::default() };
+        assert!(aim_mouse.pause_menu_shown(11) && !aim_mouse.in_battle(11));
+        assert_eq!(aim_mouse.top_screen_touch(11, 200.0, 120.0, true), None);
     }
 
     /// and the dialog's rules leave Pause alone once it is gone.

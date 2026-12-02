@@ -48,6 +48,10 @@ _Avoid_: Help text, footer, caption
 The one process that moves a game-owned Screen's drawing and input onto the top screen: detect, capture, seat, replay, map input.
 _Avoid_: Menu relocation, top-screen replay, UI hack
 
+**Dual Screen Mode**:
+The Settings Window choice that turns every Screen Transform and bottom-screen mirror off, so the game's two screens show as the console has them, the top screen keeping its widescreen view ([ADR 0017](docs/adr/0017-dual-screen-mode.md)).
+_Avoid_: Original layout, classic mode, two-screen mode
+
 **Placement**:
 A source rectangle on the game's screen and where it shows on the top screen, shared by drawing and hit-testing.
 _Avoid_: Offset, box, viewport

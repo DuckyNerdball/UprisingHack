@@ -345,7 +345,7 @@ pub enum TopShape {
     Console,
     Wide16x9,
     Wide21x9,
-    /// the window's shape, with the top screen alone, see App::top_width.
+    /// as wide as the window leaves it, see App::top_width.
     #[default]
     Fit,
 }
@@ -358,7 +358,7 @@ impl TopShape {
             TopShape::Console => "The console's, 5:3",
             TopShape::Wide16x9 => "16:9",
             TopShape::Wide21x9 => "21:9",
-            TopShape::Fit => "The window's, with the top screen alone",
+            TopShape::Fit => "Fit the window",
         }
     }
 
@@ -774,6 +774,10 @@ pub struct Settings {
     pub scale: u32,
     #[serde(deserialize_with = "or_default")]
     pub layout: Screens,
+    /// Kid Icarus as the console shows it, its menus, pause menu, Fiend's
+    /// Cauldron, hearts and narration left on the bottom screen rather than
+    /// moved onto the top one; the top screen as wide as ever.
+    pub dual_screen: bool,
     #[serde(deserialize_with = "or_default")]
     pub orientation: Orientation,
     /// how the screens' pixels look scaled up
@@ -849,6 +853,7 @@ impl Default for Settings {
             recompiled: true,
             scale: 2,
             layout: Screens::TopOnly,
+            dual_screen: false,
             orientation: Orientation::North,
             filter: Filter::Smooth,
             integer_scale: false,
@@ -1060,6 +1065,7 @@ mod tests {
         assert_eq!(settings.scale, 2);
         assert_eq!(settings.layout, Screens::TopOnly);
         assert_eq!(settings.top_shape, TopShape::Fit);
+        assert!(!settings.dual_screen, "the single-screen layout unless asked");
     }
 
     /// a game plays w/ what it has of its own and w/ the general settings in everything else, and no other game gets touched

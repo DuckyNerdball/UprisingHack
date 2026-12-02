@@ -56,7 +56,9 @@ Found a bug or want a change? [Open an issue](https://github.com/patricksmill/Up
 
 ### Original layout
 
-Set any of these environment variables to `0` to show that part as the 3DS does:
+To play with both screens, as on the 3DS, turn on **Dual screen mode** under **Settings**, **Display**, **Screens**. The menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them, and the top screen stays as wide as before. It switches the window to the top screen over the bottom one; **Screens** picks another arrangement, and turning the mode off goes back to the top screen alone.
+
+To leave only some parts below, set any of these environment variables to `0`:
 
 | Variable | Part |
 | --- | --- |
