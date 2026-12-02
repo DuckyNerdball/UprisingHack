@@ -1,0 +1,55 @@
+# temporary: checks how zig cc behaves when started w/o a console window from a process w/ no console
+name: zig-probe
+on:
+  push:
+    branches: [claude/project-thread-h0p3ct]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - name: get zig
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip -OutFile zig.zip
+          Expand-Archive zig.zip -DestinationPath .
+          Get-ChildItem -Directory zig-*
+      - name: probe
+        shell: pwsh
+        run: |
+          cargo new --vcs none probe
+          Set-Content probe/src/main.rs -Value $env:PROBE
+          cd probe
+          cargo build --release
+          $zig = (Get-ChildItem -Directory ..\zig-* | Select-Object -First 1).FullName + "\zig.exe"
+          Set-Content hello.c "int add(int a, int b) { return a + b; }"
+          .\target\release\probe.exe $zig hello.c
+          Get-Content probe.log
+        env:
+          PROBE: |
+            use std::os::windows::process::CommandExt;
+            use std::process::{Command, Stdio};
+            use std::io::Write;
+            #[link(name = "kernel32")]
+            unsafe extern "system" { fn FreeConsole() -> i32; }
+            fn main() {
+                let args: Vec<String> = std::env::args().collect();
+                let (zig, src) = (&args[1], &args[2]);
+                let mut log = std::fs::File::create("probe.log").unwrap();
+                for free in [false, true] {
+                    if free { unsafe { FreeConsole(); } }
+                    for (label, flags, null_in) in [("plain", 0u32, false), ("no_window", 0x0800_0000, false), ("no_window+below", 0x0800_4000, false), ("no_window+stdin_null", 0x0800_0000, true)] {
+                        let mut c = Command::new(zig);
+                        c.args(["cc", "--version"]).stdout(Stdio::null()).stderr(Stdio::null());
+                        if flags != 0 { c.creation_flags(flags); }
+                        if null_in { c.stdin(Stdio::null()); }
+                        let v = c.status();
+                        let mut c = Command::new(zig);
+                        c.args(["cc", "-O2", "-c", src, "-o", &format!("out-{label}-{free}.o")]);
+                        if flags != 0 { c.creation_flags(flags); }
+                        if null_in { c.stdin(Stdio::null()); }
+                        let o = c.output();
+                        let o = o.map(|o| format!("{} stderr={}", o.status, String::from_utf8_lossy(&o.stderr).trim()));
+                        writeln!(log, "freed={free} {label}: version={v:?} compile={o:?}").unwrap();
+                    }
+                }
+            }
