@@ -474,13 +474,12 @@ impl Language {
     pub fn of_title(program_id: Option<u64>) -> &'static [Language] {
         use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, JPN_PROGRAM_ID, PROGRAM_ID, UNDUB_PROGRAM_ID};
         match program_id {
-            // the USA RomFS's language folders: us, us_fr and us_es.
-            // the Undub is the USA game w/ Japanese voices, its folders are
-            // taken to be the same (unverified, no Undub dump checked)
+            // each list is the language folders at the root of the dump's
+            // RomFS. USA (CTR-P-AKDE) and the Undub: us, us_fr and us_es
             Some(PROGRAM_ID | UNDUB_PROGRAM_ID) => &[Language::English, Language::French, Language::Spanish],
-            // unverified: no European dump checked yet
+            // Europe (CTR-P-AKDP): eu, eu_fr, eu_de, eu_it and eu_es
             Some(EUR_PROGRAM_ID) => &[Language::English, Language::French, Language::German, Language::Italian, Language::Spanish],
-            // unverified: no Japanese dump checked yet
+            // Japan (CTR-P-AKDJ, 0004000000030000): jp only
             Some(JPN_PROGRAM_ID) => &[Language::Japanese],
             _ => &Language::ALL,
         }
