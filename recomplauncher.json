@@ -32,20 +32,181 @@
   },
   "settings": [
     {
-      "id": "renderer", "label": "Renderer", "in": "args",
-      "help": "How the picture reaches the screen. Vulkan is the default; OpenGL is for GPUs where Vulkan does not start.",
+      "id": "screens", "label": "Screens", "group": "Display",
+      "help": "One screen puts the menus, hearts and narration on the top screen. The others show both screens as the 3DS does (Dual screen mode), with the mouse touching the bottom one. F9 switches layouts while playing.",
+      "defaults": {"dual_screen": "false", "layout": "\"top_only\""},
       "choices": [
-        { "label": "Game's setting", "args": [] },
-        { "label": "Vulkan", "args": ["--renderer", "vulkan"] },
-        { "label": "OpenGL", "args": ["--renderer", "gl"] }
+        {"label": "One screen", "set": {"dual_screen": "false", "layout": "\"top_only\""}},
+        {"label": "Both, top over bottom", "set": {"dual_screen": "true", "layout": "\"stacked\""}},
+        {"label": "Both, side by side", "set": {"dual_screen": "true", "layout": "\"side_by_side\""}},
+        {"label": "Both, big top and small bottom", "set": {"dual_screen": "true", "layout": "\"large_top\""}}
       ]
     },
     {
-      "id": "sound", "label": "Sound", "in": "args",
+      "id": "top_shape", "label": "Top screen shape", "group": "Display",
+      "help": "How wide the top screen shows. Fit the window makes it as wide as the window leaves it, up to 32:9.",
+      "defaults": {"top_shape": "\"fit\""},
+      "choices": [
+        {"label": "Fit the window", "set": {"top_shape": "\"fit\""}},
+        {"label": "The console's, 5:3", "set": {"top_shape": "\"console\""}},
+        {"label": "16:9", "set": {"top_shape": "\"wide16x9\""}},
+        {"label": "21:9", "set": {"top_shape": "\"wide21x9\""}}
+      ]
+    },
+    {
+      "id": "filter", "label": "Filter", "group": "Display",
+      "help": "How the screens' pixels look scaled up: smooth, sharp with soft edges, or plain squares.",
+      "defaults": {"filter": "\"smooth\""},
+      "choices": [
+        {"label": "Smooth", "set": {"filter": "\"smooth\""}},
+        {"label": "Sharp", "set": {"filter": "\"sharp\""}},
+        {"label": "Pixels", "set": {"filter": "\"pixels\""}}
+      ]
+    },
+    {
+      "id": "integer_scale", "label": "Scale by whole numbers only", "group": "Display", "advanced": true,
+      "help": "Every pixel gets the same size, with a border around the screens.",
+      "defaults": {"integer_scale": "false"},
+      "choices": [
+        {"label": "Off", "set": {"integer_scale": "false"}},
+        {"label": "On", "set": {"integer_scale": "true"}}
+      ]
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Display",
+      "help": "How many times the console's resolution the 3D is drawn at. Higher smooths the edges, at a cost to the GPU that grows fast.",
+      "defaults": {"resolution": "3"},
+      "slider": {"key": "resolution", "min": 1, "max": 8, "step": 1, "format": "%d"}
+    },
+    {
+      "id": "presentation", "label": "V-Sync", "group": "Display",
+      "help": "V-Sync waits for each refresh. Adaptive lets a late picture through at once and can tear. Fast shows the newest picture at each refresh. Off can tear. Auto picks for the frame rate. OpenGL has only on or off.",
+      "defaults": {"presentation": "\"auto\""},
+      "choices": [
+        {"label": "Auto", "set": {"presentation": "\"auto\""}},
+        {"label": "V-Sync (FIFO)", "set": {"presentation": "\"fifo\""}},
+        {"label": "Adaptive V-Sync (FIFO relaxed)", "set": {"presentation": "\"fifo relaxed\""}},
+        {"label": "Fast V-Sync (Mailbox)", "set": {"presentation": "\"mailbox\""}},
+        {"label": "Off, tears (Immediate)", "set": {"presentation": "\"immediate\""}}
+      ]
+    },
+    {
+      "id": "frame_rate", "label": "Frame rate", "group": "Display",
+      "help": "How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks, and never run under 30 fps. A cap or Uncapped can judder on displays without variable refresh (VRR).",
+      "defaults": {"frame_rate": "\"every refresh\""},
+      "choices": [
+        {"label": "Every refresh", "set": {"frame_rate": "\"every refresh\""}},
+        {"label": "Every 2nd refresh", "set": {"frame_rate": "\"every 2nd refresh\""}},
+        {"label": "Every 3rd refresh", "set": {"frame_rate": "\"every 3rd refresh\""}},
+        {"label": "Up to 90 fps, needs VRR", "set": {"frame_rate": "\"90\""}},
+        {"label": "Up to 120 fps, needs VRR", "set": {"frame_rate": "\"120\""}},
+        {"label": "Up to 165 fps, needs VRR", "set": {"frame_rate": "\"165\""}},
+        {"label": "Up to 240 fps, needs VRR", "set": {"frame_rate": "\"240\""}},
+        {"label": "Uncapped, needs VRR", "set": {"frame_rate": "\"uncapped\""}}
+      ]
+    },
+    {
+      "id": "show_fps", "label": "Show the frame rate", "group": "Display",
+      "defaults": {"show_fps": "false"},
+      "choices": [
+        {"label": "Off", "set": {"show_fps": "false"}},
+        {"label": "On", "set": {"show_fps": "true"}}
+      ]
+    },
+    {
+      "id": "renderer", "label": "Renderer", "in": "args", "group": "Display", "advanced": true,
+      "help": "How the picture reaches the screen. Vulkan is the default; OpenGL is for GPUs where Vulkan does not start.",
+      "choices": [
+        {"label": "Game's setting", "args": []},
+        {"label": "Vulkan", "args": ["--renderer", "vulkan"]},
+        {"label": "OpenGL", "args": ["--renderer", "gl"]}
+      ]
+    },
+    {
+      "id": "hud_scale", "label": "HUD and reticle size", "group": "Presentation",
+      "help": "1 is the size the game draws them.",
+      "defaults": {"pc.presentation/hud_scale": "0.7"},
+      "slider": {"key": "pc.presentation/hud_scale", "min": 0.5, "max": 1.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "portrait_scale", "label": "Portrait size", "group": "Presentation",
+      "help": "The talking portraits on the top screen, 0 for none.",
+      "defaults": {"pc.presentation/portrait_scale": "0.5"},
+      "slider": {"key": "pc.presentation/portrait_scale", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "land_camera_distance", "label": "Land Battle camera distance", "group": "Presentation",
+      "help": "How far behind Pit the camera stays on the ground. 1 is the game's own.",
+      "defaults": {"pc.presentation/land_camera_distance": "1.25"},
+      "slider": {"key": "pc.presentation/land_camera_distance", "min": 1.0, "max": 1.6, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "field_of_view", "label": "Field of view", "group": "Presentation",
+      "help": "How much of the scene the top screen's 3D view takes in during battles. 1 is the game's own.",
+      "defaults": {"pc.presentation/field_of_view": "1.0"},
+      "slider": {"key": "pc.presentation/field_of_view", "min": 0.8, "max": 1.5, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "air_mouse_sensitivity", "label": "Air Battle mouse sensitivity", "group": "Controls",
+      "defaults": {"pc.aim/air_mouse_sensitivity": "0.5"},
+      "slider": {"key": "pc.aim/air_mouse_sensitivity", "min": 0.1, "max": 3.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "land_mouse_sensitivity", "label": "Land Battle mouse sensitivity", "group": "Controls",
+      "defaults": {"pc.aim/land_mouse_sensitivity": "0.5"},
+      "slider": {"key": "pc.aim/land_mouse_sensitivity", "min": 0.1, "max": 3.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "walk_by_default", "label": "Walk by default", "group": "Controls",
+      "help": "The movement keys walk by themselves, and holding Run makes Pit run, dash and sprint.",
+      "defaults": {"pc.movement/walk_by_default": "false"},
+      "choices": [
+        {"label": "Off", "set": {"pc.movement/walk_by_default": "false"}},
+        {"label": "On", "set": {"pc.movement/walk_by_default": "true"}}
+      ]
+    },
+    {
+      "id": "gyro", "label": "Gyro aim", "group": "Controls",
+      "help": "Aim by turning a controller that has a gyro.",
+      "defaults": {"pc.aim/gyro": "\"off\""},
+      "choices": [
+        {"label": "Off", "set": {"pc.aim/gyro": "\"off\""}},
+        {"label": "Always on", "set": {"pc.aim/gyro": "\"always\""}},
+        {"label": "Hold to aim", "set": {"pc.aim/gyro": "\"hold\""}}
+      ]
+    },
+    {
+      "id": "air_stick_sensitivity", "label": "Air Battle stick sensitivity", "group": "Controls", "advanced": true,
+      "defaults": {"pc.aim/air_stick_sensitivity": "1.0"},
+      "slider": {"key": "pc.aim/air_stick_sensitivity", "min": 0.25, "max": 3.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "land_stick_sensitivity", "label": "Land Battle stick sensitivity", "group": "Controls", "advanced": true,
+      "defaults": {"pc.aim/land_stick_sensitivity": "1.0"},
+      "slider": {"key": "pc.aim/land_stick_sensitivity", "min": 0.25, "max": 3.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "dead_zone", "label": "Stick dead zone", "group": "Controls", "advanced": true,
+      "help": "How far a stick leans before it counts.",
+      "defaults": {"pc.aim/dead_zone": "0.15"},
+      "slider": {"key": "pc.aim/dead_zone", "min": 0.0, "max": 0.5, "step": 0.01, "format": "%.2f"}
+    },
+    {
+      "id": "gyro_sensitivity", "label": "Gyro sensitivity", "group": "Controls", "advanced": true,
+      "defaults": {"pc.aim/gyro_sensitivity": "1.0"},
+      "slider": {"key": "pc.aim/gyro_sensitivity", "min": 0.25, "max": 4.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Sound",
+      "defaults": {"volume": "1.0"},
+      "slider": {"key": "volume", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f"}
+    },
+    {
+      "id": "sound", "label": "Sound", "in": "args", "group": "Sound",
       "help": "Play the game with or without sound.",
       "choices": [
-        { "label": "On", "args": [] },
-        { "label": "Off", "args": ["--mute"] }
+        {"label": "On", "args": []},
+        {"label": "Off", "args": ["--mute"]}
       ]
     }
   ],

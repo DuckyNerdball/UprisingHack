@@ -43,6 +43,8 @@ sdl3-sys = { version = "0.7.3", features = [
 ] }
 
 [dev-dependencies]
+# reads recomplauncher.json in the settings tests
+serde_json = "1"
 zakuro-fs = { workspace = true, features = ["testing"] }
 
 # the computer's camera, for the console's, w/ the frames turned into pictures here instead of by its C decoder

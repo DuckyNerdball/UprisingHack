@@ -1025,6 +1025,86 @@ fn path() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// RecompLauncher's settings, from recomplauncher.json: every value it can write, a
+    /// choice's or a slider's ends, has to read back as itself, never as a default the
+    /// game falls back to for a value it doesn't know (a misspelt name, say).
+    #[test]
+    fn recomplauncher_writes_only_values_the_game_reads() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../recomplauncher.json")).unwrap();
+        // what the launcher writes for one key, Section/Key, a TOML table's dotted path before the slash
+        let place = |key: &str| -> (Vec<String>, String) {
+            match key.rsplit_once('/') {
+                Some((section, name)) => (section.split('.').map(str::to_owned).collect(), name.to_owned()),
+                None => (Vec::new(), key.to_owned()),
+            }
+        };
+        let value = |text: &str| -> toml::Value { format!("v = {text}").parse::<toml::Table>().unwrap().remove("v").unwrap() };
+        let lookup = |table: &toml::Table, key: &str| -> Option<toml::Value> {
+            let (section, name) = place(key);
+            let mut at = table;
+            for part in &section {
+                at = at.get(part)?.as_table()?;
+            }
+            at.get(&name).cloned()
+        };
+        let same = |a: &toml::Value, b: &toml::Value| match (a.as_float().or(a.as_integer().map(|n| n as f64)), b.as_float().or(b.as_integer().map(|n| n as f64))) {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-4,
+            _ => a == b,
+        };
+        let check = |writes: &[(String, String)], what: &str| {
+            let mut file = toml::Table::new();
+            for (key, text) in writes {
+                let (section, name) = place(key);
+                let mut at = &mut file;
+                for part in section {
+                    at = at.entry(part).or_insert_with(|| toml::Value::Table(toml::Table::new())).as_table_mut().unwrap();
+                }
+                at.insert(name, value(text));
+            }
+            let text = toml::to_string(&file).unwrap();
+            let settings = Settings::parse(&text).unwrap_or_else(|error| panic!("{what}: {text} does not parse, {error}"));
+            let saved: toml::Table = toml::to_string(&settings).unwrap().parse().unwrap();
+            for (key, text) in writes {
+                let read = lookup(&saved, key).unwrap_or_else(|| panic!("{what}: {key} isn't saved"));
+                assert!(same(&read, &value(text)), "{what}: {key} = {text} reads back as {read}");
+            }
+        };
+        let defaults: toml::Table = toml::to_string(&Settings::default()).unwrap().parse().unwrap();
+        let strings = |values: &serde_json::Value| -> Vec<(String, String)> {
+            values.as_object().into_iter().flatten().map(|(key, text)| (key.clone(), text.as_str().unwrap().to_owned())).collect()
+        };
+        let mut checked = 0;
+        for setting in manifest["settings"].as_array().unwrap() {
+            if setting["in"] == "args" {
+                continue;
+            }
+            let id = setting["id"].as_str().unwrap();
+            // what the launcher shows before the file has the key: the game's own
+            for (key, text) in strings(&setting["defaults"]) {
+                let own = lookup(&defaults, &key).unwrap_or_else(|| panic!("{id}: the game has no {key}"));
+                assert!(same(&own, &value(&text)), "{id}: says {key} starts as {text}, the game's is {own}");
+            }
+            for choice in setting["choices"].as_array().into_iter().flatten() {
+                check(&strings(&choice["set"]), id);
+                checked += 1;
+            }
+            if let Some(slider) = setting.get("slider") {
+                let key = slider["key"].as_str().unwrap().to_owned();
+                for end in [&slider["min"], &slider["max"]] {
+                    let end = end.as_f64().unwrap();
+                    let text = match slider["format"].as_str().unwrap_or("%g") {
+                        "%d" => format!("{}", end.round() as i64),
+                        "%.2f" => format!("{end:.2}"),
+                        other => panic!("{id}: no test for the format {other}"),
+                    };
+                    check(&[(key.clone(), text)], id);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20, "only {checked} values checked");
+    }
+
     #[test]
     fn a_refresh_lock_never_runs_under_30_fps() {
         assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(144.0), Some(3));
