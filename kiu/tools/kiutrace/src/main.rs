@@ -34,6 +34,11 @@
 //!   dump <addr> <len> <name>      write len bytes of memory at addr as out/<name>.bin
 //!   watch <addr> <len>            add a range to the trace
 //!   trace <frames>                run instruction by instruction, printing each write to a watched range
+//!   audio <frames> <name>         run, writing what the DSP played as out/<name>.wav
+//!   refresh <hz>                  vblank hz times a guest second, as ZAKURO_REFRESH_HZ does; a load keeps it
+//!   variable <0|1>                High Refresh Mode by a variable step: one update a present, moving by the time since the last
+//!   vrun <frames> <name> <hz>...  run frames, each refresh as long as the next hz in turn, as a VRR display might,
+//!                                 writing what the DSP played as out/<name>.wav
 //!   aim <dx> <dy> <frames>        run with Zakuro's own mouse aiming captured, moving dx, dy a frame
 //!   stick <x> <y> <frames>        run with Stick Aim leaning x, y (right and down, -1..1, past the curve)
 //!                                 at sensitivity 1, the mouse captured as in a focused battle
@@ -307,6 +312,26 @@ fn main() {
                     let stale = library.check(&mut system.memory);
                     println!("  {stale} functions differ from the recompiled code");
                 }
+            }
+            // refresh <hz>: vblank this many times a guest second from now on, as ZAKURO_REFRESH_HZ does
+            "refresh" => {
+                system.set_refresh_hz(float(1) as f64);
+                println!("  {} cycles a frame", system.cycles_per_frame());
+            }
+            "variable" => system.set_variable_step(words.len() == 1 || num(1) != 0),
+            "vrun" => {
+                let rates: Vec<f64> = words[3..].iter().map(|word| word.parse().expect("a refresh rate")).collect();
+                system.take_audio();
+                let mut samples: Vec<[i16; 2]> = Vec::new();
+                for index in 0..num(1) as usize {
+                    let hz = rates[index % rates.len()];
+                    system.set_next_frame_cycles((zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64 / hz).round() as u64);
+                    if !run_frame(&mut system, input, &mut frame) {
+                        return;
+                    }
+                    samples.extend(system.take_audio());
+                }
+                write_wav(&out.join(format!("{}.wav", words[2])), &samples);
             }
             "poke" => {
                 let value = if words[2].contains('.') { float(2).to_bits() } else { num(2) };
@@ -717,7 +742,7 @@ fn main() {
                     let mut this = std::collections::BTreeSet::new();
                     system.set_input(input);
                     zakuro_core::services::hid::update(&mut system, input);
-                    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+                    let deadline = system.cpu.cycles + system.cycles_per_frame();
                     while system.cpu.cycles < deadline {
                         let pc = system.cpu.regs[15];
                         if functions.contains(&pc) {
@@ -748,6 +773,18 @@ fn main() {
                         return;
                     }
                 }
+            }
+            "audio" => {
+                // audio <frames> <name>: run, writing what the DSP played as out/<name>.wav
+                system.take_audio();
+                let mut samples: Vec<[i16; 2]> = Vec::new();
+                for _ in 0..num(1) {
+                    if !run_frame(&mut system, input, &mut frame) {
+                        return;
+                    }
+                    samples.extend(system.take_audio());
+                }
+                write_wav(&out.join(format!("{}.wav", words[2])), &samples);
             }
             "quads" => {
                 for _ in 0..num(1) {
@@ -828,6 +865,31 @@ fn button(name: &str) -> PadState {
     }
 }
 
+/// writes stereo samples at the DSP's rate as a WAV
+fn write_wav(path: &std::path::Path, samples: &[[i16; 2]]) {
+    let rate = zakuro_core::AUDIO_SAMPLE_RATE.round() as u32;
+    let data = samples.len() as u32 * 4;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    for [left, right] in samples {
+        wav.extend_from_slice(&left.to_le_bytes());
+        wav.extend_from_slice(&right.to_le_bytes());
+    }
+    std::fs::write(path, wav).expect("write the wav");
+    println!("  {} samples at {rate} Hz", samples.len());
+}
+
 fn run_frame(system: &mut System, input: InputState, frame: &mut u64) -> bool {
     system.set_input(input);
     let outcome = system.run_frame();
@@ -844,7 +906,7 @@ fn run_frame(system: &mut System, input: InputState, frame: &mut u64) -> bool {
 fn calls_frame(system: &mut System, input: InputState, addresses: &[u32], max: u32, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     let mut count = 0;
     while system.cpu.cycles < deadline {
         let address = system.cpu.regs[15];
@@ -894,7 +956,7 @@ fn page_name(bytes: &[u8]) -> String {
 fn capture_frame(system: &mut System, input: InputState, capture: &mut Capture, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
         let entry = system.cpu.regs[15] | system.cpu.cpsr.thumb as u32;
         if let Some(count) = capture.targets.get_mut(&entry).filter(|count| **count < capture.per_function) {
@@ -943,7 +1005,7 @@ fn capture_frame(system: &mut System, input: InputState, capture: &mut Capture, 
 fn entered_frame(system: &mut System, input: InputState, value: u32, functions: &std::collections::HashSet<u32>, seen: &mut std::collections::HashSet<(u32, u32)>, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
         let r = system.cpu.regs;
         if r[0] == value && functions.contains(&r[15]) && seen.insert((r[15], r[14])) {
@@ -967,7 +1029,7 @@ fn trace_frame(system: &mut System, input: InputState, watches: &[(u32, u32)], f
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
     let mut before: Vec<Vec<u8>> = watches.iter().map(|&(a, n)| read(system, a, n)).collect();
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     let mut seen: HashMap<(u32, u32), u32> = HashMap::new();
     while system.cpu.cycles < deadline {
         let pc = system.cpu.regs[15];
@@ -1018,7 +1080,7 @@ const AFTER_AIM_DELTA: u32 = 0x006D26C4;
 fn mouse_frame(system: &mut System, input: InputState, dx: f32, dy: f32, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
         if system.cpu.regs[15] == AFTER_AIM_DELTA {
             let aim = system.cpu.regs[4];
@@ -1071,7 +1133,7 @@ struct Saved {
 fn narration_frame(system: &mut System, input: InputState, x: f32, y: f32, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     let mut context = None;
     let mut saved: Option<Saved> = None;
     while system.cpu.cycles < deadline {
@@ -1130,7 +1192,7 @@ const SPRITE_RECT: u32 = 0x0092EDA8;
 fn quads_frame(system: &mut System, input: InputState, frame: &mut u64) -> bool {
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
         if system.cpu.regs[15] == 0x006CF458 && *frame % 2 == 0 {
             let info = system.cpu.regs[1];
@@ -1266,7 +1328,7 @@ fn call_frame(system: &mut System, input: InputState, function: u32, args: [u32;
     const NO_TOUCH: u32 = 0x00A391E4;
     system.set_input(input);
     zakuro_core::services::hid::update(system, input);
-    let deadline = system.cpu.cycles + zakuro_core::CYCLES_PER_FRAME;
+    let deadline = system.cpu.cycles + system.cycles_per_frame();
     let mut saved = None;
     let mut called = false;
     while system.cpu.cycles < deadline {

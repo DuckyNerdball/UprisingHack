@@ -70,7 +70,8 @@ options:
                                    the system's place for data,
                                    ~/.local/share/3dsrecomp,
                                    ~/Library/Application Support/3dsrecomp or
-                                   %APPDATA%\\3dsrecomp)
+                                   %APPDATA%\\3dsrecomp; in Portable Mode,
+                                   UserData\\3dsrecomp)
   --interpreter                    interpret everything, even with recompiled
                                    code around
   --mute                           play no sound

@@ -237,6 +237,78 @@ constant 0) over a scene that carries on behind it.
   then fades back in at the top as the unpatched game does. A state saved
   after the floor was deleted has no script left to finish.
 
+### Sound and the update rate (30 November)
+
+The sound library does not step per game update. It runs on its own thread,
+clocked by the DSP's audio frames (one every 4.9 ms, about 3.4 a refresh).
+
+- Sound thread: thread11, stack around 0x149EA3xx, loop `0x001E80C4`. Each
+  pass waits for the DSP (`nn::snd` WaitForDspSync, waiting at `0x00259480`),
+  runs the app's frame callback, then sends parameters to the DSP (`0x0021F620`
+  → `0x002590A8`, which also writes the DSP frame counter at `0x0025918C`).
+- Frame callback `0x00166728` (object +0x1C8 and +0x1D4: lists of registered
+  players, vtable +8 before and +0xC after the voice update) updates the
+  `nn::snd` voices (`0x00189594`, `0x001893D4`, `0x001894A0` →
+  `0x001B3F54`/`0x001B3FBC`/`0x001B4280`). In the Chapter 6 dialogue state it
+  ran two stream players, vtable entries `0x00906D74` (block loading through
+  `0x00B42D98`) and `0x009077F4`. The library's file magics (CSAR, CSTM, CWAV,
+  CSEQ, CWAR, CBNK, CWSD, CGRP) sit in literal pools around 0x00903600–0x00905500.
+- The main loop `0x00B6CCB0` runs each update through `0x009100A8(system, 1
+  or 2)`, which calls a list of update callbacks. In that state they were
+  `0x00BA9A50` (15 task lists), `0x00BA9C80`, `0x00BA9CB8` and `0x00BA9AF8` (7
+  lists). Each task's update opens a profiler scope `0x00916FAC(buf, name)`. One
+  update's scopes are InputTaskUpdate, SequenceTaskUpdate, ActorTaskUpdate,
+  ActorTaskEvCalc, UpdateWorld, ActorTaskPostUpdate, StageTaskPostUpdate,
+  CameraTaskUpdate, EffectTaskUpdate, psl::effect::Manager and the render
+  passes. None of them is a sound update.
+- In 4 refreshes the main thread never wrote the voice objects (0x149F2960,
+  0x149F29C0, 0x149F2B40) or the stream players (0x14A52F78, 0x14A57898). The
+  game starts sounds and sets their parameters; the sound thread plays them on
+  DSP time.
+- Acceptance (kiutrace `audio`, the user's slot 1 of 28 November, Chapter 6
+  dialogue in flight): 600 refreshes with the 60 FPS patch, then the same with
+  its words undone and the vsync manager (`0x00F2E918`) set to rate 30,
+  interval 2. `ActorTaskUpdate` then ran every other refresh. Both WAVs hold
+  328,160 samples and are bit-identical for the first 82,975 (2.54 s). After
+  that the envelopes match at 0 ms lag in every 10 ms window, correlation
+  0.92–1.00 a second. The differences are sound effects that gameplay
+  triggered differently at the other step.
+
+The 3 November spike's "sound advances once per update" was a reading of its
+WAV diverging from sample 483, not a measured step. That early divergence fits
+the changed refresh length moving when sounds started, and the dialogue desync
+seen on Windows fits frame drops: the game fell behind real time and the
+DSP-clocked voice did not. Neither has been re-run to confirm.
+
+### Variable step hooks (30 November)
+
+High Refresh Mode by a variable step (`crates/zakuro-core/src/aim_mouse/variable_step.rs`, research prototype; see
+docs/research/uncapped-frame-rate.md "Variable step prototype").
+
+- `0x00828E90`, `cmp r6,#1` in the update pacing `0x00828E34`: r6 holds the updates to run (leftover + vblanks
+  under the 60 FPS patch). The hook sets it to 1.
+- `0x00828E14`, `vstr s0,[r0,#0x20]` in the update `0x00828D68`: s0 is the step literal from `0x00828E30`, going into
+  the frame-count singleton (`0x00E174E4` in the 28 November states; `[8]` at `0x00E17504`). The hook writes the
+  guest time between vblanks in console frames.
+- `0x0082905C`, `bl 0x00A31530` at the end of the update pacing: s0 is the seconds since the last present, the
+  vblanks it covered (vsync manager +0xB0, plus the carry at pacing +0xC) times 1/60 (literal `0x008290AC`). Battle
+  subtitles run on it. `0x00A31530` reaches `0x007472BC(0x00EE3174, s0)`, which subtracts s0 from the narration
+  line timer at +0x34 and clears the line (`0x009E9B70`, the message at UI context +0x3124) once the timer reaches 0.
+  With a vblank per host refresh this ran at the host's rate: the subtitles ran 2.4× fast at 144 Hz. The hook writes
+  the guest time since the last present / 60.
+- Acceptance (subtitles, the user's slot 1 of 1 December: Chapter 8, "You've arrived at the Galactic Sea!", UI
+  context 0x14151E60): `variable 1`, `watch 0x14154F84 0x60`, `trace 400` clears the line (+4 = 0) after 131 refreshes
+  (2.19 s). With `refresh 144` it clears after 312 (2.17 s); without the hook it clears after 131 (0.91 s).
+- Other update counters: an equal-time diff at 59.83, 90 and 144 Hz (dumps of 0x00D00000 and 0x14000000) shows
+  `0x00DBC64C` (a global update count) and one integer a battle actor (around 0x141E8000–0x14247xxx) going up by one
+  per update. They need checking for whether anything times by them.
+- The 60 FPS patch's words are written by the variable step itself (`write_sixty_fps`) when the game holds the
+  originals, and the functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) go to the
+  interpreter. Their share of guest instructions (kiutrace `profile`, interpreter only, 1 December slots): 0.03% in
+  the slot 1 air battle, 0.10% in the slot 4 Land Battle, where the character controller `0x00579F80` is 0.07%.
+- Acceptance (kiutrace, the user's slot 1 of 28 November): `variable 1` then `audio 300` is bit-identical to `audio 300`
+  without it. `variable 1`, `refresh 120`, then `peek 0x00E174E4 1` reads 0.4986 two frames later.
+
 ### One-way lips and the 60 FPS patch (26 November)
 
 Chapter 8's Land Battle jump pad (user's slot 1 of 26 November: hold the
@@ -2901,3 +2973,87 @@ screen's body to the window. Its dark label strip (Categories) and ink band
 (Weapons, Powers) are part of it and stretch along. Under a one-Row Weapons
 List the paper shows; no black block, and no pink fringe on the List's left
 edge.
+
+## European build (EUR)
+
+The code map from USA Rev 1 (CTR-P-AKDE, 0004000000030100, this port's build)
+to the European build (0004000000030200). The text segment is 0xB950F0 bytes
+in USA and 0xB95370 in EUR; both load at 0x00100000, and rodata starts at
+0x00C96000 in both.
+
+- Method: 4-word runs with no branch and at most one zero word that occur
+  once in each build are anchors (809,184 of them). An anchor whose shift
+  (USA address minus EUR address) no neighbour shares is dropped. Runs of
+  one shift make 303 segments.
+- Where the linker moved a block, an address between two segments is tried
+  at every shift in the map and the best one taken (`by-shift`).
+- Each address is checked on 17 words, 8 before and 8 after: equal, the same
+  branch to a target that maps too, or a pointer into rodata, data or bss
+  whose pair is known. 17/17 is certain; 14 to 16 is certain for the place,
+  the misses are pointers with no known pair.
+- In the data rows below, the two class pointers are 0xA0 higher in EUR;
+  the battle UI object and the current menu are at the same address in both.
+- Run `scripts/eur_map.py` on the two `code.bin`:
+  `build USA EUR -o segments.json` writes the 303 segments;
+  `map USA EUR 0x92F408 ...` gives each EUR address, both words and the
+  score; `check USA EUR` reads the table below and verifies every row.
+
+The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the six
+addresses in the last rows, which hold the same original words as USA.
+
+| USA Rev 1 | EUR | Word (USA / EUR) | Context | What |
+| --- | --- | --- | --- | --- |
+| 0x92F408 | 0x92F5A0 | E92D0070 | 17/17 | 2D sprite batch flush (r0 the 2D context) |
+| 0x92E4F8 | 0x92E690 | E92D41F0 | 17/17 | 2D pass begin (r1: 0 top, 1 bottom) |
+| 0x92EDA8 | 0x92EF40 | E5901038 | 17/17 | adds one quad (x, y, w, h, z) |
+| 0x92E214 | 0x92E3AC | E92D4FF0 | 17/17 | 2D list replay (context, from, to): makes the GPU draws |
+| 0x60D39C | 0x60D4E8 | E92D4010 | 17/17 | top battle pass: buffer flip |
+| 0x60D3EC | 0x60D538 | E92D47F0 | 17/17 | top battle pass |
+| 0x60D93C | 0x60DA88 | E92D4FF0 | 17/17 | bottom battle pass |
+| 0x60D66C | 0x60D7B8 | E1A00008 | 17/17 | top pass, after every HUD branch |
+| 0x60D6B8 | 0x60D804 | 1A00000A | 17/17 | top pass: the message belongs to the bottom screen, skip it |
+| 0x60D7E8 | 0x60D934 | E92D43F0 | 17/17 | battle UI, third function of the HUD |
+| 0x9F2F90 | 0x9F3214 | E5940004 | 17/17 | score, flush return (the call is `bl 0x9F02BC` in EUR, which ends in `b` flush) |
+| 0x9F45FC | 0x9F4880 | EDDF0A44 | 17/17 | health bar, flush return |
+| 0x9F4800 | 0x9F4A84 | EEB00A4B | 17/17 | health bar, flush return |
+| 0x9F4BD4 | 0x9F4E58 | E5940050 | 17/17 | wings, flush return |
+| 0x9F52C8 | 0x9F554C | E5967078 | 17/17 | status icon, flush return |
+| 0x9F557C | 0x9F5800 | E5960004 | 17/17 | status icon, flush return |
+| 0x725828 | 0x7259C0 | E595103C | 17/17 | console battery, flush return |
+| 0xB524B4 | 0xB52734 | E5900000 | 17/17 | test: page flag, bit 0 of [ctx+0x218C] (results page: a guess) |
+| 0x9E500C | 0x9E51A4 | E92D47F0 | 17/17 | draws the page of [ctx+0x218C] (dim band, two columns) |
+| 0x9E9A14 | 0x9E9BAC | E92D41F0 | 17/17 | narration line, bottom place |
+| 0x9E9B94 | 0x9E9D2C | E92D41F0 | 17/17 | narration line, top place (+38, +183) |
+| 0x9E2BB4 | 0x9E2D4C | E92D4FF0 | 17/17 | portraits |
+| 0x9E3068 | 0x9E3200 | E2855001 | 17/17 | portraits, flush return |
+| 0xA182C4 | 0xA18548 | E59400D8 | 17/17 | bottom battle UI: its portraits' object (+0xD8); the call after it is the only one to 0x9E2D4C (EUR) |
+| 0xA18100 | 0xA18384 | ED948A7F | 17/17 | bottom battle UI: the illustration's share (+0x1FC) |
+| 0xA17F70 | 0xA181F4 | E92D41F0 | 16/17 | bottom battle UI |
+| 0xA01A1C | 0xA01CA0 | E92D4FF0 | 17/17 | pause screen (bottom) |
+| 0xA0E6D8 | 0xA0E95C | E5902004 | 17/17 | PAUSED label (top) |
+| 0xB52774 | 0xB529F4 | E5900000 | 17/17 | test: paused, [ctx+0x243C] & 0x801 |
+| 0x722A50 | 0x722BE8 | E92D4FF0 | 17/17 | dialogs, bottom pass |
+| 0x7255AC | 0x725744 | E92D43F0 | 17/17 | dialogs, top pass |
+| 0x7226C4 | 0x72285C | E92D41F0 | 17/17 | dialogs, touch and keys |
+| 0xA3B9AC | 0xA3BC30 | E92D41F0 | 17/17 | menu holder: builds a menu of MENUID r1 |
+| 0xA377A4 | 0xA37A28 | E92D4070 | 14/17 | menu body constructor |
+| 0xA36298 | 0xA3651C | E5C5072C | 17/17 | stores MENUID at body+0x72C |
+| 0x71819C | 0x718334 | E92D4070 | 17/17 | sets the current menu holder |
+| 0xBB79F4 | 0xBB7C74 | E59F0040 | 17/17 | current menu singleton |
+| 0x950E7C | 0x951014 | E92D4070 | 17/17 | MENUID by name hash |
+| 0x60DB64 | 0x60DCB0 | E5D40000 | 17/17 | narration band, flush return |
+| 0x60DB98 | 0x60DCE4 | E3580000 | 17/17 | narration text, flush return |
+| 0xA192E4 | 0xA19568 | EE180A10 | 17/17 | chapter title text, flush return |
+| 0xA30D00 | 0xA30F84 | E92D47F0 | 17/17 | battle commands (power) |
+| 0xA17A10 | 0xA17C94 | E92D5FF0 | 17/17 | power panel update |
+| 0x6D26C0 | 0x6D280C | EB10FED4 / EB10FF21 | 17/17 | check point: a `bl` to a different target in each build (the words differ) |
+| 0xEE3098 | 0xEE3098 | - | literal 1/1 | battle UI object; `[+0x140]` is its 2D context |
+| 0xE6F928 | 0xE6F928 | - | literal 1/1 | current menu; `[+0x64]` is the holder |
+| 0xCFC5C0 | 0xCFC660 | - | literal 2/2 | the holder's class (pool of 0xA3BC30 in EUR) |
+| 0xCFC314 | 0xCFC3B4 | - | literal 3/3 | the menu body's class; MENUID is a byte at body+0x72C |
+| 0x48A7E4 | 0x48A87C | E3A0001E | 17/17 | 60 FPS patch: `mov r0,#30` → `#60` |
+| 0x48A7EC | 0x48A884 | E3A00002 | 17/17 | 60 FPS patch: `mov r0,#2` → `#1` |
+| 0x91041C | 0x9105B4 | E2022001 | 17/17 | 60 FPS patch: `and r2,r2,#1` → `mov r2,#0` |
+| 0x828E8C | 0x829024 | E08160A0 | 17/17 | 60 FPS patch: `add r6,r1,r0,lsr #1` → `add r6,r1,r0` |
+| 0x828E30 | 0x828FC8 | 40000000 | 17/17 | 60 FPS patch: 2.0 → 1.0 (`3F800000`) |
+| 0x57A98C | 0x57AA5C | E1D80FA0 | 17/17 | 60 FPS patch: `bics r0,r8,r0,lsr #31` → `movs r0,r8` (Chapter 8 jump-pad lip) |

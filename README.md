@@ -13,18 +13,18 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 ## Download
 
-Get [**v0.2.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.2.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
+Get [**v0.3.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.3.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
 3. UprisingHack recompiles the game, which takes about ten minutes, and starts it when it's done. If you have no C compiler, it offers to download one.
-4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it recompiles once more first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) for the emulator menu, and **Back to setup** there for the setup screen.
+4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it recompiles once more first. Press **F12** (or **Home**, or **Select + Start** together, on a controller) to pause, and **Back to setup** on the Paused tab for the setup screen.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
 
-On Windows the zip is portable: settings, saves, save states, mods and the downloaded C compiler all go in a `UserData` folder next to `UprisingHack.exe`, so moving the folder moves them. The recompiled game and the shader cache still go in `%APPDATA%\3dsrecomp\` and `%LOCALAPPDATA%\UprisingHack\` for now ([#34](https://github.com/patricksmill/UprisingHack/issues/34)). Delete `portable.txt` to use `%APPDATA%\UprisingHack\` instead. If the folder can't be written to, UprisingHack uses `%APPDATA%` on its own. Coming from v0.1.0, which kept everything in `%APPDATA%\UprisingHack\`? Move that folder's contents into `UserData`, or delete `portable.txt`. Started from [RecompLauncher](https://recomplauncher.com), all of it goes in the folder the launcher keeps with the game (`RECOMPLAUNCHER_DATA`) instead.
+On Windows the zip is portable: settings, saves, save states, mods, the downloaded C compiler, the recompiled game and the shader cache all go in a `UserData` folder next to `UprisingHack.exe`, so moving the folder moves them. Delete `portable.txt` to use `%APPDATA%\UprisingHack\` instead. If the folder can't be written to, UprisingHack uses `%APPDATA%` on its own. Coming from v0.1.0, which kept everything in `%APPDATA%\UprisingHack\`? On its first start the portable copy offers to move your saves, save states, settings, mods, cheats and recompiled game into `UserData`, and to delete the old folders afterwards if you tick the box. Press **Start fresh** to leave them be, or delete `portable.txt` to keep using `%APPDATA%`. Started from [RecompLauncher](https://recomplauncher.com), all of it goes in the folder the launcher keeps with the game (`RECOMPLAUNCHER_DATA`) instead.
 
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
@@ -37,7 +37,7 @@ Found a bug or want a change? [Open an issue](https://github.com/patricksmill/Up
 - Menus work with the mouse, using the game's own cursor and confirm logic.
 - The battle HUD, dialogue, pause menu and scripted menus are moved from the bottom screen onto the main view.
 - Widescreen. 16:9 is recommended for menus; ultrawide works in battle.
-- An optional 60 FPS patch ([how](docs/BUILDING.md#5-optional-the-60-fps-patch)).
+- High Refresh Mode: 60 FPS by default, and the display's own rate on 120 Hz, 144 Hz and VRR screens ([see below](#high-refresh-mode)).
 
 <table>
   <tr>
@@ -68,6 +68,10 @@ To leave only some parts below, set any of these environment variables to `0`:
 | `ZAKURO_CAULDRON_TOP` | Fiend's Cauldron |
 | `ZAKURO_MIRROR_BOTTOM` | Bottom-screen mirroring |
 | `ZAKURO_MENU_HOVER` | Mouse hover in menus |
+
+### High Refresh Mode
+
+The game runs at 60 FPS, and on a faster display it updates once per refresh, at the right speed: 120 Hz, 144 Hz and VRR all work. The port applies the 60 FPS patch by itself when the game starts, so the 60 FPS Mod isn't needed (an installed one still works). Under **Settings**, **Display**, **Frame rate** picks every refresh, every 2nd or 3rd, a cap from 90 to 240 fps, or Uncapped; **Presentation** picks how frames reach the screen. A game whose code the patch doesn't match, such as another region or a code mod, keeps the console's own timing ([ADR 0016](docs/adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
 
 ### Stick and gyro aim
 

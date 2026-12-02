@@ -338,6 +338,14 @@ pub struct System {
     pub(crate) boot_clock: u64,
     /// cycle the next end of frame work is due at
     next_frame_boundary: u64,
+    /// cycles between vblanks, CYCLES_PER_FRAME on a 3DS, fewer in High Refresh Mode, see set_refresh_hz
+    cycles_per_frame: u64,
+    /// cycles between vblanks at the fixed rate, CYCLES_PER_FRAME unless set_refresh_hz changed it
+    refresh_cycles: u64,
+    /// cycle the last vblank fired at
+    pub(crate) vblank_cycle: u64,
+    /// High Refresh Mode by a variable step: the game's updates move by the guest time between vblanks, see set_variable_step
+    pub(crate) variable_step: Option<aim_mouse::variable_step::VariableStep>,
     /// cycle the DSP finishes its next audio frame at
     next_audio_frame: u64,
     /// cycle the scheduler gets forced to run next
@@ -366,6 +374,8 @@ pub struct System {
 /// cycles per frame of the screens, they refresh at 268111856 / 4481136 so ~59.83 Hz not 60
 /// a title keeping time by frames drifts ahead of its sound otherwise, rhythm game notes slide off the music over a song
 pub const CYCLES_PER_FRAME: u64 = 4_481_136;
+/// the screens' refresh rate, ~59.83 Hz
+pub const CONSOLE_REFRESH_HZ: f64 = kernel::thread::CPU_CLOCK_HZ as f64 / CYCLES_PER_FRAME as f64;
 
 /// cycles per audio frame, 160 samples of exactly 8192 cycles each (the DSP's 32728 Hz is the cpu clock / 8192)
 pub const CYCLES_PER_AUDIO_FRAME: u64 = 160 * 8192;
@@ -445,6 +455,10 @@ impl System {
             host_clock: std::time::Duration::ZERO,
             boot_clock,
             next_frame_boundary: CYCLES_PER_FRAME,
+            cycles_per_frame: CYCLES_PER_FRAME,
+            refresh_cycles: CYCLES_PER_FRAME,
+            vblank_cycle: 0,
+            variable_step: None,
             next_audio_frame: CYCLES_PER_AUDIO_FRAME,
             next_preempt: PREEMPT_INTERVAL,
             profile: None,
@@ -490,6 +504,69 @@ impl System {
 
     // the run loop
 
+    /// cycles between vblanks, the frame the screens refresh at
+    pub fn cycles_per_frame(&self) -> u64 {
+        self.cycles_per_frame
+    }
+
+    /// refreshes the screens hz times a second of guest time instead of the console's ~59.83, for High Refresh Mode.
+    /// the cpu clock and the DSP's audio frames keep their pace, only vblank comes more often.
+    /// takes effect from the next frame; a save state doesn't store it, so loading one keeps the rate already set
+    pub fn set_refresh_hz(&mut self, hz: f64) {
+        let hz = if hz.is_finite() && hz > 0.0 { hz } else { CONSOLE_REFRESH_HZ };
+        self.cycles_per_frame = ((kernel::thread::CPU_CLOCK_HZ as f64 / hz).round() as u64).max(1);
+        self.refresh_cycles = self.cycles_per_frame;
+    }
+
+    /// the next frame, the one run_frame runs next, lasts this many cycles, and the ones after it too until changed.
+    /// for a vblank on each host refresh, of whatever length: the frontend passes the refresh's length in guest cycles
+    pub fn set_next_frame_cycles(&mut self, cycles: u64) {
+        self.cycles_per_frame = cycles.max(1);
+        self.next_frame_boundary = (self.vblank_cycle + self.cycles_per_frame).max(self.cpu.cycles + 1);
+    }
+
+    /// High Refresh Mode by a variable step, for Kid Icarus: one update a present, moving by the guest time since the
+    /// last vblank an update covered (aim_mouse::variable_step). vblanks come as set_next_frame_cycles says. on writes
+    /// the 60 FPS patch's words where the game holds its own, off puts back the ones it wrote
+    pub fn set_variable_step(&mut self, on: bool) {
+        match (on, self.variable_step.take()) {
+            (true, Some(state)) => self.variable_step = Some(state),
+            (true, None) => match aim_mouse::variable_step::engage(self) {
+                Some(wrote_sixty_fps) => {
+                    if wrote_sixty_fps {
+                        log::info!("the variable step wrote the 60 FPS patch into the game's code");
+                    }
+                    self.variable_step = Some(aim_mouse::variable_step::VariableStep { wrote_sixty_fps, ..Default::default() });
+                }
+                // the game's own timing, at the console's pace: the patch's words aren't this build's
+                None => {
+                    log::warn!("High Refresh Mode is off: the game's code doesn't match the 60 FPS patch");
+                    self.restore_frame_cycles();
+                }
+            },
+            (false, Some(state)) => {
+                if state.wrote_sixty_fps {
+                    aim_mouse::variable_step::unwrite_sixty_fps(self);
+                }
+                self.restore_frame_cycles();
+            }
+            (false, None) => {}
+        }
+    }
+
+    /// vblanks at the fixed rate again, the console's or set_refresh_hz's, after set_next_frame_cycles: for fast
+    /// forward, a pause, or the variable step going off
+    pub fn restore_frame_cycles(&mut self) {
+        if self.cycles_per_frame != self.refresh_cycles {
+            self.set_next_frame_cycles(self.refresh_cycles);
+        }
+    }
+
+    /// whether the variable step is on
+    pub fn variable_step(&self) -> bool {
+        self.variable_step.is_some()
+    }
+
     /// runs one frame of emulation
     pub fn run_frame(&mut self) -> FrameOutcome {
         // HID samples its inputs on its own, pressed or not
@@ -507,7 +584,7 @@ impl System {
                 StepOutcome::Faulted => return FrameOutcome::Faulted,
             }
         }
-        self.next_frame_boundary = self.cpu.cycles + CYCLES_PER_FRAME;
+        self.next_frame_boundary = self.cpu.cycles + self.cycles_per_frame;
         self.end_frame();
         FrameOutcome::Completed
     }
@@ -523,7 +600,7 @@ impl System {
 
         // fire the end of frame work on time even when a tool is stepping, else a title waiting on vblank never wakes
         if self.cpu.cycles >= self.next_frame_boundary {
-            self.next_frame_boundary = self.cpu.cycles + CYCLES_PER_FRAME;
+            self.next_frame_boundary = self.cpu.cycles + self.cycles_per_frame;
             self.end_frame();
         }
         if self.cpu.cycles >= self.next_audio_frame {
@@ -537,7 +614,7 @@ impl System {
 
         if self.kernel.current_thread.is_none() {
             // everything's blocked
-            let mut limit = deadline.unwrap_or(self.cpu.cycles + CYCLES_PER_FRAME);
+            let mut limit = deadline.unwrap_or(self.cpu.cycles + self.cycles_per_frame);
             // an audio thread waits on the DSP's interrupt, which only fires at an audio frame boundary, skipping one would lose it
             if self.services.dsp.running {
                 limit = limit.min(self.next_audio_frame);
@@ -603,6 +680,9 @@ impl System {
             if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
                 timing.hooks.record(start);
             }
+        } else if self.variable_step.is_some() {
+            // the variable step's hooks run for any tool that turned it on, a mouse or not
+            aim_mouse::variable_step::apply(self, pc);
         }
 
         self.note(pc);
@@ -1129,6 +1209,7 @@ impl System {
             }
         }
 
+        self.vblank_cycle = self.cpu.cycles;
         // refresh the kernel's shared page so the guest's clock moves
         let tick = self.cpu.cycles;
         memory::config::update_datetime(self.memory.phys.shared_page_mut(), self.boot_clock, tick);

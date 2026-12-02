@@ -16,6 +16,153 @@ pub enum Renderer {
     OpenGl,
 }
 
+/// how pictures meet the display's refreshes: V-Sync and its kinds, or none
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Presentation {
+    /// mailbox where there's one; under the variable step, what its frame rate needs
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "fifo")]
+    VSync,
+    #[serde(rename = "fifo relaxed")]
+    AdaptiveVSync,
+    #[serde(rename = "mailbox")]
+    FastVSync,
+    #[serde(rename = "immediate")]
+    Off,
+}
+
+impl Presentation {
+    pub const ALL: [Presentation; 5] =
+        [Presentation::Auto, Presentation::VSync, Presentation::AdaptiveVSync, Presentation::FastVSync, Presentation::Off];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Presentation::Auto => "Auto",
+            Presentation::VSync => "V-Sync (FIFO)",
+            Presentation::AdaptiveVSync => "Adaptive V-Sync (FIFO relaxed)",
+            Presentation::FastVSync => "Fast V-Sync (Mailbox)",
+            Presentation::Off => "Off, tears (Immediate)",
+        }
+    }
+
+    /// the mode it asks the presenter for, None for Auto
+    pub fn mode(self) -> Option<zakuro_gpu::PresentMode> {
+        match self {
+            Presentation::Auto => None,
+            Presentation::VSync => Some(zakuro_gpu::PresentMode::Fifo),
+            Presentation::AdaptiveVSync => Some(zakuro_gpu::PresentMode::FifoRelaxed),
+            Presentation::FastVSync => Some(zakuro_gpu::PresentMode::Mailbox),
+            Presentation::Off => Some(zakuro_gpu::PresentMode::Immediate),
+        }
+    }
+}
+
+/// the fewest frames a second a refresh lock runs: two console frames a
+/// step, the most an update covers, a little under to take a 59.94 Hz
+/// display's every 2nd refresh
+const LOCK_SLOWEST_FPS: f64 = 29.9;
+
+/// how often the game updates and shows a picture in High Refresh Mode by a
+/// variable step, Kid Icarus's. A lock runs one game
+/// frame every one, two or three refreshes of the display, which is smooth
+/// on any display; a cap or Uncapped runs as often as it can up to the rate,
+/// which is smooth only where the display follows the game (VRR).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FrameRate {
+    #[default]
+    #[serde(rename = "every refresh")]
+    EveryRefresh,
+    #[serde(rename = "every 2nd refresh")]
+    Every2ndRefresh,
+    #[serde(rename = "every 3rd refresh")]
+    Every3rdRefresh,
+    #[serde(rename = "90")]
+    Cap90,
+    #[serde(rename = "120")]
+    Cap120,
+    #[serde(rename = "165")]
+    Cap165,
+    #[serde(rename = "240")]
+    Cap240,
+    #[serde(rename = "uncapped")]
+    Uncapped,
+}
+
+impl FrameRate {
+    pub const ALL: [FrameRate; 8] = [
+        FrameRate::EveryRefresh,
+        FrameRate::Every2ndRefresh,
+        FrameRate::Every3rdRefresh,
+        FrameRate::Cap90,
+        FrameRate::Cap120,
+        FrameRate::Cap165,
+        FrameRate::Cap240,
+        FrameRate::Uncapped,
+    ];
+
+    /// its name, with what a lock comes to at the display's rate
+    pub fn name(self, display_hz: f64) -> String {
+        // a lock past 30 fps reads as the one that runs
+        match self.refreshes_at(display_hz) {
+            Some(1) => format!("Every refresh, {display_hz:.0} fps"),
+            Some(n) => format!("Every {} refresh, {:.0} fps", if n == 2 { "2nd" } else { "3rd" }, display_hz / f64::from(n)),
+            None => match self.cap() {
+                Some(hz) => format!("Up to {hz} fps, needs VRR"),
+                None => "Uncapped, needs VRR".to_owned(),
+            },
+        }
+    }
+
+    /// the refreshes each game frame is shown for, for a lock
+    pub fn refreshes(self) -> Option<u32> {
+        match self {
+            FrameRate::EveryRefresh => Some(1),
+            FrameRate::Every2ndRefresh => Some(2),
+            FrameRate::Every3rdRefresh => Some(3),
+            _ => None,
+        }
+    }
+
+    /// the refreshes a lock shows each game frame for on a display of this
+    /// rate: the fewest it runs is 30 fps, the longest step the game takes
+    /// (two console frames), so a lock past it (every 3rd refresh at 60 Hz,
+    /// 20 fps) shows a frame each refresh it can instead of slowing the game
+    pub fn refreshes_at(self, display_hz: f64) -> Option<u32> {
+        self.refreshes().map(|n| {
+            let most = (display_hz / LOCK_SLOWEST_FPS).floor().max(1.0) as u32;
+            n.min(most)
+        })
+    }
+
+    /// whether it runs as labeled on a display of this rate: a cap or
+    /// Uncapped always, a lock if it keeps to at least 30 fps
+    pub fn fits(self, display_hz: f64) -> bool {
+        self.refreshes().is_none_or(|n| self.refreshes_at(display_hz) == Some(n))
+    }
+
+    /// the most frames a second, for a cap
+    pub fn cap(self) -> Option<u32> {
+        match self {
+            FrameRate::Cap90 => Some(90),
+            FrameRate::Cap120 => Some(120),
+            FrameRate::Cap165 => Some(165),
+            FrameRate::Cap240 => Some(240),
+            _ => None,
+        }
+    }
+
+    /// the present mode it wants under Auto: a lock waits for the display's
+    /// refreshes (FIFO), Uncapped must not, a cap waits too so VRR follows it
+    pub fn present_mode(self) -> zakuro_gpu::PresentMode {
+        match self {
+            FrameRate::Uncapped => zakuro_gpu::PresentMode::Mailbox,
+            _ => zakuro_gpu::PresentMode::Fifo,
+        }
+    }
+}
+
 /// the most pictures a second High Refresh Mode shows, or Off to follow the
 /// display's refresh rate. it never goes below 60, so the mode can't show
 /// fewer pictures than the 60 FPS patch.
@@ -614,6 +761,12 @@ pub struct Settings {
     /// the most pictures a second High Refresh Mode shows.
     #[serde(deserialize_with = "or_default")]
     pub high_refresh_cap: HighRefreshCap,
+    /// how often the game updates under the variable step (research)
+    #[serde(deserialize_with = "or_default")]
+    pub frame_rate: FrameRate,
+    /// V-Sync or not
+    #[serde(deserialize_with = "or_default")]
+    pub presentation: Presentation,
     /// run a game's recompiled code when it has some, rather than
     /// interpreting everything.
     pub recompiled: bool,
@@ -695,6 +848,8 @@ impl Default for Settings {
             texture_packs: true,
             high_refresh_mode: false,
             high_refresh_cap: HighRefreshCap::Off,
+            frame_rate: FrameRate::EveryRefresh,
+            presentation: Presentation::Auto,
             recompiled: true,
             scale: 2,
             layout: Screens::TopOnly,
@@ -871,6 +1026,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refresh_lock_never_runs_under_30_fps() {
+        assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(144.0), Some(3));
+        assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(60.0), Some(2));
+        assert_eq!(FrameRate::Every2ndRefresh.refreshes_at(59.94), Some(2));
+        assert_eq!(FrameRate::Every2ndRefresh.refreshes_at(50.0), Some(1));
+        assert_eq!(FrameRate::EveryRefresh.refreshes_at(24.0), Some(1));
+        assert!(FrameRate::Every2ndRefresh.fits(60.0));
+        assert!(!FrameRate::Every3rdRefresh.fits(60.0));
+        assert!(FrameRate::Cap240.fits(60.0));
+        assert_eq!(FrameRate::Uncapped.refreshes_at(60.0), None);
+    }
+
+    #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings =
             Settings { games: Some("/games".into()), show_fps: true, layout: Screens::Stacked, language: Language::German, ..Settings::default() };
@@ -1000,6 +1168,30 @@ mod tests {
 
     /// the cap is kept between runs, and a value this build does not know,
     /// below 60 say, reads as Off without losing the other settings.
+    #[test]
+    fn the_frame_rate_persists_and_names_its_locks() {
+        let settings = Settings { frame_rate: FrameRate::Every2ndRefresh, ..Settings::default() };
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("frame_rate = \"every 2nd refresh\""), "{text}");
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.frame_rate, FrameRate::Every2ndRefresh);
+        assert_eq!(FrameRate::Every2ndRefresh.name(144.0), "Every 2nd refresh, 72 fps");
+        assert_eq!(FrameRate::Cap90.name(144.0), "Up to 90 fps, needs VRR");
+        let unknown: Settings = toml::from_str("frame_rate = \"7\"\n").unwrap();
+        assert_eq!(unknown.frame_rate, FrameRate::EveryRefresh);
+    }
+
+    #[test]
+    fn the_presentation_persists_and_auto_asks_for_nothing() {
+        let settings = Settings { presentation: Presentation::AdaptiveVSync, ..Settings::default() };
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("presentation = \"fifo relaxed\""), "{text}");
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.presentation, Presentation::AdaptiveVSync);
+        assert_eq!(Presentation::Auto.mode(), None);
+        assert_eq!(Presentation::Off.mode(), Some(zakuro_gpu::PresentMode::Immediate));
+    }
+
     #[test]
     fn the_high_refresh_cap_persists_and_reads_back() {
         assert_eq!(HighRefreshCap::default(), HighRefreshCap::Off);

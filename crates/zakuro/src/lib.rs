@@ -13,6 +13,7 @@ mod input;
 mod library;
 mod menu_pad;
 mod menus;
+mod move_data;
 mod preferences;
 mod microphone;
 mod present;
@@ -176,6 +177,19 @@ pub fn run(linked: Option<Linked>) {
     run_with(linked, None)
 }
 
+/// gives the settings the console's own number when they have none yet, true when it's new. made the first time and kept,
+/// it tells this one apart from others over local wireless
+fn give_console_id(settings: &mut Settings) -> bool {
+    if settings.console_id != 0 {
+        return false;
+    }
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos()));
+    settings.console_id = hasher.finish() | 1;
+    true
+}
+
 /// shows or hides the console window the log scrolls in; only Windows has one.
 /// Windows Terminal hosts it in a tab behind a pseudo window that ShowWindow can't hide, so hiding lets the console go
 /// (its window closes once no program is left on it) and showing makes a new one
@@ -213,13 +227,16 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             std::process::exit(2);
         }
     };
+    // a portable copy's first start, w/ the player's data still in the system's folders: the Move Data Window asks first.
+    // runs that don't open the Setup Screen never ask, and leave UserData w/o settings.toml so the window still comes
+    app_dir::keep_code_and_caches_here();
+    let fresh = move_data::fresh_portable();
+    let quiet = options.headless.is_some() || options.test_pattern || options.rom.is_some() || options.recompile;
+    let offer = fresh
+        .filter(|_| !quiet)
+        .and_then(|root| Some(menus::MoveData::new(move_data::Plan::find(&move_data::Places::of_system())?, root.to_path_buf())));
     let mut settings = Settings::load();
-    // the console's own number, made the first time and kept, it tells this one apart from others over local wireless
-    if settings.console_id == 0 {
-        use std::hash::{BuildHasher, Hasher};
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos()));
-        settings.console_id = hasher.finish() | 1;
+    if give_console_id(&mut settings) && (fresh.is_none() || (offer.is_none() && !quiet)) {
         let _ = settings.save();
     }
     show_log_window(settings.show_log);
@@ -304,6 +321,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         download_compiler: false,
         boot_when_built: false,
         adopting_dump: false,
+        moving: None,
         gui: None,
         backend: None,
         window: None,
@@ -331,8 +349,12 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         fast_forwarding: false,
         next_shown: Instant::now(),
         display_step: Duration::from_nanos(1_000_000_000_000 / 60_000),
+        display_checked: Instant::now(),
         host_step: Duration::from_nanos(1_000_000_000_000 / 60_000),
         next_host: Instant::now(),
+        last_vblank: Instant::now(),
+        variable_carry: 0.0,
+        repeats_left: 0,
         host_epoch: Instant::now(),
         frame_host: Duration::ZERO,
         older_frame_host: Duration::ZERO,
@@ -353,6 +375,10 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
 
     if let Some(error) = layout_error {
         app.menus.message = Some(error);
+    }
+    if let Some(offer) = offer {
+        log::info!("{} of data in the system's folders, offering to move it into {}", move_data::size_text(offer.plan.bytes), offer.root.display());
+        app.menus.move_data = Some(offer);
     }
 
     if let Some(frames) = app.options.headless {
@@ -676,6 +702,8 @@ struct App {
     boot_when_built: bool,
     /// the library is scanning the games folder for a dump to remember, for a player from b4 UprisingHack remembered one
     adopting_dump: bool,
+    /// the Move Data Window's copy, on a thread of its own
+    moving: Option<std::thread::JoinHandle<Result<(), move_data::Failure>>>,
     gui: Option<Gui>,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
@@ -758,11 +786,20 @@ struct App {
     next_shown: Instant,
     /// the display's own refresh interval, before the High Refresh Mode cap.
     display_step: Duration,
+    /// when the variable step last read the display's refresh rate again: it changes without a window event when the
+    /// player sets the monitor to another rate
+    display_checked: Instant,
     /// the refresh interval High Refresh Mode shows a picture at, the
     /// display's own or the cap's, whichever is slower.
     host_step: Duration,
     /// when High Refresh Mode shows its next picture.
     next_host: Instant,
+    /// High Refresh Mode by a variable step: when the last guest frame ended, the next one lasts until the coming refresh
+    last_vblank: Instant,
+    /// a refresh lock's real time not yet given to the game, in seconds: frames are whole refreshes long
+    variable_carry: f64,
+    /// a refresh lock's refreshes the last game frame is still shown for
+    repeats_left: u32,
     /// the host time the picture clock counts from, so a picture in
     /// between can be drawn at the fraction of the way it belongs at.
     host_epoch: Instant,
@@ -870,6 +907,38 @@ impl FrameRate {
 /// one 3DS frame, about 16.71 ms.
 const FRAME_TIME: Duration =
     Duration::from_nanos(zakuro_core::CYCLES_PER_FRAME * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ);
+
+/// one guest frame at the running game's refresh rate, FRAME_TIME unless ZAKURO_REFRESH_HZ changed it
+fn frame_time(game: Option<&Running>) -> Duration {
+    game.map_or(FRAME_TIME, |game| {
+        Duration::from_nanos(game.system.cycles_per_frame() * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ)
+    })
+}
+/// how often the variable step reads the display's refresh rate again
+const DISPLAY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// a refresh lock's game frame: the time owed in whole refreshes, the rest carried to the next frame. Under half a
+/// refresh owed, the display refreshes faster than it was read as (set to 144 Hz from 60, say): the frame is the time
+/// itself, never a refresh the display didn't take, which ran the game 2.4 times fast
+fn lock_length(owed: f64, refresh: f64, carry: &mut f64) -> f64 {
+    let refreshes = (owed / refresh).round();
+    if refreshes < 1.0 {
+        *carry = 0.0;
+        return owed.max(0.0);
+    }
+    let length = refreshes * refresh;
+    *carry = (owed - length).clamp(-refresh, refresh);
+    length
+}
+
+/// the display's refresh rate from the length of its refresh
+fn display_hz(step: Duration) -> f64 {
+    1.0 / step.as_secs_f64().max(1e-4)
+}
+
+/// the shortest guest frame the variable step runs, 1/480 s: a refresh can't be shorter than the guest needs to present
+const VARIABLE_SHORTEST_CYCLES: u64 = zakuro_core::kernel::thread::CPU_CLOCK_HZ / 480;
+
 /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
 const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
 /// frames that may go unshown in a row while catching up
@@ -997,6 +1066,7 @@ impl ApplicationHandler for App {
         match backend {
             Ok((window, mut backend)) => {
                 log::info!("presenting with the {} backend", backend.name());
+                backend.set_present_mode(self.present_mode());
                 backend.set_layout(self.layout.screens());
                 backend.set_orientation(self.orientation.screen_orientation());
                 backend.set_top_width(self.top_width());
@@ -1130,7 +1200,7 @@ impl ApplicationHandler for App {
             WindowEvent::HoveredFileCancelled => self.menus.setup.dropping = false,
             WindowEvent::DroppedFile(path) => {
                 self.menus.setup.dropping = false;
-                if self.game.is_none() {
+                if self.game.is_none() && self.menus.move_data.is_none() {
                     self.choose_dump(path);
                 }
             }
@@ -1254,6 +1324,63 @@ impl App {
         self.boot_dump();
     }
 
+    /// starts copying the data the Move Data Window found into UserData
+    fn move_data(&mut self) {
+        let Some(data) = &mut self.menus.move_data else { return };
+        if self.moving.is_some() {
+            return;
+        }
+        // what's there now, not when the window opened
+        match data.plan.again() {
+            Some(plan) => data.plan = std::sync::Arc::new(plan),
+            None => {
+                data.state = menus::MoveState::Failed("the system's folders have nothing to move any more".to_owned());
+                return;
+            }
+        }
+        data.free = move_data::free_space(&data.root);
+        if data.short_by().is_some() {
+            // the window says how much more it needs
+            data.state = menus::MoveState::Asking;
+            return;
+        }
+        let progress = std::sync::Arc::new(move_data::Progress::default());
+        let (plan, root, delete, shared) = (data.plan.clone(), data.root.clone(), data.delete, progress.clone());
+        data.state = menus::MoveState::Moving(progress);
+        self.moving = Some(std::thread::spawn(move || move_data::move_into(&plan, &root, delete, &shared)));
+    }
+
+    /// once the Move Data Window's copy is done: the moved settings put to use and the remembered dump booted,
+    /// or the window back w/ what went wrong
+    fn poll_move_data(&mut self) {
+        if !self.moving.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+            return;
+        }
+        let Some(moving) = self.moving.take() else { return };
+        let result = moving.join().unwrap_or_else(|_| Err(move_data::Failure::Failed("the copy stopped unexpectedly".to_owned())));
+        let Some(data) = &mut self.menus.move_data else { return };
+        match result {
+            Ok(()) => {
+                self.menus.move_data = None;
+                self.settings = Settings::load();
+                give_console_id(&mut self.settings);
+                self.apply_settings();
+                show_log_window(self.settings.show_log);
+                if self.settings.dump.is_some() {
+                    self.boot_dump();
+                } else if let Some(folder) = self.settings.games.clone() {
+                    self.library.scan(&folder);
+                    self.adopting_dump = true;
+                }
+            }
+            Err(move_data::Failure::Cancelled) => data.state = menus::MoveState::Asking,
+            Err(move_data::Failure::Failed(error)) => {
+                log::warn!("could not move the data into {}, {error}", data.root.display());
+                data.state = menus::MoveState::Failed(error);
+            }
+        }
+    }
+
     /// starts what the command line asks for, the test pattern or a game, or else boots the remembered dump
     fn start(&mut self) {
         if self.options.test_pattern {
@@ -1374,6 +1501,22 @@ impl App {
             system.cpu.overclock = std::env::var("ZAKURO_OVERCLOCK").ok().and_then(|value| value.parse().ok()).unwrap_or(2).max(1);
             log::info!("mouse aiming available, F6 captures the mouse, HUD drawn at {hud_scale}, CPU at {}x", system.cpu.overclock);
         }
+        // research: the screens refresh ZAKURO_REFRESH_HZ times a guest second, the game updating once per vblank (High Refresh Mode by a variable step)
+        if let Some(hz) = std::env::var("ZAKURO_REFRESH_HZ").ok().and_then(|value| value.parse::<f64>().ok()) {
+            system.set_refresh_hz(hz);
+            log::info!("screens refresh at {hz} Hz");
+        }
+        // Kid Icarus runs a guest frame a host refresh, the game moving by the time it lasted, with the 60 FPS patch
+        // written in for it: no Mod needed
+        // a build the patch doesn't match keeps the game's own timing (ADR 0016)
+        if system.aim_mouse.is_some() {
+            system.set_variable_step(true);
+            if system.variable_step() {
+                // no pictures in between: the game draws one a refresh itself, and recording draws to redraw them is ADR 0006's cost
+                system.set_interpolation(false);
+                log::info!("High Refresh Mode by a variable step, a guest frame a host refresh");
+            }
+        }
         let outdated = system.recompiled.as_ref().is_some_and(|code| code.outdated());
         // the settings ask for the 3D on the GPU but Vulkan didn't start, only the log said so while the game ran slow
         let in_software = system.config.hardware_renderer && !system.gpu.draws_on_gpu();
@@ -1436,6 +1579,7 @@ impl App {
         }
         self.high_refresh_applied = self.settings.high_refresh_mode;
         self.reset_host_pace();
+        self.apply_present_mode();
         Ok(())
     }
 
@@ -1455,6 +1599,7 @@ impl App {
     /// the Setup Screen in place of the game
     fn back_to_library(&mut self) {
         self.game = None;
+        self.apply_present_mode();
         self.overlay_corner = None;
         if let Some(room) = &self.room {
             room.playing("");
@@ -2077,9 +2222,32 @@ impl App {
         }
     }
 
+    /// whether the game running moves by a variable step, Kid Icarus does
+    fn variable_step(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.system.variable_step())
+    }
+
+    /// the present mode the Presentation setting asks for: under Auto, what the variable step's frame rate needs, or
+    /// the backend's default
+    fn present_mode(&self) -> Option<zakuro_gpu::PresentMode> {
+        self.settings.presentation.mode().or_else(|| self.variable_step().then(|| self.settings.frame_rate.present_mode()))
+    }
+
+    /// presents as present_mode says, after a game starts or stops changed what Auto picks
+    fn apply_present_mode(&mut self) {
+        let mode = self.present_mode();
+        if let Some(backend) = &mut self.backend {
+            backend.set_present_mode(mode);
+        }
+    }
+
     /// saves the settings and puts to use what can change right away.
     fn apply_settings(&mut self) {
         self.save_settings();
+        let mode = self.present_mode();
+        if let Some(backend) = &mut self.backend {
+            backend.set_present_mode(mode);
+        }
         self.active = self.settings.for_game(self.program_id());
         // a cap change takes effect at once, and the pacer starts over so
         // no picture keeps the old pace
@@ -2092,7 +2260,7 @@ impl App {
         if self.high_refresh_applied != self.settings.high_refresh_mode {
             self.high_refresh_applied = self.settings.high_refresh_mode;
             self.reset_host_pace();
-            if let Some(game) = &mut self.game {
+            if let Some(game) = self.game.as_mut().filter(|game| !game.system.variable_step()) {
                 // a fresh pacer and matcher history, so pictures in between
                 // never come from before the switch
                 let on = game.system.set_interpolation(self.settings.high_refresh_mode);
@@ -2557,6 +2725,17 @@ impl App {
                     self.menus.message = Some(error);
                 }
             }
+            Action::MoveData => self.move_data(),
+            Action::CancelMoveData => {
+                if let Some(menus::MoveData { state: menus::MoveState::Moving(progress), .. }) = &self.menus.move_data {
+                    progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Action::StartFresh => {
+                log::info!("starting fresh, the system's folders stay as they are");
+                self.menus.move_data = None;
+                self.save_settings();
+            }
             Action::ChooseDump => {
                 let picked = rfd::FileDialog::new()
                     .set_title("Your Kid Icarus: Uprising dump")
@@ -2810,8 +2989,22 @@ impl App {
         }
 
         // a picture on every refresh of the display, or one a console frame
-        let host_rate = playing && draws_in_between(self.high_refresh(), fast);
-        if host_rate {
+        let variable = playing && !fast && self.game.as_ref().is_some_and(|game| game.system.variable_step());
+        if !variable {
+            // fast forward and pauses run the console's fixed frames, not the last refresh's length: fast forward
+            // ran n refreshes, not n console frames, in a frame's time
+            if let Some(game) = &mut self.game {
+                game.system.restore_frame_cycles();
+            }
+            // and the variable step starts over when it comes back, not owing the time it was away
+            self.last_vblank = Instant::now();
+            self.variable_carry = 0.0;
+            self.repeats_left = 0;
+        }
+        let host_rate = !variable && playing && draws_in_between(self.high_refresh(), fast);
+        if variable {
+            self.step_at_variable_rate(event_loop);
+        } else if host_rate {
             self.step_at_host_rate(event_loop);
         } else {
             self.step_at_console_rate(event_loop, playing, fast);
@@ -2819,7 +3012,7 @@ impl App {
         self.report(playing);
 
         let now = Instant::now();
-        let due = if host_rate { self.next_frame.min(self.next_host) } else { self.next_frame };
+        let due = if host_rate || variable { self.next_frame.min(self.next_host) } else { self.next_frame };
         if now < due {
             std::thread::sleep(due - now);
         }
@@ -2828,6 +3021,7 @@ impl App {
     /// the console's own pace, one picture a console frame, a few skipped
     /// while the game runs behind a presenter that waits for the display.
     fn step_at_console_rate(&mut self, event_loop: &ActiveEventLoop, playing: bool, fast: bool) {
+        let frame_time = frame_time(self.game.as_ref());
         if playing {
             if self.mouse_down && !self.aim_captured {
                 self.touch();
@@ -2841,11 +3035,11 @@ impl App {
             audio.hold();
         }
 
-        self.next_frame += FRAME_TIME;
+        self.next_frame += frame_time;
         if fast {
             self.next_frame = match self.options.fast_forward {
                 // n frames in one frame's time, never more than a frame behind
-                Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
+                Some(times) => (self.next_frame - frame_time + frame_time / times).max(Instant::now() - frame_time),
                 // nothing to wait for
                 None => Instant::now(),
             };
@@ -2864,7 +3058,7 @@ impl App {
             self.present(event_loop, false);
             // the next one a frame later, or right away after falling
             // behind, at the console's rate on average
-            self.next_shown = (self.next_shown + FRAME_TIME).max(Instant::now() - FRAME_TIME);
+            self.next_shown = (self.next_shown + frame_time).max(Instant::now() - frame_time);
             self.spent.showing.add(start.elapsed());
             self.shown.count();
         }
@@ -2873,6 +3067,7 @@ impl App {
     /// High Refresh Mode's pace: the console keeps its 59.83 Hz schedule,
     /// and the display gets a picture on every one of its own refreshes.
     fn step_at_host_rate(&mut self, event_loop: &ActiveEventLoop) {
+        let frame_time = frame_time(self.game.as_ref());
         let now = Instant::now();
         if now >= self.next_frame {
             if self.mouse_down && !self.aim_captured {
@@ -2886,7 +3081,7 @@ impl App {
             // host refresh at a time, so an interval that is not a whole
             // number of refreshes keeps its phase instead of starting over
             // at the older frame on every frame.
-            self.next_frame += FRAME_TIME;
+            self.next_frame += frame_time;
         }
         let now = Instant::now();
         if now >= self.next_host {
@@ -2896,6 +3091,91 @@ impl App {
             self.shown.count();
             self.next_host = next_host_time(self.next_host, self.host_step, Instant::now());
         }
+    }
+
+    /// High Refresh Mode by a variable step: a guest frame a host refresh,
+    /// as long in guest time as the refresh was in real time, so the guest's
+    /// clock and sound keep the real pace whatever the refresh rate. The
+    /// game moves each update by that time (zakuro_core's variable_step).
+    /// Pictures come at the display's rate, or the High Refresh Mode cap's;
+    /// a display that doesn't wait (VRR, mailbox) gets them as fast as the
+    /// game runs, up to the cap.
+    fn step_at_variable_rate(&mut self, event_loop: &ActiveEventLoop) {
+        let rate = self.settings.frame_rate;
+        if self.display_checked.elapsed() >= DISPLAY_CHECK_INTERVAL {
+            self.display_checked = Instant::now();
+            if let Some(window) = &self.window {
+                let step = monitor_step(window);
+                if step != self.display_step {
+                    log::info!("the display refreshes at {:.2} Hz now", display_hz(step));
+                    self.display_step = step;
+                    self.host_step = self.settings.high_refresh_cap.step(step);
+                }
+            }
+        }
+        let refreshes = rate.refreshes_at(display_hz(self.display_step));
+        // a lock counts the display's refreshes, which only a presenter that waits for them can
+        let lock = refreshes.filter(|_| self.backend.as_ref().is_some_and(Backend::waits_for_display));
+        if lock.is_some() && self.repeats_left > 0 {
+            // the last game frame stays up another refresh, the present waiting for it
+            self.repeats_left -= 1;
+            let start = Instant::now();
+            self.present(event_loop, false);
+            self.spent.showing.add(start.elapsed());
+            self.shown.count();
+            self.next_host = Instant::now();
+            self.next_frame = self.next_host;
+            return;
+        }
+        let now = Instant::now();
+        if lock.is_none() && now < self.next_host {
+            return;
+        }
+        // a frame never covers more than the catch-up limit, after a pause or a stall
+        let real = now.saturating_duration_since(self.last_vblank).min(CATCH_UP_LIMIT).as_secs_f64();
+        self.last_vblank = now;
+        let length = match lock {
+            // whole refreshes, the presents' jitter carried to the next frame, so the game moves exactly as long
+            // as each picture stays up
+            Some(_) => {
+                let refresh = self.display_step.as_secs_f64();
+                let owed = real + self.variable_carry;
+                lock_length(owed, refresh, &mut self.variable_carry)
+            }
+            None => {
+                self.variable_carry = 0.0;
+                real
+            }
+        };
+        if let Some(game) = &mut self.game {
+            let cycles = (length * zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64) as u64;
+            game.system.set_next_frame_cycles(cycles.max(VARIABLE_SHORTEST_CYCLES));
+        }
+        if self.mouse_down && !self.aim_captured {
+            self.touch();
+        }
+        let start = Instant::now();
+        self.emulate();
+        self.spent.emulating.add(start.elapsed());
+        self.follow_pause_menu();
+        let start = Instant::now();
+        self.present(event_loop, false);
+        self.spent.showing.add(start.elapsed());
+        self.shown.count();
+        self.next_host = match (lock, rate.cap()) {
+            // the presents keep the pace
+            (Some(refreshes), _) => {
+                self.repeats_left = refreshes - 1;
+                Instant::now()
+            }
+            // the next on the cap's schedule, or at once when this one ran past it: waiting a whole step more
+            // idled ~7 ms after every late frame at 144 Hz
+            (None, Some(hz)) => (self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz))).max(Instant::now()),
+            // Uncapped, or a lock without a presenter that waits: as soon as the last is done
+            // a lock without one keeps the lock's rate on a timer, a picture every n refreshes' time
+            (None, None) => (self.next_host + self.display_step * refreshes.unwrap_or(0)).max(Instant::now()),
+        };
+        self.next_frame = self.next_host;
     }
 
     /// the frame rate's log and the window's title, every half second.
@@ -2910,8 +3190,11 @@ impl App {
             // read even when no frame ran, so a stall drops the game's rate
             game.fps = game.rate.read(now);
             let Spent { emulating, showing } = std::mem::take(&mut self.spent);
-            log::debug!(
+            // the variable step's research build logs its pace to the file, where the player can send it
+            let level = if game.system.variable_step() { log::Level::Info } else { log::Level::Debug };
+            log::log!(
                 target: "zakuro::fps",
+                level,
                 "{:.1} frames emulated and {shown:.1} shown a second, emulating took {emulating}, showing {showing}",
                 game.fps
             );
@@ -3256,6 +3539,7 @@ impl App {
 
     /// the menus, and the actions they asked for, done
     fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
+        self.poll_move_data();
         // while the mouse aims the pointer stays hidden; the overlay would
         // otherwise show it again whenever it sets its own cursor
         let idol_icon = if self.aim_captured { Some(egui::CursorIcon::None) } else { self.idol_pointer_look() };
@@ -3324,6 +3608,8 @@ impl App {
             game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
+        let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
+            .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
@@ -3332,7 +3618,7 @@ impl App {
                     actions.extend(menus.game(
                     ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(), *rules,
                     editor_layers.clone(), editor_visibility.clone(), navigation_controls.clone(), navigation_directions, editor_widen, canvas, editor_open, editor_enabled,
-                    settings, program_id.is_some_and(|id| settings.has_own(id)),
+                    settings, program_id.is_some_and(|id| settings.has_own(id)), frame_rate_display_hz,
                 ));
                     if let Some(text) = &corner {
                         menus::corner(ui.ctx(), text);
@@ -3340,8 +3626,9 @@ impl App {
                 }
                 None => actions.extend(menus.setup(ui, settings, jobs, waiting)),
             }
+            actions.extend(menus.move_data(ui.ctx()));
             let own = program_id.is_some_and(|id| settings.has_own(id));
-            actions.extend(menus.settings(ui.ctx(), settings, own));
+            actions.extend(menus.settings(ui.ctx(), settings, own, frame_rate_display_hz));
             actions.extend(menus.game_settings(ui.ctx(), settings));
             actions.extend(menus.mod_list(ui.ctx()));
             if menus.multiplayer_open {
@@ -3813,6 +4100,22 @@ mod tests {
 
     /// fast forward shows the title's own frames only, never a picture
     /// drawn in between, whether the mode was on or off.
+    #[test]
+    fn a_lock_never_runs_the_game_faster_than_the_display() {
+        // read as 60 Hz, the display at 144: each frame is the time it took, not a 60th
+        let (refresh, real) = (1.0 / 60.0, 1.0 / 144.0);
+        let mut carry = 0.0;
+        let mut game = 0.0;
+        for _ in 0..144 {
+            game += lock_length(real + carry, refresh, &mut carry);
+        }
+        assert!((game - 1.0).abs() < 0.02, "{game}");
+        // at the rate it was read as, whole refreshes with the jitter carried
+        let mut carry = 0.0;
+        assert_eq!(lock_length(refresh * 1.1, refresh, &mut carry), refresh);
+        assert!((carry - refresh * 0.1).abs() < 1e-9);
+    }
+
     #[test]
     fn fast_forward_shows_real_frames_only() {
         assert!(draws_in_between(true, false));

@@ -28,6 +28,10 @@ _Avoid_: UprisingHack Window, UprisingHack menu, PC settings menu, preferences o
 The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, recompiles it and starts the game. Back to setup returns to it.
 _Avoid_: Library, launcher, first-run screen
 
+**Move Data Window**:
+The Frontend Menu window a portable copy shows over the Setup Screen on its first start, when UserData has no `settings.toml` and the system's folders hold the player's data. It offers to copy that data into UserData, or to start fresh ([ADR 0015](docs/adr/0015-portable-mode-and-moving-data.md)).
+_Avoid_: Migration prompt, import dialog
+
 **Screen**:
 One named menu surface the game enters; listed under Screens.
 _Avoid_: Page (except where the game's own page is meant), view, scene
@@ -197,6 +201,14 @@ _Avoid_: Patch (for an installed Mod), hack, plugin
 **Load Order**:
 The ranking of a game's enabled Mods; where two Mods change the same thing, the higher one wins.
 _Avoid_: Priority, mod stack
+
+**Portable Mode**:
+How UprisingHack runs when a `portable.txt` sits beside its executable: settings, saves, save states, Mods, cheats and the downloaded C compiler go in UserData instead of the system's folders. The Windows zip ships the marker.
+_Avoid_: Portable install, local mode
+
+**UserData**:
+The folder beside the executable that holds everything in Portable Mode.
+_Avoid_: Data folder (which also means the system's folder), portable folder
 
 **Mod List**:
 The Setup Screen's list of the game's Mods, where each is enabled or disabled and given its place in the Load Order.

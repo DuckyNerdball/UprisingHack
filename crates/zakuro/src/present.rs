@@ -12,7 +12,7 @@ use winit::window::{Window, WindowAttributes};
 
 use zakuro_gpu::backend::gl::GlPresenter;
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::{Overlay, PresentError, Presenter, RendererKind, ScreenImage, ScreenLayout, ScreenOrientation, SharedDevice};
+use zakuro_gpu::{Overlay, PresentError, PresentMode, Presenter, RendererKind, ScreenImage, ScreenLayout, ScreenOrientation, SharedDevice};
 
 // exactly one backend exists per process, so the size of the largest variant isn't worth an extra allocation to avoid
 #[allow(clippy::large_enum_variant)]
@@ -21,6 +21,8 @@ pub enum Backend {
         presenter: GlPresenter,
         context: PossiblyCurrentContext,
         surface: Surface<WindowSurface>,
+        /// does the swap wait for vblank, off with Immediate
+        waits: bool,
     },
     Vulkan(VulkanPresenter),
     /// no window output, used when a backend couldn't start but the emulator should still run
@@ -60,6 +62,7 @@ impl Backend {
                 presenter,
                 context,
                 surface,
+                ..
             } => {
                 presenter.resize(width, height);
                 surface.resize(
@@ -76,9 +79,28 @@ impl Backend {
     /// does showing a frame wait for the display, the OpenGL swap waits for vblank
     pub fn waits_for_display(&self) -> bool {
         match self {
-            Backend::OpenGl { .. } => true,
+            Backend::OpenGl { waits, .. } => *waits,
             Backend::Vulkan(presenter) => presenter.waits_for_display(),
             Backend::None => false,
+        }
+    }
+
+    /// how pictures meet the display's refreshes, None for the backend's default. OpenGL only waits for vblank or
+    /// doesn't, Immediate the one that doesn't
+    pub fn set_present_mode(&mut self, mode: Option<PresentMode>) {
+        match self {
+            Backend::OpenGl { context, surface, waits, .. } => {
+                let wait = mode != Some(PresentMode::Immediate);
+                if wait != *waits {
+                    let interval = if wait { SwapInterval::Wait(std::num::NonZeroU32::new(1).unwrap()) } else { SwapInterval::DontWait };
+                    if surface.set_swap_interval(context, interval).is_ok() {
+                        *waits = wait;
+                        log::info!("OpenGL {} for vblank", if wait { "waits" } else { "doesn't wait" });
+                    }
+                }
+            }
+            Backend::Vulkan(presenter) => presenter.set_present_mode(mode),
+            Backend::None => {}
         }
     }
 
@@ -142,6 +164,7 @@ impl Backend {
                 presenter,
                 context,
                 surface,
+                ..
             } => {
                 presenter.present(top, bottom, right, overlay)?;
                 surface
@@ -223,6 +246,7 @@ fn create_opengl(
             presenter,
             context,
             surface,
+            waits: true,
         },
     ))
 }

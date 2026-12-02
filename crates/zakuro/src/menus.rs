@@ -1,8 +1,10 @@
 //! the Setup Screen, the menu over a game and the settings, drawn w/ egui
 
 mod look;
+mod move_data;
 mod setup;
 
+pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
 
 use std::collections::HashMap;
@@ -17,7 +19,7 @@ use zakuro_core::services::keyboard::Request;
 use crate::library::{Game, Library, ICON_SIZE};
 use crate::recompile::{Job, Stage, Wanted};
 use crate::settings::{
-    game_key, CameraSource, Filter, GameSettings, Language, MicrophoneSource, Orientation, Renderer, Screens, Settings, TopShape,
+    game_key, CameraSource, Filter, FrameRate, GameSettings, Language, MicrophoneSource, Orientation, Presentation, Renderer, Screens, Settings, TopShape,
 };
 
 /// the rules of the Screen the layout editor edits, which pick its window.
@@ -75,6 +77,12 @@ pub enum Action {
     Play(PathBuf),
     /// pick the Kid Icarus dump to remember and boot
     ChooseDump,
+    /// copy the data the Move Data Window found into UserData
+    MoveData,
+    /// stop that copy, leaving everything as it was
+    CancelMoveData,
+    /// leave the system's folders be and start with an empty UserData
+    StartFresh,
     /// recompile these games of the library, one after another
     Recompile(Vec<Wanted>),
     /// download a compiler, then recompile these games of the library w/ it
@@ -325,6 +333,8 @@ pub struct Menus {
     typing: Option<(Request, String)>,
     /// the library's games to recompile once the player agrees to download a compiler for them
     pub compiler_offer: Option<Vec<Wanted>>,
+    /// the Move Data Window, on a portable copy's first start while there's data to bring over
+    pub move_data: Option<MoveData>,
     #[allow(dead_code)]
     icons: HashMap<PathBuf, egui::TextureHandle>,
     background: Background,
@@ -721,6 +731,7 @@ impl Menus {
         editor_enabled: bool,
         settings: &mut Settings,
         own: bool,
+        frame_rate_display_hz: Option<f64>,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         let ctx = ui.ctx().clone();
@@ -830,7 +841,7 @@ impl Menus {
                         menus.editor_open = !menus.editor_open;
                     }
                 }
-                tab => menus.settings_page(ui, settings, tab, &mut actions),
+                tab => menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions),
             });
             if resume {
                 actions.push(Action::Resume);
@@ -1565,7 +1576,7 @@ impl Menus {
     /// the Settings window, when open: the emulator's settings and Kid Icarus's
     /// PC Preferences together, a tab each down the side. own says the running
     /// game has settings of its own, which go over these
-    pub fn settings(&mut self, ctx: &egui::Context, settings: &mut Settings, own: bool) -> Vec<Action> {
+    pub fn settings(&mut self, ctx: &egui::Context, settings: &mut Settings, own: bool, frame_rate_display_hz: Option<f64>) -> Vec<Action> {
         let mut actions = Vec::new();
         if !self.settings_open {
             return actions;
@@ -1574,7 +1585,9 @@ impl Menus {
             self.settings_tab = SettingsTab::Game;
         }
         let before = settings.clone();
-        if self.tabbed(ctx, &SettingsTab::ALL, "Done", own, |menus, ui, tab| menus.settings_page(ui, settings, tab, &mut actions)) {
+        if self.tabbed(ctx, &SettingsTab::ALL, "Done", own, |menus, ui, tab| {
+            menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions)
+        }) {
             self.settings_open = false;
         }
         if !self.settings_open {
@@ -1589,12 +1602,12 @@ impl Menus {
     }
 
     /// a settings tab's page; the Paused menu's own tabs are drawn by it
-    fn settings_page(&mut self, ui: &mut egui::Ui, settings: &mut Settings, tab: SettingsTab, actions: &mut Vec<Action>) {
+    fn settings_page(&mut self, ui: &mut egui::Ui, settings: &mut Settings, tab: SettingsTab, frame_rate_display_hz: Option<f64>, actions: &mut Vec<Action>) {
         let before = settings.clone();
         match tab {
             SettingsTab::Game => game_tab(ui, settings, actions),
             SettingsTab::Display => {
-                display_tab(ui, settings);
+                display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
             }
             SettingsTab::KeyboardMouse => self.controls(ui, settings, crate::bindings::Device::KeyboardMouse),
@@ -1927,7 +1940,7 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action
 }
 
 /// the Display tab's emulator half: how the screens are drawn and laid out
-fn display_tab(ui: &mut egui::Ui, settings: &mut Settings) {
+fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz: Option<f64>) {
     heading(ui, "Graphics");
     egui::ComboBox::from_label("Presented with")
         .selected_text(match settings.renderer {
@@ -1943,6 +1956,27 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings) {
         resolution(ui, &mut settings.resolution);
         texture_packs(ui, &mut settings.texture_packs);
     });
+    egui::ComboBox::from_label("Presentation")
+        .selected_text(settings.presentation.name())
+        .show_ui(ui, |ui| {
+            for presentation in Presentation::ALL {
+                ui.selectable_value(&mut settings.presentation, presentation, presentation.name());
+            }
+        })
+        .response
+        .on_hover_text("V-Sync waits for each refresh. Adaptive V-Sync lets a late picture through at once and can tear. Fast V-Sync shows the newest picture at each refresh without waiting. Off shows each picture at once and can tear. Auto chooses based on the frame rate when High Refresh Mode is active. OpenGL supports V-Sync on or off.");
+    if let Some(display_hz) = frame_rate_display_hz {
+        egui::ComboBox::from_label("Frame rate")
+            .selected_text(settings.frame_rate.name(display_hz))
+            .show_ui(ui, |ui| {
+                // a lock under 30 fps would slow the game, the step being at most two console frames
+                for rate in FrameRate::ALL.into_iter().filter(|rate| rate.fits(display_hz)) {
+                    ui.selectable_value(&mut settings.frame_rate, rate, rate.name(display_hz));
+                }
+            })
+            .response
+            .on_hover_text("How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks. A cap or Uncapped can judder on displays without variable refresh.");
+    }
     heading(ui, "Screens");
     dual_screen(ui, settings);
     window_scale(ui, &mut settings.scale);
@@ -2432,7 +2466,7 @@ mod tests {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.settings(ui.ctx(), &mut settings, false);
+                menus.settings(ui.ctx(), &mut settings, false, None);
             })
             .drop_without_applying_deltas();
         }
@@ -3004,7 +3038,7 @@ mod tests {
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.game(ui, "Game", None, None, false, false, &[], 0, None, None, layers.clone(), vec![true], Vec::new(), [true; 4], 1.0, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false);
+                menus.game(ui, "Game", None, None, false, false, &[], 0, None, None, layers.clone(), vec![true], Vec::new(), [true; 4], 1.0, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
             })
             .drop_without_applying_deltas();
         }
