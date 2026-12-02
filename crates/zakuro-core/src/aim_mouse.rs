@@ -12,6 +12,7 @@ mod command_lists;
 mod menu_top;
 mod screen_transform;
 mod script_fades;
+pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
 pub use menu_top::{current_menu, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};

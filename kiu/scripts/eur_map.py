@@ -6,6 +6,7 @@ usage:
   eur_map.py build USA_CODE EUR_CODE [-o segments.json]
   eur_map.py map   USA_CODE EUR_CODE ADDR... [-s segments.json]
   eur_map.py check USA_CODE EUR_CODE [FINDINGS.md] [-s segments.json]
+  eur_map.py rust  USA_CODE EUR_CODE [eur-hooks.md] [-s segments.json] [-o eur.rs]
 
 USA_CODE and EUR_CODE are each build's code.bin (or the text segment read
 from memory, 0x00100000 up). Only the text segment is read.
@@ -27,6 +28,13 @@ check  Reads the table under "## European build (EUR)" in FINDINGS.md and
        maps each USA address: the EUR address, the words and the score
        (at least 14 of 17; data rows: the literal count) must match. Exits
        1 on any miss.
+rust   Writes the range table the port's hooks translate USA addresses by
+       (crates/zakuro-core/src/aim_mouse/region/eur.rs): the text segments as
+       lookup reads them, rodata by the pointers to it, data and bss as they
+       are, and around each address in eur-hooks.md the ranges miss, the
+       block its words agree over. Every hook address must translate to its
+       row's EUR address and back, or nothing is written and it exits 1.
+       The full code.bin of each build is read, not only the text.
 """
 import bisect
 import collections
@@ -276,8 +284,172 @@ def cmd_check(args, opts):
     return 1 if bad else 0
 
 
+RODATA_END = 0x00D32000   # data starts here in both builds
+BSS_END = 0x00F36000       # data 0x31C78 and bss 0x1D20B0 bytes in both, rounded to a page
+
+
+def hook_rows(path):
+    """(USA, EUR) of every address in eur-hooks.md's text, rodata, data and bss tables."""
+    rows, inside = [], False
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("## "):
+            inside = line.strip() in ("## Text", "## Rodata", "## Data and bss")
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if inside and len(c) >= 2 and re.fullmatch(r"0x[0-9A-F]{8}", c[0]) and re.fullmatch(r"0x[0-9A-F]{8}", c[1]):
+            rows.append((int(c[0], 16), int(c[1], 16)))
+    return rows
+
+
+def flatten(ranges):
+    """[start, end) USA ranges, a later start winning until its end, as the
+    segments' lookup reads them; ranges are (start, end, delta)"""
+    out = []
+    for start, end, delta in sorted(ranges):
+        while out and out[-1][1] > start:     # the earlier one stops where this starts
+            s, e, d = out.pop()
+            if s < start:
+                out.append((s, start, d))
+            if e > end:                       # and goes on after it
+                out.append((start, end, delta))
+                start, end, delta = end, e, d
+        out.append((start, end, delta))
+    return [r for r in out if r[0] < r[1]]
+
+
+def override(ranges, block):
+    """ranges with block (start, end, delta) laid over them"""
+    s0, e0, d0 = block
+    out = []
+    for s, e, d in ranges:
+        if e <= s0 or s >= e0:
+            out.append((s, e, d))
+            continue
+        if s < s0:
+            out.append((s, s0, d))
+        if e > e0:
+            out.append((e0, e, d))
+    out.append(block)
+    return sorted(out)
+
+
+def lookup_ranges(ranges, a):
+    i = bisect.bisect_right([r[0] for r in ranges], a) - 1
+    if i >= 0 and a < ranges[i][1]:
+        return a + ranges[i][2]
+    return None
+
+
+def cmd_rust(args, opts):
+    """the range table the hooks translate USA addresses by, as Rust"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    hooks = args[2] if len(args) > 2 else os.path.join(here, "..", "analysis", "eur-hooks.md")
+    m = get_map(args, opts)
+    # text: the segments, as their lookup reads them (the last one starting at or before an address, up to its end)
+    text = []
+    for j, (a, b, s) in enumerate(m.inv):
+        end = min(b + 1, m.inv[j + 1][0]) if j + 1 < len(m.inv) else b + 1
+        if a < end:
+            text.append((BASE + a * 4, BASE + end * 4, -s * 4))
+    text = flatten(text)
+    # rodata: the pointers read in mapped code and held in data, USA -> EUR; a run of one delta is a range
+    full = lambda p: open(p, "rb").read()
+    ub, eb = full(args[0]), full(args[1])
+    n = (RODATA_END + 0x31C78 - RODATA_END) // 4
+    du = struct.unpack_from("<%dI" % n, ub, RODATA_END - BASE)
+    de = struct.unpack_from("<%dI" % n, eb, RODATA_END - BASE)
+    pairs = collections.defaultdict(collections.Counter)
+    for uv, lst in m.rev.items():
+        for ev, k, _ in lst:
+            if TEXT_MAX <= uv < RODATA_END:
+                pairs[uv][ev - uv] += k
+    for x, y in zip(du, de):
+        if TEXT_MAX <= x < RODATA_END and TEXT_MAX <= y < RODATA_END:
+            pairs[x][y - x] += 1
+    ro, run = [], None
+    for uv in sorted(pairs):
+        d = pairs[uv].most_common(1)[0][0]
+        if run and run[2] == d:
+            run[1] = uv + 4
+        else:
+            if run:
+                ro.append(tuple(run))
+            run = [uv, uv + 4, d]
+    if run:
+        ro.append(tuple(run))
+    # between two runs of one delta, the gap takes it too; between two deltas, nothing is known
+    merged = []
+    for r in ro:
+        if merged and merged[-1][2] == r[2]:
+            merged[-1] = (merged[-1][0], r[1], r[2])
+        else:
+            merged.append(r)
+    ranges = flatten(text + merged + [(RODATA_END, BSS_END, 0)])
+    # each hook address the ranges miss or get wrong: the block around it at its own delta, as far as its words agree
+    rows = hook_rows(hooks)
+    blocks = 0
+    for ua, ea in rows:
+        if lookup_ranges(ranges, ua) == ea:
+            continue
+        d = ea - ua
+        if ua < TEXT_MAX:
+            same = lambda k: m.same(ea + 4 * k, ua + 4 * k)
+        else:
+            same = lambda k: m._word(m.U, ua + 4 * k) is not None and False
+            same = lambda k, ub=ub, eb=eb: ub[ua - BASE + 4 * k:ua - BASE + 4 * k + 4] == eb[ea - BASE + 4 * k:ea - BASE + 4 * k + 4]
+        lo = 0
+        while same(lo - 1) or same(lo - 2):
+            lo -= 1
+        hi = 0
+        while same(hi + 1) or same(hi + 2):
+            hi += 1
+        ranges = override(sorted(ranges), (ua + 4 * lo, ua + 4 * (hi + 1), d))
+        blocks += 1
+    ranges = sorted(ranges)
+    bad = [(u, e, lookup_ranges(ranges, u)) for u, e in rows if lookup_ranges(ranges, u) != e]
+    for u, e, got in bad:
+        print(f"FAIL {u:#010x}: wants {e:#010x}, the ranges give {got}", file=sys.stderr)
+    # the other way: where two ranges land on the same European bytes (a string
+    # table whose strings differ in length, a block moved into a segment), the
+    # smaller, more particular one wins
+    back = []
+    for s, e, d in sorted(ranges, key=lambda r: r[0] - r[1]):
+        back = override(back, (s + d, e + d, -d))
+    back = sorted(back)
+    for u, e in rows:
+        if lookup_ranges(back, e) != u:
+            print(f"FAIL {e:#010x} goes back to {lookup_ranges(back, e)}, not {u:#010x}", file=sys.stderr)
+            bad.append(None)
+    if bad:
+        return 1
+    out = opts.get("-o")
+    lines = [
+        "//! generated by `kiu/scripts/eur_map.py rust` from the two builds' code.bin and",
+        "//! kiu/analysis/eur-hooks.md; regenerate it, don't edit it.",
+        "",
+        "/// the European build's address of a USA one is the address plus the delta of",
+        "/// the range it is in, [start, end), sorted: the text segments eur_map anchors,",
+        "/// the blocks the linker moved around hooked code, rodata by the pointers to it,",
+        "/// and data and bss where they are in both",
+        "pub(super) const USA_TO_EUR: &[(u32, u32, i32)] = &[",
+    ] + [f"    (0x{s:08X}, 0x{e:08X}, {d}),"for s, e, d in ranges] + [
+        "];",
+        "",
+        "/// the same ranges the other way, by the European address",
+        "pub(super) const EUR_TO_USA: &[(u32, u32, i32)] = &[",
+    ] + [f"    (0x{s:08X}, 0x{e:08X}, {d})," for s, e, d in back] + ["];", ""]
+    text_out = "\n".join(lines)
+    if out:
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text_out)
+    else:
+        sys.stdout.write(text_out)
+    print(f"{len(ranges)} ranges ({len(text)} text, {len(merged)} rodata, {blocks} blocks around hook addresses), "
+          f"{len(rows)} hook addresses checked", file=sys.stderr)
+    return 0
+
+
 def main(argv):
-    if not argv or argv[0] not in ("build", "map", "check"):
+    if not argv or argv[0] not in ("build", "map", "check", "rust"):
         print(__doc__)
         return 2
     cmd, rest, args, opts = argv[0], argv[1:], [], {}
@@ -294,7 +466,7 @@ def main(argv):
     if len(args) < 2:
         print(__doc__)
         return 2
-    return {"build": cmd_build, "map": cmd_map, "check": cmd_check}[cmd](args, opts)
+    return {"build": cmd_build, "map": cmd_map, "check": cmd_check, "rust": cmd_rust}[cmd](args, opts)
 
 
 if __name__ == "__main__":
