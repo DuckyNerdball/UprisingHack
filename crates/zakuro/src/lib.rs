@@ -49,6 +49,11 @@ pub use zakuro_core::recompiled::Linked;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedLayout {
+    /// fingerprints of the port's layout the file was saved over, one per
+    /// section (`layout_sections`), absent in older files: a section that
+    /// still matches one was not edited and follows the port's layout.
+    #[serde(default)]
+    base: Vec<String>,
     /// Scripted Menu parts hidden by the editor, by screen and part, absent
     /// in older files. first, as TOML wants its values before its tables.
     #[serde(default)]
@@ -122,6 +127,139 @@ fn load_layout(data_dir: &Option<PathBuf>) -> Result<SavedLayout, String> {
     toml::from_str(&text).map_err(|error| format!("Could not read {}: {error}", path.display()))
 }
 
+/// the layout the editor starts from: the data folder's saved layout, with
+/// every section the user never edited taken from the port's layout as it
+/// is now. A section is unedited when it matches the port's layout it was
+/// saved over (the file's `base`), or, for a file saved before `base` was
+/// kept, any layout the port has shipped (`SHIPPED_SECTIONS`).
+fn editor_layout(data_dir: &Option<PathBuf>) -> Result<SavedLayout, String> {
+    Ok(over_defaults(load_layout(data_dir)?, default_layout()))
+}
+
+fn over_defaults(mut saved: SavedLayout, defaults: SavedLayout) -> SavedLayout {
+    let known: std::collections::HashSet<String> = saved.base.iter().cloned()
+        .chain(SHIPPED_SECTIONS.iter().map(|&hash| format!("{hash:016x}"))).collect();
+    // a file without a set of rules was saved before they were kept
+    let unset = |key: &SectionKey, layout: &SavedLayout| match key {
+        SectionKey::Screen(_) => false,
+        SectionKey::Pause => layout.pause.is_none(),
+        SectionKey::Dialog => layout.dialog.is_none(),
+        SectionKey::Cauldron => layout.cauldron.is_none(),
+        SectionKey::Loading => layout.loading.is_none(),
+    };
+    let edited = |key: &SectionKey, layout: &SavedLayout| !unset(key, layout) && !known.contains(&section_hash(key, layout));
+    let keys: std::collections::BTreeSet<SectionKey> = layout_sections(&saved).into_iter().chain(layout_sections(&defaults)).collect();
+    for key in keys {
+        if edited(&key, &saved) { continue; }
+        match key {
+            SectionKey::Screen(screen) => {
+                saved.layers.retain(|layer| layer.screen != screen);
+                saved.layers.extend(defaults.layers.iter().filter(|layer| layer.screen == screen).map(|layer| SavedLayer { screen, part: layer.part, to: layer.to }));
+                saved.hidden.retain(|&(at, _)| at != screen);
+                saved.hidden.extend(defaults.hidden.iter().filter(|&&(at, _)| at == screen));
+                saved.orders.retain(|order| order.screen != screen);
+                saved.orders.extend(defaults.orders.iter().filter(|order| order.screen == screen).map(|order| SavedOrder { screen, parts: order.parts.clone() }));
+            }
+            SectionKey::Pause => saved.pause = defaults.pause,
+            SectionKey::Dialog => saved.dialog = defaults.dialog,
+            SectionKey::Cauldron => saved.cauldron = defaults.cauldron.clone(),
+            SectionKey::Loading => saved.loading = defaults.loading.clone(),
+        }
+    }
+    saved
+}
+
+/// a part of a layout the port may change on its own: one Scripted Menu's
+/// moved, hidden and stacked layers, or one set of rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SectionKey {
+    Screen(usize),
+    Pause,
+    Dialog,
+    Cauldron,
+    Loading,
+}
+
+fn layout_sections(layout: &SavedLayout) -> Vec<SectionKey> {
+    let screens: std::collections::BTreeSet<usize> = layout.layers.iter().map(|layer| layer.screen)
+        .chain(layout.hidden.iter().map(|&(screen, _)| screen))
+        .chain(layout.orders.iter().map(|order| order.screen)).collect();
+    screens.into_iter().map(SectionKey::Screen)
+        .chain([SectionKey::Pause, SectionKey::Dialog, SectionKey::Cauldron, SectionKey::Loading]).collect()
+}
+
+/// a section's fingerprint: FNV-1a over its canonical TOML, so it is the
+/// same on every build.
+fn section_hash(key: &SectionKey, layout: &SavedLayout) -> String {
+    #[derive(serde::Serialize)]
+    struct ScreenSection {
+        layers: Vec<(usize, [f32; 4])>,
+        hidden: Vec<usize>,
+        orders: Vec<Vec<usize>>,
+    }
+    #[derive(serde::Serialize)]
+    struct Rules<T> { rules: Option<T> }
+    let text = match *key {
+        SectionKey::Screen(screen) => {
+            let mut layers: Vec<(usize, [f32; 4])> = layout.layers.iter().filter(|layer| layer.screen == screen).map(|layer| (layer.part, layer.to)).collect();
+            layers.sort_by_key(|&(part, _)| part);
+            let mut hidden: Vec<usize> = layout.hidden.iter().filter(|&&(at, _)| at == screen).map(|&(_, part)| part).collect();
+            hidden.sort_unstable();
+            let orders = layout.orders.iter().filter(|order| order.screen == screen).map(|order| order.parts.clone()).collect();
+            toml::to_string(&ScreenSection { layers, hidden, orders })
+        }
+        SectionKey::Pause => toml::to_string(&Rules { rules: layout.pause }),
+        SectionKey::Dialog => toml::to_string(&Rules { rules: layout.dialog }),
+        SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.clone() }),
+        SectionKey::Loading => toml::to_string(&Rules { rules: layout.loading.clone() }),
+    }.unwrap_or_default();
+    let text = format!("{key:?}\n{text}");
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// every section of every layout the port has shipped in
+/// `kiu/menu-layout.toml`, by `section_hash`, for files saved before `base`
+/// was kept. Regenerate with the ignored test `print_shipped_sections`.
+const SHIPPED_SECTIONS: &[u64] = &[
+    0x08a4d60fc9699e95,
+    0x0c5f59a2dd4197ef,
+    0x0c9d01c3def2c158,
+    0x0e8841e4f61d0ec7,
+    0x1a0ef7a60ae5300a,
+    0x1b665c21a4c7e13b,
+    0x1d9e5b063222141c,
+    0x2a1d6fc67cbaec4e,
+    0x33dd52f0bb61b762,
+    0x422ae765d82964bb,
+    0x47e115803ba6d7c8,
+    0x4cbd9e7293c835ea,
+    0x59024edb0a2c18bf,
+    0x5ddf01663ec2731b,
+    0x5e31b7662117f9cb,
+    0x5ec5d6e73445a873,
+    0x69f8a8d801ac372d,
+    0x7064aa4779ea68d5,
+    0x737fbe07992c35a9,
+    0x8fb8cbfc7a2ec229,
+    0x9477856f1f045300,
+    0x999ecb52d464a723,
+    0x9f27bb139b44dc5a,
+    0xa8829490c6923bc6,
+    0xb37de883939987d3,
+    0xbad233edaa75cc5e,
+    0xbf5277a64b72bb45,
+    0xc148a1eba5a0a82d,
+    0xca3839d07861e3db,
+    0xd9448a3d863d7d55,
+    0xdfa7103e4b2bb8eb,
+    0xe577fcf9a1f86dda,
+];
+
 fn save_layout(
     data_dir: &Option<PathBuf>,
     layers: &[(usize, usize, [f32; 4])],
@@ -135,7 +273,10 @@ fn save_layout(
     folders: &[menus::EditorFolder],
     names: &[menus::EditorName],
 ) -> Result<PathBuf, String> {
+    let defaults = default_layout();
+    let base = layout_sections(&defaults).iter().map(|key| section_hash(key, &defaults)).collect();
     let saved = SavedLayout {
+        base,
         layers: layers.iter().map(|&(screen, part, to)| SavedLayer { screen, part, to }).collect(),
         pause: Some(pause),
         dialog: Some(dialog),
@@ -244,7 +385,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
     // the editor works on the data folder's layout; a normal launch, the port's
     let (layout_overrides, pause_rules, dialog_rules, cauldron_rules, loading_rules, navigation, hidden, orders, folders, names, layout_error) = {
-        match if options.menu_editor { load_layout(&data_dir) } else { Ok(default_layout()) } {
+        match if options.menu_editor { editor_layout(&data_dir) } else { Ok(default_layout()) } {
             Ok(saved) => (
                 saved.layers.into_iter().map(|layer| (layer.screen, layer.part, layer.to)).collect(),
                 saved.pause.unwrap_or_default(),
@@ -4047,6 +4188,69 @@ mod tests {
         let loaded = load_layout(&Some(dir)).expect("a missing layout is the default");
         assert_eq!(loaded.layers.len(), default_layout().layers.len());
         assert_eq!(loaded.hidden, default_layout().hidden);
+    }
+
+    /// a layout saved from the editor before the Cauldron, Chapter Select
+    /// and the Armory changed shows the port's new layout for them in the
+    /// editor, and keeps a Screen the user moved.
+    #[test]
+    fn an_old_saved_layout_follows_the_ports_new_screens() {
+        let old: SavedLayout = toml::from_str(include_str!("testdata/menu-layout-before-pr61.toml")).expect("the old layout parses");
+        let mut edited = toml::from_str::<SavedLayout>(include_str!("testdata/menu-layout-before-pr61.toml")).unwrap();
+        edited.layers.push(SavedLayer { screen: 2, part: 0, to: [1.0, 2.0, 3.0, 4.0] });
+        let defaults = default_layout();
+        let screen = |layout: &SavedLayout, at: usize| section_hash(&SectionKey::Screen(at), layout);
+        for layout in [old, edited] {
+            let merged = over_defaults(layout, default_layout());
+            for at in [1, 18, 19, 20] {
+                assert_eq!(screen(&merged, at), screen(&defaults, at), "Screen {at} follows the port");
+            }
+            assert_eq!(merged.cauldron, defaults.cauldron, "the Cauldron follows the port");
+        }
+        let merged = over_defaults(toml::from_str::<SavedLayout>(include_str!("testdata/menu-layout-before-pr61.toml")).map(|mut layout| {
+            layout.layers.push(SavedLayer { screen: 2, part: 0, to: [1.0, 2.0, 3.0, 4.0] }); layout }).unwrap(), default_layout());
+        assert!(merged.layers.iter().any(|layer| layer.screen == 2 && layer.to == [1.0, 2.0, 3.0, 4.0]), "an edited Screen is kept");
+    }
+
+    /// a layout saved now keeps its untouched sections following the port
+    /// when the port's layout changes again, and its edits as they are.
+    #[test]
+    fn a_saved_layout_follows_later_port_changes_where_unedited() {
+        let dir = temp_data_dir("layout-base");
+        let defaults = default_layout();
+        let mut cauldron = defaults.cauldron.unwrap();
+        cauldron.rule_mut(zakuro_core::aim_mouse::CauldronRole::Top).to[0] += 7.0;
+        let layers: Vec<(usize, usize, [f32; 4])> = defaults.layers.iter().map(|layer| (layer.screen, layer.part, layer.to)).collect();
+        save_layout(&Some(dir.clone()), &layers, defaults.pause.unwrap(), defaults.dialog.unwrap_or_default(), cauldron, defaults.loading.unwrap(),
+            defaults.navigation.clone(), defaults.hidden.clone(), defaults.orders.iter().map(|order| (order.screen, order.parts.clone())).collect(), &[], &[])
+            .expect("the layout is saved");
+        // the port moves the Main Menu and its Cauldron later
+        let mut later = default_layout();
+        let moved = later.layers.iter_mut().find(|layer| layer.screen == 2).unwrap();
+        moved.to[1] += 5.0;
+        let moved = (moved.part, moved.to);
+        later.cauldron.as_mut().unwrap().rule_mut(zakuro_core::aim_mouse::CauldronRole::Bar).to[1] += 3.0;
+        let merged = over_defaults(load_layout(&Some(dir.clone())).unwrap(), later);
+        assert!(merged.layers.iter().any(|layer| layer.screen == 2 && (layer.part, layer.to) == moved), "the untouched Main Menu follows the port");
+        assert_eq!(merged.cauldron, Some(cauldron), "the edited Cauldron is kept");
+        std::fs::remove_dir_all(&dir).expect("the test's folder goes");
+    }
+
+    /// prints `SHIPPED_SECTIONS` from every `*.toml` in `ZAKURO_SHIPPED`,
+    /// the port's past `kiu/menu-layout.toml`s (`git show <commit>:kiu/menu-layout.toml`).
+    #[test]
+    #[ignore]
+    fn print_shipped_sections() {
+        let dir = std::env::var("ZAKURO_SHIPPED").expect("ZAKURO_SHIPPED names the folder of past layouts");
+        let mut hashes = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(dir).expect("the folder is read") {
+            let text = std::fs::read_to_string(entry.expect("an entry").path()).expect("a layout");
+            let layout = toml::from_str::<SavedLayout>(&text).expect("a past layout still parses");
+            for key in layout_sections(&layout) { hashes.insert(section_hash(&key, &layout)); }
+        }
+        let default = default_layout();
+        for key in layout_sections(&default) { hashes.insert(section_hash(&key, &default)); }
+        for hash in hashes { println!("    0x{hash},"); }
     }
 
     /// a damaged layout is reported, not silently treated as the default.
