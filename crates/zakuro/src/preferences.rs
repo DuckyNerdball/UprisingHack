@@ -160,11 +160,14 @@ pub struct Presentation {
     /// how many times wider the top screen's 3D view is, 1 as the game
     /// has it.
     pub field_of_view: f32,
+    /// the line of what the characters say during a chapter, under their
+    /// portraits; off hides it on either screen, the voices go on.
+    pub subtitles: bool,
 }
 
 impl Default for Presentation {
     fn default() -> Self {
-        Presentation { hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0 }
+        Presentation { hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0, subtitles: true }
     }
 }
 
