@@ -3858,6 +3858,7 @@ impl App {
         let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
+        let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
             match &game {
@@ -3871,7 +3872,7 @@ impl App {
                         menus::corner(ui.ctx(), text);
                     }
                 }
-                None => actions.extend(menus.setup(ui, settings, jobs, waiting)),
+                None => actions.extend(menus.setup(ui, settings, jobs, waiting, checking)),
             }
             actions.extend(menus.move_data(ui.ctx()));
             let own = program_id.is_some_and(|id| settings.has_own(id));
