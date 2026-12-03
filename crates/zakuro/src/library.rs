@@ -5,8 +5,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 use crate::recompile::Wanted;
 
-/// file endings of games Zakuro opens
-const GAME_FILES: [&str; 4] = ["3ds", "cci", "cxi", "cia"];
+/// file endings of games Zakuro opens, and Azahar's compressed ones (.zcci, .zcxi, .zcia)
+pub const GAME_FILES: [&str; 7] = ["3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia"];
 /// the icon's side, in pixels
 pub const ICON_SIZE: usize = 48;
 
@@ -250,7 +250,7 @@ fn folder_of(path: &Path) -> &Path {
 
 /// the update or DLC in the file at path, none when it holds neither, and why it can't be used when it can't
 fn addon(path: &Path) -> Option<Result<Addon, String>> {
-    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cia")) {
+    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cia") || extension.eq_ignore_ascii_case("zcia")) {
         return None;
     }
     let image = zakuro_fs::RomImage::open(path).ok()?;

@@ -248,7 +248,9 @@ fn recompile(
         );
         options.mods = recomp3ds::Mods { code: changes.code.as_deref(), exheader: changes.exheader.as_deref(), romfs: Some(&files) };
     }
-    build::build(rom, &options, events)
+    // 3dsrecomp reads the dump itself, a compressed one it gets unpacked
+    let rom = zakuro_fs::z3ds::readable(rom).map_err(|error| format!("the compressed dump can't be unpacked, {error}"))?;
+    build::build(&rom, &options, events)
 }
 
 /// the C Overrides recovered from Kid Icarus: Uprising (USA) and checked
