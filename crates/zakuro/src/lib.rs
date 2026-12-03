@@ -479,7 +479,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         jobs: Vec::new(),
         waiting: Vec::new(),
         compiler_check: None,
-        download_compiler: false,
+        compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
         moving: None,
@@ -857,9 +857,9 @@ struct App {
     jobs: Vec<Job>,
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
-    compiler_check: Option<std::thread::JoinHandle<Result<Toolchain, String>>>,
-    /// the player said yes to downloading a compiler for the next recompile
-    download_compiler: bool,
+    compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
+    /// what the player answered the compiler download offer w/, for the next recompile
+    compiler_choice: CompilerChoice,
     /// the remembered dump boots once its recompile is done
     boot_when_built: bool,
     /// the library is scanning the games folder for a dump to remember, for a player from b4 UprisingHack remembered one
@@ -1397,6 +1397,16 @@ impl ApplicationHandler for App {
     }
 }
 
+/// the player's answer to the compiler download offer
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CompilerChoice {
+    /// none yet, the offer shows if the check finds downloading worth it
+    Ask,
+    Download,
+    /// recompile w/ the slower compiler the offer named
+    Keep,
+}
+
 impl App {
     /// the id of the running game, none w/o one or w/ the test pattern
     fn program_id(&self) -> Option<u64> {
@@ -1483,17 +1493,17 @@ impl App {
             menus::Built::Outdated if runs => match self.play(&path) {
                 Ok(()) => {
                     log::info!("playing on the recompiled build there is, recompiling it for this UprisingHack meanwhile");
-                    self.recompile(vec![wanted], false);
+                    self.recompile(vec![wanted], CompilerChoice::Ask);
                 }
                 Err(error) => {
                     log::warn!("the recompiled build there is didn't boot, {error}, recompiling it first");
                     self.boot_when_built = true;
-                    self.recompile(vec![wanted], false);
+                    self.recompile(vec![wanted], CompilerChoice::Ask);
                 }
             },
             _ => {
                 self.boot_when_built = true;
-                self.recompile(vec![wanted], false);
+                self.recompile(vec![wanted], CompilerChoice::Ask);
             }
         }
     }
@@ -2636,9 +2646,11 @@ impl App {
     }
 
     /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
-    /// download says the player agreed to download a compiler if there's none
-    fn recompile(&mut self, games: Vec<Wanted>, download: bool) {
-        self.download_compiler |= download;
+    /// choice is the player's answer to the compiler download offer, Ask when there's been none
+    fn recompile(&mut self, games: Vec<Wanted>, choice: CompilerChoice) {
+        if choice != CompilerChoice::Ask {
+            self.compiler_choice = choice;
+        }
         for game in games {
             let running = self.jobs.iter().any(|job| job.program_id == game.program_id && !job.stage().finished());
             if !running && !self.waiting.iter().any(|waiting| waiting.program_id == game.program_id) {
@@ -2651,7 +2663,7 @@ impl App {
     /// starts the game next in line, when none is recompiling
     fn next_recompile(&mut self) {
         if self.waiting.is_empty() {
-            self.download_compiler = false;
+            self.compiler_choice = CompilerChoice::Ask;
             return;
         }
         if self.jobs.iter().any(|job| !job.stage().finished()) {
@@ -2664,23 +2676,7 @@ impl App {
             None => {
                 let data_dir = self.data_dir.clone();
                 match std::thread::Builder::new().name("compiler-check".into()).spawn(move || {
-                    let tools = compiler::tools_dir(data_dir.as_deref());
-                    let error = match compiler::available(tools.as_deref()) {
-                        Ok(compiler) => return Ok(Toolchain::Ready(compiler)),
-                        Err(error) => error,
-                    };
-                    match tools {
-                        Some(tools) if compiler::download_size().is_some() => {
-                            if compiler::can_download() {
-                                Ok(Toolchain::Download(tools))
-                            } else if let Some(zig) = compiler::earlier_zig(Some(&tools)) {
-                                Ok(Toolchain::Ready(zig))
-                            } else {
-                                Err(format!("UprisingHack needs curl or wget to download {}. {error}.", compiler::download_name()))
-                            }
-                        }
-                        _ => Err(format!("Recompiling needs a C compiler: {error}.")),
-                    }
+                    compiler::find(compiler::tools_dir(data_dir.as_deref()).as_deref())
                 }) {
                     Ok(check) => {
                         self.compiler_check = Some(check);
@@ -2690,14 +2686,17 @@ impl App {
                 }
             }
         };
-        let download = std::mem::take(&mut self.download_compiler);
-        let toolchain = match result {
-            Ok(Toolchain::Download(_)) if !download => {
-                self.menus.compiler_offer = Some(std::mem::take(&mut self.waiting));
+        // the answer stands for the whole line, so it's asked once
+        let toolchain = match (result, self.compiler_choice) {
+            (Ok(compiler::Found::Use(compiler)), _) => Toolchain::Ready(compiler),
+            (Ok(compiler::Found::Offer { tools, .. }), CompilerChoice::Download) => Toolchain::Download(tools),
+            (Ok(compiler::Found::Offer { instead: Some((compiler, _)), .. }), CompilerChoice::Keep) => Toolchain::Ready(compiler),
+            (Ok(compiler::Found::Offer { instead, .. }), _) => {
+                let instead = instead.map(|(_, name)| name);
+                self.menus.compiler_offer = Some((std::mem::take(&mut self.waiting), instead));
                 return;
             }
-            Ok(toolchain) => toolchain,
-            Err(error) => {
+            (Err(error), _) => {
                 self.menus.message = Some(error);
                 self.waiting.clear();
                 return;
@@ -2979,8 +2978,9 @@ impl App {
                     self.choose_dump(path, true);
                 }
             }
-            Action::Recompile(games) => self.recompile(games, false),
-            Action::DownloadCompiler(games) => self.recompile(games, true),
+            Action::Recompile(games) => self.recompile(games, CompilerChoice::Ask),
+            Action::DownloadCompiler(games) => self.recompile(games, CompilerChoice::Download),
+            Action::KeepCompiler(games) => self.recompile(games, CompilerChoice::Keep),
             Action::Mods(wanted) => {
                 let Some(data_dir) = &self.data_dir else {
                     self.menus.message = Some("Mods need a data folder.".to_owned());
