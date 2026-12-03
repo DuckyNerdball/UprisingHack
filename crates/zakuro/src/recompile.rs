@@ -11,7 +11,7 @@ use recomp3ds::build::{self, Event};
 use recomp3ds::compile::{Compiler, Pace};
 use recomp3ds::overrides::Pinned;
 
-/// the compiler a recompile uses, one that's there, or Zig, downloaded first into this tools folder
+/// A compiler already on disk or a tools folder for the managed download.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Toolchain {
     Ready(Compiler),
@@ -120,7 +120,7 @@ impl Job {
                             state.stage = Stage::Downloading(fraction);
                         }
                     };
-                    let downloaded = crate::zig::download(&tools, &arrived, &stop);
+                    let downloaded = crate::compiler::download(&tools, &arrived, &stop);
                     if let Ok(mut state) = progress.lock() {
                         state.stage = Stage::Generating;
                     }
@@ -182,19 +182,19 @@ impl Job {
 
 /// recompiles the game at rom w/ the update beside it and the mods in data_dir, w/o a window, for RecompLauncher's setup step
 /// it prints how far it is as `progress <0 to 1> <what>` lines, the launcher shows them under the step,
-/// and downloads Zig first when the computer has no C compiler, the player having asked for the setup
+/// and downloads the managed compiler if needed
 pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
     let title = zakuro_fs::Title::load(rom).map_err(|error| format!("it is not a decrypted 3DS game UprisingHack can read, {error}"))?;
     let program_id = title.program_id();
     drop(title);
     let update = crate::library::addons_beside(rom).and_then(|(update, _, _)| update).map(|update| update.path);
-    let toolchain = match recomp3ds::compile::check(None) {
+    let toolchain = match crate::compiler::system() {
         Ok(compiler) => Toolchain::Ready(compiler),
-        Err(error) => match crate::zig::tools_dir(data_dir) {
-            Some(tools) => match crate::zig::installed(&tools) {
+        Err(error) => match crate::compiler::tools_dir(data_dir) {
+            Some(tools) => match crate::compiler::installed(&tools) {
                 Some(compiler) => Toolchain::Ready(compiler),
-                None if crate::zig::download_size().is_some() && crate::zig::can_download() => Toolchain::Download(tools),
-                None => return Err(format!("recompiling needs a C compiler, gcc or clang, or curl or wget to download one: {error}")),
+                None if crate::compiler::download_size().is_some() && crate::compiler::can_download() => Toolchain::Download(tools),
+                None => return Err(format!("recompiling needs a C compiler or curl or wget to download one: {error}")),
             },
             None => return Err(format!("recompiling needs a C compiler: {error}")),
         },

@@ -684,7 +684,7 @@ impl Menus {
                                     }
                                     _ => {
                                         let label = if game.recompiled { "Recompile again" } else { "Recompile" };
-                                        if ui.button(label).on_hover_text("Turn the game's code into native code with 3dsrecomp, which makes it run faster. It takes around 25 minutes and needs a C compiler, gcc or clang, or Zig, which UprisingHack offers to download when the computer has neither.").clicked() {
+                                        if ui.button(label).on_hover_text("Turn the game's code into native code with 3dsrecomp. UprisingHack can download a C compiler if needed.").clicked() {
                                             actions.push(Action::Recompile(vec![game.wanted()]));
                                         }
                                         if let Some(Stage::Failed(error)) = job.map(Job::stage) {
@@ -2214,7 +2214,8 @@ impl Menus {
     /// asks whether to download a compiler, since there's none to recompile w/
     pub fn compiler_offer(&mut self, ctx: &egui::Context) -> Option<Action> {
         let games = self.compiler_offer.clone()?;
-        let size = crate::zig::download_size().map_or_else(String::new, |size| format!(", {} MB to download and around 400 MB once unpacked", size / 1_000_000));
+        let compiler = crate::compiler::download_name();
+        let size = crate::compiler::download_size().map_or_else(String::new, |size| format!(" ({} MB download)", size / 1_000_000));
         let mut action = None;
         egui::Window::new("Recompile")
             .collapsible(false)
@@ -2222,7 +2223,7 @@ impl Menus {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(format!(
-                    "Recompiling needs a C compiler, and UprisingHack didn't find one on this computer. It can download Zig, a compiler that needs no installing, into its own folder{size}."
+                    "UprisingHack can download {compiler}{size} into its own tools folder to recompile the game."
                 ));
                 ui.horizontal(|ui| {
                     if ui.button("Download it and recompile").clicked() {

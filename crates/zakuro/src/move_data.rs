@@ -27,7 +27,7 @@ impl Places {
         Places::from_vars(|name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from))
     }
 
-    /// the same places settings::path, default_data_dir and zig::tools_dir pick, from the variables `var` gives.
+    /// the same places settings::path, default_data_dir and compiler::tools_dir pick, from the variables `var` gives.
     /// the old zakuro folders don't count: app_dir::in_place copies them over only when the port isn't portable
     fn from_vars(var: impl Fn(&str) -> Option<PathBuf>) -> Places {
         let name = crate::app_dir::NAME;

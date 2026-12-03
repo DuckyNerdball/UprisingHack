@@ -78,7 +78,7 @@ options:
   --menu-editor                    open the developer layout editor (F2 toggles)
   --recompile                      recompile the game without a window and
                                    quit, printing progress lines (downloads
-                                   Zig first when there is no C compiler)
+                                   the managed compiler first if needed)
   --fullscreen                     start in full screen
   --at <x,y>                       open the window there, so full screen is on that screen
   --focus-pad                      controllers only play while the window is in front
