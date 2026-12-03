@@ -2836,7 +2836,7 @@ fn foreground_materials(system: &mut System, model: u32, moved: &mut Vec<(u32, V
 }
 
 fn set_clip(system: &mut System, drawing: Drawing, moved: Vec<(u32, Vec<u8>)>) {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     let enabled = system.aim_mouse.as_ref().unwrap().menu_top.clip.is_some();
     call_here(system, SCISSOR, manager, u32::from(enabled), drawing, moved);
     let sp = system.cpu.regs[13] - 0x20;
@@ -3223,7 +3223,7 @@ fn screen_of(id: u8) -> Option<usize> {
 
 /// the MENUID the game has current, none outside a menu.
 pub fn current_menu(system: &mut System) -> Option<u8> {
-    let holder = read_word(system, MENU_SLOT);
+    let holder = read_fixed(system, MENU_SLOT);
     if holder == 0 || !system.memory.is_readable(holder, 0x10) || read_code(system, holder) != MENU_HOLDER { return None; }
     let body = read_word(system, holder + 0xC);
     if body == 0 || !system.memory.is_readable(body, 0x730) || read_code(system, body) != MENU_BODY { return None; }
@@ -3282,7 +3282,7 @@ pub(super) fn bottom_text(system: &mut System) {
 }
 
 fn target(system: &mut System, eye: u32, step: usize, mut moved: Vec<(u32, Vec<u8>)>) {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     change(system, &mut moved, manager + 0x210, &eye.to_le_bytes());
     call_here(system, 0x00916588, manager, eye, Drawing::MenuTop(step), moved);
 }
@@ -3352,7 +3352,7 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         mouse.menu_top.duration = system.frames.saturating_sub(mouse.menu_top.started);
         mouse.menu_top.active = None;
         mouse.menu_top.drawn = Some((system.frames, index, object, mouse.widen));
-        let manager = read_word(system, VSYNC_MANAGER);
+        let manager = read_fixed(system, VSYNC_MANAGER);
         let view = [0x44, 0x48, 0x4C, 0x50].map(|at| read_word(system, top + at));
         if manager != 0 {
             call_here(system, SET_VIEWPORT, manager, view[0], Drawing::MenuTop(usize::MAX), Vec::new());

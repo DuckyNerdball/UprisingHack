@@ -39,7 +39,7 @@ fn read_word(system: &mut System, at: u32) -> u32 {
 /// at CLEAR_COMMAND_LIST: a list still on its native buffer moves to a
 /// roomier one before the game takes its buffer and size.
 pub(super) fn make_room(system: &mut System) {
-    let list = read_word(system, GX_STATE + BOUND_LIST);
+    let list = super::read_fixed(system, GX_STATE + BOUND_LIST);
     if list == 0 || !system.memory.is_readable(list, LIST_SIZE + 4) || read_word(system, list + LIST_SIZE) != NATIVE_SIZE {
         return;
     }

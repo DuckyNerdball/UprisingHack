@@ -87,7 +87,7 @@ const PATCH_PACING: (u32, u32) = (60, 1);
 /// sets the vsync manager's frame rate and swap interval from one pacing to
 /// the other, where it is made and holds `from`; anything else stays.
 fn set_pacing(system: &mut System, from: (u32, u32), to: (u32, u32)) -> bool {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 || (read_word(system, manager + RATE), read_word(system, manager + INTERVAL)) != from {
         return false;
     }

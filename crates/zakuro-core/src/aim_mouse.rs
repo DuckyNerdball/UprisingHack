@@ -900,6 +900,8 @@ fn outline_dialog(system: &mut System, object: u32, found: Found) -> Option<Vec<
 /// root), each node's left at +8, right at +0xC, ending at the head,
 /// its kind at +0x14 and what it keeps at +0. 0 for none.
 fn kept_of_kind(system: &mut System, part: u32, kind: u32) -> u32 {
+    // a kind is the address of a static of the game's, keyed by the running build's
+    let kind = region::game(system, kind);
     let head = part + 0x1A8;
     let (mut found, mut node) = (head, read_word(system, part + 0x1AC));
     for _ in 0..64 {
@@ -2996,7 +2998,7 @@ fn apply_circle_pad(system: &mut System) {
     if !system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.circle_pad_only) {
         return;
     }
-    let save = read_word(system, SAVE);
+    let save = read_fixed(system, SAVE);
     if save == 0 || !system.memory.is_writable(save + MOVE_WITH, 1) {
         return;
     }
@@ -3023,7 +3025,7 @@ fn reapply_circle_pad(system: &mut System) {
     if !aim_mouse.circle_pad_only || !aim_mouse.in_battle(frame) {
         return;
     }
-    let save = read_word(system, SAVE);
+    let save = read_fixed(system, SAVE);
     if save == 0 || !system.memory.is_readable(save + MOVE_WITH, 1) {
         return;
     }
@@ -3634,7 +3636,8 @@ fn outline_menu(system: &mut System, pc: u32) {
                 let (layer, element) = (read_word(system, at), read_word(system, at + 4));
                 let part = if layer != 0 && element != u32::MAX { read_word(system, layer + LAYER_PART) } else { 0 };
                 if part != 0 {
-                    system.memory.write_bytes(at + 0x18, &PART_KEY.to_le_bytes());
+                    let key = region::game(system, PART_KEY);
+                    system.memory.write_bytes(at + 0x18, &key.to_le_bytes());
                     call_here(system, PART_LOOKUP, part, at + 0x18, Drawing::Menu(1, index), Vec::new());
                     system.cpu.regs[13] = at;
                     return;
@@ -3800,7 +3803,7 @@ fn next_menu_call(system: &mut System, index: usize, object: u32, at: u32) {
                     // Controls' setup (0x00242360) opens on More Controls
                     // when the remembered Row is Try It!'s, as coming back
                     // from it: no frame of Controls first
-                    let menus = read_word(system, CONTROLS_MEMORY);
+                    let menus = read_fixed(system, CONTROLS_MEMORY);
                     if menus != 0 {
                         system.memory.write_bytes(menus + CONTROLS_REMEMBERED, &CONTROLS_TRY_IT.to_le_bytes());
                     }
@@ -4131,7 +4134,7 @@ fn top_text_viewport(system: &mut System, place: u32) {
         system.memory.write_bytes(at, if place == TOP_TEXT { &game } else { &part });
     }
     let viewport = if place == TOP_TEXT { whole } else { smaller };
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 {
         return;
     }
@@ -4159,7 +4162,7 @@ fn cauldron_drawn(system: &mut System) {
     else {
         return;
     };
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 {
         return;
     }
@@ -4885,12 +4888,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_region_boots_and_all_but_the_japanese_code_is_hooked() {
-        for id in [PROGRAM_ID, UNDUB_PROGRAM_ID, EUR_PROGRAM_ID] {
-            assert!(kid_icarus(id) && ported(id) && unported_region(id).is_none());
+    fn every_region_boots_and_is_hooked() {
+        for id in PROGRAM_IDS {
+            assert!(kid_icarus(id) && ported(id));
         }
-        assert_eq!(unported_region(JPN_PROGRAM_ID), Some("Japanese"));
-        assert!(kid_icarus(JPN_PROGRAM_ID) && !ported(JPN_PROGRAM_ID));
         assert!(!kid_icarus(0x0004_0000_0003_0700));
     }
 
