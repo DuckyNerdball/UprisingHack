@@ -76,7 +76,8 @@ On the setup screen, drop `kiu/dumps/kiu.cci` on the window or press
 takes around 10 minutes and needs a C compiler. Zakuro uses gcc or clang
 when it finds one, and otherwise offers to download Zig into its own folder.
 When 3dsrecomp or the C Overrides change, the next launch recompiles again
-by itself. Until a recompile is done the game can run in the interpreter,
+by default. You can turn this off in the Settings Window under **Game**.
+Until a recompile is done the game can run in the interpreter,
 well below full speed.
 
 ## 5. Optional: the 60 FPS patch
@@ -108,7 +109,8 @@ the game, so the patched code runs at full speed. When the script changes
 git pull
 ```
 
-Then rebuild. The next launch recompiles the game if the update needs it.
+Then rebuild. With **Automatically recompile on startup** enabled, the next
+launch recompiles the game if the update needs it.
 
 ## Working on the recompiler
 

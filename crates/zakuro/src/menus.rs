@@ -1905,6 +1905,8 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             actions.push(Action::ChooseDump);
         }
     });
+    ui.checkbox(&mut settings.recompile_on_startup, "Automatically recompile on startup")
+        .on_hover_text("When off, startup uses a compatible build or opens the Setup Screen, where you can recompile manually.");
     heading(ui, "Emulation");
     language(ui, &mut settings.language, program_id);
     egui::ComboBox::from_label("Cameras")

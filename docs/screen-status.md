@@ -68,6 +68,12 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | Own F2 editor. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. |
 
+## Frontend Menus
+
+| Screen | Layerized | Controller | Mouse | Rearranged | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Settings Window | — | — | — | — | The Game tab has an Automatically recompile on startup checkbox. |
+
 ## Not registered yet
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
