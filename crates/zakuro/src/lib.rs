@@ -2673,6 +2673,8 @@ impl App {
                         Some(tools) if compiler::download_size().is_some() => {
                             if compiler::can_download() {
                                 Ok(Toolchain::Download(tools))
+                            } else if let Some(zig) = compiler::earlier_zig(Some(&tools)) {
+                                Ok(Toolchain::Ready(zig))
                             } else {
                                 Err(format!("UprisingHack needs curl or wget to download {}. {error}.", compiler::download_name()))
                             }

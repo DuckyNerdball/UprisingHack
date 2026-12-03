@@ -193,7 +193,10 @@ pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
         Ok(compiler) => Toolchain::Ready(compiler),
         Err(error) => match tools {
             Some(tools) if crate::compiler::download_size().is_some() && crate::compiler::can_download() => Toolchain::Download(tools),
-            Some(_) => return Err(format!("recompiling needs a C compiler or curl or wget to download one: {error}")),
+            Some(tools) => match crate::compiler::earlier_zig(Some(&tools)) {
+                Some(zig) => Toolchain::Ready(zig),
+                None => return Err(format!("recompiling needs a C compiler or curl or wget to download one: {error}")),
+            },
             None => return Err(format!("recompiling needs a C compiler: {error}")),
         },
     };
