@@ -250,6 +250,7 @@ const SHIPPED_SECTIONS: &[u64] = &[
     0x999ecb52d464a723,
     0x9f27bb139b44dc5a,
     0xa8829490c6923bc6,
+    0xaecf6ad61e8b1fe4,
     0xb37de883939987d3,
     0xbad233edaa75cc5e,
     0xbf5277a64b72bb45,

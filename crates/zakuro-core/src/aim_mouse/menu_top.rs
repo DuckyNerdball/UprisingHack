@@ -657,9 +657,12 @@ fn hint_extra(kind: usize) -> Option<[f32; 4]> {
 const CONTROL_SCALE: f32 = 0.6;
 const HINT_SCALE: f32 = 0.7 * CONTROL_SCALE;
 
+/// Birthday Entry's row: one mesh, cut into its Controls.
+const BIRTHDAY_ENTRY: usize = 33;
+
 /// Controls cut from one shared Board rather than separated meshes.
 fn board_cut(index: usize) -> bool {
-    (4..=11).contains(&index) || armory_board(index)
+    (4..=11).contains(&index) || index == BIRTHDAY_ENTRY || armory_board(index)
 }
 
 /// Whether a cut Screen's Controls are also drawn cut at their boxes.
