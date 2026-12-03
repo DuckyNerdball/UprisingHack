@@ -16,11 +16,80 @@ pub fn download_name() -> &'static str {
 }
 
 /// the computer's own compiler (or CC's), at -O1 like the downloaded one, so every build is the same
-pub fn system() -> Result<Compiler, String> {
-    if cfg!(windows) && !std::env::var("CC").is_ok_and(|cc| !cc.trim().is_empty()) {
-        return Err("LLVM-MinGW Clang is not installed".to_owned());
-    }
+#[cfg(not(windows))]
+fn system() -> Result<Compiler, String> {
     recomp3ds::compile::check(None).map(|compiler| compiler.optimizing(Optimization::O1))
+}
+
+#[cfg(windows)]
+fn system() -> Result<Compiler, String> {
+    let configured = std::env::var("CC").is_ok_and(|cc| !cc.trim().is_empty());
+    let candidates = configured.then(Compiler::find).flatten().into_iter().chain([
+        Compiler::new("gcc", &[]),
+        Compiler::new("clang", &[]),
+        Compiler::new("cc", &[]),
+        Compiler::new("zig", &["cc"]),
+    ])
+    .chain(std::env::var_os("ProgramFiles").filter(|dir| !dir.is_empty()).map(|dir| {
+        Compiler::new(PathBuf::from(dir).join("LLVM/bin/clang.exe"), &[])
+    }));
+    candidates.filter_map(probe).next().ok_or_else(|| "No installed C compiler could build a Windows DLL".to_owned())
+}
+
+#[cfg(windows)]
+fn probe(compiler: Compiler) -> Option<Compiler> {
+    use recomp3ds::compile::{Pace, compile};
+
+    if !compiler.runs() {
+        return None;
+    }
+    let compiler = compiler.optimizing(Optimization::O1);
+    // A version check alone accepts compilers with missing linkers or SDKs.
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = std::env::temp_dir().join(format!("uprising-compiler-{}-{nonce}", std::process::id()));
+    if let Err(error) = std::fs::create_dir(&dir) {
+        log::warn!("Could not create compiler probe directory: {error}");
+        return None;
+    }
+    let source = "probe.c";
+    let arch = if cfg!(target_arch = "aarch64") { "__aarch64__" } else { "__x86_64__" };
+    let result = std::fs::write(
+        dir.join(source),
+        format!("#if !defined(_WIN32) || !defined({arch})\n#error Wrong compiler target\n#endif\n#include <stdint.h>\n__declspec(dllexport) uint32_t probe(void) {{ return 0; }}\n"),
+    )
+    .map_err(|error| error.to_string())
+    .and_then(|()| compile(&compiler, &dir, &[source.to_owned()], &dir.join("probe.dll"), &|_, _| true, Pace::Full));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = result {
+        log::debug!("Compiler probe failed for {}: {error}", compiler.describe());
+        return None;
+    }
+    Some(compiler)
+}
+
+pub fn available(tools: Option<&Path>) -> Result<Compiler, String> {
+    system().or_else(|error| {
+        let managed = tools.and_then(installed);
+        #[cfg(windows)]
+        let managed = managed.or_else(|| previously_downloaded_zig(tools));
+        managed.ok_or(error)
+    })
+}
+
+/// Windows builds before LLVM-MinGW kept Zig under the same tools directory.
+#[cfg(windows)]
+fn previously_downloaded_zig(tools: Option<&Path>) -> Option<Compiler> {
+    let local_tools = std::env::var_os("LOCALAPPDATA")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join(crate::app_dir::NAME).join("tools"));
+    let zig = format!("zig-{VERSION}/zig.exe");
+    let active = tools.map(|tools| tools.join(&zig));
+    let local = local_tools.filter(|local| Some(local.as_path()) != tools).map(|tools| tools.join(&zig));
+    [active, local]
+        .into_iter()
+        .flatten()
+        .filter(|program| program.is_file())
+        .find_map(|program| probe(Compiler::new(program, &["cc"])))
 }
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself

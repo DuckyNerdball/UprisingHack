@@ -13,7 +13,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 ## Download
 
-Get [**v0.3.1**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.3.1), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
+Get [**v0.4.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.4.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, Europe, 0004000000030200, or Japan, 0004000000030000). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
@@ -23,8 +23,10 @@ The Japanese game is always in Japanese, and its Mods go in `mods/00040000000300
 
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
-3. UprisingHack recompiles the game and starts it when it's done. On Windows it offers to download LLVM-MinGW Clang for this step. Recompile time depends on your computer.
+3. UprisingHack recompiles the game and starts it when it's done. On Windows it checks `CC`, looks for GCC, Clang, `cc`, or Zig on `PATH`, and checks the standard LLVM installation folder. It also reuses compilers downloaded by earlier UprisingHack releases, including Zig. The download prompt is a fallback when no usable compiler is found. Recompile time depends on your computer.
 4. From then on, `UprisingHack.exe` starts the game straight away. After an update that changes the recompiled code, it still starts the game on the code it has and recompiles in the background, switching the game to the new code when that's done. Only if the old code can't run on the new version does it recompile first. Press **Esc** or **F12** (or **Home**, or **Select + Start** together, on a controller) to open the UprisingHack menu over the game, and **Back to setup** on the Paused tab for the setup screen. In a battle, **Enter** opens the game's own pause menu, and **Backspace** goes back in its menus.
+
+To skip automatic recompilation, open the Settings Window, select **Game**, and clear **Automatically recompile on startup**. UprisingHack starts with a compatible build when one is available. Otherwise, it opens the Setup Screen, where you can recompile manually or play without recompiling.
 
 With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump and recompiles the game once per release, so Play goes straight into the recompiled game. From a terminal, `UprisingHack --recompile <dump>` does the same without a window.
 
@@ -75,7 +77,7 @@ To leave only some parts below, set any of these environment variables to `0`:
 
 ### High Refresh Mode
 
-The game runs at 60 FPS, and on a faster display it updates once per refresh, at the right speed: 120 Hz, 144 Hz and VRR all work. The port applies the 60 FPS patch by itself when the game starts, so the 60 FPS Mod isn't needed (an installed one still works). Under **Settings**, **Display**, **Frame rate** picks every refresh, every 2nd or 3rd, a cap from 90 to 240 fps, or Uncapped; **Presentation** picks how frames reach the screen. A game whose code the patch doesn't match, such as another region or a code mod, keeps the console's own timing ([ADR 0016](docs/adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
+The game runs at 60 FPS, and on a faster display it updates once per refresh, at the right speed: 120 Hz, 144 Hz and VRR all work. The port applies the 60 FPS patch by itself when the game starts, so the 60 FPS Mod isn't needed (an installed one still works). Under **Settings**, **Display**, **Frame rate** picks every refresh, every 2nd or 3rd, a cap from 90 to 240 fps, or Uncapped; **Presentation** picks how frames reach the screen. A game whose code the patch doesn't match, such as one changed by a code mod, keeps the console's own timing ([ADR 0016](docs/adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
 
 ### Stick and gyro aim
 

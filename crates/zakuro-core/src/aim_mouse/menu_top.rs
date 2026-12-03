@@ -3223,6 +3223,12 @@ fn screen_of(id: u8) -> Option<usize> {
     screens.next().is_none().then_some(first)
 }
 
+/// The game's current Scripted Menu when its MENUID identifies a single Screen.
+pub fn current_scripted_screen(system: &mut System) -> Option<Screen> {
+    let index = screen_of(current_menu(system)?)?;
+    Some(ScreenTransform::scripted(index).id)
+}
+
 /// the MENUID the game has current, none outside a menu.
 pub fn current_menu(system: &mut System) -> Option<u8> {
     let holder = read_fixed(system, MENU_SLOT);

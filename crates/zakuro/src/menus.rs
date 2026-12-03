@@ -559,7 +559,7 @@ impl Menus {
                     let outdated = idle(library.games.iter().filter(|game| game.outdated).map(Game::wanted), jobs, waiting);
                     if !outdated.is_empty() {
                         let recompile = ui.button(format!("Recompile outdated ({})", outdated.len())).on_hover_text(
-                            "These games were recompiled by an older version of UprisingHack. Recompiling them again gives them its improvements. They go one at a time, around 25 minutes each, and games can be played meanwhile.",
+                            "These games were recompiled by an older version of UprisingHack. Recompiling them again gives them its improvements. They go one at a time, around 10 minutes each, and games can be played meanwhile.",
                         );
                         if recompile.clicked() {
                             actions.push(Action::Recompile(outdated));
@@ -1905,6 +1905,8 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             actions.push(Action::ChooseDump);
         }
     });
+    ui.checkbox(&mut settings.recompile_on_startup, "Automatically recompile on startup")
+        .on_hover_text("When off, startup uses a compatible build or opens the Setup Screen, where you can recompile manually.");
     heading(ui, "Emulation");
     language(ui, &mut settings.language, program_id);
     egui::ComboBox::from_label("Cameras")

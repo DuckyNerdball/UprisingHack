@@ -188,14 +188,12 @@ pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
     let program_id = title.program_id();
     drop(title);
     let update = crate::library::addons_beside(rom).and_then(|(update, _, _)| update).map(|update| update.path);
-    let toolchain = match crate::compiler::system() {
+    let tools = crate::compiler::tools_dir(data_dir);
+    let toolchain = match crate::compiler::available(tools.as_deref()) {
         Ok(compiler) => Toolchain::Ready(compiler),
-        Err(error) => match crate::compiler::tools_dir(data_dir) {
-            Some(tools) => match crate::compiler::installed(&tools) {
-                Some(compiler) => Toolchain::Ready(compiler),
-                None if crate::compiler::download_size().is_some() && crate::compiler::can_download() => Toolchain::Download(tools),
-                None => return Err(format!("recompiling needs a C compiler or curl or wget to download one: {error}")),
-            },
+        Err(error) => match tools {
+            Some(tools) if crate::compiler::download_size().is_some() && crate::compiler::can_download() => Toolchain::Download(tools),
+            Some(_) => return Err(format!("recompiling needs a C compiler or curl or wget to download one: {error}")),
             None => return Err(format!("recompiling needs a C compiler: {error}")),
         },
     };

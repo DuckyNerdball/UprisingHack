@@ -15,7 +15,7 @@ mod script_fades;
 pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
-pub use menu_top::{current_menu, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};
+pub use menu_top::{current_menu, current_scripted_screen, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};
 pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LoadingRole, LoadingRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
 use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 

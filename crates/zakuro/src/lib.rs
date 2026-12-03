@@ -477,6 +477,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         },
         jobs: Vec::new(),
         waiting: Vec::new(),
+        compiler_check: None,
         download_compiler: false,
         boot_when_built: false,
         adopting_dump: false,
@@ -855,6 +856,7 @@ struct App {
     jobs: Vec<Job>,
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
+    compiler_check: Option<std::thread::JoinHandle<Result<Toolchain, String>>>,
     /// the player said yes to downloading a compiler for the next recompile
     download_compiler: bool,
     /// the remembered dump boots once its recompile is done
@@ -1360,7 +1362,7 @@ impl ApplicationHandler for App {
             WindowEvent::DroppedFile(path) => {
                 self.menus.setup.dropping = false;
                 if self.game.is_none() && self.menus.move_data.is_none() {
-                    self.choose_dump(path);
+                    self.choose_dump(path, true);
                 }
             }
             WindowEvent::RedrawRequested => self.step(event_loop),
@@ -1458,22 +1460,23 @@ impl App {
         }
     }
 
-    /// boots the remembered dump when its recompiled code is this UprisingHack's, else recompiles it first, w/ the Setup Screen showing meanwhile
-    /// a build made by another UprisingHack but from a 3dsrecomp generation this one runs boots as it is, w/ the
-    /// recompile going on behind the game, which switches to the new code when it's done; it costs seconds when
-    /// the C comes out the same. only no build, or one too old to run, keeps the Setup Screen up meanwhile
-    fn boot_dump(&mut self) {
+    /// boots the remembered dump with a compatible build, optionally recompiling it when needed
+    fn boot_dump(&mut self, allow_recompile: bool) {
         let Some(program_id) = self.check_dump() else { return };
         let Some(path) = self.settings.dump.clone() else { return };
-        let wanted = Wanted { program_id, path: path.clone() };
-        let runs = zakuro_core::recompiled::installed(program_id).is_some_and(|code| !zakuro_core::recompiled::outdated(&code));
         let built = self.menus.setup.built;
-        match built {
-            menus::Built::Current => {
+        let runs = built == menus::Built::Current || (built == menus::Built::Outdated
+            && zakuro_core::recompiled::installed(program_id).is_some_and(|code| !zakuro_core::recompiled::outdated(&code)));
+        if built == menus::Built::Current || !allow_recompile {
+            if runs {
                 if let Err(error) = self.play(&path) {
                     self.menus.message = Some(error);
                 }
             }
+            return;
+        }
+        let wanted = Wanted { program_id, path: path.clone() };
+        match built {
             menus::Built::Outdated if runs => match self.play(&path) {
                 Ok(()) => {
                     log::info!("playing on the recompiled build there is, recompiling it for this UprisingHack meanwhile");
@@ -1493,7 +1496,7 @@ impl App {
     }
 
     /// remembers the dump at path when it's Kid Icarus, and boots it; says why on the Setup Screen when it isn't
-    fn choose_dump(&mut self, path: PathBuf) {
+    fn choose_dump(&mut self, path: PathBuf, allow_recompile: bool) {
         let program_id = match library::read_dump(&path) {
             Ok(program_id) => program_id,
             Err(problem) => {
@@ -1510,7 +1513,7 @@ impl App {
         }
         self.settings.dump = Some(path);
         self.save_settings();
-        self.boot_dump();
+        self.boot_dump(allow_recompile);
     }
 
     /// starts copying the data the Move Data Window found into UserData
@@ -1556,7 +1559,7 @@ impl App {
                 self.apply_settings();
                 show_log_window(self.settings.show_log);
                 if self.settings.dump.is_some() {
-                    self.boot_dump();
+                    self.boot_dump(self.settings.recompile_on_startup);
                 } else if let Some(folder) = self.settings.games.clone() {
                     self.library.scan(&folder);
                     self.adopting_dump = true;
@@ -1590,7 +1593,7 @@ impl App {
                 }
             }
         } else {
-            self.boot_dump();
+            self.boot_dump(self.settings.recompile_on_startup);
         }
         if self.options.profile {
             if let Some(game) = &mut self.game {
@@ -1783,7 +1786,7 @@ impl App {
         if let (None, Some(found)) = (&self.settings.dump, library::ported_dump(&self.library.games)) {
             let path = found.path.clone();
             log::info!("remembering {} as the dump to boot", path.display());
-            self.choose_dump(path);
+            self.choose_dump(path, self.settings.recompile_on_startup);
         }
     }
 
@@ -2606,34 +2609,10 @@ impl App {
         winit::dpi::LogicalSize::new(width * self.scale, height * self.scale).into()
     }
 
-    /// Select a compiler or offer to download the managed toolchain.
-    fn toolchain(&mut self, games: &[Wanted]) -> Option<Toolchain> {
-        let tools = compiler::tools_dir(self.data_dir.as_deref());
-        let error = match compiler::system() {
-            Ok(compiler) => return Some(Toolchain::Ready(compiler)),
-            Err(error) => error,
-        };
-        if let Some(compiler) = tools.as_deref().and_then(compiler::installed) {
-            return Some(Toolchain::Ready(compiler));
-        }
-        match tools {
-            Some(tools) if self.download_compiler && compiler::download_size().is_some() && compiler::can_download() => return Some(Toolchain::Download(tools)),
-            Some(_) if compiler::download_size().is_some() && compiler::can_download() => self.menus.compiler_offer = Some(games.to_vec()),
-            Some(_) if compiler::download_size().is_some() => {
-                self.menus.message = Some(format!("UprisingHack needs curl or wget to download {}. {error}.", compiler::download_name()));
-            }
-            _ => self.menus.message = Some(format!("Recompiling needs a C compiler: {error}.")),
-        }
-        None
-    }
-
     /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
     /// download says the player agreed to download a compiler if there's none
     fn recompile(&mut self, games: Vec<Wanted>, download: bool) {
-        self.download_compiler = download;
-        if self.toolchain(&games).is_none() {
-            return;
-        }
+        self.download_compiler |= download;
         for game in games {
             let running = self.jobs.iter().any(|job| job.program_id == game.program_id && !job.stage().finished());
             if !running && !self.waiting.iter().any(|waiting| waiting.program_id == game.program_id) {
@@ -2645,15 +2624,57 @@ impl App {
 
     /// starts the game next in line, when none is recompiling
     fn next_recompile(&mut self) {
-        if self.waiting.is_empty() || self.jobs.iter().any(|job| !job.stage().finished()) {
+        if self.waiting.is_empty() {
+            self.download_compiler = false;
             return;
         }
-        // a compiler can have stopped being there (its download failed or got cancelled), and it asks again for the ones left
-        let Some(toolchain) = self.toolchain(&self.waiting.clone()) else {
-            self.waiting.clear();
+        if self.jobs.iter().any(|job| !job.stage().finished()) {
             return;
+        }
+        let result = match self.compiler_check.as_ref() {
+            Some(check) if check.is_finished() => self.compiler_check.take().unwrap().join()
+                .unwrap_or_else(|_| Err("The compiler check stopped unexpectedly.".to_owned())),
+            Some(_) => return,
+            None => {
+                let data_dir = self.data_dir.clone();
+                match std::thread::Builder::new().name("compiler-check".into()).spawn(move || {
+                    let tools = compiler::tools_dir(data_dir.as_deref());
+                    let error = match compiler::available(tools.as_deref()) {
+                        Ok(compiler) => return Ok(Toolchain::Ready(compiler)),
+                        Err(error) => error,
+                    };
+                    match tools {
+                        Some(tools) if compiler::download_size().is_some() => {
+                            if compiler::can_download() {
+                                Ok(Toolchain::Download(tools))
+                            } else {
+                                Err(format!("UprisingHack needs curl or wget to download {}. {error}.", compiler::download_name()))
+                            }
+                        }
+                        _ => Err(format!("Recompiling needs a C compiler: {error}.")),
+                    }
+                }) {
+                    Ok(check) => {
+                        self.compiler_check = Some(check);
+                        return;
+                    }
+                    Err(error) => Err(format!("Could not start the compiler check: {error}.")),
+                }
+            }
         };
-        self.download_compiler = false;
+        let download = std::mem::take(&mut self.download_compiler);
+        let toolchain = match result {
+            Ok(Toolchain::Download(_)) if !download => {
+                self.menus.compiler_offer = Some(std::mem::take(&mut self.waiting));
+                return;
+            }
+            Ok(toolchain) => toolchain,
+            Err(error) => {
+                self.menus.message = Some(error);
+                self.waiting.clear();
+                return;
+            }
+        };
         let wanted = self.waiting.remove(0);
         self.jobs.retain(|job| job.program_id != wanted.program_id);
         let playing = self.game.is_some();
@@ -2711,7 +2732,7 @@ impl App {
                 self.check_dump();
                 let boot = std::mem::take(&mut self.boot_when_built);
                 if boot && stage == Stage::Done && self.game.is_none() {
-                    self.boot_dump();
+                    self.boot_dump(true);
                 }
             }
         }
@@ -2927,7 +2948,7 @@ impl App {
                     .add_filter("3DS games", &["3ds", "cci", "cxi", "cia"])
                     .pick_file();
                 if let Some(path) = picked {
-                    self.choose_dump(path);
+                    self.choose_dump(path, true);
                 }
             }
             Action::Recompile(games) => self.recompile(games, false),
@@ -3410,11 +3431,18 @@ impl App {
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
         // and its inputs act in the context it is in, a battle or a Screen
-        let mut battle = false;
+        use zakuro_core::aim_mouse::{Screen as GameScreen, current_scripted_screen};
+        let battle = game.system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(game.system.frames));
+        let context = if battle {
+            bindings::Context::Gameplay
+        } else if game.system.aim_mouse.is_some() && current_scripted_screen(&mut game.system) == Some(GameScreen::ChapterSelect) {
+            bindings::Context::ChapterSelect
+        } else {
+            bindings::Context::Screens
+        };
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.widen = top_width / 400.0;
-            battle = aim_mouse.in_battle(game.system.frames);
-            self.keyboard.set_context(if battle { bindings::Context::Gameplay } else { bindings::Context::Screens });
+            self.keyboard.set_context(context);
             let started = self.keyboard.step_notches();
             do_actions(aim_mouse, game.system.frames, started);
             let movement = &self.settings.pc.movement;
