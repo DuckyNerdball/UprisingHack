@@ -47,7 +47,7 @@ pub struct Options {
 const USAGE: &str = "\
 zakuro - a high-level-emulation Nintendo 3DS emulator
 
-usage: zakuro [rom.3ds|.cxi] [options]
+usage: zakuro [rom.3ds|.cci|.cxi|.cia|.zcci] [options]
 
 Without a game it opens the library, the games in a folder you pick. The
 options below override the settings for this run.

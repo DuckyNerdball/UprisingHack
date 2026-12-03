@@ -7,8 +7,8 @@
     {
       "id": "game",
       "label": "Your decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan)",
-      "help": "A .3ds, .cci, .cxi or .cia dumped from your own copy. The homuhomu Undub works too.",
-      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "cia"] }]
+      "help": "A .3ds, .cci, .cxi or .cia dumped from your own copy, or one Azahar compressed (.zcci, .zcxi, .zcia). The homuhomu Undub works too.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia"] }]
     }
   ],
   "prepare": {

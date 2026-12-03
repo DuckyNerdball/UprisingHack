@@ -14,6 +14,7 @@ pub mod romfs;
 pub mod romfs_build;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod z3ds;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +31,9 @@ pub use romfs::RomFs;
 pub enum FsError {
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("this compressed dump can't be unpacked: {0}")]
+    Compressed(String),
 
     #[error("bad magic at 0x{offset:X}: expected {expected:?}, got {got:?}")]
     BadMagic {
@@ -94,9 +98,11 @@ impl std::fmt::Debug for RomImage {
 }
 
 impl RomImage {
+    /// the dump at path, or for a compressed one (.zcci and the like) its unpacked copy, see z3ds.
+    /// path() stays the dump's own path either way
     pub fn open(path: impl AsRef<Path>) -> Result<RomImage, FsError> {
         let path = path.as_ref().to_path_buf();
-        let file = std::fs::File::open(&path)?;
+        let file = std::fs::File::open(z3ds::readable(&path)?)?;
         // safe bc the ROM is a regular file we only ever read
         let map = unsafe { Mmap::map(&file)? };
         Ok(RomImage { path, map })

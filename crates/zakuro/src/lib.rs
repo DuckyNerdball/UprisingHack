@@ -2973,7 +2973,7 @@ impl App {
             Action::ChooseDump => {
                 let picked = rfd::FileDialog::new()
                     .set_title("Your Kid Icarus: Uprising dump")
-                    .add_filter("3DS games", &["3ds", "cci", "cxi", "cia"])
+                    .add_filter("3DS games", &library::GAME_FILES)
                     .pick_file();
                 if let Some(path) = picked {
                     self.choose_dump(path, true);

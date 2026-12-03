@@ -168,7 +168,7 @@ impl Menus {
 
                     match &step {
                         Step::Choose => {
-                            ui.label("UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file.");
+                            ui.label("UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file, or one compressed by Azahar (.zcci, .zcxi, .zcia).");
                             ui.add_space(4.0);
                             ui.label(RichText::new("Drop it on this window or choose it below. UprisingHack remembers where it is, so leave it there. Its update can sit next to it.").color(SOFT));
                             ui.add_space(10.0);
