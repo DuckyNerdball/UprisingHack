@@ -1391,12 +1391,13 @@ impl App {
     }
 
     /// the console's settings for a game, from the command line and the settings it plays w/
-    fn config(&self, settings: &Settings) -> Config {
+    fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
-            language: settings.language.code(),
+            // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked
+            language: settings.language.for_title(program_id).code(),
             recompiled: self.options.recompiled.clone().filter(|_| !interpret).map(Into::into),
             linked: self.linked.filter(|_| !interpret),
             find_recompiled: !interpret,
@@ -1565,7 +1566,7 @@ impl App {
     fn start(&mut self) {
         if self.options.test_pattern {
             // the test pattern has no CPU program to run, paused keeps just presenting what's there
-            let system = paint_test_pattern(self.config(&self.settings));
+            let system = paint_test_pattern(self.config(&self.settings, None));
             self.game = Some(Running::new(system, PathBuf::new(), "test pattern".to_owned()));
             self.paused = true;
         } else if let Some(rom) = self.options.rom.clone() {
@@ -1605,7 +1606,7 @@ impl App {
         let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
         let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
         self.active = self.settings.for_game(program_id);
-        let started = self.start_game(path);
+        let started = self.start_game(path, program_id);
         if started.is_err() {
             self.active = self.settings.clone();
         }
@@ -1614,8 +1615,8 @@ impl App {
     }
 
     /// loads the game at path, the settings in force are for it
-    fn start_game(&mut self, path: &Path) -> Result<(), String> {
-        let mut config = self.config(&self.active);
+    fn start_game(&mut self, path: &Path, program_id: Option<u64>) -> Result<(), String> {
+        let mut config = self.config(&self.active, program_id);
         config.wireless_reboot = self.wireless_reboot.take();
         // the update, DLC and Download Play child found w/ the game in the library
         if let Some(game) = self.library.games.iter().find(|game| game.path == path) {

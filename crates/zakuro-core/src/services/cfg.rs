@@ -9,6 +9,7 @@ pub const REGION_USA: u8 = 1;
 pub const REGION_EUROPE: u8 = 2;
 
 /// language codes
+pub const LANGUAGE_JAPANESE: u8 = 0;
 pub const LANGUAGE_ENGLISH: u8 = 1;
 
 /// the region a title is for, from its product code's last letter (nintendo's destination), J japan, P europe, americas otherwise

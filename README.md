@@ -17,6 +17,8 @@ Get [**v0.3.1**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.3.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
+The European (0004000000030200) and Japanese (0004000000030000) games boot too, but play as they do on a 3DS for now: mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts are made for the USA game's code. The European game's language follows **Language** in Settings (English, French, German, Italian or Spanish); the Japanese game is always in Japanese. Their Mods go in `mods/0004000000030200/` and `mods/0004000000030000/`.
+
 1. Unzip the archive and run `UprisingHack.exe` (Linux: `./UprisingHack`, which needs `libasound2`).
 2. Drop your dump on the window, or press **Choose your dump…**. UprisingHack remembers where it is, so leave it there; its update can sit next to it.
 3. UprisingHack recompiles the game and starts it when it's done. On Windows it offers to download LLVM-MinGW Clang for this step. Recompile time depends on your computer.

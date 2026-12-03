@@ -78,7 +78,7 @@ impl Places {
         // only Kid Icarus's own files: other 3dsrecomp builds keep their games' code in the same folder
         if let Some(recompiled) = &self.recompiled {
             let to = Path::new(crate::app_dir::RECOMPILED_DIR);
-            for program_id in [zakuro_core::aim_mouse::PROGRAM_ID, zakuro_core::aim_mouse::UNDUB_PROGRAM_ID] {
+            for program_id in zakuro_core::aim_mouse::PROGRAM_IDS {
                 let library = format!("{program_id:016X}.{}", std::env::consts::DLL_EXTENSION);
                 for name in [format!("{library}.stamp"), format!("{program_id:016X}.hints"), library] {
                     sources.push((recompiled.join(&name), to.join(name)));
