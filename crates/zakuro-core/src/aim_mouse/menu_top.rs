@@ -1108,29 +1108,34 @@ const BOARD_TEXT: &[&str] = &[
 /// Chapter Select's layers before its Rows, in editor order: name, whether
 /// cut from the top screen (else the bottom), and the source rectangle.
 /// The scenery behind them is the backdrop pass. Each part replays its whole screen, so the rectangle is
-/// what keeps it from showing the others. The Title is the band's height
-/// across the screen (a cleared chapter's laurels go past the words); the
+/// what keeps it from showing the others. The Title is the chapter's name
+/// and the Label its "Chapter N" with a cleared chapter's laurels, each the
+/// band's height and centred on its words' 3DS anchor, so that they can be
+/// stacked; the
 /// Picture holds the art with its torn edges and shadow; the Stats hold the
-/// records' column, from the widest label to a long score; Back reaches the
+/// records' column, from the widest label ("Highest Intensity Cleared:") to
+/// the end of a cleared chapter's "(Challenging)"; Back reaches the
 /// screen's left edge, where its arrow starts. The Band is the rainbow and
 /// its dark rule between the corner decorations, stretched across the
 /// window behind the Title. The Board is the grey board the 3DS hides
 /// behind its picture, widened into a card behind the picture and records
 /// so that it covers its own 3DS place.
-const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 7] = [
-    ("Title", true, [0.0, 18.0, 400.0, 50.0]),
+const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 8] = [
+    ("Title", true, [110.0, 18.0, 233.15, 50.0]),
     ("Picture", true, [54.0, 68.0, 304.0, 98.0]),
-    ("Stats", true, [40.0, 168.0, 216.0, 64.0]),
+    ("Stats", true, [36.0, 168.0, 276.0, 64.0]),
     ("Back", false, [0.0, 190.0, 64.0, 50.0]),
     ("Hint strip", false, [200.0, 186.0, 90.0, 26.0]),
     ("Band", true, [40.0, 27.0, 320.0, 41.0]),
     ("Board", true, [52.0, 70.0, 320.0, 112.0]),
+    ("Label", true, [13.2, 18.0, 96.8, 50.0]),
 ];
 const CHAPTER_TITLE: usize = 0;
 const CHAPTER_PICTURE: usize = 1;
 const CHAPTER_STATS: usize = 2;
 const CHAPTER_BAND: usize = 5;
 const CHAPTER_BOARD: usize = 6;
+const CHAPTER_LABEL: usize = 7;
 
 /// whether a Chapter Select layer is scenery: drawn from the backdrop's
 /// nodes, without words, under the other layers.
@@ -1144,27 +1149,31 @@ const CHAPTER_ART: [f32; 4] = [58.0, 71.0, 298.0, 93.0];
 /// The records' lines run from here, a cleared chapter's third included, to
 /// the right edge of the Stats rectangle; their middle is level with the
 /// art's.
-const CHAPTER_RECORDS_LEFT: f32 = 44.0;
+const CHAPTER_RECORDS_LEFT: f32 = 42.0;
 const CHAPTER_RECORDS_MIDDLE: f32 = 192.0;
 /// Room between the art and the records, and above the List.
 const CHAPTER_GAP: f32 = 8.0;
 /// The title words' centred anchors on the 3DS ("Chapter 1" at 0.65, the
-/// name at 0.9), and where they go: stacked, both on the window's middle.
+/// name at 0.9), and where they go: stacked in the band, both on the
+/// window's middle.
 const CHAPTER_LABEL_ANCHOR: [f32; 2] = [61.607, 43.115];
 const CHAPTER_NAME_ANCHOR: [f32; 2] = [226.574, 44.076];
-const CHAPTER_LABEL_Y: f32 = 30.0;
-const CHAPTER_NAME_Y: f32 = 50.0;
+const CHAPTER_LABEL_Y: f32 = 31.0;
+const CHAPTER_NAME_Y: f32 = 55.0;
+/// The title's words at most this size, so they stay in step with the
+/// picture and records shrunk beneath them.
+const CHAPTER_TITLE_SCALE: f32 = 0.8;
+/// The grey card's overhang past the picture and records.
+const CHAPTER_CARD_MARGIN: f32 = 4.0;
 
 /// Chapter Select's top layers at `width`: the band across the window, the
 /// words on its middle, the picture under them from the List's left edge,
 /// and the records level with the picture's middle, ending at the List's
 /// right edge. Picture and records share one scale, at most 1:1, that
 /// keeps them apart and the picture above the List.
-fn chapter_top(width: f32) -> [(usize, Placement); 5] {
+fn chapter_top(width: f32) -> [(usize, Placement); 6] {
     let at = |index: usize| CHAPTER_LAYERS[index].2;
-    let (title, picture, stats, band, board) = (at(CHAPTER_TITLE), at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BAND), at(CHAPTER_BOARD));
-    // the backdrop is stretched across the window
-    let across_window = width / 400.0;
+    let (title, picture, stats, band, board, label) = (at(CHAPTER_TITLE), at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BAND), at(CHAPTER_BOARD), at(CHAPTER_LABEL));
     let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
     let fit = chapter_slots(width, 0, 0.0).1 as f32;
     let (left, right) = (CHAPTER_ROW_GAP, fit * (size[0] + CHAPTER_ROW_GAP));
@@ -1177,26 +1186,28 @@ fn chapter_top(width: f32) -> [(usize, Placement); 5] {
     let picture_to = [left - (CHAPTER_ART[0] - picture[0]) * scale, band_bottom + (picture[1] - CHAPTER_ART[1]) * scale + 2.0, picture[2] * scale, picture[3] * scale];
     let middle = picture_to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture[1]) * scale;
     let stats_to = [right - stats[2] * scale, middle - (CHAPTER_RECORDS_MIDDLE - stats[1]) * scale, stats[2] * scale, stats[3] * scale];
-    let fit_title = (width / title[2]).min(1.0);
+    // The words shrink with the window up to CHAPTER_TITLE_SCALE, the
+    // label over the name, both anchored on the window's middle.
+    let fit_title = (width / 400.0).min(1.0) * CHAPTER_TITLE_SCALE;
+    let words = |from: [f32; 4], anchor: [f32; 2], y: f32| Placement { from, to: [
+        width * 0.5 - (anchor[0] - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title] };
+    // The card runs from the window's left edge to just past the records,
+    // and from just above the picture to just below it and the records. The
+    // 3DS board is part of the paper stretched behind everything, so the
+    // card also covers that place, under the List where it reaches it.
+    let stats_bottom = stats_to[1] + stats_to[3];
+    let card_top = picture_to[1] - CHAPTER_CARD_MARGIN;
+    let card_bottom = (picture_to[1] + picture_to[3]).max(stats_bottom).max(board[1] + board[3]) + CHAPTER_CARD_MARGIN;
+    let card_right = (right + CHAPTER_CARD_MARGIN).max((board[0] + board[2]) * width / 400.0 + CHAPTER_CARD_MARGIN).min(width);
+    let board_to = [0.0, card_top, card_right, card_bottom - card_top];
     [
-        (CHAPTER_TITLE, Placement { from: title, to: [(width - title[2] * fit_title) * 0.5, title[1], title[2] * fit_title, title[3] * fit_title] }),
+        (CHAPTER_TITLE, words(title, CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
+        (CHAPTER_LABEL, words(label, CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
         (CHAPTER_PICTURE, Placement { from: picture, to: picture_to }),
         (CHAPTER_STATS, Placement { from: stats, to: stats_to }),
         (CHAPTER_BAND, Placement { from: band, to: [0.0, CHAPTER_BAND_TO[0], width, CHAPTER_BAND_TO[1]] }),
-        (CHAPTER_BOARD, Placement { from: board, to: [0.0, board[1], (right + 4.0).max((board[0] + board[2]) * across_window), board[3]] }),
+        (CHAPTER_BOARD, Placement { from: board, to: board_to }),
     ]
-}
-
-/// Where a title word's anchor goes: a Title replay's words move from their
-/// 3DS anchors to the stacked ones, the offset copy keeping its offset.
-fn chapter_word_anchor(point: [f32; 2], scale: f32) -> Option<[f32; 2]> {
-    let (from, y) = if (scale - 0.65).abs() < 0.01 {
-        (CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)
-    } else if (scale - 0.9).abs() < 0.01 {
-        (CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)
-    } else { return None };
-    let offset = [point[0] - from[0], point[1] - from[1]];
-    (offset[0].abs() < 3.0 && offset[1].abs() < 3.0).then(|| [200.0 + offset[0], y + offset[1]])
 }
 
 /// Editor overrides are kept for a 400-wide top screen. Wider, a box keeps
@@ -3138,20 +3149,6 @@ pub(super) fn font(system: &mut System) {
         system.cpu.regs[15] += 4;
         return;
     }
-    // Chapter Select's Title stacks its words on the window's middle.
-    if let Some(Drawing::MenuTop(step)) = drawing(system) {
-        if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.chapter_top_layer(step / 8) == Some(CHAPTER_TITLE)) {
-            let at = system.cpu.regs[0] + 0x24;
-            let mut old = [0; 16];
-            system.memory.read_bytes(at, &mut old);
-            let value = |index: usize| f32::from_le_bytes(old[index * 4..index * 4 + 4].try_into().unwrap());
-            if let Some([x, y]) = chapter_word_anchor([value(2), value(3)], value(0)) {
-                system.memory.write_bytes(at + 8, &x.to_le_bytes());
-                system.memory.write_bytes(at + 12, &y.to_le_bytes());
-                system.aim_mouse.as_mut().unwrap().menu_top.font_back = Some((at, old));
-            }
-        }
-    }
     let heart = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.drawing_text);
     // The game names the hub before its controller's input runs, so its
     // count is held back from the first frame the hub draws.
@@ -3819,7 +3816,8 @@ mod tests {
 
     #[test]
     fn chapter_top_lines_the_picture_and_records_up_with_the_list() {
-        for width in [400.0, 426.6667, 560.0] {
+        // 5:3, 16:9, 21:9 and a 3:1 window like a single-screen widescreen one
+        for width in [400.0, 426.6667, 560.0, 700.0] {
             let places = chapter_top(width);
             let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1;
             let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
@@ -3842,11 +3840,36 @@ mod tests {
             assert!((records_middle - art_middle).abs() < 0.01, "{width}: the records are level with the picture's middle");
             let band = place(CHAPTER_BAND);
             assert_eq!([band.to[0], band.to[2]], [0.0, width], "the band reaches both window edges");
-            let title = place(CHAPTER_TITLE);
-            assert!((title.to[0] + (200.0 - title.from[0]) * title.to[2] / title.from[2] - width * 0.5).abs() < 0.01, "the words' anchor is the window's middle");
+            // every glyph of the records, a cleared chapter's suffix
+            // included, is inside the Stats and the Stats inside the window
+            let records_right = stats.to[0] + stats.to[2];
+            assert!(stats.from[0] < CHAPTER_RECORDS_LEFT && stats.from[0] + stats.from[2] >= 310.0, "the Stats hold \"Highest\" through \"(Challenging)\"");
+            assert!(stats.to[0] >= 0.0 && records_right <= width, "{width}: the records are inside the window");
+            assert!(stats.to[1] >= picture.to[1] && stats.to[1] + stats.to[3] < list[2], "{width}: the records are beside the picture, above the List");
+            // the words: shrunk below 1:1, the label over the name, both on
+            // the window's middle and inside the band
+            let (name, label) = (place(CHAPTER_TITLE), place(CHAPTER_LABEL));
+            let anchor = |words: Placement, at: [f32; 2]| {
+                let scale = words.to[2] / words.from[2];
+                [words.to[0] + (at[0] - words.from[0]) * scale, words.to[1] + (at[1] - words.from[1]) * scale, scale]
+            };
+            let (name_at, label_at) = (anchor(name, CHAPTER_NAME_ANCHOR), anchor(label, CHAPTER_LABEL_ANCHOR));
+            assert!(name_at[2] < 1.0 && (name_at[2] - label_at[2]).abs() < 0.001, "{width}: the words are shrunk alike");
+            assert!(name_at[2] <= scale.max(CHAPTER_TITLE_SCALE), "{width}: the words are no bigger than the rest");
+            for at in [name_at, label_at] {
+                assert!((at[0] - width * 0.5).abs() < 0.01, "{width}: the words are on the window's middle");
+                assert!(at[1] > band.to[1] && at[1] < band.to[1] + band.to[3], "{width}: the words are inside the band");
+            }
+            assert!(label_at[1] < name_at[1], "{width}: the label is over the name");
+            assert!(label.to[0] + label.to[2] <= width && name.to[0] + name.to[2] <= width && label.to[0] >= 0.0 && name.to[0] >= 0.0);
+            // the card: from the window's left edge to past the records, from
+            // above the picture to below it and the records, over its 3DS place
             let board = place(CHAPTER_BOARD);
+            let card = [board.to[0], board.to[1], board.to[0] + board.to[2], board.to[1] + board.to[3]];
             let native = (board.from[0] + board.from[2]) * width / 400.0;
-            assert!(board.to[0] <= 0.0 && board.to[0] + board.to[2] >= native.max(list[1]), "{width}: the card covers its 3DS place and the records");
+            assert!(card[0] <= 0.0 && card[2] > records_right && card[2] >= native.min(width) && card[2] <= width, "{width}: the card runs past the records");
+            assert!(card[1] < picture.to[1] && card[1] > band.to[1] + band.to[3] - 8.0, "{width}: the card starts just above the picture");
+            assert!(card[3] > picture.to[1] + picture.to[3] && card[3] > stats.to[1] + stats.to[3] && card[3] >= board.from[1] + board.from[3], "{width}: the card covers the picture, the records and its 3DS place");
             println!("{width}: picture and records at {scale:.3}, records {records_left:.1}..{:.1}, art right {art_right:.1}", list[1]);
         }
     }
@@ -3877,15 +3900,6 @@ mod tests {
         let named = |name: &str| parts.iter().find(|part| part.model == Some(name)).unwrap().place.to;
         let (stats, weapon) = (named("Stats card"), named("Weapon"));
         assert!(stats[1] < weapon[1] && weapon[1] + weapon[3] > 230.0 && weapon[0] + weapon[2] > 420.0);
-    }
-
-    #[test]
-    fn chapter_title_words_stack_on_the_middle_with_their_offset_copies() {
-        assert_eq!(chapter_word_anchor(CHAPTER_LABEL_ANCHOR, 0.65), Some([200.0, CHAPTER_LABEL_Y]));
-        let copy = chapter_word_anchor([CHAPTER_NAME_ANCHOR[0] + 1.0, CHAPTER_NAME_ANCHOR[1]], 0.9).unwrap();
-        assert!((copy[0] - 201.0).abs() < 0.001 && copy[1] == CHAPTER_NAME_Y);
-        assert_eq!(chapter_word_anchor([193.0, 179.9], 0.6), None, "records keep their place");
-        assert_eq!(chapter_word_anchor([120.0, 44.0], 0.9), None, "other words at the name's size keep theirs");
     }
 
     #[test]
