@@ -119,16 +119,37 @@ jobs:
           cp target/release/UprisingHack README.md LICENSE recomplauncher.json pack/
           tar czf ${{ steps.name.outputs.base }}.tar.gz -C pack .
           RUST_LOG=info pack/UprisingHack --test-pattern --headless 1 --mute
+      # archive: false uploads the archive as it is, so a download from the run page is the
+      # .zip or .tar.gz itself rather than a zip wrapped around it; the artifact takes the
+      # file's name. The tarball also keeps the Linux binary's executable bit.
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.platform }}
-          path: |
-            ${{ steps.name.outputs.base }}.zip
-            ${{ steps.name.outputs.base }}.tar.gz
+          path: ${{ steps.name.outputs.base }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          archive: false
           if-no-files-found: error
 
-  release:
+  # downloads the archives the way release and nightly do, so a pull request shows
+  # that they land in dist/ as the files that get published; both wait for this check
+  artifacts:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          # the Windows archive is a zip: keep download-artifact from unpacking it
+          skip-decompress: true
+      - name: Check the archives
+        run: |
+          ls -la dist
+          n=$(find dist -maxdepth 1 -type f \( -name '*-windows-x86_64.zip' -o -name '*-linux-x86_64.tar.gz' \) | wc -l)
+          [ "$n" = 2 ] || { echo "expected one .zip and one .tar.gz at the top of dist/"; exit 1; }
+          unzip -l dist/*.zip
+          tar tzvf dist/*.tar.gz
+
+  release:
+    needs: artifacts
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -138,6 +159,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          skip-decompress: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,7 +175,7 @@ jobs:
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag $prerelease --title "$TAG" --notes-file notes.md --generate-notes
 
   nightly:
-    needs: build
+    needs: artifacts
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -164,6 +186,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          skip-decompress: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
