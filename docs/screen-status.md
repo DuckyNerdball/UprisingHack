@@ -37,7 +37,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | Board and backdrop are separate layers. |
-| Chapter Select | ✅ | ✅ | ✅ | ✅ | Rows in one row; wheel glides it; keys pull it back to the Outline. #53: rainbow band across the window with "Chapter XX" (and a cleared chapter's laurels) over the title, both centred at 0.8 size; picture from the List's left edge, records ending at its right edge level with the picture's middle, every glyph of a cleared chapter's third line shown, on a grey card from just above the picture to below it. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. |
+| Chapter Select | ✅ | ✅ | ✅ | ✅ | The keyboard or controller binding shown in the Gear Hint strip opens Armory — Gear. Rows in one row; wheel glides it; keys pull it back to the Outline. #53: rainbow band across the window with "Chapter XX" (and a cleared chapter's laurels) over the title, both centred at 0.8 size; picture from the List's left edge, records ending at its right edge level with the picture's middle, every glyph of a cleared chapter's third line shown, on a grey card from just above the picture to below it. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. |
 | Main Menu | ✅ | ✅ | ✅ | ? | StreetPass/Together/AR out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
@@ -71,6 +71,12 @@ touch screen beside the large top screen at the lower right. Launch with
 | Records | ◐ | ✅ | ✅ | ✅ | Screen 31. A click picks a Row; the wheel scrolls the List. |
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | Own F2 editor. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. |
+
+## Frontend Menus
+
+| Screen | Layerized | Controller | Mouse | Rearranged | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Settings Window | — | — | — | — | The Game tab has an Automatically recompile on startup checkbox. |
 
 ## Not registered yet
 
