@@ -1156,6 +1156,47 @@ mod tests {
         assert!(checked > 20, "only {checked} values checked");
     }
 
+    /// RecompLauncher edits settings.toml line by line (profile.rs `File::set` in its repo):
+    /// a `Section/Key` key is looked for between the line `[Section]`, matched as written, and
+    /// the next header, and a plain key anywhere, the first match winning. So each table the
+    /// manifest names has to be saved under its own header, never as dotted keys or inline,
+    /// and each plain key has to be saved before the first table, or per_game's keys of the
+    /// same name would be read and changed instead.
+    #[test]
+    fn recomplauncher_finds_its_keys_where_the_game_saves_them() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../recomplauncher.json")).unwrap();
+        let mut settings = Settings::default();
+        settings.per_game.insert("0004000000030200".into(), GameSettings { resolution: Some(5), language: Some(Language::German), ..Default::default() });
+        let text = toml::to_string_pretty(&settings).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let first_table = lines.iter().position(|line| line.trim_start().starts_with('[')).unwrap_or(lines.len());
+        let mut keys = Vec::new();
+        for setting in manifest["settings"].as_array().unwrap() {
+            if setting["in"] == "args" {
+                continue;
+            }
+            for choice in setting["choices"].as_array().into_iter().flatten() {
+                keys.extend(choice["set"].as_object().unwrap().keys().cloned());
+            }
+            if let Some(key) = setting["slider"]["key"].as_str() {
+                keys.push(key.to_owned());
+            }
+        }
+        for key in keys {
+            let (range, name) = match key.split_once('/') {
+                Some((section, name)) => {
+                    let header = format!("[{section}]");
+                    let start = lines.iter().position(|line| line.trim() == header).unwrap_or_else(|| panic!("{key}: no {header} in\n{text}")) + 1;
+                    let end = lines[start..].iter().position(|line| line.trim_start().starts_with('[')).map_or(lines.len(), |i| start + i);
+                    (start..end, name)
+                }
+                None => (0..first_table, key.as_str()),
+            };
+            let written = lines[range].iter().any(|line| line.split_once('=').is_some_and(|(left, _)| left.trim() == name));
+            assert!(written, "{key}: not where RecompLauncher looks for it in\n{text}");
+        }
+    }
+
     #[test]
     fn a_refresh_lock_never_runs_under_30_fps() {
         assert_eq!(FrameRate::Every3rdRefresh.refreshes_at(144.0), Some(3));
