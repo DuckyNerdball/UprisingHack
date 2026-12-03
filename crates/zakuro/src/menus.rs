@@ -87,6 +87,8 @@ pub enum Action {
     Recompile(Vec<Wanted>),
     /// download a compiler, then recompile these games of the library w/ it
     DownloadCompiler(Vec<Wanted>),
+    /// recompile these games w/ the slower compiler there is, not downloading one
+    KeepCompiler(Vec<Wanted>),
     /// open the Mod List of this game of the library
     Mods(Wanted),
     /// show the mods folder of the game w/ this program id
@@ -331,8 +333,9 @@ pub struct Menus {
     pub report: Option<(String, String)>,
     /// what's being typed into the game's keyboard, and what it asked for
     typing: Option<(Request, String)>,
-    /// the library's games to recompile once the player agrees to download a compiler for them
-    pub compiler_offer: Option<Vec<Wanted>>,
+    /// the library's games to recompile once the player answers the compiler download offer, and the name of the
+    /// slower compiler there is meanwhile, if any
+    pub compiler_offer: Option<(Vec<Wanted>, Option<String>)>,
     /// the Move Data Window, on a portable copy's first start while there's data to bring over
     pub move_data: Option<MoveData>,
     #[allow(dead_code)]
@@ -2217,9 +2220,9 @@ impl Menus {
         action
     }
 
-    /// asks whether to download a compiler, since there's none to recompile w/
+    /// asks whether to download a compiler, since there's none to recompile w/, or only a slower one
     pub fn compiler_offer(&mut self, ctx: &egui::Context) -> Option<Action> {
-        let games = self.compiler_offer.clone()?;
+        let (games, instead) = self.compiler_offer.clone()?;
         let compiler = crate::compiler::download_name();
         let size = crate::compiler::download_size().map_or_else(String::new, |size| format!(" ({} MB download)", size / 1_000_000));
         let mut action = None;
@@ -2228,13 +2231,25 @@ impl Menus {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "UprisingHack can download {compiler}{size} into its own tools folder to recompile the game."
-                ));
+                match &instead {
+                    Some(found) => ui.label(format!(
+                        "UprisingHack found {found} on this computer, and can recompile the game with it. {compiler} recompiles faster, and UprisingHack can download it{size} into its own tools folder."
+                    )),
+                    None => ui.label(format!(
+                        "UprisingHack can download {compiler}{size} into its own tools folder to recompile the game."
+                    )),
+                };
                 ui.horizontal(|ui| {
-                    if ui.button("Download it and recompile").clicked() {
-                        action = Some(Action::DownloadCompiler(games));
+                    let download = if instead.is_some() { format!("Download {compiler} and recompile") } else { "Download it and recompile".to_owned() };
+                    if ui.button(download).clicked() {
+                        action = Some(Action::DownloadCompiler(games.clone()));
                         self.compiler_offer = None;
+                    }
+                    if let Some(found) = &instead {
+                        if ui.button(format!("Use {found}")).clicked() {
+                            action = Some(Action::KeepCompiler(games));
+                            self.compiler_offer = None;
+                        }
                     }
                     if ui.button("Not now").clicked() {
                         self.compiler_offer = None;

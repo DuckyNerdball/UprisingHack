@@ -67,10 +67,91 @@ fn probe(compiler: Compiler) -> Option<Compiler> {
     Some(compiler)
 }
 
-/// the computer's own compiler, else the one UprisingHack downloaded. An earlier Zig download isn't
-/// one of them: LLVM-MinGW recompiles ~2.5x faster on Windows, so it's offered instead, see earlier_zig
+/// the compiler to recompile w/, no questions asked: on Windows the LLVM-MinGW UprisingHack downloaded, else the
+/// computer's own, else (elsewhere) the downloaded Zig. An earlier Zig download isn't one of them, see earlier_zig
 pub fn available(tools: Option<&Path>) -> Result<Compiler, String> {
-    system().or_else(|error| tools.and_then(installed).ok_or(error))
+    let managed = || tools.and_then(installed);
+    if cfg!(windows) {
+        if let Some(compiler) = managed() {
+            return Ok(compiler);
+        }
+    }
+    system().or_else(|error| managed().ok_or(error))
+}
+
+/// what the compiler check found
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    /// a compiler to recompile w/ right away
+    Use(Compiler),
+    /// the download is worth offering, into tools; instead is the compiler there is meanwhile, slower than the
+    /// download, if any, w/ the name the player knows it by
+    Offer { tools: PathBuf, instead: Option<(Compiler, String)> },
+}
+
+/// looks for a compiler, and says when downloading one is worth asking about: when there's none, or on Windows
+/// when there's only GCC or Zig, which LLVM-MinGW's Clang recompiles faster than
+pub fn find(tools: Option<&Path>) -> Result<Found, String> {
+    let managed = tools.and_then(installed);
+    if let (true, Some(compiler)) = (cfg!(windows), &managed) {
+        return Ok(Found::Use(compiler.clone()));
+    }
+    let downloadable = tools.filter(|_| download_size().is_some() && can_download()).map(Path::to_path_buf);
+    match (system(), downloadable) {
+        (Ok(compiler), Some(tools)) if slower_than_download(&compiler) => {
+            let name = name(&compiler);
+            Ok(Found::Offer { tools, instead: Some((compiler, name)) })
+        }
+        (Ok(compiler), _) => Ok(Found::Use(compiler)),
+        (Err(_), _) if managed.is_some() => Ok(Found::Use(managed.unwrap())),
+        (Err(_), Some(tools)) => {
+            let instead = earlier_zig(Some(&tools)).map(|zig| (zig, "the Zig it downloaded before".to_owned()));
+            Ok(Found::Offer { tools, instead })
+        }
+        (Err(error), None) => earlier_zig(tools).map(Found::Use).ok_or_else(|| match tools {
+            Some(_) if download_size().is_some() => format!("UprisingHack needs curl or wget to download {}. {error}.", download_name()),
+            _ => format!("Recompiling needs a C compiler: {error}."),
+        }),
+    }
+}
+
+/// is it GCC or Zig, on Windows, where LLVM-MinGW's Clang recompiles faster
+fn slower_than_download(compiler: &Compiler) -> bool {
+    cfg!(windows) && !matches!(kind(compiler), Kind::Clang)
+}
+
+/// which compiler it is, by its name and what it says its version is
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Zig,
+    Gcc,
+    Clang,
+    Other,
+}
+
+fn kind(compiler: &Compiler) -> Kind {
+    if compiler.program.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("zig")) {
+        return Kind::Zig;
+    }
+    let version = hidden(&compiler.program).args(&compiler.leading).arg("--version").stderr(Stdio::null()).output();
+    let version = version.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default();
+    if version.contains("Free Software Foundation") {
+        Kind::Gcc
+    } else if version.contains("clang") {
+        Kind::Clang
+    } else {
+        Kind::Other
+    }
+}
+
+/// what the player knows the compiler as, for the download offer
+fn name(compiler: &Compiler) -> String {
+    match kind(compiler) {
+        Kind::Zig => "Zig".to_owned(),
+        Kind::Gcc => "GCC".to_owned(),
+        Kind::Clang => "Clang".to_owned(),
+        Kind::Other => compiler.program.file_stem().map_or_else(|| compiler.describe(), |stem| stem.to_string_lossy().into_owned()),
+    }
 }
 
 /// The Zig that Windows builds before LLVM-MinGW downloaded into the tools directory, for when

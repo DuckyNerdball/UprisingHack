@@ -204,7 +204,7 @@ impl Menus {
                         Step::Waiting(Wait::Offer) => {
                             ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
                             ui.add_space(4.0);
-                            ui.label("Recompiling needs a C compiler, and this computer has none UprisingHack can use. Say yes to downloading one and it starts.");
+                            ui.label("Choose a C compiler in the Recompile window and the recompile starts.");
                         }
                         Step::Waiting(Wait::Turn) => {
                             ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
