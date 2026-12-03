@@ -5,22 +5,22 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use recomp3ds::compile::Compiler;
+use recomp3ds::compile::{Compiler, Optimization};
 
 /// the release Zakuro downloads
 const VERSION: &str = "0.17.0";
 const LLVM_MINGW_VERSION: &str = "20261117";
-const CLANG_DRIVER: &str = "--recompile-clang-o1";
 
 pub fn download_name() -> &'static str {
     if cfg!(windows) { "LLVM-MinGW Clang" } else { "Zig" }
 }
 
+/// the computer's own compiler (or CC's), at -O1 like the downloaded one, so every build is the same
 pub fn system() -> Result<Compiler, String> {
     if cfg!(windows) && !std::env::var("CC").is_ok_and(|cc| !cc.trim().is_empty()) {
         return Err("LLVM-MinGW Clang is not installed".to_owned());
     }
-    recomp3ds::compile::check(None)
+    recomp3ds::compile::check(None).map(|compiler| compiler.optimizing(Optimization::O1))
 }
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself
@@ -70,40 +70,14 @@ fn folder(tools: &Path) -> PathBuf {
 }
 
 /// the compiler, when it's been downloaded into tools
+/// it compiles at -O1, faster than -O2 (a lot w/ LLVM-MinGW's clang, ~20% w/ Zig) w/ the same frame times on Kid Icarus
 pub fn installed(tools: &Path) -> Option<Compiler> {
     let program = folder(tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
     if !program.is_file() {
         return None;
     }
-    if cfg!(windows) {
-        Some(Compiler::new(std::env::current_exe().ok()?, &[CLANG_DRIVER, program.to_str()?]))
-    } else {
-        Some(Compiler::new(program, &["cc"]))
-    }
-}
-
-/// 3dsrecomp supplies -O2 itself. Translate that compile flag at the driver boundary.
-pub fn drive_clang() -> Option<i32> {
-    let mut args = std::env::args_os().skip(1);
-    if !cfg!(windows) || args.next().as_deref() != Some(std::ffi::OsStr::new(CLANG_DRIVER)) {
-        return None;
-    }
-    let Some(clang) = args.next() else { return Some(2) };
-    let args: Vec<_> = args.collect();
-    let mut command = hidden(clang.as_os_str());
-    if args.iter().any(|arg| arg == "-c") {
-        command.args(args.iter().map(|arg| if arg == "-O2" { std::ffi::OsStr::new("-O1") } else { arg.as_os_str() }));
-        command.arg("-g0");
-    } else {
-        command.args(args);
-    }
-    Some(match command.status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(error) => {
-            eprintln!("could not run LLVM-MinGW Clang: {error}");
-            1
-        }
-    })
+    let compiler = if cfg!(windows) { Compiler::new(program, &[]) } else { Compiler::new(program, &["cc"]) };
+    Some(compiler.optimizing(Optimization::O1))
 }
 
 /// the program downloads go thru, curl, which Linux, macOS and Windows 10+ mostly have, or else wget, some Linux systems have that instead
@@ -327,11 +301,7 @@ mod tests {
         let program = folder(&tools).join(if cfg!(windows) { "bin/clang.exe" } else { "zig" });
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, b"").unwrap();
-        let expected = if cfg!(windows) {
-            Compiler::new(std::env::current_exe().unwrap(), &[CLANG_DRIVER, program.to_str().unwrap()])
-        } else {
-            Compiler::new(&program, &["cc"])
-        };
+        let expected = if cfg!(windows) { Compiler::new(&program, &[]) } else { Compiler::new(&program, &["cc"]) }.optimizing(Optimization::O1);
         assert_eq!(installed(&tools), Some(expected));
         std::fs::remove_dir_all(tools).unwrap();
     }

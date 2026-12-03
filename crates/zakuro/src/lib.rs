@@ -369,9 +369,6 @@ fn show_log_window(show: bool) {
 
 /// runs the emulator like run does, w/ an overlay over the game
 pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
-    if let Some(code) = compiler::drive_clang() {
-        std::process::exit(code);
-    }
     report::init();
 
     let options = match cli::parse() {
