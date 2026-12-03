@@ -629,8 +629,21 @@ The older `regions` branch (c833e55, "Document Kid Icarus hook and Screen addres
 | Records | 0x00CF93B0 | 0x00CF9450 | 0x00CF9450 | 0x00CF9290 | 0x00CF9290 |
 | ImFinished | 0x00CEE198 | 0x00CEE238 | 0x00CEE238 | 0x00CEE078 | 0x00CEE078 |
 
+## Struct fields
+
+The hooks read and write the game's objects at fixed offsets (`+0x1A8`, `+0x294` and the like). Those are checked by the code that uses them: for each of the 403 text rows, the loads and stores with an immediate offset (`ldr`/`str`, `ldrh`/`ldrsb`/`ldrsh`, `vldr`/`vstr`, not pc- or sp-relative, literal pools left out) of the function the address is in are counted in both builds, function by function from one `push {…, lr}` to the next. For 394 rows the function uses the same offsets as often in both builds. The other 9 are told apart:
+
+- 0x007226C4, 0x00722758, 0x007229E4 (the dialog's input): the counts differ only by a jump table's entries, which decode as `ldrsh`. Every access to the dialog's 0x28C and 0x294 and to the stack's +9 and +0xA is at the same place in both.
+- 0x0092EDA8, 0x0092F408 (the sprite flush): its entry pushes no `lr`, so the count runs into the function before it, which differs. From the entry on the words match (Text, 0x0092F408).
+- 0x00A04710, 0x00A04B34, 0x00A04D14, 0x00A04F00 (`PAUSE_ROW`): the Japanese function stores `+0x54` once more, among the stores to `+0x24`, `+0x3C` and `+0x54` it shares with the USA one. The hook only compares these return addresses.
+
+Over every text segment the table maps (2,449,460 words), 132 immediate loads and stores, 71 `vldr`/`vstr` and 1 `ldrh` differ, none moving a field a hook uses: the instructions around them are scheduled apart, with the same offsets on other registers. Run headless in kiutrace from Chapter 1's first battle and the Main Menu, the hooks' reads land: the reticle follows the mouse (x 200 to 400, as in the USA and European games), the HUD scales, the Main Menu's buttons go on top, and the 60 FPS patch writes its step (0x00828CA8, the USA 0x00828E30) as 1.0.
+
+## VRAM
+
+The Japanese game draws into the same VRAM as the USA and European ones, so the hooks' `RIGHT_EYE` (0x18000000) and `CAULDRON_TOP_COLOUR` (0x18080000) hold for it: on the Main Menu and in Chapter 1's first battle it draws to 0x18000000 and 0x18080000 (and 0x183xxxxx for its off-screen passes), at the same sizes, and fills the same ranges, as the European game does there. No hook names a heap address outside its tests.
+
 ## Not covered
 
-- Struct offsets (`+0x1A8` and the like) are taken to be the same in both builds and were not checked.
-- Name hashes (`MenOption…`, the Screens' part hashes) are not addresses and were not checked against the Japanese layouts, whose text is Japanese.
+- Name hashes (`MenOption…`, the Screens' part hashes) are not addresses; they name parts of the layouts, not their text. The Main Menu's went on top as in the other builds; the other Screens' were not checked one by one.
 - `crates/zakuro-core/src/dynamic_textures.rs`, `mods.rs` and the frontend go by the program id, not addresses.
