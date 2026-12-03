@@ -6,14 +6,15 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your decrypted dump of Kid Icarus: Uprising (USA)",
+      "label": "Your decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan)",
+      "help": "A .3ds, .cci, .cxi or .cia dumped from your own copy. The homuhomu Undub works too.",
       "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "cia"] }]
     }
   ],
   "prepare": {
     "program": ["UprisingHack.exe", "UprisingHack"],
     "args": ["--recompile", "{input:game}"],
-    "label": "Recompiling Kid Icarus: Uprising, about 10 minutes"
+    "label": "Recompiling Kid Icarus: Uprising, about 5 to 10 minutes"
   },
   "start": {
     "program": ["UprisingHack.exe", "UprisingHack"],
@@ -144,6 +145,18 @@
       ]
     },
     {
+      "id": "language", "label": "Language", "group": "Presentation",
+      "help": "The European game plays in all five. The USA game has English, French and Spanish, and plays in English for the others. The Japanese game is always in Japanese.",
+      "defaults": {"language": "\"english\""},
+      "choices": [
+        {"label": "English", "set": {"language": "\"english\""}},
+        {"label": "French", "set": {"language": "\"french\""}},
+        {"label": "German", "set": {"language": "\"german\""}},
+        {"label": "Italian", "set": {"language": "\"italian\""}},
+        {"label": "Spanish", "set": {"language": "\"spanish\""}}
+      ]
+    },
+    {
       "id": "land_camera_distance", "label": "Land Battle camera distance", "group": "Presentation",
       "help": "How far behind Pit the camera stays on the ground. 1 is the game's own.",
       "defaults": {"pc.presentation/land_camera_distance": "1.25"},
@@ -223,7 +236,7 @@
     { "id": "saves", "label": "Saves", "help": "Your save data.", "open": "saves" }
   ],
   "system": {
-    "windows": { "version": "10" },
-    "linux": { "glibc": "2.35" }
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
   }
 }
