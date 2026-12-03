@@ -236,6 +236,11 @@ constant 0) over a scene that carries on behind it.
   reached, only while the step literal at 0x00828E30 is below 2.0. Slot 1
   then fades back in at the top as the unpatched game does. A state saved
   after the floor was deleted has no script left to finish.
+- High Refresh Mode (3 December): the variable step tears the floor down
+  sooner still, with the wait's 4 frames at 1.0 left at 60 Hz, 2.5 at
+  120, 2.75 at 144 and 3.25 at 240 (kiutrace, `refresh`/`variable 1`),
+  so the 2-frame bound missed it and the screen stayed black again. The
+  bound is now two unpatched updates, 4 frames.
 
 ### Sound and the update rate (30 November)
 

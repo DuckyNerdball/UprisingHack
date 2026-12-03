@@ -10,8 +10,13 @@
 //! stays black for good (analysis/FINDINGS.md, "Script fades and the 60 FPS
 //! patch").
 //!
-//! As a script is torn down, a fade-in that one unpatched update would
-//! still have reached is applied the way the game's own fade command does.
+//! High Refresh Mode's variable step makes it later still: an update
+//! covers the time a refresh lasted, under a frame on a fast display, and
+//! the floor went with 2.5 frames left at 120 Hz and 3.25 at 240.
+//!
+//! As a script is torn down on its last wait before a fade-in, with no more
+//! of it left than two unpatched updates (4 frames) would cover, the
+//! fade-in is applied the way the game's own fade command does.
 
 use super::{read_word, System};
 
@@ -56,9 +61,14 @@ const WHITE: u32 = 0xFFFF_FF00;
 /// patch.
 const STEP_FRAMES: u32 = 0x0082_8E30;
 const NATIVE_STEP: f32 = 2.0;
+/// the most of the wait a torn-down script may have left for its fade-in to
+/// be applied: two unpatched updates. The arrival's own update would have
+/// reached the fade-in; shorter steps see the arrival, and tear the floor
+/// down, sooner (2 frames left at a one-frame step, 3.25 at 240 Hz).
+const MOST_LEFT: f32 = 2.0 * NATIVE_STEP;
 
-/// at CLEAR_WORKS: a runner torn down on a wait one unpatched update would
-/// have finished, a fade-in next, has the fade-in applied.
+/// at CLEAR_WORKS: a runner torn down on a wait at most MOST_LEFT frames
+/// from its end, a fade-in next, has the fade-in applied.
 pub(super) fn finish_fade(system: &mut System) {
     let step = f32::from_bits(read_word(system, STEP_FRAMES));
     if !(step < NATIVE_STEP) {
@@ -76,7 +86,8 @@ pub(super) fn finish_fade(system: &mut System) {
     }
     let Some(work) = find_work(system, works, WAIT_WORK) else { return };
     let left = f32::from_bits(read_word(system, work + WAIT_LEFT));
-    if !(left <= NATIVE_STEP) {
+    if !(left <= MOST_LEFT) {
+        log::debug!("script {wait:08X} torn down {left} frames before its fade-in, left alone");
         return;
     }
     let color = match read_byte(system, fade + FADE_KIND) {
@@ -189,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fade_in_one_unpatched_update_away_is_applied() {
+    fn a_fade_in_one_frame_step_from_its_wait_is_applied() {
         let mut system = torn_down(2.0, 1.0);
         finish_fade(&mut system);
         let slot = FADER + COMMAND_SLOT;
@@ -199,8 +210,16 @@ mod tests {
     }
 
     #[test]
+    fn a_fade_in_a_short_variable_step_from_its_wait_is_applied() {
+        // High Refresh Mode at 240 Hz tore the elevator floor down 3.25 frames before its fade-in
+        let mut system = torn_down(3.25, 1.0);
+        finish_fade(&mut system);
+        assert_eq!(float(&mut system, FADER + COMMAND_SLOT + TARGET), 0.0);
+    }
+
+    #[test]
     fn a_fade_in_further_away_is_left() {
-        let mut system = torn_down(3.0, 1.0);
+        let mut system = torn_down(4.5, 1.0);
         finish_fade(&mut system);
         assert_eq!(float(&mut system, FADER + COMMAND_SLOT + TARGET), 1.0);
     }
