@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Maps code addresses of Kid Icarus: Uprising USA Rev 1 (0004000000030100,
-the build this port targets) to the European build (0004000000030200).
+the build this port targets) to another build: the European one
+(0004000000030200, --build eur, the default) or the Japanese one
+(0004000000030000, --build jpn). EUR below stands for whichever it is.
 
 usage:
-  eur_map.py build USA_CODE EUR_CODE [-o segments.json]
-  eur_map.py map   USA_CODE EUR_CODE ADDR... [-s segments.json]
-  eur_map.py check USA_CODE EUR_CODE [FINDINGS.md] [-s segments.json]
-  eur_map.py rust  USA_CODE EUR_CODE [eur-hooks.md] [-s segments.json] [-o eur.rs]
+  region_map.py build USA_CODE EUR_CODE [--build B] [-o segments.json]
+  region_map.py map   USA_CODE EUR_CODE ADDR... [--build B] [-s segments.json]
+  region_map.py check USA_CODE EUR_CODE [FINDINGS.md] [--build B] [-s segments.json]
+  region_map.py rust  USA_CODE EUR_CODE [hooks.md] [--build B] [-s segments.json] [-o eur.rs]
 
 USA_CODE and EUR_CODE are each build's code.bin (or the text segment read
 from memory, 0x00100000 up). Only the text segment is read.
@@ -24,17 +26,19 @@ map    Each ADDR (hex, USA) becomes an EUR address, with the words and a
        An address from 0x00C96000 up (rodata, data, bss) is looked up in the
        pointers read in mapped code instead: its EUR value and how many
        reads agree.
-check  Reads the table under "## European build (EUR)" in FINDINGS.md and
+check  Reads the table under "## European build (EUR)" (or the build's own
+       heading) in FINDINGS.md and
        maps each USA address: the EUR address, the words and the score
        (at least 14 of 17; data rows: the literal count) must match. Exits
        1 on any miss.
 rust   Writes the range table the port's hooks translate USA addresses by
-       (crates/zakuro-core/src/aim_mouse/region/eur.rs): the text segments as
-       lookup reads them, rodata by the pointers to it, data and bss as they
-       are, and around each address in eur-hooks.md the ranges miss, the
-       block its words agree over. Every hook address must translate to its
-       row's EUR address and back, or nothing is written and it exits 1.
-       The full code.bin of each build is read, not only the text.
+       (crates/zakuro-core/src/aim_mouse/region/eur.rs or jpn.rs): the text
+       segments as lookup reads them, rodata by the pointers to it, data and
+       bss by the build's layout (BUILDS), and around each address in
+       kiu/analysis/eur-hooks.md (jpn-hooks.md) the ranges miss, the block its
+       words agree over. Every hook address must translate to its row's
+       address and back, or nothing is written and it exits 1. The full
+       code.bin of each build is read, not only the text.
 """
 import bisect
 import collections
@@ -48,6 +52,27 @@ BASE = 0x00100000
 TEXT_MAX = 0x00C96000      # rodata starts here in both builds
 DATA_MAX = 0x00F40000      # past data and bss
 MIN_SCORE = 14
+RODATA_END = 0x00D32000   # data starts here in every build
+DATA_SIZE = 0x31C78        # the USA build's data
+BSS_END = 0x00F36000       # data and bss end at 0x00F35D28 in every build, rounded to a page
+
+# what differs by build. data: where the USA data segment's words are in the
+# build, (USA start, USA end, delta), checked word for word by `rust`; data_bss:
+# the ranges data and bss translate by, from the same layout and the pointers
+# mapped code reads (kiu/analysis/jpn-hooks.md, Method)
+BUILDS = {
+    "eur": dict(name="European", heading="## European build (EUR)", hooks="eur-hooks.md", table="EUR",
+                data=[(RODATA_END, RODATA_END + DATA_SIZE, 0)],
+                data_bss=[(RODATA_END, BSS_END, 0)], drop_lone_reads=False),
+    "jpn": dict(name="Japanese", heading="## Japanese build (JPN)", hooks="jpn-hooks.md", table="JPN",
+                # a table of floats and string pointers from 0x00D49A48 is laid out
+                # apart, 0x68 bytes shorter; bss is back where it is from a page-aligned
+                # object at 0x00DC5000
+                data=[(RODATA_END, 0x00D49A48, 0), (0x00D49DE4, RODATA_END + DATA_SIZE, -0x68)],
+                data_bss=[(RODATA_END, 0x00D49A48, 0), (0x00D49DE4, 0x00DC5000, -0x68), (0x00DC5000, BSS_END, 0)],
+                drop_lone_reads=True),
+}
+BUILD = BUILDS["eur"]
 
 
 def load(path):
@@ -242,7 +267,7 @@ def table_rows(path):
     inside, rows = False, []
     for line in open(path, encoding="utf-8"):
         if line.startswith("## "):
-            inside = line.startswith("## European build (EUR)")
+            inside = line.startswith(BUILD["heading"])
         if inside:
             c = [x.strip() for x in line.strip().strip("|").split("|")]
             if len(c) >= 4 and re.fullmatch(r"0x[0-9A-Fa-f]+", c[0]) and re.fullmatch(r"0x[0-9A-Fa-f]+", c[1]):
@@ -255,7 +280,7 @@ def cmd_check(args, opts):
     md = args[2] if len(args) > 2 else os.path.join(here, "..", "analysis", "FINDINGS.md")
     rows = table_rows(md)
     if not rows:
-        print("no rows under '## European build (EUR)' in", md)
+        print(f"no rows under '{BUILD['heading']}' in", md)
         return 1
     m = get_map(args, opts)
     bad = 0
@@ -284,12 +309,8 @@ def cmd_check(args, opts):
     return 1 if bad else 0
 
 
-RODATA_END = 0x00D32000   # data starts here in both builds
-BSS_END = 0x00F36000       # data 0x31C78 and bss 0x1D20B0 bytes in both, rounded to a page
-
-
 def hook_rows(path):
-    """(USA, EUR) of every address in eur-hooks.md's text, rodata, data and bss tables."""
+    """(USA, EUR) of every address in eur-hooks.md's (jpn-hooks.md's) text, rodata, data and bss tables."""
     rows, inside = [], False
     for line in open(path, encoding="utf-8"):
         if line.startswith("## "):
@@ -342,7 +363,7 @@ def lookup_ranges(ranges, a):
 def cmd_rust(args, opts):
     """the range table the hooks translate USA addresses by, as Rust"""
     here = os.path.dirname(os.path.abspath(__file__))
-    hooks = args[2] if len(args) > 2 else os.path.join(here, "..", "analysis", "eur-hooks.md")
+    hooks = args[2] if len(args) > 2 else os.path.join(here, "..", "analysis", BUILD["hooks"])
     m = get_map(args, opts)
     # text: the segments, as their lookup reads them (the last one starting at or before an address, up to its end)
     text = []
@@ -354,9 +375,17 @@ def cmd_rust(args, opts):
     # rodata: the pointers read in mapped code and held in data, USA -> EUR; a run of one delta is a range
     full = lambda p: open(p, "rb").read()
     ub, eb = full(args[0]), full(args[1])
-    n = (RODATA_END + 0x31C78 - RODATA_END) // 4
-    du = struct.unpack_from("<%dI" % n, ub, RODATA_END - BASE)
-    de = struct.unpack_from("<%dI" % n, eb, RODATA_END - BASE)
+    du, de = [], []
+    for start, end, delta in BUILD["data"]:
+        n = (end - start) // 4
+        du += struct.unpack_from("<%dI" % n, ub, start - BASE)
+        de += struct.unpack_from("<%dI" % n, eb, start + delta - BASE)
+    # the layout holds: every data word the same, or a pointer in both
+    pointer = lambda v: BASE <= v < BSS_END
+    off = [(x, y) for x, y in zip(du, de) if x != y and not (pointer(x) and pointer(y))]
+    if len(off) > 1:
+        print(f"FAIL the data layout: {len(off)} words differ that are not pointers", file=sys.stderr)
+        return 1
     pairs = collections.defaultdict(collections.Counter)
     for uv, lst in m.rev.items():
         for ev, k, _ in lst:
@@ -365,6 +394,16 @@ def cmd_rust(args, opts):
     for x, y in zip(du, de):
         if TEXT_MAX <= x < RODATA_END and TEXT_MAX <= y < RODATA_END:
             pairs[x][y - x] += 1
+    # a lone pair one read gives, at a delta neither neighbour has while they share
+    # one, is code the segments pair wrongly (a gap), not rodata that moved; the
+    # Japanese segments have such gaps enough to land one on a hook address's
+    # way back. the European table keeps them, as it was checked in the game
+    keys = sorted(pairs) if BUILD["drop_lone_reads"] else []
+    for j in range(1, len(keys) - 1):
+        top = lambda k: pairs[k].most_common(1)[0][0]
+        here = pairs[keys[j]]
+        if sum(here.values()) == 1 and top(keys[j - 1]) == top(keys[j + 1]) != top(keys[j]):
+            pairs[keys[j]] = collections.Counter({top(keys[j - 1]): 0})
     ro, run = [], None
     for uv in sorted(pairs):
         d = pairs[uv].most_common(1)[0][0]
@@ -383,7 +422,7 @@ def cmd_rust(args, opts):
             merged[-1] = (merged[-1][0], r[1], r[2])
         else:
             merged.append(r)
-    ranges = flatten(text + merged + [(RODATA_END, BSS_END, 0)])
+    ranges = flatten(text + merged + BUILD["data_bss"])
     # each hook address the ranges miss or get wrong: the block around it at its own delta, as far as its words agree
     rows = hook_rows(hooks)
     blocks = 0
@@ -422,20 +461,23 @@ def cmd_rust(args, opts):
     if bad:
         return 1
     out = opts.get("-o")
+    data_line = ("/// and data and bss where they are in both" if BUILD["data_bss"] == [(RODATA_END, BSS_END, 0)]
+                 else "/// and data and bss by the build's layout")
+    flag = "" if BUILD is BUILDS["eur"] else f" --build {next(k for k, v in BUILDS.items() if v is BUILD)}"
     lines = [
-        "//! generated by `kiu/scripts/eur_map.py rust` from the two builds' code.bin and",
-        "//! kiu/analysis/eur-hooks.md; regenerate it, don't edit it.",
+        f"//! generated by `kiu/scripts/region_map.py rust{flag}` from the two builds' code.bin and",
+        f"//! kiu/analysis/{BUILD['hooks']}; regenerate it, don't edit it.",
         "",
-        "/// the European build's address of a USA one is the address plus the delta of",
-        "/// the range it is in, [start, end), sorted: the text segments eur_map anchors,",
+        f"/// the {BUILD['name']} build's address of a USA one is the address plus the delta of",
+        "/// the range it is in, [start, end), sorted: the text segments region_map anchors,",
         "/// the blocks the linker moved around hooked code, rodata by the pointers to it,",
-        "/// and data and bss where they are in both",
-        "pub(super) const USA_TO_EUR: &[(u32, u32, i32)] = &[",
+        data_line,
+        f"pub(super) const USA_TO_{BUILD['table']}: &[(u32, u32, i32)] = &[",
     ] + [f"    (0x{s:08X}, 0x{e:08X}, {d}),"for s, e, d in ranges] + [
         "];",
         "",
-        "/// the same ranges the other way, by the European address",
-        "pub(super) const EUR_TO_USA: &[(u32, u32, i32)] = &[",
+        f"/// the same ranges the other way, by the {BUILD['name']} address",
+        f"pub(super) const {BUILD['table']}_TO_USA: &[(u32, u32, i32)] = &[",
     ] + [f"    (0x{s:08X}, 0x{e:08X}, {d})," for s, e, d in back] + ["];", ""]
     text_out = "\n".join(lines)
     if out:
@@ -449,13 +491,14 @@ def cmd_rust(args, opts):
 
 
 def main(argv):
+    global BUILD
     if not argv or argv[0] not in ("build", "map", "check", "rust"):
         print(__doc__)
         return 2
     cmd, rest, args, opts = argv[0], argv[1:], [], {}
     it = iter(rest)
     for a in it:
-        if a in ("-o", "-s"):
+        if a in ("-o", "-s", "--build"):
             opts[a] = next(it, None)
             if opts[a] is None:
                 print(f"{a} needs a filename\n")
@@ -463,9 +506,10 @@ def main(argv):
                 return 2
         else:
             args.append(a)
-    if len(args) < 2:
+    if len(args) < 2 or opts.get("--build", "eur") not in BUILDS:
         print(__doc__)
         return 2
+    BUILD = BUILDS[opts.get("--build", "eur")]
     return {"build": cmd_build, "map": cmd_map, "check": cmd_check, "rust": cmd_rust}[cmd](args, opts)
 
 

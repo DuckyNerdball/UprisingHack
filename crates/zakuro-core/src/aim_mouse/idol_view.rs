@@ -12,7 +12,7 @@
 //! - Reset View: a double-click puts back the view each idol was first
 //!   shown with, its spin still off.
 
-use super::{read_word, System};
+use super::{read_fixed, read_word, System};
 
 /// the viewer object's view state.
 const PITCH: u32 = 0x170;
@@ -200,7 +200,7 @@ const LAND_INVERT: [u8; 2] = [0x02, 0x04];
 /// the Land Battle camera's inversion, horizontal and vertical, as the
 /// game reads it each frame.
 fn land_invert(system: &mut System) -> [bool; 2] {
-    let save = read_word(system, SAVE);
+    let save = read_fixed(system, SAVE);
     if save == 0 || !system.memory.is_readable(save + CAMERA_FLAGS, 1) { return [false; 2]; }
     let mut flags = [0u8];
     system.memory.read_bytes(save + CAMERA_FLAGS, &mut flags);

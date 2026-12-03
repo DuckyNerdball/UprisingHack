@@ -85,7 +85,7 @@ pub(super) fn finish_fade(system: &mut System) {
         _ => return,
     };
     let frames = f32::from_bits(read_word(system, fade + FADE_FRAMES));
-    let fades = read_word(system, FADES);
+    let fades = read_fixed(system, FADES);
     if fades == 0 || !(frames > 0.0) {
         return;
     }
@@ -106,6 +106,8 @@ pub(super) fn finish_fade(system: &mut System) {
 /// a binary tree whose nodes hold the work 4 bytes before their first word,
 /// a node's flag byte clear on the tree's ends.
 fn find_work(system: &mut System, works: u32, key: u32) -> Option<u32> {
+    // the key is the address of a static of the game's, keyed by the running build's
+    let key = super::region::game(system, key);
     let end = works + 4;
     let mut node = read_word(system, works + 8);
     let mut found = end;
