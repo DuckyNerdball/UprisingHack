@@ -63,7 +63,8 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 158] = [
+pub const PLACES: [u32; 159] = [
+    DRAW_MESSAGE_LINE,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
     0x00A390F0, 0x00A3872C, 0x00A38514,
@@ -1747,6 +1748,9 @@ pub struct AimMouse {
     /// screen. while set, the game applies that scheme whatever the save
     /// says, and Step 1's face buttons card cannot be chosen.
     pub circle_pad_only: bool,
+    /// whether the narration's line, the chapter's subtitles, is drawn at
+    /// all, on either screen.
+    pub subtitles: bool,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1870,6 +1874,7 @@ impl Default for AimMouse {
             vehicle_requested: None,
             menu_hover: false,
             circle_pad_only: true,
+            subtitles: true,
             controls_call: None,
             menus_on_top: true,
             menu_top: MenuTop::default(),
@@ -2555,6 +2560,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         RETICLE_DRAW => shrink_reticle(system),
         TOP_UI_AFTER_HUD => top_screen_extras(system),
+        DRAW_MESSAGE_LINE => hide_subtitles(system),
         BOTTOM_BATTLE_UI => {
             if drawing(system).is_some() { return; }
             // A skipped call must not survive a fade, pause or scene change.
@@ -4322,10 +4328,22 @@ fn start_portraits(system: &mut System) -> bool {
     true
 }
 
+/// with the subtitles off, returns from drawing the narration's line, the
+/// message at NARRATION in the 2D context it is drawn through, before it
+/// draws anything; every other message is drawn.
+fn hide_subtitles(system: &mut System) {
+    let shown = system.aim_mouse.as_ref().is_none_or(|aim_mouse| aim_mouse.subtitles);
+    let (message, context) = (system.cpu.regs[0], system.cpu.regs[1]);
+    if shown || message != context.wrapping_add(NARRATION) {
+        return;
+    }
+    system.cpu.regs[15] = system.cpu.regs[14];
+}
+
 /// starts drawing the narration's line on the top screen, centred at its
 /// bottom, when a line is shown.
 fn start_narration(system: &mut System) {
-    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top);
+    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top && aim_mouse.subtitles);
     let Some(context) = context(system).filter(|_| on) else { return };
     let message = context + NARRATION;
     let mut head = [0u8; 0x24];
@@ -5298,6 +5316,21 @@ mod tests {
         assert!(!kept.for_pass(12)); // no intervening bottom recording
         assert!(!kept.for_pass(10));
         assert!(!kept.for_pass(9));
+    }
+
+    #[test]
+    fn subtitles_off_skips_only_the_narrations_line() {
+        let mut system = armory_test_system();
+        let (context, back) = (0x1400_0000, 0x0060_0000);
+        for (subtitles, message, skipped) in [(true, context + NARRATION, false), (false, context + NARRATION, true), (false, context + 0x100, false)] {
+            system.aim_mouse = Some(AimMouse { subtitles, ..AimMouse::default() });
+            system.cpu.regs[0] = message;
+            system.cpu.regs[1] = context;
+            system.cpu.regs[14] = back;
+            system.cpu.regs[15] = DRAW_MESSAGE_LINE;
+            hide_subtitles(&mut system);
+            assert_eq!(system.cpu.regs[15] == back, skipped, "subtitles {subtitles}, message {message:08X}");
+        }
     }
 
     #[test]

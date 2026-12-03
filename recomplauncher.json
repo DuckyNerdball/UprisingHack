@@ -135,6 +135,15 @@
       "slider": {"key": "pc.presentation/portrait_scale", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f"}
     },
     {
+      "id": "subtitles", "label": "Subtitles", "group": "Presentation",
+      "help": "The line of what the characters say during a chapter. Off hides it; the voices still play.",
+      "defaults": {"pc.presentation/subtitles": "true"},
+      "choices": [
+        {"label": "On", "set": {"pc.presentation/subtitles": "true"}},
+        {"label": "Off", "set": {"pc.presentation/subtitles": "false"}}
+      ]
+    },
+    {
       "id": "land_camera_distance", "label": "Land Battle camera distance", "group": "Presentation",
       "help": "How far behind Pit the camera stays on the ground. 1 is the game's own.",
       "defaults": {"pc.presentation/land_camera_distance": "1.25"},
