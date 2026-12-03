@@ -210,7 +210,7 @@ fn section_hash(key: &SectionKey, layout: &SavedLayout) -> String {
         }
         SectionKey::Pause => toml::to_string(&Rules { rules: layout.pause }),
         SectionKey::Dialog => toml::to_string(&Rules { rules: layout.dialog }),
-        SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.clone() }),
+        SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.as_ref().map(CauldronRules::fingerprint) }),
         SectionKey::Loading => toml::to_string(&Rules { rules: layout.loading.clone() }),
     }.unwrap_or_default();
     let text = format!("{key:?}\n{text}");
@@ -226,6 +226,7 @@ fn section_hash(key: &SectionKey, layout: &SavedLayout) -> String {
 /// `kiu/menu-layout.toml`, by `section_hash`, for files saved before `base`
 /// was kept. Regenerate with the ignored test `print_shipped_sections`.
 const SHIPPED_SECTIONS: &[u64] = &[
+    0x077b125e70835fa9,
     0x08a4d60fc9699e95,
     0x0c5f59a2dd4197ef,
     0x0c9d01c3def2c158,
@@ -235,18 +236,22 @@ const SHIPPED_SECTIONS: &[u64] = &[
     0x1d9e5b063222141c,
     0x2a1d6fc67cbaec4e,
     0x33dd52f0bb61b762,
+    0x3e40f27c1bfadf23,
     0x422ae765d82964bb,
     0x47e115803ba6d7c8,
     0x4cbd9e7293c835ea,
+    0x55517d4ba9edffee,
     0x59024edb0a2c18bf,
     0x5ddf01663ec2731b,
     0x5e31b7662117f9cb,
     0x5ec5d6e73445a873,
     0x69f8a8d801ac372d,
+    0x6edcc7d6fee50d67,
     0x7064aa4779ea68d5,
     0x737fbe07992c35a9,
     0x8fb8cbfc7a2ec229,
     0x9477856f1f045300,
+    0x95bc6522b27055c5,
     0x999ecb52d464a723,
     0x9f27bb139b44dc5a,
     0xa8829490c6923bc6,
@@ -255,12 +260,14 @@ const SHIPPED_SECTIONS: &[u64] = &[
     0xbad233edaa75cc5e,
     0xbf5277a64b72bb45,
     0xc148a1eba5a0a82d,
+    0xc997063970cfb9ad,
     0xca3839d07861e3db,
     0xd9448a3d863d7d55,
     0xdfa7103e4b2bb8eb,
     0xe577fcf9a1f86dda,
     0xeaf66852a711832f,
     0xf3791deb744cdd75,
+    0xf61513cf8fb3f3c6,
 ];
 
 fn save_layout(

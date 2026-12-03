@@ -1197,7 +1197,7 @@ impl From<QuadRole> for usize {
 const ROLES: usize = PAUSE_PARTS;
 
 /// how many roles the Fiend's Cauldron has.
-const CAULDRON_ROLES: usize = 9;
+const CAULDRON_ROLES: usize = 10;
 
 /// one Screen's placements for a completed title frame, indexed by its
 /// role enum (`QuadRole`, `CauldronRole`). A rule that was hidden has no
@@ -1598,6 +1598,9 @@ pub enum CauldronRole {
     Rest,
     Ring,
     Hint,
+    /// the top's hearts box, the hearts there are to bet, drawn out of the
+    /// top's picture in a place of its own.
+    Hearts,
 }
 
 impl CauldronRole {
@@ -1611,10 +1614,11 @@ impl CauldronRole {
         CauldronRole::Rest,
         CauldronRole::Ring,
         CauldronRole::Hint,
+        CauldronRole::Hearts,
     ];
 
     pub fn name(self) -> &'static str {
-        ["top", "panel", "bar", "dial", "back", "moveout", "rest", "ring", "hint"][self as usize]
+        ["top", "panel", "bar", "dial", "back", "moveout", "rest", "ring", "hint", "hearts"][self as usize]
     }
 
     pub fn from_name(name: &str) -> Option<CauldronRole> {
@@ -1637,8 +1641,9 @@ const DIAL_ZERO: f32 = 33.0;
 const DIAL_STEP: f32 = 28.3;
 const DIAL_TOP: f32 = 30.0;
 const DIAL_SIZE: [f32; 2] = [54.0, 54.0];
-/// the dial's size on the top screen against the bar's.
-const DIAL_SCALE: f32 = 0.55;
+/// the dial's size on the top screen against the bar's: a little under the
+/// bar's own, so the skull does not crowd the numbers it points at.
+const DIAL_SCALE: f32 = 0.45;
 /// where on the bottom screen a press of the dial goes, down the screen:
 /// the dial's middle.
 const DIAL_GRAB: f32 = 60.0;
@@ -1649,6 +1654,16 @@ const MOVE_OUT_BUTTON: [f32; 4] = [55.0, 182.0, 210.0, 58.0];
 /// it goes for each 1, in top screen pixels: it slides with the value.
 const PANEL_ZERO: f32 = 64.0;
 const PANEL_STEP: f32 = 30.0;
+/// the top's hearts box on the top screen, x, y, width and height: the
+/// hearts and the number under them.
+const HEARTS_BOX: [f32; 4] = [159.0, 29.0, 81.0, 67.0];
+/// its size on the shown screen against the top's, and how far in from the
+/// right and bottom edges it sits.
+const HEARTS_SCALE: f32 = 0.9 * PARTS_SCALE;
+/// the size of every Cauldron part but the top's picture against the size
+/// each was first laid out at, so the picture has room around them.
+const PARTS_SCALE: f32 = 0.8;
+const HEARTS_INSET: f32 = 3.0;
 
 /// what the mouse does over one of the Cauldron's parts: the cursor name
 /// it lights (an index into `CAULDRON_CURSOR_NAMES`), the part of the
@@ -1708,21 +1723,25 @@ impl Default for CauldronRules {
             visible: true,
         };
         let middle = |width: f32| (CAULDRON_WIDTH - width) * 0.5;
+        // every part but the picture at PARTS_SCALE of the size it was
+        // made at, each about its own anchor
+        let k = PARTS_SCALE;
         let bar_from = [14.0, 0.0, 312.0, 32.0];
-        let bar_to = [middle(310.0), 22.0, 310.0, 32.0];
+        let bar_to = [middle(310.0 * k), 20.0, 310.0 * k, 32.0 * k];
         let (along, down) = (bar_to[2] / bar_from[2], bar_to[3] / bar_from[3]);
         // at 0, the dial's arrow tip on the bar's lower edge, the panel's
         // middle on the dial's, just under it
         let dial_middle = bar_to[0] + (DIAL_ZERO - bar_from[0]) * along;
         let dial = [DIAL_SIZE[0] * along * DIAL_SCALE, DIAL_SIZE[1] * down * DIAL_SCALE];
         let dial_top = bar_to[1] + (DIAL_TOP - bar_from[1]) * down;
-        let panel_width = 91.0;
-        // the pot and the pan at 0.8, their middle (the bottom screen's 134)
-        // near the picture's
-        let rest_scale = 0.8;
+        let panel_width = 91.0 * k;
+        // the pot and the pan at 0.8 of the bottom's size (then at k),
+        // their middle (the bottom screen's 134) near the picture's
+        let rest_scale = 0.8 * k;
+        let pot_y = 31.0 + 134.0 * 0.8;
         let mut rules = CauldronRules([
             rule([middle(360.0), 54.0, 360.0, 164.0], [36.0, 22.0, 328.0, 190.0], 0.5, 0.0),
-            rule([dial_middle - panel_width * 0.5, dial_top + dial[1] + 2.0, panel_width, 47.0], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], 0.5, 0.0),
+            rule([dial_middle - panel_width * 0.5, dial_top + dial[1] + 2.0, panel_width, 47.0 * k], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], 0.5, 0.0),
             rule(bar_to, bar_from, 0.5, 0.0),
             rule(
                 [dial_middle - dial[0] * 0.5, dial_top, dial[0], dial[1]],
@@ -1730,20 +1749,51 @@ impl Default for CauldronRules {
                 0.5,
                 0.0,
             ),
-            rule([9.0, 207.0, 33.0, 30.0], [6.0, 202.0, 42.0, 38.0], 0.0, 1.0),
-            rule([middle(230.0), 176.0, 230.0, 64.0], [16.0, 160.0, 288.0, 80.0], 0.5, 1.0),
-            rule([middle(320.0 * rest_scale), 31.0, 320.0 * rest_scale, 240.0 * rest_scale], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
+            rule([9.0, 237.0 - 30.0 * k, 33.0 * k, 30.0 * k], [6.0, 202.0, 42.0, 38.0], 0.0, 1.0),
+            rule([middle(230.0 * k), 240.0 - 64.0 * k, 230.0 * k, 64.0 * k], [16.0, 160.0, 288.0, 80.0], 0.5, 1.0),
+            rule([middle(320.0 * rest_scale), pot_y - 134.0 * rest_scale, 320.0 * rest_scale, 240.0 * rest_scale], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
             rule([middle(320.0), 0.0, 320.0, 240.0], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
-            rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
+            rule([middle(328.0 * k), 0.0, 328.0 * k, 22.0 * k], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
+            // the hearts box in the bottom right corner, out from under the
+            // panel and clear of Move Out
+            hearts_rule(),
         ]);
         rules.rule_mut(CauldronRole::Ring).visible = false;
         rules
     }
 }
 
+/// the hearts box's default rule: at HEARTS_SCALE, in the bottom right
+/// corner, HEARTS_INSET in from the right edge and the bottom.
+fn hearts_rule() -> PlacementRule {
+    let [width, height] = [HEARTS_BOX[2] * HEARTS_SCALE, HEARTS_BOX[3] * HEARTS_SCALE];
+    PlacementRule {
+        from: HEARTS_BOX,
+        to: [CAULDRON_WIDTH - HEARTS_INSET - width, 240.0 - HEARTS_INSET - height, width, height],
+        anchor: 1.0,
+        anchor_y: 1.0,
+        scale: RuleScale::Fit { design_width: CAULDRON_WIDTH },
+        visible: true,
+    }
+}
+
+/// how many roles the Cauldron had when saved layouts began to be told
+/// apart by fingerprint (see CauldronRules::fingerprint).
+const CAULDRON_FINGERPRINTED_ROLES: usize = 9;
+
 impl CauldronRules {
+    /// the rules a saved layout's Cauldron is told apart by: every role
+    /// there was when fingerprints began, and a role added since only once
+    /// it differs from its default, so a layout saved before a role was
+    /// added keeps its fingerprint and still follows the port's.
+    pub fn fingerprint(&self) -> Vec<PlacementRule> {
+        let default = CauldronRules::default();
+        let kept = (CAULDRON_FINGERPRINTED_ROLES..CAULDRON_ROLES).rev().find(|&at| self.0[at] != default.0[at]).map_or(CAULDRON_FINGERPRINTED_ROLES, |at| at + 1);
+        self.0[..kept].to_vec()
+    }
+
     pub fn rule(&self, role: CauldronRole) -> PlacementRule {
         self.0[role as usize]
     }
@@ -2362,10 +2412,14 @@ mod tests {
             let layout = CauldronRules::default().layout(10, widen, Some(4.0));
             let to = |role| layout.place(role).unwrap().to;
             assert!(near(to(CauldronRole::Top), fitted([33.5, 54.0, 360.0, 164.0], 0.5, false)), "{widen}");
-            assert!(near(to(CauldronRole::Bar), fitted([58.5, 22.0, 310.0, 32.0], 0.5, false)), "{widen}");
-            assert!(near(to(CauldronRole::Back), fitted([9.0, 207.0, 33.0, 30.0], 0.0, true)), "{widen}");
-            assert!(near(to(CauldronRole::MoveOut), fitted([98.5, 176.0, 230.0, 64.0], 0.5, true)), "{widen}");
-            assert!(near(to(CauldronRole::Rest), fitted([85.5, 31.0, 256.0, 192.0], 0.5, false)), "{widen}");
+            // every part but the picture at PARTS_SCALE about its anchor
+            let k = PARTS_SCALE;
+            let middle = |width: f32| (427.0 - width) * 0.5;
+            assert!(near(to(CauldronRole::Bar), fitted([middle(310.0 * k), 20.0, 310.0 * k, 32.0 * k], 0.5, false)), "{widen}");
+            assert!(near(to(CauldronRole::Back), fitted([9.0, 237.0 - 30.0 * k, 33.0 * k, 30.0 * k], 0.0, true)), "{widen}");
+            assert!(near(to(CauldronRole::MoveOut), fitted([middle(230.0 * k), 240.0 - 64.0 * k, 230.0 * k, 64.0 * k], 0.5, true)), "{widen}");
+            let rest = 0.8 * k;
+            assert!(near(to(CauldronRole::Rest), fitted([middle(320.0 * rest), 31.0 + 134.0 * (0.8 - rest), 320.0 * rest, 240.0 * rest], 0.5, false)), "{widen}");
             // the dial's arrow on the bar where the bottom screen's points,
             // 33 + 28.3 per 1, its tip on the bar's lower edge
             let bar = layout.place(CauldronRole::Bar).unwrap();
@@ -2456,6 +2510,15 @@ mod tests {
             assert!(((pot[0] - mx).powi(2) + (pot[1] - my).powi(2)).sqrt() < 10.0, "pot {pot:?} picture {:?}", [mx, my]);
             let (dial, panel) = (place(CauldronRole::Dial), place(CauldronRole::Panel));
             assert!((middle(panel)[0] - middle(dial)[0]).abs() < 4.0, "panel on the dial at {value}");
+            // the hearts box in the bottom right corner, clear of Move
+            // Out's button and out from under the panel
+            let hearts = place(CauldronRole::Hearts);
+            let [right, _] = layout.place(CauldronRole::MoveOut).unwrap().map_point([MOVE_OUT_BUTTON[0] + MOVE_OUT_BUTTON[2], 0.0]);
+            assert!((427.0 - (hearts[0] + hearts[2]) - HEARTS_INSET).abs() < 0.5 && (240.0 - (hearts[1] + hearts[3]) - HEARTS_INSET).abs() < 0.5, "hearts {hearts:?}");
+            assert!(hearts[0] > right * widen, "hearts {hearts:?} clear of Move Out's button, to {}", right * widen);
+            assert!(hearts[1] > panel[1] + panel[3] || hearts[0] > panel[0] + panel[2], "hearts {hearts:?} under the panel {panel:?}");
+            // the skull a little under the bar's own size
+            assert!(dial[3] < bar[3] * 0.8, "dial {dial:?} bar {bar:?}");
         }
     }
 

@@ -68,7 +68,7 @@
 //!   cdrag <x0> <y0> <x1> <y1> <frames>  and drag across it
 //!   chover <x> <y>                move the mouse over it there, without touching
 //!   cauldronrule <role> <to x y w h> <from x y w h> <anchor> <anchor_y>  set one Fiend's Cauldron placement rule:
-//!                                 role top, panel, bar, dial, back, moveout, rest, ring or hint; to is the box at its design
+//!                                 role top, panel, bar, dial, back, moveout, rest, ring, hint or hearts; to is the box at its design
 //!                                 width as shown, from the part of its screen shown (panel and dial at intensity 0)
 //!   cauldronvisible <role> <0|1>  hide/show one Fiend's Cauldron part, drawing and touches both
 //!   hover <x> <y> / unhover       move the mouse over the bottom screen's pixel, or off it, with
