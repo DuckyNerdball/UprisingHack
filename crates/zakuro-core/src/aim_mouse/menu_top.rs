@@ -2396,6 +2396,7 @@ fn scene(system: &mut System, top: u32) -> Option<(usize, u32, u32, bool)> {
     // The game's own MENUID changes before a menu's first drawn frame, while
     // the last Screen to take input can still be the one it left.
     let game = current_menu(system);
+    if game.and_then(screen_of).is_some_and(|index| native_scripted_layout(system, index)) { return None; }
     let agrees = |index: usize| game.is_none_or(|id| menus_of(index).is_empty() || menus_of(index).contains(&id));
     if let Some((index, object, _)) = active.filter(|&(index, ..)| agrees(index)) {
         // the choice box draws as a Dialog over the Screen under it
@@ -2495,7 +2496,8 @@ pub(super) fn begin(system: &mut System) -> bool {
         return true;
     }
     let top = system.cpu.regs[4];
-    let Some((index, object, bottom, native_touch)) = scene(system, top) else {
+    let Some((index, object, bottom, native_touch)) = scene(system, top)
+        .filter(|&(index, ..)| !native_scripted_layout(system, index)) else {
         if let Some(mouse) = system.aim_mouse.as_mut().filter(|mouse| mouse.saved.is_none()) { mouse.menu_top.drawn = None; }
         return false;
     };
@@ -3145,10 +3147,15 @@ pub(super) fn font(system: &mut System) {
             return;
         }
     }
-    // A placed bottom Control's text: the native bold effect's
-    // same-colour offset copy reads as a doubled label once scaled.
-    if region::usa(system, system.cpu.regs[15]) == 0x00A36F74 && matches!(drawing(system), Some(Drawing::MenuTop(step))
-        if system.aim_mouse.as_ref().and_then(|mouse| mouse.menu_top.part(step / 8)).is_some_and(|part| !part.top)) {
+    // The native bold effect's same-colour offset copy reads as a doubled
+    // label on placed bottom Controls and on Chapter Select's title lines.
+    if region::usa(system, system.cpu.regs[15]) == 0x00A36F74 && system.aim_mouse.as_ref().is_some_and(|mouse| {
+        let bottom = matches!(drawing(system), Some(Drawing::MenuTop(step))
+            if mouse.menu_top.part(step / 8).is_some_and(|part| !part.top));
+        let chapter_title = matches!(replay, Some(Drawing::MenuTop(step))
+            if matches!(mouse.menu_top.chapter_top_layer(step / 8), Some(CHAPTER_TITLE | CHAPTER_LABEL)));
+        bottom || chapter_title
+    }) {
         system.cpu.regs[15] += 4;
         return;
     }
@@ -3227,6 +3234,17 @@ fn screen_of(id: u8) -> Option<usize> {
 pub fn current_scripted_screen(system: &mut System) -> Option<Screen> {
     let index = screen_of(current_menu(system)?)?;
     Some(ScreenTransform::scripted(index).id)
+}
+
+fn native_scripted_layout(system: &System, index: usize) -> bool {
+    index < ScreenTransform::scripted_len() && ScreenTransform::scripted(index).editor_only_layout
+        && system.aim_mouse.as_ref().is_some_and(|mouse| mouse.native_unfinished_menus)
+}
+
+/// Whether the current Scripted Menu needs both native screens, including its dialogs.
+pub fn scripted_layout_fallback(system: &mut System) -> bool {
+    system.aim_mouse.as_ref().is_some_and(|mouse| mouse.native_unfinished_menus)
+        && current_menu(system).and_then(screen_of).is_some_and(|index| native_scripted_layout(system, index))
 }
 
 /// the MENUID the game has current, none outside a menu.
@@ -4348,11 +4366,62 @@ mod tests {
                     "only the placed bold copy is omitted; native text and outlines keep their passes");
             }
         }
+        for (layer, skip_offset) in [(CHAPTER_TITLE, true), (CHAPTER_LABEL, true), (CHAPTER_STATS, false),
+            (CHAPTER_PICTURE, false), (CHAPTER_BAND, false), (CHAPTER_BOARD, false)] {
+            for drawing in [None, Some(Drawing::MenuTop(0)), Some(Drawing::Viewport(TOP_TEXT))] {
+                let mut mouse = shown(1);
+                mouse.menus_on_top = drawing.is_some();
+                mouse.menu_top.draw_order = vec![layer];
+                if let Some(drawing) = drawing {
+                    let saved = |drawing| Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing, moved: Vec::new() };
+                    if drawing == Drawing::Viewport(TOP_TEXT) {
+                        mouse.menu_top.text_parent = Some(Box::new(saved(Drawing::MenuTop(0))));
+                    }
+                    mouse.saved = Some(saved(drawing));
+                }
+                system.aim_mouse = Some(mouse);
+                for pc in FONT_CALL {
+                    system.cpu.regs[14] = pc + 4;
+                    system.cpu.regs[15] = FONT_DRAW;
+                    font_draw(&mut system);
+                    let expected = if drawing.is_some() && skip_offset && pc == 0x00A36F74 { pc + 4 } else { FONT_DRAW };
+                    assert_eq!(system.cpu.regs[15], expected, "Chapter Select layer {layer}, replay {drawing:?}, call {pc:#x}");
+                }
+            }
+        }
         // the callee's other callers are not the menus' words
         system.cpu.regs[14] = 0x00A36F78 + 0x100;
         system.cpu.regs[15] = FONT_DRAW;
         font_draw(&mut system);
         assert_eq!(system.cpu.regs[15], FONT_DRAW);
+    }
+
+    #[test]
+    fn unfinished_screens_and_their_dialogs_use_native_screens_outside_the_editor() {
+        let mut system = System::new(crate::Config::default());
+        let base = 0x14000000;
+        let slot_page = MENU_SLOT & !0xFFF;
+        use crate::memory::{MemoryState, Permission};
+        system.memory.map(base, 0x20000000, 0x4000, Permission::RW, MemoryState::Private);
+        system.memory.map(slot_page, 0x20004000, 0x1000, Permission::RW, MemoryState::Private);
+        let (holder, body, top, bottom, current) = (base, base + 0x100, base + 0x1000, base + 0x1100, base + 0x1200);
+        for (at, value) in [(MENU_SLOT, holder), (holder, MENU_HOLDER), (holder + 0xC, body), (body, MENU_BODY),
+            (bottom, BOTTOM_SCENE), (top + 0x40, current), (bottom + 0x40, current)] {
+            system.memory.write_bytes(at, &value.to_le_bytes());
+        }
+        system.aim_mouse = Some(AimMouse { bottom_scene: Some(bottom), ..AimMouse::default() });
+        let unfinished = [14, 12, 37, 26, 18, 43, 42, 13];
+        for editor in [false, true] {
+            system.aim_mouse.as_mut().unwrap().native_unfinished_menus = !editor;
+            for id in unfinished.into_iter().chain([1, 3, 11, 16]) {
+                system.memory.write_bytes(body + 0x72C, &[id]);
+                let native = !editor && unfinished.contains(&id);
+                assert_eq!(scripted_layout_fallback(&mut system), native, "MENUID {id}, editor {editor}");
+                // A choice box's update can be the newest one, but its MENUID still belongs to its host.
+                system.aim_mouse.as_mut().unwrap().menu_screen = Some((CHOICE_BOX, base, system.frames));
+                assert_eq!(scene(&mut system, top).is_none(), native, "choice box on MENUID {id}, editor {editor}");
+            }
+        }
     }
 
     #[test]
