@@ -5,7 +5,7 @@
 //! hooks hand the game (a jump, a call, a word read or written at a fixed
 //! address) by `game`. Data and bss are where they are in both builds.
 //!
-//! The European table is generated (`kiu/scripts/eur_map.py rust`), each
+//! The European table is generated (`kiu/scripts/region_map.py rust`), each
 //! address in it checked in kiu/analysis/eur-hooks.md.
 
 mod eur;

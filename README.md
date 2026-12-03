@@ -17,7 +17,7 @@ Get [**v0.3.1**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.3.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, or Europe, 0004000000030200). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
-The European game has mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts as the USA game does: the port's hooks reach its code through a table of its addresses (`kiu/scripts/eur_map.py`). Its language follows **Language** in Settings (English, French, German, Italian or Spanish), and its Mods go in `mods/0004000000030200/`. Code Mods made for the USA game's addresses don't fit it.
+The European game has mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts as the USA game does: the port's hooks reach its code through a table of its addresses (`kiu/scripts/region_map.py`). Its language follows **Language** in Settings (English, French, German, Italian or Spanish), and its Mods go in `mods/0004000000030200/`. Code Mods made for the USA game's addresses don't fit it.
 
 The Japanese game (0004000000030000) boots too, but plays as it does on a 3DS for now, always in Japanese; its Mods go in `mods/0004000000030000/`.
 

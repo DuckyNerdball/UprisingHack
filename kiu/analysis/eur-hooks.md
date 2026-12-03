@@ -9,13 +9,13 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 - Mapped with confidence: **471**: text 404 (392 at 17/17, 12 below with every miss explained), rodata 52, data 4, bss 11. By use: 381 in code, 13 only in tests, 77 only in comments.
 - Unresolved: **0**.
 - `PINNED` in `crates/zakuro/src/recompile.rs` holds no addresses: it pins the C Overrides to the USA code's hash (0xD6E028C6175A2B07), so the European code gets generated functions in their place. The overrides' own addresses are in the text table.
-- The [European build table](FINDINGS.md#european-build-eur) in FINDINGS.md checks out: `eur_map.py check` verifies 54/54 rows.
+- The [European build table](FINDINGS.md#european-build-eur) in FINDINGS.md checks out: `region_map.py check` (then `eur_map.py`) verifies 54/54 rows.
 
 ## Method
 
 Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-256 in `docs/decomp/LEDGER.md`. Segments: text from 0x00100000 (USA 0xB950F0 bytes, EUR 0xB95370), rodata from 0x00C96000 (0x9B990, 0x9BA30), data from 0x00D32000 (0x31C78 in both), bss 0x1D20B0 in both.
 
-- **Text**: `eur_map.py` `lookup` over `eur-segments.json` (`build`: 809,096 anchors, 303 segments). Score is the 17-word context. Below 17, each missed word must be one of: equal words in both builds that decode as a branch (a literal or float the scorer takes for `b`), a pointer into text whose own pair maps at 17/17 (a literal pool word, which the scorer pairs only for rodata and data), or a jump-table entry (after `ldrcc pc, [pc, rN, lsl #2]`) that falls inside an anchored segment and pairs by its shift. A row with any other miss would be unresolved.
+- **Text**: `region_map.py` (then `eur_map.py`) `lookup` over `eur-segments.json` (`build`: 809,096 anchors, 303 segments). Score is the 17-word context. Below 17, each missed word must be one of: equal words in both builds that decode as a branch (a literal or float the scorer takes for `b`), a pointer into text whose own pair maps at 17/17 (a literal pool word, which the scorer pairs only for rodata and data), or a jump-table entry (after `ldrcc pc, [pc, rN, lsl #2]`) that falls inside an anchored segment and pairs by its shift. A row with any other miss would be unresolved.
 - **Rodata**: the shift is not one number (0 near 0x00CA0000, 0x90 and 0xA0 higher up), so each address takes the shift of the nearest pointer pairs (literal pools in mapped code, and the data segment's pointers), then its own 17 words are compared: equal, or pointers whose pair is known. Every row also agrees with its literal pairs where it has any.
 - **Data and bss**: the same address in both builds. The data segments are the same size and differ in 2,577 of 50,974 words, every one a pointer into text or rodata except one, 0x00D4AA40 (0x301 in USA, 0x302 in EUR). All 14,898 data and bss pointers read in mapped code pair with themselves. Each row gives its own literal count; the three without one follow a paired address.
 
