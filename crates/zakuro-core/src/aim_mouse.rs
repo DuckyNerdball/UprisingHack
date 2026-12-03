@@ -15,7 +15,7 @@ mod script_fades;
 pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
-pub use menu_top::{current_menu, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};
+pub use menu_top::{current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};
 pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LoadingRole, LoadingRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
 use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 
@@ -1796,6 +1796,8 @@ pub struct AimMouse {
     controls_call: Option<[u32; 2]>,
     /// Scripted menus also draw their controls on the top screen.
     pub menus_on_top: bool,
+    /// Leave editor-only Scripted Menus on their native screens.
+    pub native_unfinished_menus: bool,
     menu_top: MenuTop,
     /// the Orbit of the Idols Screen's Idol View and its momentum.
     idol_view: idol_view::IdolView,
@@ -1919,6 +1921,7 @@ impl Default for AimMouse {
             subtitles: true,
             controls_call: None,
             menus_on_top: true,
+            native_unfinished_menus: false,
             menu_top: MenuTop::default(),
             idol_view: idol_view::IdolView::default(),
             idol_orbit_gain: 0.3,

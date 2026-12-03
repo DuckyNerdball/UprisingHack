@@ -19,6 +19,10 @@ First pass: 25 November 2026, from PLAN.md, FINDINGS, git history and the
 layer counts in `kiu/menu-layout.toml`; not from a play-through. Treat `?`
 as "look first". Nothing has been checked with a real mouse on Windows yet.
 
+**Editor preview** means normal play uses both native screens, with the smaller
+touch screen beside the large top screen at the lower right. Launch with
+`--menu-editor` and Dual Screen Mode off to work on the Screen Transform.
+
 ## In-Game Menus
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
@@ -47,17 +51,17 @@ as "look first". Nothing has been checked with a real mouse on Windows yet.
 | SpotPass Dialog | ◐ | ✅ | ✅ | ☐ | One layer. |
 | Solo Hub | ✅ | ✅ | ✅ | ✅ | Drag physics in the displayed canvas. |
 | Arms Altar | ✅ | ✅ | ✅ | ? | |
-| Armory — Gear | ✅ | ✅ | ✅ | ? | |
-| Armory — Redeem Hearts | ? | ✅ | ✅ | ? | No toml rows of its own; may share Gear's. |
-| Armory — Convert to Hearts | ? | ✅ | ✅ | ? | Same as Redeem Hearts. |
-| Armory — Fuse Weapons | ✅ | ✅ | ✅ | ✅ | Layers in code; both screens split. |
-| Armory — Powers | ✅ | ✅ | ✅ | ? | Layers in code (`POWERS_TOP`); entry froze once (fixed 16 Nov), recheck. #55: paper fills the window, Board in the left half from the top-left corner, Back bottom-left, the power's top screen in the right half's middle. |
-| Armory — Weapons | ✅ | ✅ | ✅ | ? | Category filter is a Dialog. #55: paper fills the window, Board in the left half, Back bottom-left, hint to its right; stats card, name and description board top right, weapon bottom right. A one-Row List shows the paper below its Row. |
-| Armory — Categories | ✅ | ✅ | ✅ | ? | #55: paper fills the window, tiles in the left half, Back bottom-left, hint along the bottom edge to its right; emblem and label top right, weapon bottom right. Only unlocked tiles were clicked (the save has All and Blade). |
+| Armory — Gear | ✅ | ✅ | ✅ | ? | Editor preview, including entry from Chapter Select. |
+| Armory — Redeem Hearts | ? | ✅ | ✅ | ? | Editor preview. No toml rows of its own; may share Gear's. |
+| Armory — Convert to Hearts | ? | ✅ | ✅ | ? | Editor preview. Same as Redeem Hearts. |
+| Armory — Fuse Weapons | ✅ | ✅ | ✅ | ✅ | Editor preview. Layers in code; both screens split. |
+| Armory — Powers | ✅ | ✅ | ✅ | ? | Editor preview. Layers in code (`POWERS_TOP`); entry froze once (fixed 16 Nov), recheck. #55: paper fills the window, Board in the left half from the top-left corner, Back bottom-left, the power's top screen in the right half's middle. |
+| Armory — Weapons | ✅ | ✅ | ✅ | ? | Editor preview. Category filter is a Dialog. #55: paper fills the window, Board in the left half, Back bottom-left, hint to its right; stats card, name and description board top right, weapon bottom right. A one-Row List shows the paper below its Row. |
+| Armory — Categories | ✅ | ✅ | ✅ | ? | Editor preview. #55: paper fills the window, tiles in the left half, Back bottom-left, hint along the bottom edge to its right; emblem and label top right, weapon bottom right. Only unlocked tiles were clicked (the save has All and Blade). |
 | Practice Range | ✅ | ✅ | ✅ | ? | |
 | Idol Toss (Solo) | ◐ | ? | ◐ | ✅ | Parts are touch-only (click = touch). Mist and black ground off; `placed_scripted_text_omits_the_same_colour_offset_copy` fails. |
 | Idol Toss (Vault) | ◐ | ? | ◐ | ✅ | Same as Solo. |
-| Treasure Hunt | ✅ | ? | ◐ | ? | Tiles are touch-only. |
+| Treasure Hunt | ✅ | ? | ◐ | ? | Editor preview. Tiles are touch-only. |
 | Vault | ✅ | ✅ | ✅ | ? | |
 | Idols | ✅ | ◐ | ✅ | ✅ | Idol View orbits on a stick; the viewer has no Outline of its own. |
 | Power Portrait | ◐ | ☐ | ◐ | ☐ | Top split recorded; no Outline, a click is a touch. |

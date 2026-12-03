@@ -909,12 +909,19 @@ pub(super) struct ScreenSpec {
     pub outline: Option<OutlineFn>,
     pub activate: Activate,
     pub layout: LayoutKind,
+    /// Keep this Screen's native layout outside the menu editor.
+    pub editor_only_layout: bool,
     /// the declared High Refresh Mode rate, overridable per run by
     /// `ScreenTransform::set_rate`.
     pub rate: ScreenRate,
 }
 
 impl ScreenSpec {
+    const fn editor_only(mut self) -> Self {
+        self.editor_only_layout = true;
+        self
+    }
+
     pub fn calls(&self) -> &'static [ToTop] {
         match self.identity {
             Identity::CallSites(calls) => &calls[self.first_call..],
@@ -971,6 +978,7 @@ macro_rules! scripted {
             outline: Some($outline),
             activate,
             layout: $layout,
+            editor_only_layout: false,
             rate: ScreenRate::Host,
         }
     }};
@@ -991,16 +999,16 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     scripted!(11, SpotPassDialog, 0x00CF8270, outline_dialog, Activate::Call(0x00314DF8), LayoutKind::Group { group: SPOTPASS_CHOICE, hint: HINT_BOTTOM, details: false, heart: false, top_layers: SPOTPASS_TOP }),
     scripted!(12, SoloHub, 0x00CFC3D0, outline_solo, Activate::Call(0x00370300), LayoutKind::Group { group: SOLO, hint: HINT_BOTTOM, details: false, heart: true, top_layers: SOLO_TOP }),
     scripted!(13, ArmsAltar, 0x00CFCA28, outline_altar, Activate::Call(0x00322C34), LayoutKind::Group { group: ALTAR, hint: HINT_BOTTOM, details: false, heart: false, top_layers: ALTAR_TOP }),
-    scripted!(14, ArmoryGear, 0x00CEC2B8, outline_armory, Activate::None, LayoutKind::Board { group: GEAR, hint: HINT_TOP, top_layers: GEAR_TOP, bottom_layers: &[], texture_layers: &[] }),
-    scripted!(15, ArmoryRedeemHearts, 0x00CEFCA8, outline_armory, Activate::None, LayoutKind::Board { group: REDEEM, hint: None, top_layers: REDEEM_TOP, bottom_layers: &[], texture_layers: &[] }),
-    scripted!(16, ArmoryConvertToHearts, 0x00CEEBFC, outline_armory, Activate::None, LayoutKind::Board { group: CONVERT, hint: None, top_layers: CONVERT_TOP, bottom_layers: &[], texture_layers: &[] }),
-    scripted!(17, ArmoryFuseWeapons, 0x00CEE148, outline_armory, Activate::None, LayoutKind::Board { group: FUSE, hint: HINT_BOTTOM, top_layers: FUSE_TOP, bottom_layers: FUSE_BOTTOM, texture_layers: &[] }),
-    scripted!(18, ArmoryPowers, 0x00CEC2E0, outline_armory, Activate::None, LayoutKind::Board { group: POWERS, hint: None, top_layers: POWERS_TOP, bottom_layers: &[], texture_layers: &[] }),
-    scripted!(19, ArmoryWeapons, 0x00CEE1E8, outline_armory, Activate::None, LayoutKind::Board { group: WEAPON_LIST, hint: HINT_BOTTOM, top_layers: WEAPONS_TOP, bottom_layers: &[], texture_layers: &[] }),
-    scripted!(20, ArmoryCategories, 0x00CEE1C0, outline_armory, Activate::None, LayoutKind::Board { group: CATEGORIES, hint: HINT_TOP, top_layers: CATEGORIES_TOP, bottom_layers: &[], texture_layers: &[] }),
+    scripted!(14, ArmoryGear, 0x00CEC2B8, outline_armory, Activate::None, LayoutKind::Board { group: GEAR, hint: HINT_TOP, top_layers: GEAR_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
+    scripted!(15, ArmoryRedeemHearts, 0x00CEFCA8, outline_armory, Activate::None, LayoutKind::Board { group: REDEEM, hint: None, top_layers: REDEEM_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
+    scripted!(16, ArmoryConvertToHearts, 0x00CEEBFC, outline_armory, Activate::None, LayoutKind::Board { group: CONVERT, hint: None, top_layers: CONVERT_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
+    scripted!(17, ArmoryFuseWeapons, 0x00CEE148, outline_armory, Activate::None, LayoutKind::Board { group: FUSE, hint: HINT_BOTTOM, top_layers: FUSE_TOP, bottom_layers: FUSE_BOTTOM, texture_layers: &[] }).editor_only(),
+    scripted!(18, ArmoryPowers, 0x00CEC2E0, outline_armory, Activate::None, LayoutKind::Board { group: POWERS, hint: None, top_layers: POWERS_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
+    scripted!(19, ArmoryWeapons, 0x00CEE1E8, outline_armory, Activate::None, LayoutKind::Board { group: WEAPON_LIST, hint: HINT_BOTTOM, top_layers: WEAPONS_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
+    scripted!(20, ArmoryCategories, 0x00CEE1C0, outline_armory, Activate::None, LayoutKind::Board { group: CATEGORIES, hint: HINT_TOP, top_layers: CATEGORIES_TOP, bottom_layers: &[], texture_layers: &[] }).editor_only(),
     scripted!(21, PracticeRange, 0x00CF0154, outline_practice, Activate::Call(0x0030B5B4), LayoutKind::Group { group: PRACTICE, hint: HINT_PRACTICE, details: false, heart: false, top_layers: PRACTICE_TOP }),
     scripted!(22, IdolTossSolo, 0x00CF9400, outline_idol, Activate::Touch, LayoutKind::Idol),
-    scripted!(23, TreasureHunt, 0x00CEEDD8, outline_treasure, Activate::Touch, LayoutKind::Group { group: TREASURE, hint: HINT_TREASURE, details: false, heart: false, top_layers: TREASURE_TOP }),
+    scripted!(23, TreasureHunt, 0x00CEEDD8, outline_treasure, Activate::Touch, LayoutKind::Group { group: TREASURE, hint: HINT_TREASURE, details: false, heart: false, top_layers: TREASURE_TOP }).editor_only(),
     scripted!(24, Vault, 0x00CF8248, outline_vault, Activate::Call(0x00345FDC), LayoutKind::Group { group: VAULT, hint: HINT_VAULT, details: false, heart: false, top_layers: VAULT_TOP }),
     scripted!(25, IdolTossVault, 0x00CF9400, outline_idol, Activate::Touch, LayoutKind::Idol),
     scripted!(26, Idols, 0x00CF93D8, outline_none, Activate::Touch, LayoutKind::Board { group: IDOLS, hint: None, top_layers: IDOLS_TOP, bottom_layers: IDOLS_BOTTOM, texture_layers: IDOLS_TEXTURE }),
@@ -1024,6 +1032,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
         outline: None,
         activate: Activate::Touch,
         layout: LayoutKind::None,
+        editor_only_layout: false,
         rate: ScreenRate::Host,
     },
     ScreenSpec {
@@ -1036,6 +1045,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
         outline: None,
         activate: Activate::Touch,
         layout: LayoutKind::None,
+        editor_only_layout: false,
         rate: ScreenRate::Host,
     },
     ScreenSpec {
@@ -1048,6 +1058,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
         outline: None,
         activate: Activate::Touch,
         layout: LayoutKind::None,
+        editor_only_layout: false,
         rate: ScreenRate::Host,
     },
     // the loading between an air and a land battle, drawn by the dialogs'
@@ -1064,6 +1075,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
         outline: None,
         activate: Activate::None,
         layout: LayoutKind::None,
+        editor_only_layout: false,
         rate: ScreenRate::Host,
     },
 ];

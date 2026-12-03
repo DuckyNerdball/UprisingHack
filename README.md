@@ -62,6 +62,8 @@ Found a bug or want a change? [Open an issue](https://github.com/patricksmill/Up
 
 To play with both screens, as on the 3DS, turn on **Dual screen mode** under **Settings**, **Display**, **Screens**. The menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them, and the top screen stays as wide as before. It switches the window to the top screen over the bottom one; **Screens** picks another arrangement, and turning the mode off goes back to the top screen alone.
 
+The Armory Screens and Treasure Hunt temporarily use both native screens in normal play, with the smaller touch screen beside the large top screen at the lower right. The Arms Altar hub uses the usual single-screen layout when **Dual screen mode** is off. To work on the Armory and Treasure Hunt single-screen layouts, launch `UprisingHack.exe --menu-editor` with **Dual screen mode** off and use F2 to toggle the editor.
+
 To leave only some parts below, set any of these environment variables to `0`:
 
 | Variable | Part |

@@ -448,6 +448,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         prompts_shown: None,
         scale: options.scale.unwrap_or(settings.scale).max(1),
         layout: settings.layout,
+        scripted_layout_fallback: false,
         orientation: settings.orientation,
         top_shape: settings.top_shape,
         options,
@@ -886,6 +887,8 @@ struct App {
     scale: u32,
     /// how the screens are arranged
     layout: Screens,
+    /// the current Scripted Menu temporarily needs the native screens
+    scripted_layout_fallback: bool,
     orientation: Orientation,
     /// how wide the top screen shows
     top_shape: settings::TopShape,
@@ -1585,7 +1588,10 @@ impl App {
             if let (Some(file), Some(game)) = (self.options.state_load.clone(), &mut self.game) {
                 // a state that doesn't load leaves the game booting as usual
                 match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| game.system.load_state(&bytes)) {
-                    Ok(()) => println!("zakuro: state loaded"),
+                    Ok(()) => {
+                        self.sync_scripted_layout();
+                        println!("zakuro: state loaded");
+                    }
                     Err(error) => println!("zakuro: state not loaded, {error}"),
                 }
             }
@@ -1603,6 +1609,7 @@ impl App {
     fn play(&mut self, path: &Path) -> Result<(), String> {
         // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
         self.game = None;
+        self.scripted_layout_fallback = false;
         self.overlay_corner = None;
         if let Some(audio) = &self.audio {
             audio.clear();
@@ -1670,6 +1677,7 @@ impl App {
             // and its options lit by the mouse over them, as on a PC, ZAKURO_MENU_HOVER=0 as a stylus
             let menu_hover = std::env::var("ZAKURO_MENU_HOVER").map_or(true, |value| value != "0");
             let mut aim_mouse = zakuro_core::aim_mouse::AimMouse::new(hud_scale, false, portrait_scale, false, false, menu_hover);
+            aim_mouse.native_unfinished_menus = !self.options.menu_editor;
             // the bottom screen's parts on the top one, unless Dual Screen Mode shows both
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
@@ -1790,6 +1798,7 @@ impl App {
     /// the Setup Screen in place of the game
     fn back_to_library(&mut self) {
         self.game = None;
+        self.scripted_layout_fallback = false;
         self.apply_present_mode();
         self.overlay_corner = None;
         if let Some(room) = &self.room {
@@ -2467,7 +2476,7 @@ impl App {
                 mouse.field_of_view = shown.field_of_view();
                 mouse.subtitles = shown.subtitles;
                 // Dual Screen Mode switched at once: what the top screen was showing goes back below, or comes up
-                if set_screen_mode(mouse, self.settings.dual_screen) {
+                if set_screen_mode(mouse, self.settings.dual_screen || self.scripted_layout_fallback) {
                     mouse.clear_menus_top_pointer();
                     log::info!("Dual Screen Mode {}", if self.settings.dual_screen { "on" } else { "off" });
                 }
@@ -2546,12 +2555,13 @@ impl App {
             backend.set_stereo(self.active.stereo());
         }
         let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
-        if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
+        let layout = scripted_screen_arrangement(self.active.layout, self.scripted_layout_fallback);
+        if scale != self.scale || layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
             // a window the top screen fits keeps the top screen's width, so another
             // arrangement, Dual Screen Mode's say, leaves a wide one as wide
             let top = if self.active.top_shape == self.top_shape { self.top_width() } else { self.active.top_shape.width() };
             self.scale = scale;
-            self.layout = self.active.layout;
+            self.layout = layout;
             self.orientation = self.active.orientation;
             self.top_shape = self.active.top_shape;
             if let Some(backend) = &mut self.backend {
@@ -2571,6 +2581,22 @@ impl App {
         if let Some(backend) = &mut self.backend {
             backend.set_top_width(top_width);
         }
+    }
+
+    /// Switch the live arrangement and input together when the game changes Screens.
+    fn sync_scripted_layout(&mut self) {
+        let Some(game) = &mut self.game else { return };
+        let fallback = zakuro_core::aim_mouse::scripted_layout_fallback(&mut game.system);
+        if self.scripted_layout_fallback == fallback { return; }
+        self.scripted_layout_fallback = fallback;
+        let mouse = game.system.aim_mouse.as_mut().unwrap();
+        if set_screen_mode(mouse, self.settings.dual_screen || fallback) {
+            mouse.cancel_menu_touch();
+            mouse.clear_menus_top_pointer();
+            self.mouse_down = false;
+            self.keyboard.touch(None);
+        }
+        self.apply_layout();
     }
 
     /// the top screen's width at its height of 240: the shape chosen, or
@@ -3410,11 +3436,18 @@ impl App {
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
         // and its inputs act in the context it is in, a battle or a Screen
-        let mut battle = false;
+        use zakuro_core::aim_mouse::{Screen as GameScreen, current_scripted_screen};
+        let battle = game.system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(game.system.frames));
+        let context = if battle {
+            bindings::Context::Gameplay
+        } else if game.system.aim_mouse.is_some() && current_scripted_screen(&mut game.system) == Some(GameScreen::ChapterSelect) {
+            bindings::Context::ChapterSelect
+        } else {
+            bindings::Context::Screens
+        };
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.widen = top_width / 400.0;
-            battle = aim_mouse.in_battle(game.system.frames);
-            self.keyboard.set_context(if battle { bindings::Context::Gameplay } else { bindings::Context::Screens });
+            self.keyboard.set_context(context);
             let started = self.keyboard.step_notches();
             do_actions(aim_mouse, game.system.frames, started);
             let movement = &self.settings.pc.movement;
@@ -3522,7 +3555,7 @@ impl App {
             audio.push(&sound);
         }
         match outcome {
-            FrameOutcome::Completed => {}
+            FrameOutcome::Completed => self.sync_scripted_layout(),
             FrameOutcome::Exited => {
                 log::info!("the title exited");
                 self.back_to_library();
@@ -3709,6 +3742,7 @@ impl App {
                 if let Some(audio) = &self.audio {
                     audio.clear();
                 }
+                self.sync_scripted_layout();
             }
             Err(error) => self.menus.message = Some(error),
         }
@@ -4032,6 +4066,10 @@ fn fit_top_width(width: u32, height: u32, arrangement: zakuro_gpu::ScreenLayout,
     top.clamp(400.0, 240.0 * 32.0 / 9.0)
 }
 
+fn scripted_screen_arrangement(layout: Screens, fallback: bool) -> Screens {
+    if fallback { Screens::LargeTop } else { layout }
+}
+
 /// turns Kid Icarus's bottom-screen parts on the top screen off for Dual
 /// Screen Mode, which shows the console's two screens, or on, each unless
 /// its environment flag is 0 (ADR 0004); whether any changed.
@@ -4052,6 +4090,19 @@ fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> 
 mod tests {
     use super::*;
     use zakuro_core::aim_mouse::{NavigationDirection, NavigationLink, RuleScale};
+
+    #[test]
+    fn scripted_fallback_places_the_small_touch_screen_at_the_lower_right() {
+        for layout in Screens::ALL {
+            assert_eq!(scripted_screen_arrangement(layout, false), layout);
+            assert_eq!(scripted_screen_arrangement(layout, true), Screens::LargeTop);
+        }
+        let arrangement = scripted_screen_arrangement(Screens::TopOnly, true).screens();
+        let (top, bottom) = layout(1120, 480, arrangement, zakuro_gpu::ScreenOrientation::North, 400.0, false);
+        let (top, bottom) = (top.unwrap(), bottom.unwrap());
+        assert_eq!([top.x, top.y, top.width, top.height], [0.0, 0.0, 800.0, 480.0]);
+        assert_eq!([bottom.x, bottom.y, bottom.width, bottom.height], [800.0, 240.0, 320.0, 240.0]);
+    }
 
     /// a fresh folder for one test's `menu-layout.toml`.
     fn temp_data_dir(name: &str) -> PathBuf {
