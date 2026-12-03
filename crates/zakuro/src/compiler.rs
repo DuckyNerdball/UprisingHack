@@ -77,6 +77,9 @@ pub fn available(tools: Option<&Path>) -> Result<Compiler, String> {
 }
 
 /// Windows builds before LLVM-MinGW kept Zig under the same tools directory.
+/// It is a release UprisingHack chose and has recompiled with, so it only has to run: a test build
+/// makes Zig compile its MinGW runtime first, which held the Setup Screen on "Looking for a C
+/// compiler" for most of a minute when Zig's cache was cold. The recompile builds that runtime anyway.
 #[cfg(windows)]
 fn previously_downloaded_zig(tools: Option<&Path>) -> Option<Compiler> {
     let local_tools = std::env::var_os("LOCALAPPDATA")
@@ -89,7 +92,9 @@ fn previously_downloaded_zig(tools: Option<&Path>) -> Option<Compiler> {
         .into_iter()
         .flatten()
         .filter(|program| program.is_file())
-        .find_map(|program| probe(Compiler::new(program, &["cc"])))
+        .map(|program| Compiler::new(program, &["cc"]))
+        .find(Compiler::runs)
+        .map(|compiler| compiler.optimizing(Optimization::O1))
 }
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself
