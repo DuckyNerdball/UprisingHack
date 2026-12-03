@@ -13,7 +13,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 ## Download
 
-Get [**v0.3.1**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.3.1), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
+Get [**v0.4.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.4.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, Europe, 0004000000030200, or Japan, 0004000000030000). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
@@ -75,7 +75,7 @@ To leave only some parts below, set any of these environment variables to `0`:
 
 ### High Refresh Mode
 
-The game runs at 60 FPS, and on a faster display it updates once per refresh, at the right speed: 120 Hz, 144 Hz and VRR all work. The port applies the 60 FPS patch by itself when the game starts, so the 60 FPS Mod isn't needed (an installed one still works). Under **Settings**, **Display**, **Frame rate** picks every refresh, every 2nd or 3rd, a cap from 90 to 240 fps, or Uncapped; **Presentation** picks how frames reach the screen. A game whose code the patch doesn't match, such as another region or a code mod, keeps the console's own timing ([ADR 0016](docs/adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
+The game runs at 60 FPS, and on a faster display it updates once per refresh, at the right speed: 120 Hz, 144 Hz and VRR all work. The port applies the 60 FPS patch by itself when the game starts, so the 60 FPS Mod isn't needed (an installed one still works). Under **Settings**, **Display**, **Frame rate** picks every refresh, every 2nd or 3rd, a cap from 90 to 240 fps, or Uncapped; **Presentation** picks how frames reach the screen. A game whose code the patch doesn't match, such as one changed by a code mod, keeps the console's own timing ([ADR 0016](docs/adr/0016-high-refresh-mode-by-a-variable-step-on-by-default.md)).
 
 ### Stick and gyro aim
 
