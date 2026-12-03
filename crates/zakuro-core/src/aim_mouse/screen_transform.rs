@@ -194,6 +194,16 @@ const PROFILE_CHOICE_TOP: &[TopLayer] = &[
     ("Zodiac sign", "MenSelFileUp0001", &["NN_B0004"]),
     ("Red border", "MenSelFileUp0002", &[]),
 ];
+/// Birthday Entry's Controls, cut from its one bottom mesh
+/// (`MenSelnameBt0003`, whose atlas bakes the tan panel around them): the
+/// month's and the day's columns (arrows and number), Cancel and Confirm.
+/// Cut apart, the tan between them and the "Birthday:" label are left out.
+const BIRTHDAY: &[(&str, [f32; 4])] = &[
+    ("MenSelnameBt0003", [85.0, 40.0, 65.0, 138.0]),
+    ("MenSelnameBt0003", [170.0, 40.0, 66.0, 138.0]),
+    ("MenSelnameBt0003", [0.0, 208.0, 120.0, 32.0]),
+    ("MenSelnameBt0003", [200.0, 208.0, 120.0, 32.0]),
+];
 const SPOTPASS_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionTopUp0000", &["NN_U0100"]),
@@ -1001,9 +1011,9 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     scripted!(31, Records, 0x00CF93B0, outline_none, Activate::Touch, LayoutKind::Board { group: RECORDS, hint: None, top_layers: RECORDS_TOP, bottom_layers: RECORDS_BOTTOM, texture_layers: &[] }),
     scripted!(32, ImFinished, 0x00CEE198, outline_continue, Activate::Call(0x001F8228), LayoutKind::Board { group: IM_FINISHED, hint: None, top_layers: IM_FINISHED_TOP, bottom_layers: IM_FINISHED_BOTTOM, texture_layers: &[] }),
     // the birthday picker a new file asks for after its name, a mode of
-    // Profile Yes/No's class (MENUID_SELNAME) with its own object: the whole
-    // bottom screen as one panel beside the file card, a click a touch
-    scripted!(33, BirthdayEntry, 0x00CA046C, outline_none, Activate::Touch, LayoutKind::Group { group: &[], hint: HINT_BOTTOM, details: false, heart: false, top_layers: PROFILE_CHOICE_TOP }),
+    // Profile Yes/No's class (MENUID_SELNAME) with its own object: its
+    // Controls cut from the bottom beside the file card, a click a touch
+    scripted!(33, BirthdayEntry, 0x00CA046C, outline_none, Activate::Touch, LayoutKind::Group { group: BIRTHDAY, hint: HINT_BOTTOM, details: false, heart: false, top_layers: PROFILE_CHOICE_TOP }),
     ScreenSpec {
         id: Screen::FiendsCauldron,
         family: Family::Cauldron,
