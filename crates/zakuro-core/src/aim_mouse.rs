@@ -27,7 +27,7 @@ pub const PROGRAM_ID: u64 = 0x0004_0000_0003_0100;
 pub const UNDUB_PROGRAM_ID: u64 = 0x0004_0000_0085_4200;
 
 /// whether the title runs code this module hooks: the USA cartridge's, at
-/// its own addresses, or the European one's, through `region`.
+/// its own addresses, or the European or Japanese one's, through `region`.
 pub fn ported(program_id: u64) -> bool {
     region::Build::of(program_id).is_some()
 }
@@ -38,27 +38,17 @@ pub fn ported(program_id: u64) -> bool {
 /// build"): the hooks reach it through `region`'s table.
 pub const EUR_PROGRAM_ID: u64 = 0x0004_0000_0003_0200;
 
-/// Kid Icarus: Uprising, the Japanese cartridge, whose code isn't mapped, so
-/// none of this module's hooks are in it yet.
+/// Kid Icarus: Uprising, the Japanese cartridge, always in Japanese. its code
+/// is laid out apart from the USA cartridge's, and some of its data and bss
+/// (kiu/analysis/jpn-hooks.md): the hooks reach it through `region`'s table.
 pub const JPN_PROGRAM_ID: u64 = 0x0004_0000_0003_0000;
 
-/// every Kid Icarus: Uprising UprisingHack boots: the hooked ones, and the
-/// other regions', which play as they do on a console.
+/// every Kid Icarus: Uprising UprisingHack boots, each one hooked.
 pub const PROGRAM_IDS: [u64; 4] = [PROGRAM_ID, UNDUB_PROGRAM_ID, EUR_PROGRAM_ID, JPN_PROGRAM_ID];
 
 /// whether the title is Kid Icarus: Uprising, of any region.
 pub fn kid_icarus(program_id: u64) -> bool {
     PROGRAM_IDS.contains(&program_id)
-}
-
-/// the region of a Kid Icarus: Uprising whose code isn't hooked yet, for
-/// telling the player why mouse aim and the rest are missing; none for the
-/// hooked ones and for other titles.
-pub fn unported_region(program_id: u64) -> Option<&'static str> {
-    match program_id {
-        JPN_PROGRAM_ID => Some("Japanese"),
-        _ => None,
-    }
 }
 
 /// the top screen's right eye, which the game draws every frame even with
@@ -5751,6 +5741,38 @@ mod tests {
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 8);
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681D), 0);
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681B), 0);
+    }
+
+    // the Japanese game keys its parts by its own statics, 0x68 lower: the
+    // hooks' USA kind finds the part there, and as it is finds nothing
+    #[test]
+    fn a_kind_is_the_running_builds_static() {
+        let mut system = armory_test_system();
+        system.build = region::Build::Jpn;
+        let part = 0x1400_0000;
+        let head = part + 0x1A8;
+        let node = part + 0x300;
+        let component = part + 0x500;
+        for (at, value) in [(head, head), (head + 4, node), (node, component), (node + 8, head),
+            (node + 12, head), (node + 16, 2), (node + 20, 0x00D767B4), (component + 0x1C, 8)] {
+            system.memory.write_bytes(at, &value.to_le_bytes());
+        }
+        assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 8);
+        system.build = region::Build::Usa;
+        assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 0);
+    }
+
+    // where the Japanese game keeps the save singleton, the hooks read it
+    #[test]
+    fn a_static_is_read_where_the_running_build_has_it() {
+        let mut system = armory_test_system();
+        system.memory.map(0x00D6_3000, 0x2030_0000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.memory.write_bytes(0x00D6_365C, &0x1410_0000u32.to_le_bytes());
+        system.memory.write_bytes(SAVE, &0x1420_0000u32.to_le_bytes());
+        system.build = region::Build::Jpn;
+        assert_eq!(read_fixed(&mut system, SAVE), 0x1410_0000);
+        system.build = region::Build::Usa;
+        assert_eq!(read_fixed(&mut system, SAVE), 0x1420_0000);
     }
 
     #[test]
