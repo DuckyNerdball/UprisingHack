@@ -3478,6 +3478,7 @@ impl App {
                 }
                 if let Some(mouse) = game.system.aim_mouse.as_mut() {
                     mouse.idol_view_stick(orbit);
+                    mouse.birthday_input(frame, &mut input);
                 }
                 // the controls video before Chapter 1 ends on Start, which
                 // Skip holds there; Back, Escape on a keyboard, ends it too

@@ -268,6 +268,26 @@ fn outline_none(_: &mut System, _: u32, _: Found) -> Option<Vec<MenuCall>> {
     None
 }
 
+/// Birthday Entry's input state: when the current touch began, the
+/// buttons held last frame, and a key's tap with the frame it began.
+#[derive(Debug, Clone, Copy, Default)]
+struct BirthdayInput {
+    touched: Option<u64>,
+    last: crate::services::hid::PadState,
+    tap: Option<((u16, u16), u64)>,
+}
+/// frames a tap touches; a press held from BIRTHDAY_TAP to BIRTHDAY_REPEAT
+/// frames lets go, then touches again to step on (about 0.4 s)
+const BIRTHDAY_TAP: u64 = 2;
+const BIRTHDAY_REPEAT: u64 = 24;
+/// the picker's buttons on the bottom screen: each column's arrows, Cancel, Confirm
+const BIRTHDAY_MONTH_UP: (u16, u16) = (117, 58);
+const BIRTHDAY_MONTH_DOWN: (u16, u16) = (117, 156);
+const BIRTHDAY_DAY_UP: (u16, u16) = (203, 58);
+const BIRTHDAY_DAY_DOWN: (u16, u16) = (203, 156);
+const BIRTHDAY_CANCEL: (u16, u16) = (60, 224);
+const BIRTHDAY_CONFIRM: (u16, u16) = (260, 224);
+
 /// I'm Finished!'s choices (Continue, Return to Menu, Change Gear), the
 /// elements `BL_B4000`..`BL_B4002` of its part `sel`: the Cursor is the
 /// byte at +0x630, the choices are up while +0x24C is 8, and Change Gear
@@ -1751,6 +1771,8 @@ pub struct AimMouse {
     menu_touch: Option<(u32, u64)>,
     /// the menu of MENU_SCREENS last updated, its object and the frame.
     menu_screen: Option<(usize, u32, u64)>,
+    /// Birthday Entry's taps from the mouse, keys and controller
+    birthday: BirthdayInput,
     /// the menus of MENU_SCREENS updating, each object with the frame it
     /// was first seen and last: of two at once (a choice over Other), the
     /// mouse is the newer one's.
@@ -1859,6 +1881,7 @@ impl Default for AimMouse {
             hovering: None,
             menu_touch: None,
             menu_screen: None,
+            birthday: BirthdayInput::default(),
             menus_open: Vec::new(),
             menu_looked: None,
             menu_part: None,
@@ -2025,6 +2048,49 @@ impl AimMouse {
     /// game draws in every other one, and in a slow one a little less.
     pub fn pause_menu_shown(&self, frame: u64) -> bool {
         self.transform.shown(frame)
+    }
+
+    /// Birthday Entry's input, as `input` goes to the game: the picker steps
+    /// once a frame while its arrows are touched, so a mouse click (several
+    /// frames down) jumped several months. A press touches for
+    /// BIRTHDAY_TAP frames, one step, and steps on only once held past
+    /// BIRTHDAY_REPEAT, as the console's stylus does. The picker takes no
+    /// buttons, so Up/Down step the month, Left/Right the day, A is Confirm
+    /// and B Cancel, each a tap on the game's own button.
+    pub fn birthday_input(&mut self, frame: u64, input: &mut crate::services::hid::InputState) {
+        use crate::services::hid::PadState;
+        let shown = self.menus_on_top && self.menu_screen.is_some_and(|(index, _, at)|
+            frame <= at + 3 && index < ScreenTransform::scripted_len() && ScreenTransform::scripted(index).id == Screen::BirthdayEntry);
+        let state = &mut self.birthday;
+        if !shown {
+            *state = BirthdayInput { last: input.buttons, ..BirthdayInput::default() };
+            return;
+        }
+        match input.touch {
+            Some(_) => {
+                let held = frame - *state.touched.get_or_insert(frame);
+                if (BIRTHDAY_TAP..BIRTHDAY_REPEAT).contains(&held) { input.touch = None; }
+            }
+            None => state.touched = None,
+        }
+        let keys = [
+            (PadState::UP, BIRTHDAY_MONTH_UP), (PadState::DOWN, BIRTHDAY_MONTH_DOWN),
+            (PadState::RIGHT, BIRTHDAY_DAY_UP), (PadState::LEFT, BIRTHDAY_DAY_DOWN),
+            (PadState::A, BIRTHDAY_CONFIRM), (PadState::B, BIRTHDAY_CANCEL),
+        ];
+        let pressed = input.buttons & !state.last;
+        state.last = input.buttons;
+        if state.tap.is_none() {
+            if let Some(&(_, point)) = keys.iter().find(|&&(key, _)| pressed.contains(key)) {
+                state.tap = Some((point, frame));
+            }
+        }
+        for (key, _) in keys { input.buttons.remove(key); }
+        if let Some((point, at)) = state.tap {
+            // a tap, then a frame up, so the next one is a new touch
+            if frame < at + BIRTHDAY_TAP { input.touch = Some(point); }
+            else if frame > at + BIRTHDAY_TAP { state.tap = None; }
+        }
     }
 
     /// the transformed Screen shown at `frame`, if any

@@ -2195,6 +2195,8 @@ impl Menus {
                 let valid = request.accepts(text);
                 ui.horizontal(|ui| {
                     for (button, label) in request.buttons.iter().enumerate() {
+                        // Kid Icarus names its confirm button DUMMY; the console's keyboard draws its own OK
+                        let label = if label.eq_ignore_ascii_case("dummy") { "Submit" } else { label.as_str() };
                         if ui.add_enabled(button != confirm || valid, egui::Button::new(label)).clicked() {
                             action = Some(Action::Keyboard(text.clone(), button));
                         }
