@@ -765,6 +765,8 @@ pub struct Settings {
     pub games: Option<PathBuf>,
     /// the player's Kid Icarus dump, which UprisingHack boots on launch
     pub dump: Option<PathBuf>,
+    /// automatically recompile the remembered dump on startup when its build needs updating
+    pub recompile_on_startup: bool,
     /// the console's system language, titles pick their localized text and files by it
     #[serde(deserialize_with = "or_default")]
     pub language: Language,
@@ -864,6 +866,7 @@ impl Default for Settings {
         Settings {
             games: None,
             dump: None,
+            recompile_on_startup: true,
             language: Language::English,
             renderer: Renderer::Vulkan,
             hardware_rasterizer: true,
@@ -1170,6 +1173,7 @@ mod tests {
     fn settings_come_back_as_they_were_saved() {
         let mut settings =
             Settings { games: Some("/games".into()), show_fps: true, layout: Screens::Stacked, language: Language::German, ..Settings::default() };
+        settings.recompile_on_startup = false;
         settings.keys.a = KeyCode::KeyK;
         settings.pad.a = Button::South;
         let text = toml::to_string_pretty(&settings).unwrap();
@@ -1188,6 +1192,7 @@ mod tests {
     fn missing_fields_take_their_defaults() {
         let settings: Settings = toml::from_str("show_fps = true\n[keys]\na = \"KeyK\"\n").unwrap();
         assert!(settings.show_fps);
+        assert!(settings.recompile_on_startup);
         assert_eq!(settings.keys.a, KeyCode::KeyK);
         assert_eq!(settings.keys.b, Keys::default().b);
         assert_eq!(settings.scale, 2);
