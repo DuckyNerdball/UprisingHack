@@ -76,6 +76,7 @@ pub(super) fn finish_fade(system: &mut System) {
     }
     let Some(work) = find_work(system, works, WAIT_WORK) else { return };
     let left = f32::from_bits(read_word(system, work + WAIT_LEFT));
+    log::debug!("script {wait:08X} torn down {left} frames before its fade-in, step {:?}", system.variable_step.as_ref().map(|state| state.step));
     if !(left <= NATIVE_STEP) {
         return;
     }
