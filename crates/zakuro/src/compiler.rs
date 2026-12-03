@@ -15,11 +15,12 @@ pub fn download_name() -> &'static str {
     if cfg!(windows) { "LLVM-MinGW Clang" } else { "Zig" }
 }
 
+/// the computer's own compiler (or CC's), at -O1 like the downloaded one, so every build is the same
 pub fn system() -> Result<Compiler, String> {
     if cfg!(windows) && !std::env::var("CC").is_ok_and(|cc| !cc.trim().is_empty()) {
         return Err("LLVM-MinGW Clang is not installed".to_owned());
     }
-    recomp3ds::compile::check(None)
+    recomp3ds::compile::check(None).map(|compiler| compiler.optimizing(Optimization::O1))
 }
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself
