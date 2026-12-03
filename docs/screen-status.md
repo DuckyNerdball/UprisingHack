@@ -37,7 +37,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | Board and backdrop are separate layers. |
-| Chapter Select | ✅ | ✅ | ✅ | ✅ | The keyboard or controller binding shown in the Gear Hint strip opens Armory — Gear. Rows in one row; wheel glides it; keys pull it back to the Outline. #53: rainbow band across the window with "Chapter XX" (and a cleared chapter's laurels) over the title, both centred at 0.8 size; picture from the List's left edge, records ending at its right edge level with the picture's middle, every glyph of a cleared chapter's third line shown, on a grey card from just above the picture to below it. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. |
+| Chapter Select | ✅ | ✅ | ✅ | ✅ | The keyboard or controller binding shown in the Gear Hint strip opens Armory — Gear. Rows in one row; wheel glides it; keys pull it back to the Outline. #53: rainbow band across the window with "Chapter XX" (and a cleared chapter's laurels) over the title, both centred at 0.8 size; picture from the List's left edge, records ending at its right edge level with the picture's middle, every glyph of a cleared chapter's third line shown, on a grey card from just above the picture to below it. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. With the generated shared font, the GPU draws its glyph outlines at four times the texture resolution. |
 | Main Menu | ✅ | ✅ | ✅ | ? | StreetPass/Together/AR out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |

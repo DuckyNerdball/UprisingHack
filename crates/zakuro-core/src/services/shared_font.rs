@@ -5,6 +5,9 @@
 //! the player is using shows them, see prompts.
 
 use super::prompts::{self, Prompts};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use zakuro_gpu::{pack::Material, raster::FontSheets, texture::TextureFormat};
 
 /// where the font block a title gets starts, past the status word and the rest of the block header
 pub const FONT_OFFSET: u32 = 0x80;
@@ -22,10 +25,17 @@ const SHEET_WIDTH: u16 = 256;
 const SHEET_HEIGHT: u16 = 256;
 const COLUMNS: u16 = SHEET_WIDTH / CELL_STRIDE_X;
 const ROWS: u16 = SHEET_HEIGHT / CELL_STRIDE_Y;
+const CELLS_PER_SHEET: usize = (COLUMNS * ROWS) as usize;
 /// 4 bit alpha, the format a real shared font's sheets use
 const SHEET_FORMAT_A4: u16 = 11;
+const SHEET_SIZE: u32 = SHEET_WIDTH as u32 * SHEET_HEIGHT as u32 / 2;
 /// the GPU takes a texture's addr in 8 byte steps, a console's font aligns its sheets further, to 128 bytes
 const SHEET_ALIGN: u32 = 0x80;
+const CFNT_SIZE: u32 = 0x14;
+const FINF_SIZE: u32 = 0x20;
+const TGLP_HEADER_SIZE: u32 = 0x20;
+const SHEET_OFFSET: u32 = align_up(FONT_OFFSET + CFNT_SIZE + FINF_SIZE + TGLP_HEADER_SIZE, SHEET_ALIGN);
+const OUTLINE_SCALE: u32 = 4;
 /// the console's own font block, a title may map no more of it
 const BLOCK_LIMIT: u32 = 0x33_2000;
 /// chars in a row that get a map of their own instead of going in the list of the rest
@@ -72,14 +82,97 @@ pub fn build(base: u32, prompts: &Prompts) -> Vec<u8> {
 /// in place, so the button symbols a title shows change while it runs. a
 /// dumped font, or a stand-in laid out otherwise, as an older save state's
 /// may be, stays as it is: a title keeps pointers into its sections.
-pub fn redraw(memory: &mut crate::memory::Memory, base: u32, paddr: u32, prompts: &Prompts) -> bool {
+pub fn redraw(memory: &mut crate::memory::Memory, base: u32, paddr: u32, prompts: &Prompts) -> Option<Vec<u8>> {
     let data = build(base, prompts);
     // the headers, the sections' places and sizes, end before the sheets
     let mut headers = [0u8; 0x100];
     if !memory.read_physical(paddr, &mut headers) || headers[..] != data[..headers.len()] {
-        return false;
+        return None;
     }
-    memory.write_physical(paddr, &data)
+    memory.write_physical(paddr, &data).then_some(data)
+}
+
+/// Host copies of the stand-in's sheets use the guest's existing cell grid,
+/// so the game keeps its metrics and its pointers when it loads a state.
+pub(super) fn outline_sheets(base: u32, native: Vec<u8>) -> Option<Box<FontSheets>> {
+    let face = host_face()?;
+    let font = host_font()?;
+    let mut glyphs: Vec<_> = face.glyphs.iter().map(|glyph| (glyph.code, Some(glyph)))
+        .chain(prompts::codes().map(|code| (code, None))).collect();
+    glyphs.sort_unstable_by_key(|&(code, _)| code);
+    let native = Arc::new(native);
+    let glyphs: Arc<[_]> = glyphs.into();
+    let (width, height) = (u32::from(SHEET_WIDTH), u32::from(SHEET_HEIGHT));
+    Some(Box::new(move |addr, format, w, h, bytes| {
+        if format != TextureFormat::A4 || (w, h) != (width, height) {
+            return None;
+        }
+        let offset = addr.checked_sub(base.checked_add(SHEET_OFFSET)?)?;
+        if !offset.is_multiple_of(SHEET_SIZE) {
+            return None;
+        }
+        let sheet = (offset / SHEET_SIZE) as usize;
+        let first = sheet * CELLS_PER_SHEET;
+        if first >= glyphs.len() {
+            return None;
+        }
+        let start = (SHEET_OFFSET + offset) as usize;
+        let range = start..start + SHEET_SIZE as usize;
+        if native.get(range.clone())? != bytes {
+            return None;
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        ("shared font outlines", sheet, bytes).hash(&mut hash);
+        let (glyphs, native, font) = (glyphs.clone(), native.clone(), font.clone());
+        Some(Material::generated(hash.finish(), width * OUTLINE_SCALE, height * OUTLINE_SCALE, move || {
+            let glyphs = &glyphs[first..(first + CELLS_PER_SHEET).min(glyphs.len())];
+            outline_sheet(&font, glyphs, &native[range.clone()])
+        }))
+    }))
+}
+
+fn outline_sheet(font: &ab_glyph::FontRef<'_>, glyphs: &[(u16, Option<&Glyph>)], native: &[u8]) -> Vec<u8> {
+    use ab_glyph::{point, Font, PxScale};
+    let scale = OUTLINE_SCALE as usize;
+    let width = SHEET_WIDTH as usize * scale;
+    let mut rgba = vec![0; width * SHEET_HEIGHT as usize * scale * 4];
+    let per_unit = EM * OUTLINE_SCALE as f32 / font.units_per_em().expect("the stand-in font has units per em");
+    let size = PxScale::from(font.height_unscaled() * per_unit);
+    for (cell, &(code, glyph)) in glyphs.iter().enumerate() {
+        let [cell_x, cell_y] = cell_origin(cell as u16).map(usize::from);
+        let alpha_at = |x: usize, y: usize| ((cell_y * scale + y) * width + cell_x * scale + x) * 4 + 3;
+        let outline = glyph.and_then(|glyph| {
+            let id = font.glyph_id(char::from_u32(u32::from(code))?);
+            let origin = point(-f32::from(glyph.left) * OUTLINE_SCALE as f32, f32::from(HOST_BASELINE) * OUTLINE_SCALE as f32);
+            Some((font.outline_glyph(id.with_scale_and_position(size, origin))?, usize::from(glyph.width) * scale))
+        });
+        if let Some((outline, glyph_width)) = outline {
+            let bounds = outline.px_bounds();
+            outline.draw(|x, y, coverage| {
+                let x = (bounds.min.x as i32 + x as i32) as usize;
+                let y = (bounds.min.y as i32 + y as i32) as usize;
+                if x < glyph_width && y < CELL_HEIGHT as usize * scale {
+                    rgba[alpha_at(x, y)] = (coverage * 255.0).round() as u8;
+                }
+            });
+        } else {
+            // The binding symbols are already drawn into the native sheet.
+            for y in 0..CELL_HEIGHT as usize {
+                for x in 0..CELL_WIDTH as usize {
+                    let texel = morton_index((cell_x + x) as u32, (cell_y + y) as u32, u32::from(SHEET_WIDTH));
+                    let alpha = ((native[texel as usize / 2] >> ((texel % 2) * 4)) & 0xF) * 17;
+                    if alpha != 0 {
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                rgba[alpha_at(x * scale + dx, y * scale + dy)] = alpha;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rgba
 }
 
 /// the console's symbols, the way prompts has them, their text in font.
@@ -99,21 +192,18 @@ fn write(base: u32, face: &Face, symbols: &[Glyph]) -> Vec<u8> {
     glyphs.sort_by_key(|glyph| glyph.code);
     let glyphs = &glyphs[..];
     let count = glyphs.len() as u32;
-    let per_sheet = (COLUMNS * ROWS) as u32;
+    let per_sheet = CELLS_PER_SHEET as u32;
     let sheets = count.div_ceil(per_sheet).max(1);
-    let sheet_size = SHEET_WIDTH as u32 * SHEET_HEIGHT as u32 / 2; // 4 bits per pixel
+    let sheet_size = SHEET_SIZE;
     let maps = maps(glyphs);
 
     // sizes first, so every section can get the addr of the next
-    const CFNT_SIZE: u32 = 0x14;
-    const FINF_SIZE: u32 = 0x20;
-    const TGLP_HEADER_SIZE: u32 = 0x20;
     const CMAP_HEADER_SIZE: u32 = 0x14;
     const CWDH_HEADER_SIZE: u32 = 0x10;
 
     let finf_at = FONT_OFFSET + CFNT_SIZE;
     let tglp_at = finf_at + FINF_SIZE;
-    let sheet_at = align_up(tglp_at + TGLP_HEADER_SIZE, SHEET_ALIGN);
+    let sheet_at = SHEET_OFFSET;
     let cwdh_at = sheet_at + sheets * sheet_size;
     let cwdh_size = CWDH_HEADER_SIZE + align_up(count * 3, 4);
     let mut cmap_at = Vec::with_capacity(maps.len());
@@ -269,8 +359,7 @@ fn maps(glyphs: &[&Glyph]) -> Vec<Map> {
 /// puts a glyph's image in a cell of a sheet, laid out like the GPU reads a texture
 fn draw_glyph(sheet: &mut [u8], cell: u16, glyph: &Glyph) {
     // past the line that starts each cell
-    let cell_x = (cell % COLUMNS) * CELL_STRIDE_X + 1;
-    let cell_y = (cell / COLUMNS) * CELL_STRIDE_Y + 1;
+    let [cell_x, cell_y] = cell_origin(cell);
     for (row, line) in glyph.alpha.chunks(CELL_WIDTH as usize).enumerate() {
         for (column, &alpha) in line.iter().enumerate().filter(|&(_, &alpha)| alpha != 0) {
             let texel = morton_index((cell_x + column as u16) as u32, (cell_y + row as u16) as u32, SHEET_WIDTH as u32);
@@ -278,6 +367,10 @@ fn draw_glyph(sheet: &mut [u8], cell: u16, glyph: &Glyph) {
             sheet[texel as usize / 2] |= (alpha & 0xF) << if texel.is_multiple_of(2) { 0 } else { 4 };
         }
     }
+}
+
+fn cell_origin(cell: u16) -> [u16; 2] {
+    [(cell % COLUMNS) * CELL_STRIDE_X + 1, (cell / COLUMNS) * CELL_STRIDE_Y + 1]
 }
 
 /// printable ASCII from the 8x8 bitmap font, each pixel blown up
@@ -518,7 +611,7 @@ fn put16(out: &mut [u8], at: u32, value: u16) {
     out[at as usize..at as usize + 2].copy_from_slice(&value.to_le_bytes());
 }
 
-fn align_up(value: u32, align: u32) -> u32 {
+const fn align_up(value: u32, align: u32) -> u32 {
     value.div_ceil(align) * align
 }
 
@@ -700,5 +793,43 @@ mod tests {
             assert!(lit > 4, "{character} has {lit} pixels drawn");
         }
         assert!(glyph_of(&font, ' ' as u16).is_some());
+    }
+
+    #[test]
+    fn the_outline_sheet_refines_letters_and_keeps_the_binding_symbols() {
+        let (Some(face), Some(font)) = (host_face(), host_font()) else { return };
+        let letter = face.glyphs.iter().find(|glyph| glyph.code == u16::from(b'A')).expect("A glyph");
+        let button = &symbols(&Prompts::default(), Some(font.clone()))[0];
+        let mut native = vec![0; SHEET_SIZE as usize];
+        draw_glyph(&mut native, 0, letter);
+        draw_glyph(&mut native, 1, button);
+        let rgba = outline_sheet(&font, &[(letter.code, Some(letter)), (button.code, None)], &native);
+        let scale = OUTLINE_SCALE as usize;
+        let width = SHEET_WIDTH as usize * scale;
+        let alpha = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];
+        let [letter_x, letter_y] = cell_origin(0).map(|at| usize::from(at) * scale);
+        assert!((0..CELL_HEIGHT as usize * scale).any(|y|
+            (0..usize::from(letter.width) * scale).any(|x| alpha(letter_x + x, letter_y + y) % 17 != 0)),
+            "the outline has coverage between native A4 levels");
+        let [button_x, button_y] = cell_origin(1).map(|at| usize::from(at) * scale);
+        for y in 0..CELL_HEIGHT as usize * scale {
+            for x in 0..CELL_WIDTH as usize * scale {
+                assert_eq!(alpha(button_x + x, button_y + y), button.alpha[(y / scale) * CELL_WIDTH as usize + x / scale] * 17);
+            }
+        }
+    }
+
+    #[test]
+    fn outline_replacements_require_native_font_bytes_at_the_right_address() {
+        let Some(face) = host_face() else { return };
+        let native = write(BASE, face, &symbols(&Prompts::default(), host_font()));
+        let sheets = outline_sheets(BASE, native.clone()).expect("outline sheets");
+        let address = BASE + SHEET_OFFSET;
+        let mut bytes = native[SHEET_OFFSET as usize..(SHEET_OFFSET + SHEET_SIZE) as usize].to_vec();
+        let lookup = |addr, data: &[u8]| sheets(addr, TextureFormat::A4, SHEET_WIDTH.into(), SHEET_HEIGHT.into(), data);
+        assert!(lookup(address, &bytes).is_some());
+        assert!(lookup(address + SHEET_SIZE, &bytes).is_none());
+        bytes[0] ^= 1;
+        assert!(lookup(address, &bytes).is_none());
     }
 }

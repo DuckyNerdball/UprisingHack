@@ -39,10 +39,12 @@ pub struct Material {
     state: Mutex<State>,
     /// made in memory, not read from a file, so it is kept once the GPU has it
     made: bool,
+    /// some pictures can be regenerated after upload, like a PNG can be read again
+    generate: Option<Box<dyn Fn() -> Picture + Send + Sync>>,
 }
 
 enum State {
-    OnDisk,
+    Unloaded,
     /// being read, and if it's still wanted once it has been
     Reading { wanted: bool },
     Read(Arc<Picture>),
@@ -91,8 +93,9 @@ impl Pack {
                             hash,
                             path: path.clone(),
                             flipped: !config.upright,
-                            state: Mutex::new(State::OnDisk),
+                            state: Mutex::new(State::Unloaded),
                             made: false,
+                            generate: None,
                         }));
                     }
                 }
@@ -146,7 +149,13 @@ impl Pack {
 impl Material {
     /// a picture made in memory, such as a Dynamic Input Texture, known to the GPU by hash
     pub fn made(hash: u64, picture: Picture) -> Arc<Material> {
-        Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Read(Arc::new(picture))), made: true })
+        Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Read(Arc::new(picture))), made: true, generate: None })
+    }
+
+    /// Makes an RGBA picture on demand and releases its pixels after upload.
+    pub fn generated(hash: u64, width: u32, height: u32, pixels: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> Arc<Material> {
+        Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Unloaded), made: false,
+            generate: Some(Box::new(move || mipmapped(width, height, pixels()))), })
     }
 
     /// the hash of the textures it replaces, which tells its pictures apart
@@ -160,7 +169,7 @@ impl Material {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match &mut *state {
             State::Read(picture) => Some(picture.clone()),
-            State::OnDisk => {
+            State::Unloaded => {
                 *state = State::Reading { wanted: true };
                 let material = Arc::downgrade(self);
                 readers().spawn(move || {
@@ -180,7 +189,10 @@ impl Material {
     }
 
     fn read(&self, kept: u32) {
-        let read = read_png(&self.path, self.flipped, kept);
+        let read = match &self.generate {
+            Some(generate) => Ok(generate()),
+            None => read_png(&self.path, self.flipped, kept),
+        };
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         *state = match (&*state, read) {
             (State::Broken, _) => return,
@@ -190,7 +202,7 @@ impl Material {
             }
             (State::Reading { wanted: true }, Ok(picture)) => State::Read(Arc::new(picture)),
             // let go of while it was read
-            _ => State::OnDisk,
+            _ => State::Unloaded,
         };
     }
 
@@ -202,9 +214,9 @@ impl Material {
         }
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match &mut *state {
-            State::Read(_) => *state = State::OnDisk,
+            State::Read(_) => *state = State::Unloaded,
             State::Reading { wanted } => *wanted = false,
-            State::OnDisk | State::Broken => {}
+            State::Unloaded | State::Broken => {}
         }
     }
 
@@ -974,7 +986,7 @@ mod tests {
         let format = TextureFormat::Rgba8;
         let bytes = hash(Hashing::Bytes, &data, format, 8, 8, &mut rows).unwrap();
         let laid_out = hash(Hashing::Rows, &data, format, 8, 8, &mut rows).unwrap();
-        let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk), made: false });
+        let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Unloaded), made: false, generate: None });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
                 let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]), under: Vec::new() };
@@ -992,7 +1004,7 @@ mod tests {
         let format = TextureFormat::Rgba8;
         let hash_of = |data: &[u8], rows: &mut Vec<u8>| hash(Hashing::Bytes, data, format, 8, 8, rows).unwrap();
         let (both_hash, lower_hash) = (hash_of(&both, &mut rows), hash_of(&lower_only, &mut rows));
-        let material = |hash, path: &str| Arc::new(Material { hash, path: PathBuf::from(path), flipped: false, state: Mutex::new(State::OnDisk), made: false });
+        let material = |hash, path: &str| Arc::new(Material { hash, path: PathBuf::from(path), flipped: false, state: Mutex::new(State::Unloaded), made: false, generate: None });
         let lower = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "lower")), (lower_hash, material(lower_hash, "lower"))]), under: Vec::new() };
         let top = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "top"))]), under: vec![lower] };
         assert_eq!(top.find(&both, format, 8, 8, &mut rows).unwrap().path, PathBuf::from("top"));
@@ -1036,10 +1048,10 @@ mod tests {
     fn a_picture_let_go_of_while_read_is_not_kept() {
         let path = std::env::temp_dir().join(format!("zakuro-material-{}.png", std::process::id()));
         write_png(&path, 1, 1, &[1, 2, 3, 255]);
-        let material = Material { hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }), made: false };
+        let material = Material { hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }), made: false, generate: None };
         material.release();
         material.read(4096);
-        assert!(matches!(*material.state.lock().unwrap(), State::OnDisk));
+        assert!(matches!(*material.state.lock().unwrap(), State::Unloaded));
         *material.state.lock().unwrap() = State::Reading { wanted: true };
         material.read(4096);
         assert!(matches!(*material.state.lock().unwrap(), State::Read(_)));
