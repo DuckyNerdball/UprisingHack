@@ -67,18 +67,24 @@ fn probe(compiler: Compiler) -> Option<Compiler> {
     Some(compiler)
 }
 
+/// the computer's own compiler, else the one UprisingHack downloaded. An earlier Zig download isn't
+/// one of them: LLVM-MinGW recompiles ~2.5x faster on Windows, so it's offered instead, see earlier_zig
 pub fn available(tools: Option<&Path>) -> Result<Compiler, String> {
-    system().or_else(|error| {
-        let managed = tools.and_then(installed);
-        #[cfg(windows)]
-        let managed = managed.or_else(|| previously_downloaded_zig(tools));
-        managed.ok_or(error)
-    })
+    system().or_else(|error| tools.and_then(installed).ok_or(error))
 }
 
-/// Windows builds before LLVM-MinGW kept Zig under the same tools directory.
+/// The Zig that Windows builds before LLVM-MinGW downloaded into the tools directory, for when
+/// LLVM-MinGW can't be downloaded (no curl or wget).
+/// It is a release UprisingHack chose and has recompiled with, so it only has to run: a test build
+/// makes Zig compile its MinGW runtime first, which held the Setup Screen on "Looking for a C
+/// compiler" for most of a minute when Zig's cache was cold. The recompile builds that runtime anyway.
+#[cfg(not(windows))]
+pub fn earlier_zig(_tools: Option<&Path>) -> Option<Compiler> {
+    None
+}
+
 #[cfg(windows)]
-fn previously_downloaded_zig(tools: Option<&Path>) -> Option<Compiler> {
+pub fn earlier_zig(tools: Option<&Path>) -> Option<Compiler> {
     let local_tools = std::env::var_os("LOCALAPPDATA")
         .filter(|dir| !dir.is_empty())
         .map(|dir| PathBuf::from(dir).join(crate::app_dir::NAME).join("tools"));
@@ -89,7 +95,9 @@ fn previously_downloaded_zig(tools: Option<&Path>) -> Option<Compiler> {
         .into_iter()
         .flatten()
         .filter(|program| program.is_file())
-        .find_map(|program| probe(Compiler::new(program, &["cc"])))
+        .map(|program| Compiler::new(program, &["cc"]))
+        .find(Compiler::runs)
+        .map(|compiler| compiler.optimizing(Optimization::O1))
 }
 
 /// the list of mirrors the Zig project asks tools to download from, b4 ziglang.org itself

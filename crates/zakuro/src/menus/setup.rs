@@ -39,21 +39,32 @@ enum Step<'a> {
     /// no dump yet
     Choose,
     Recompiling(&'a Job),
-    /// in line to recompile, or waiting for the player to say yes to a compiler
-    Waiting,
+    /// in line to recompile, and what it waits on
+    Waiting(Wait),
     Failed(String),
     Ready(Built),
 }
 
+/// what a recompile in line waits on, so the card says the right thing
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wait {
+    /// another game's recompile, or nothing yet
+    Turn,
+    /// UprisingHack looking for a C compiler it can use, which takes a while
+    Checking,
+    /// the player saying yes to downloading a compiler
+    Offer,
+}
+
 /// what the card says for the dump at `dump`, its recompile `job` and how built it is
-fn step<'a>(dump: Option<&Path>, job: Option<&'a Job>, waiting: bool, built: Built) -> Step<'a> {
+fn step<'a>(dump: Option<&Path>, job: Option<&'a Job>, waiting: Option<Wait>, built: Built) -> Step<'a> {
     if dump.is_none() {
         return Step::Choose;
     }
-    match job.map(|job| (job, job.stage())) {
-        Some((job, stage)) if !stage.finished() => Step::Recompiling(job),
-        _ if waiting => Step::Waiting,
-        Some((_, Stage::Failed(error))) if error != "cancelled" && built != Built::Current => Step::Failed(error),
+    match (job.map(|job| (job, job.stage())), waiting) {
+        (Some((job, stage)), _) if !stage.finished() => Step::Recompiling(job),
+        (_, Some(wait)) => Step::Waiting(wait),
+        (Some((_, Stage::Failed(error))), None) if error != "cancelled" && built != Built::Current => Step::Failed(error),
         _ => Step::Ready(built),
     }
 }
@@ -78,7 +89,8 @@ const SMALL: Vec2 = Vec2::new(112.0, 30.0);
 
 impl Menus {
     /// the Setup Screen, over the picture the settings name or the night
-    pub fn setup(&mut self, ui: &mut egui::Ui, settings: &Settings, jobs: &[Job], waiting: &[Wanted]) -> Vec<Action> {
+    /// checking says UprisingHack is looking for a C compiler for the recompile next in line
+    pub fn setup(&mut self, ui: &mut egui::Ui, settings: &Settings, jobs: &[Job], waiting: &[Wanted], checking: bool) -> Vec<Action> {
         let mut actions = Vec::new();
         let ctx = ui.ctx().clone();
         let background = match self.background.get(&ctx, settings.background.as_deref()) {
@@ -99,8 +111,15 @@ impl Menus {
         let dump = settings.dump.as_deref();
         let program_id = self.setup.program_id;
         let job = program_id.and_then(|id| jobs.iter().find(|job| job.program_id == id));
-        let in_line = program_id.is_some_and(|id| waiting.iter().any(|wanted| wanted.program_id == id)) || self.compiler_offer.is_some();
-        let step = step(dump, job, in_line, self.setup.built);
+        let in_line = program_id.is_some_and(|id| waiting.iter().any(|wanted| wanted.program_id == id));
+        let wait = if self.compiler_offer.is_some() {
+            Some(Wait::Offer)
+        } else if in_line && checking {
+            Some(Wait::Checking)
+        } else {
+            in_line.then_some(Wait::Turn)
+        };
+        let step = step(dump, job, wait, self.setup.built);
         let wanted = dump.zip(program_id).map(|(path, program_id)| Wanted { program_id, path: path.to_owned() });
 
         let screen = ctx.content_rect();
@@ -160,7 +179,7 @@ impl Menus {
                         Step::Recompiling(job) => {
                             ui.label(RichText::new("Recompiling the game").strong().size(14.0));
                             ui.add_space(4.0);
-                            ui.label("UprisingHack turns the game's code into native code once, and again after each update. It takes about 10 minutes, and the game starts when it's done.");
+                            ui.label("UprisingHack turns the game's code into native code once, and again after each update. It takes about 25 minutes, and the game starts when it's done.");
                             ui.add_space(12.0);
                             look::progress(ui, job.stage().fraction(), &stage_text(job));
                             ui.add_space(10.0);
@@ -174,10 +193,23 @@ impl Menus {
                                 }
                             }
                         }
-                        Step::Waiting => {
+                        Step::Waiting(Wait::Checking) => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(RichText::new("Looking for a C compiler").strong().size(14.0));
+                            });
+                            ui.add_space(4.0);
+                            ui.label("UprisingHack tries the C compilers on this computer, and one it downloaded before. This can take a minute, and the recompile starts after.");
+                        }
+                        Step::Waiting(Wait::Offer) => {
                             ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
                             ui.add_space(4.0);
-                            ui.label("Recompiling needs a C compiler. When UprisingHack offers to download one, say yes and it starts.");
+                            ui.label("Recompiling needs a C compiler, and this computer has none UprisingHack can use. Say yes to downloading one and it starts.");
+                        }
+                        Step::Waiting(Wait::Turn) => {
+                            ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
+                            ui.add_space(4.0);
+                            ui.label("The recompile starts once the one before it is done.");
                         }
                         Step::Failed(error) => {
                             look::panel(ui, PROBLEM, |ui| {
@@ -200,8 +232,8 @@ impl Menus {
                             if let Some(wanted) = &wanted {
                                 let (line, play, recompile) = match built {
                                     Built::Current => ("Recompiled and ready to play.", "Play", "Recompile again"),
-                                    Built::Outdated => ("Recompiled by an older UprisingHack. Recompiling it again, about 10 minutes, makes it run better.", "Recompile", "Play anyway"),
-                                    Built::No => ("Not recompiled yet. Recompiling takes about 10 minutes, and the game runs much slower without it.", "Recompile", "Play without recompiling (slower)"),
+                                    Built::Outdated => ("Recompiled by an older UprisingHack. Recompiling it again, about 25 minutes, makes it run better.", "Recompile", "Play anyway"),
+                                    Built::No => ("Not recompiled yet. Recompiling takes about 25 minutes, and the game runs much slower without it.", "Recompile", "Play without recompiling (slower)"),
                                 };
                                 ui.label(line);
                                 ui.add_space(10.0);
@@ -275,28 +307,29 @@ mod tests {
 
     #[test]
     fn the_card_asks_for_a_dump_first() {
-        assert!(matches!(step(None, None, false, Built::No), Step::Choose));
-        assert!(matches!(step(None, None, true, Built::Current), Step::Choose));
+        assert!(matches!(step(None, None, None, Built::No), Step::Choose));
+        assert!(matches!(step(None, None, Some(Wait::Checking), Built::Current), Step::Choose));
     }
 
     #[test]
     fn a_dump_w_no_recompile_going_is_ready_as_built() {
         let dump = Some(Path::new("kiu.cia"));
-        assert!(matches!(step(dump, None, false, Built::No), Step::Ready(Built::No)));
-        assert!(matches!(step(dump, None, false, Built::Outdated), Step::Ready(Built::Outdated)));
-        assert!(matches!(step(dump, None, false, Built::Current), Step::Ready(Built::Current)));
-        assert!(matches!(step(dump, None, true, Built::No), Step::Waiting));
+        assert!(matches!(step(dump, None, None, Built::No), Step::Ready(Built::No)));
+        assert!(matches!(step(dump, None, None, Built::Outdated), Step::Ready(Built::Outdated)));
+        assert!(matches!(step(dump, None, None, Built::Current), Step::Ready(Built::Current)));
+        assert!(matches!(step(dump, None, Some(Wait::Checking), Built::No), Step::Waiting(Wait::Checking)));
+        assert!(matches!(step(dump, None, Some(Wait::Offer), Built::No), Step::Waiting(Wait::Offer)));
     }
 
     #[test]
     fn a_failed_recompile_says_so_until_one_goes_through() {
         let dump = Some(Path::new("kiu.cia"));
         let failed = Job::at_stage(0x0004_0000_0003_0100, Stage::Failed("the compiler stopped".to_owned()));
-        assert!(matches!(step(dump, Some(&failed), false, Built::No), Step::Failed(error) if error == "the compiler stopped"));
+        assert!(matches!(step(dump, Some(&failed), None, Built::No), Step::Failed(error) if error == "the compiler stopped"));
         // an older build still there plays, so the card says so instead
-        assert!(matches!(step(dump, Some(&failed), false, Built::Current), Step::Ready(Built::Current)));
+        assert!(matches!(step(dump, Some(&failed), None, Built::Current), Step::Ready(Built::Current)));
         let cancelled = Job::at_stage(0x0004_0000_0003_0100, Stage::Failed("cancelled".to_owned()));
-        assert!(matches!(step(dump, Some(&cancelled), false, Built::No), Step::Ready(Built::No)));
+        assert!(matches!(step(dump, Some(&cancelled), None, Built::No), Step::Ready(Built::No)));
     }
 
     /// each step of the card draws, whole and w/o scrolling, inside a 640 by 480 window
@@ -324,7 +357,7 @@ mod tests {
                 let settings = Settings { dump: dump.map(std::path::PathBuf::from), ..Settings::default() };
                 for _ in 0..3 {
                     let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                    ctx.run_ui(input, |ui| drop(menus.setup(ui, &settings, jobs, &[]))).drop_without_applying_deltas();
+                    ctx.run_ui(input, |ui| drop(menus.setup(ui, &settings, jobs, &[], false))).drop_without_applying_deltas();
                 }
                 let card = ctx.memory(|memory| memory.area_rect(egui::Id::new("setup screen"))).unwrap();
                 assert!(screen.contains_rect(card), "{card:?} in {screen:?}");
@@ -336,6 +369,6 @@ mod tests {
     fn a_recompile_going_shows_its_bar() {
         let dump = Some(Path::new("kiu.cia"));
         let going = Job::at_stage(0x0004_0000_0003_0100, Stage::Compiling { done: 3, total: 9 });
-        assert!(matches!(step(dump, Some(&going), false, Built::Outdated), Step::Recompiling(_)));
+        assert!(matches!(step(dump, Some(&going), None, Built::Outdated), Step::Recompiling(_)));
     }
 }
