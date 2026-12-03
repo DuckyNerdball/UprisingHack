@@ -11,6 +11,56 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 </div>
 
+## Features
+
+### Controls
+
+- Mouse aim: an absolute reticle in air battles and mouse-look on the ground.
+- Stick and gyro aim built in: the right stick aims, and so can a DualShock 4, DualSense, Switch Pro or Joy-Con gyro ([see below](#stick-and-gyro-aim)).
+- Rebindable keyboard, mouse and controller input.
+- Menus work with the mouse, using the game's own cursor and confirm logic.
+- **Esc** (or **F12**) opens the UprisingHack menu over the game. In battle, **Enter** opens the game's pause menu, and **Backspace** goes back in its menus.
+
+### Screens
+
+- One screen: the battle HUD, dialogue, pause menu and scripted menus are moved from the bottom screen onto the main view.
+- Widescreen. 16:9 is recommended for menus; ultrawide works in battle.
+- Dual screen mode for the 3DS's two screens, in a choice of arrangements ([see below](#original-layout)).
+- Starting a new file looks right on PC: the profile card shows its numeral and zodiac sign, the birthday picker sits beside the card where you can click it, and the How to Play video can be skipped.
+- Chapter Select and Fiend's Cauldron fit a PC screen, with full records, a corner hearts pouch and a clean Move Out! fade. The Armory and Treasure Hunt use the 3DS's two screens for now.
+- HUD, reticle and portrait size, camera distance and field of view settings, and a **Subtitles** switch that hides the dialogue line and keeps the voices.
+- Sharp text: without a dumped system font, the stand-in font is drawn from outlines on the GPU, so it stays smooth when scaled up.
+
+### Performance
+
+- High Refresh Mode: 60 FPS by default, and the display's own rate on 120 Hz, 144 Hz and VRR screens ([see below](#high-refresh-mode)).
+- Fast recompiles: Windows builds with LLVM-MinGW Clang (or your own GCC, Clang or Zig), at `-O1`. A full recompile went from about 15 minutes to under 6 on our Windows test PC.
+- Copies of UprisingHack on the same PC share compiled files, so a second copy doesn't compile everything again.
+- After an update, the game starts on the code it has and recompiles in the background. **Automatically recompile on startup** can be turned off to recompile only when you choose.
+
+### Games and Mods
+
+- USA, European and Japanese games, plus the homuhomu Undub. The European game plays in English, French, German, Italian or Spanish.
+- 3DS Mods in the Luma3DS and Citra layout, with a Mod List to switch and order them, Citra and Azahar texture packs, and Citra cheats ([see below](#mods)).
+- Save states.
+- Portable on Windows: settings, saves, mods and the recompiled game stay in a folder next to the exe.
+- [RecompLauncher](https://recomplauncher.com) support, with the port's display, presentation, control and volume settings on its game page.
+
+<table>
+  <tr>
+    <td><img src="docs/images/air-battle.webp" alt="Air battle dialogue" width="440"></td>
+    <td><img src="docs/images/palace.webp" alt="Palace menu" width="440"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/chapter-select.webp" alt="Chapter select" width="440"></td>
+    <td><img src="docs/images/menus.png" alt="Single-screen menus" width="440"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/weapon-viewer.png" alt="Weapon viewer" width="440"></td>
+    <td><img src="docs/images/ground-battle.webp" alt="Ground battle dialogue" width="440"></td>
+  </tr>
+</table>
+
 ## Download
 
 Get [**v0.4.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.4.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
@@ -36,29 +86,7 @@ To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
 Found a bug or want a change? [Open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose). To help out, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Features
-
-- Mouse aim: an absolute reticle in air battles and mouse-look on the ground.
-- Rebindable keyboard, mouse and controller input: the right stick aims, and so can a controller's gyro ([see below](#stick-and-gyro-aim)).
-- Menus work with the mouse, using the game's own cursor and confirm logic.
-- The battle HUD, dialogue, pause menu and scripted menus are moved from the bottom screen onto the main view.
-- Widescreen. 16:9 is recommended for menus; ultrawide works in battle.
-- High Refresh Mode: 60 FPS by default, and the display's own rate on 120 Hz, 144 Hz and VRR screens ([see below](#high-refresh-mode)).
-
-<table>
-  <tr>
-    <td><img src="docs/images/air-battle.webp" alt="Air battle dialogue" width="440"></td>
-    <td><img src="docs/images/palace.webp" alt="Palace menu" width="440"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/chapter-select.webp" alt="Chapter select" width="440"></td>
-    <td><img src="docs/images/menus.png" alt="Single-screen menus" width="440"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/weapon-viewer.png" alt="Weapon viewer" width="440"></td>
-    <td><img src="docs/images/ground-battle.webp" alt="Ground battle dialogue" width="440"></td>
-  </tr>
-</table>
+## Feature details
 
 ### Original layout
 
