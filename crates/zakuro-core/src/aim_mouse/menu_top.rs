@@ -387,6 +387,13 @@ pub fn layer_rects(system: &mut System) -> Vec<(String, Option<[f32; 4]>)> {
     out
 }
 
+/// The native bottom-screen rectangle a bottom model's node covers this
+/// frame, by `mesh_rect` through the camera of the scene drawing bottom.
+pub(super) fn bottom_node_rect(system: &mut System, bottom: u32, model: u32, node: &str) -> Option<[f32; 4]> {
+    let lens = ListLens::of(system, bottom)?;
+    mesh_rect(system, model, &lens, |owned| owned == node)
+}
+
 /// HARNESS: the native rectangle each node of a bottom model covers, by
 /// `mesh_rect`.
 pub fn node_rects(system: &mut System, name: &str) -> Vec<(String, Option<[f32; 4]>)> {

@@ -3084,5 +3084,5 @@ addresses in the last rows, which hold the same original words as USA.
 
 From a Cauldron at 5.7 with 1583 hearts:
 
-- `MenBetHeartBt0004`'s hearts counter on the bottom screen: `saracount1` (the red box) around (221, 144, 102, 28), `num` (the number) around (248, 149, 64, 18); `line` runs from the pan to it. The `HEARTS_COUNTER` source box is (218, 142, 104, 32).
+- `MenBetHeartBt0004`'s hearts counter on the bottom screen: `saracount1` (the red box) around (221, 144, 102, 28); after Move Out the game flies it to around (224, 2), the same size, `num` (the number) around (248, 149, 64, 18); `line` runs from the pan to it. The `HEARTS_COUNTER` source box is (218, 142, 104, 32).
 - The top scene's layer 0xC holds `MenBetheartUp0003`, one node `fade`: the full-screen quad the game fades to black after Move Out. Drawn in the picture's pass (its viewport and cropped camera) and again in the panel's (the whole viewport, the camera moved and scaled for the panel), it showed as a dark box offset from the picture, darker where the two overlapped, and the bottom's parts replayed after it stayed bright.

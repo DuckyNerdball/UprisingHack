@@ -1044,6 +1044,11 @@ const CAULDRON_PAN: (&str, &str) = ("MenBetHeartBt0004", "HNKD");
 /// which would point at where the counter no longer is, left out of both.
 const CAULDRON_HEARTS: [&str; 2] = ["saracount1", "num"];
 const CAULDRON_HEARTS_LINE: &str = "line";
+/// where the hearts counter's box (saracount1) sits on the bottom screen
+/// at rest. after Move Out the game flies it up to the top right corner;
+/// the Hearts placement's source follows it there, so on the top screen the
+/// counter stays put in its corner and only fades with the rest.
+const CAULDRON_HEARTS_REST: [f32; 2] = [220.94, 143.98];
 
 /// which group a model of the Cauldron's bottom screen is drawn with.
 fn cauldron_group(name: &str) -> usize {
@@ -3553,6 +3558,7 @@ fn top_scene_ring(system: &mut System) {
 fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Placement, group: usize, role: CauldronRole, drawing: Drawing) {
     let dial = role == CauldronRole::Dial;
     let hearts = role == CauldronRole::Hearts;
+    let place = if hearts { hearts_pinned(system, bottom, place) } else { place };
     let place = place.whole();
     let scene = read_word(system, top + 0x40);
     let viewport = cauldron_viewport(system, top, place.to);
@@ -3609,6 +3615,43 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
         aim_mouse.cauldron_text_place = dial.then_some((place, 0));
     }
     call_here(system, BOTTOM_SCENE_DRAW, bottom, 0, drawing, moved);
+}
+
+/// the Hearts placement with its source moved as far as the game has moved
+/// the counter from where it rests (CAULDRON_HEARTS_REST), so the counter
+/// is drawn in the same place on the top screen while it flies away below.
+fn hearts_pinned(system: &mut System, bottom: u32, place: Placement) -> Placement {
+    let Some(pan) = bottom_model(system, bottom, CAULDRON_PAN.0) else { return place };
+    let Some(rect) = menu_top::bottom_node_rect(system, bottom, pan, CAULDRON_HEARTS[0]) else { return place };
+    let [x, y] = [rect[0] - CAULDRON_HEARTS_REST[0], rect[1] - CAULDRON_HEARTS_REST[1]];
+    if !(x.is_finite() && y.is_finite()) {
+        return place;
+    }
+    let [left, top, width, height] = place.from;
+    Placement { from: [left + x, top + y, width, height], to: place.to }
+}
+
+/// the first model named name in the bottom scene drawing's layers.
+fn bottom_model(system: &mut System, bottom: u32, name: &str) -> Option<u32> {
+    let scene = read_word(system, bottom + 0x40);
+    let layers = read_word(system, scene + SCENE_LAYERS);
+    for layer in BOTTOM_LAYERS {
+        let list = read_word(system, layers + layer * LAYER_SIZE + 4);
+        if list == 0 {
+            continue;
+        }
+        let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
+        if end < start || end - start > 0x400 {
+            continue;
+        }
+        for at in (start..end).step_by(4) {
+            let model = read_word(system, at);
+            if model_name(system, model) == name {
+                return Some(model);
+            }
+        }
+    }
+    None
 }
 
 /// a line of text the Fiend's Cauldron's bottom screen draws (only the

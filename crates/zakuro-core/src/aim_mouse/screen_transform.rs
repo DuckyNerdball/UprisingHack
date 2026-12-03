@@ -1647,6 +1647,8 @@ const PANEL_STEP: f32 = 30.0;
 /// the hearts counter on the bottom screen, its box and the number in it,
 /// x, y, width and height: flush with the screen's right edge.
 pub(super) const HEARTS_COUNTER: [f32; 4] = [218.0, 142.0, 104.0, 32.0];
+/// how far in from the right and bottom edges the hearts counter sits.
+const HEARTS_INSET: f32 = 3.0;
 
 /// what the mouse does over one of the Cauldron's parts: the cursor name
 /// it lights (an index into `CAULDRON_CURSOR_NAMES`), the part of the
@@ -1735,8 +1737,8 @@ impl Default for CauldronRules {
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
             rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
-            // the hearts counter at the rest's size in the bottom right
-            // corner, in as far from the edges as Back is in the left
+            // the hearts counter at the rest's size, tight in the bottom
+            // right corner
             hearts_rule(rest_scale),
         ]);
         rules.rule_mut(CauldronRole::Ring).visible = false;
@@ -1744,12 +1746,13 @@ impl Default for CauldronRules {
     }
 }
 
-/// the hearts counter's default rule: at scale, in the bottom right corner,
-/// as far in from the right and bottom edges as Back is from the left and
-/// bottom ones.
+/// the hearts counter's default rule: at scale, tight in the bottom right
+/// corner, as far in from the right edge as from the bottom (where Back's
+/// foot is).
 fn hearts_rule(scale: f32) -> PlacementRule {
     let [width, height] = [HEARTS_COUNTER[2] * scale, HEARTS_COUNTER[3] * scale];
-    let (inset, foot) = (9.0, 237.0);
+    let inset = HEARTS_INSET;
+    let foot = 240.0 - inset;
     PlacementRule {
         from: HEARTS_COUNTER,
         to: [CAULDRON_WIDTH - inset - width, foot - height, width, height],
@@ -2487,10 +2490,10 @@ mod tests {
             assert!(((pot[0] - mx).powi(2) + (pot[1] - my).powi(2)).sqrt() < 10.0, "pot {pot:?} picture {:?}", [mx, my]);
             let (dial, panel) = (place(CauldronRole::Dial), place(CauldronRole::Panel));
             assert!((middle(panel)[0] - middle(dial)[0]).abs() < 4.0, "panel on the dial at {value}");
-            // the hearts counter in the bottom right corner, in from the
-            // edges as Back is, clear of Move Out
+            // the hearts counter tight in the bottom right corner, its foot
+            // level with Back's, clear of Move Out
             let (back, hearts) = (place(CauldronRole::Back), place(CauldronRole::Hearts));
-            assert!((427.0 - (hearts[0] + hearts[2]) - back[0]).abs() < 0.5, "hearts {hearts:?} back {back:?}");
+            assert!((427.0 - (hearts[0] + hearts[2]) - HEARTS_INSET).abs() < 0.5, "hearts {hearts:?}");
             assert!((hearts[1] + hearts[3] - (back[1] + back[3])).abs() < 0.5, "hearts {hearts:?} back {back:?}");
             assert!(hearts[0] > move_out[0] + move_out[2], "hearts {hearts:?} clear of Move Out {move_out:?}");
             // the skull a little under the bar's own size
