@@ -18,9 +18,10 @@ use zakuro_core::services::prompts::{Direction, Input, Label, Prompts};
 pub enum Context {
     /// a battle, its UI drawn and not paused.
     Gameplay,
-    /// every Screen, Pause and the scenes between battles.
+    /// other Screens, Pause and the scenes between battles.
     #[default]
     Screens,
+    ChapterSelect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -49,7 +50,7 @@ pub enum Action {
     NextPower,
     VehicleAbility,
     ExitVehicle,
-    /// the game's X in a battle, its own hint's "Change View".
+    /// the game's X, for Change View in a battle and Gear on Chapter Select.
     ChangeView,
     /// held, the gyro aims, when its mode is Hold.
     GyroAim,
@@ -146,9 +147,10 @@ impl Action {
     pub fn contexts(self) -> &'static [Context] {
         use Action::*;
         match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight => &[Context::Gameplay, Context::Screens],
-            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip
-            | PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => &[Context::Screens],
+            MoveUp | MoveDown | MoveLeft | MoveRight => &[Context::Gameplay, Context::Screens, Context::ChapterSelect],
+            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => &[Context::Screens, Context::ChapterSelect],
+            ChangeView => &[Context::Gameplay, Context::ChapterSelect],
+            PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => &[Context::Screens],
             _ => &[Context::Gameplay],
         }
     }
@@ -878,6 +880,22 @@ mod tests {
         assert_eq!(inputs.held(&bindings, Context::Gameplay).buttons, PadState::X);
         let pad = bindings.prompts(Device::Controller, |source| Label::Key(source.name()));
         assert_eq!(pad.get(Input::X), &Label::Key("Top face".into()));
+    }
+
+    #[test]
+    fn chapter_select_gear_uses_the_displayed_x_binding() {
+        let bindings = ActionBindings::default();
+        for (source, device) in [(key(KeyCode::KeyV), Device::KeyboardMouse), (Source::Pad(Button::North), Device::Controller)] {
+            let prompts = bindings.prompts(device, |source| Label::Key(source.name()));
+            assert_eq!(prompts.get(Input::X), &Label::Key(source.name()));
+            let mut inputs = Inputs::default();
+            inputs.press(&bindings, source, Context::ChapterSelect);
+            assert_eq!(inputs.held(&bindings, Context::ChapterSelect).buttons, PadState::X);
+            assert!(inputs.held(&bindings, Context::Screens).buttons.is_empty());
+            inputs.release(source);
+            inputs.press(&bindings, source, Context::Screens);
+            assert!(inputs.held(&bindings, Context::Screens).buttons.is_empty());
+        }
     }
 
     /// movement keys push the circle pad; opposite keys cancel out.
