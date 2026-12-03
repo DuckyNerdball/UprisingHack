@@ -1693,8 +1693,12 @@ pub struct TextureCache {
     pack: Option<Arc<crate::pack::Pack>>,
     /// the Dynamic Input Textures, tried b4 the pack
     dynamic: Option<Arc<crate::dynamic::DynamicTextures>>,
+    font_sheets: Option<Box<FontSheets>>,
     rows: Vec<u8>,
 }
+
+/// Looks up an enhanced glyph sheet by its guest texture address and native bytes.
+pub type FontSheets = dyn Fn(u32, TextureFormat, u32, u32, &[u8]) -> Option<Arc<crate::pack::Material>> + Send + Sync;
 
 /// addr, format, width, height and how many sizes
 type TextureKey = (u32, TextureFormat, u32, u32, u32);
@@ -1732,9 +1736,20 @@ impl TextureCache {
             return;
         }
         self.dynamic = dynamic;
-        let (pack, dynamic) = (self.pack.clone(), self.dynamic.clone());
+        self.refresh_pictures();
+    }
+
+    pub fn set_font_sheets(&mut self, font_sheets: Option<Box<FontSheets>>) {
+        if self.font_sheets.is_none() && font_sheets.is_none() {
+            return;
+        }
+        self.font_sheets = font_sheets;
+        self.refresh_pictures();
+    }
+
+    fn refresh_pictures(&mut self) {
         for (&key, decoded) in self.entries.iter_mut() {
-            decoded.replacement = picture_for(pack.as_deref(), dynamic.as_deref(), &decoded.bytes, &decoded.texels, key, &mut self.rows);
+            decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), &decoded.bytes, &decoded.texels, key, &mut self.rows);
         }
     }
 
@@ -1819,7 +1834,7 @@ impl TextureCache {
                 decoded.bytes.copy_from_slice(data);
                 decoded.texels = copy;
                 decoded.hash = hash;
-                decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), data, &decoded.texels, key, &mut self.rows);
+                decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), data, &decoded.texels, key, &mut self.rows);
             }
             if decoded.hash == hash {
                 decoded.checked = checked;
@@ -1845,7 +1860,7 @@ impl TextureCache {
                 texels.iter().map(|_| [255, 0, 255, 255]).collect(),
             _ => texels,
         };
-        let replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), data, &texels, key, &mut self.rows);
+        let replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), data, &texels, key, &mut self.rows);
         let decoded = Decoded { hash, bytes: data.to_vec(), texels: texels.clone(), checked, replacement: replacement.clone(), watch: None };
         if let Some(old) = self.entries.insert(key, decoded) {
             self.texels -= old.texels.len();
@@ -1859,13 +1874,14 @@ impl TextureCache {
 fn picture_for(
     pack: Option<&crate::pack::Pack>,
     dynamic: Option<&crate::dynamic::DynamicTextures>,
+    font_sheets: Option<&FontSheets>,
     data: &[u8],
     texels: &[[u8; 4]],
     key: TextureKey,
     rows: &mut Vec<u8>,
 ) -> Option<Arc<crate::pack::Material>> {
     // packs know textures by their largest size alone
-    let (_, format, width, height, _) = key;
+    let (address, format, width, height, _) = key;
     let (data, texels) = (&data[..texture_bytes(format, width, height, 1)], &texels[..(width * height) as usize]);
     if crate::pack::recording() {
         crate::pack::record(data, texels, format, width, height);
@@ -1873,7 +1889,8 @@ fn picture_for(
     if let Some(found) = dynamic.and_then(|dynamic| dynamic.find(data, format, width, height, texels, rows)) {
         return Some(found);
     }
-    pack?.find(data, format, width, height, rows)
+    pack.and_then(|pack| pack.find(data, format, width, height, rows))
+        .or_else(|| font_sheets.and_then(|sheets| sheets(address, format, width, height, data)))
 }
 
 /// a quick hash of a texture's bytes, to notice when they change, four running hashes side by side so the CPU works on them at once

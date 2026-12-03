@@ -720,6 +720,12 @@ impl Gpu {
         drawn
     }
 
+    /// Replaces the generated shared font's glyph sheets on the host GPU.
+    pub fn set_font_sheets(&mut self, sheets: Option<Box<raster::FontSheets>>) {
+        let sheets = sheets.filter(|_| self.draws_on_gpu());
+        self.resources.textures.set_font_sheets(sheets);
+    }
+
     /// is the 3D drawn on the host's GPU (enable_hardware_renderer worked) instead of in software
     pub fn draws_on_gpu(&self) -> bool {
         #[cfg(feature = "vulkan")]
