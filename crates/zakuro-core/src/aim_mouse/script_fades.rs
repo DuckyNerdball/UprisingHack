@@ -18,7 +18,7 @@
 //! of it left than two unpatched updates (4 frames) would cover, the
 //! fade-in is applied the way the game's own fade command does.
 
-use super::{read_word, System};
+use super::{read_code, read_fixed, read_word, System};
 
 /// the clearing of a script runner's works (`0x0048C578`), as its owner
 /// tears it down; r0 is the runner's works map, 0xC into the runner.
@@ -70,18 +70,18 @@ const MOST_LEFT: f32 = 2.0 * NATIVE_STEP;
 /// at CLEAR_WORKS: a runner torn down on a wait at most MOST_LEFT frames
 /// from its end, a fade-in next, has the fade-in applied.
 pub(super) fn finish_fade(system: &mut System) {
-    let step = f32::from_bits(read_word(system, STEP_FRAMES));
+    let step = f32::from_bits(read_fixed(system, STEP_FRAMES));
     if !(step < NATIVE_STEP) {
         return;
     }
     let works = system.cpu.regs[0];
     let wait = read_word(system, works + CURRENT);
-    if wait == 0 || read_word(system, wait) != WAIT_FRAME {
+    if wait == 0 || read_code(system, wait) != WAIT_FRAME {
         return;
     }
     let next = read_word(system, wait + NEXT);
     let fade = if next == 0 { 0 } else { read_word(system, next) };
-    if fade == 0 || read_word(system, fade) != FADE || read_byte(system, fade + FADE_IN) == 0 {
+    if fade == 0 || read_code(system, fade) != FADE || read_byte(system, fade + FADE_IN) == 0 {
         return;
     }
     let Some(work) = find_work(system, works, WAIT_WORK) else { return };
@@ -96,7 +96,7 @@ pub(super) fn finish_fade(system: &mut System) {
         _ => return,
     };
     let frames = f32::from_bits(read_word(system, fade + FADE_FRAMES));
-    let fades = read_word(system, FADES);
+    let fades = read_fixed(system, FADES);
     if fades == 0 || !(frames > 0.0) {
         return;
     }
@@ -106,7 +106,7 @@ pub(super) fn finish_fade(system: &mut System) {
         return;
     }
     let slot = fader + u32::from(read_byte(system, fade + FADE_SLOT)) * SLOT_SIZE + COMMAND_SLOT;
-    let target = read_word(system, FADED_IN);
+    let target = read_fixed(system, FADED_IN);
     system.memory.write_bytes(slot + COLOR, &color.to_le_bytes());
     system.memory.write_bytes(slot + SPEED, &(-1.0 / frames).to_le_bytes());
     system.memory.write_bytes(slot + TARGET, &target.to_le_bytes());
@@ -117,6 +117,8 @@ pub(super) fn finish_fade(system: &mut System) {
 /// a binary tree whose nodes hold the work 4 bytes before their first word,
 /// a node's flag byte clear on the tree's ends.
 fn find_work(system: &mut System, works: u32, key: u32) -> Option<u32> {
+    // the key is the address of a static of the game's, keyed by the running build's
+    let key = super::region::game(system, key);
     let end = works + 4;
     let mut node = read_word(system, works + 8);
     let mut found = end;

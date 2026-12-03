@@ -150,7 +150,7 @@ fn main() {
     // A comparison with the unhooked library must use a script with no hooks.
     if let Some(library) = system.recompiled.as_mut().filter(|_| std::env::var_os("KIUTRACE_NO_HOOKS").is_none()) {
         for address in zakuro_core::aim_mouse::PLACES {
-            println!("interpreting at 0x{address:08X}: {} functions", library.interpret_at(address));
+            println!("interpreting at 0x{address:08X}: {} functions", library.interpret_at(system.build.game(address)));
         }
     }
     let mut input = InputState::default();
@@ -1318,8 +1318,10 @@ fn read32(system: &mut System, address: u32) -> u32 {
     u32::from_le_bytes(read(system, address, 4).try_into().unwrap())
 }
 
-/// looks through the heap for objects that start with an aim vtable.
+/// looks through the heap for objects that start with an aim vtable, the
+/// running build's.
 fn scan(system: &mut System) {
+    let vtables = AIM_VTABLES.map(|(v, name)| (system.build.game(v), name));
     for base in (0x0800_0000u32..0x4000_0000).step_by(0x1000) {
         if !system.memory.is_writable(base, 1) {
             continue;
@@ -1327,7 +1329,7 @@ fn scan(system: &mut System) {
         let page = read(system, base, 0x1000);
         for offset in (0..0x1000).step_by(4) {
             let word = u32::from_le_bytes(page[offset..offset + 4].try_into().unwrap());
-            if let Some((v, name)) = AIM_VTABLES.iter().find(|(v, _)| word.wrapping_sub(*v).wrapping_add(0x20) < 0x40) {
+            if let Some((v, name)) = vtables.iter().find(|(v, _)| word.wrapping_sub(*v).wrapping_add(0x20) < 0x40) {
                 let object = base + offset as u32;
                 print!("  [vtable {word:08X}, {:+}]", word as i64 - *v as i64);
                 let x = f32::from_bits(read32(system, object + 0xA4));

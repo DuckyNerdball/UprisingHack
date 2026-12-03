@@ -346,6 +346,8 @@ pub struct System {
     pub(crate) vblank_cycle: u64,
     /// High Refresh Mode by a variable step: the game's updates move by the guest time between vblanks, see set_variable_step
     pub(crate) variable_step: Option<aim_mouse::variable_step::VariableStep>,
+    /// whose code the hooks' USA addresses are translated to, the USA cartridge's w/o a title they know
+    pub build: aim_mouse::region::Build,
     /// cycle the DSP finishes its next audio frame at
     next_audio_frame: u64,
     /// cycle the scheduler gets forced to run next
@@ -459,6 +461,7 @@ impl System {
             refresh_cycles: CYCLES_PER_FRAME,
             vblank_cycle: 0,
             variable_step: None,
+            build: aim_mouse::region::Build::default(),
             next_audio_frame: CYCLES_PER_AUDIO_FRAME,
             next_preempt: PREEMPT_INTERVAL,
             profile: None,

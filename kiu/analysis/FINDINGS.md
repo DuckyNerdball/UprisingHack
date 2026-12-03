@@ -3010,10 +3010,15 @@ in USA and 0xB95370 in EUR; both load at 0x00100000, and rodata starts at
   the misses are pointers with no known pair.
 - In the data rows below, the two class pointers are 0xA0 higher in EUR;
   the battle UI object and the current menu are at the same address in both.
-- Run `scripts/eur_map.py` on the two `code.bin`:
+- Run `scripts/region_map.py` on the two `code.bin`:
   `build USA EUR -o segments.json` writes the 303 segments;
   `map USA EUR 0x92F408 ...` gives each EUR address, both words and the
   score; `check USA EUR` reads the table below and verifies every row.
+- Every address the port's hooks use, mapped the same way, is in
+  [eur-hooks.md](eur-hooks.md).
+- The same for the Japanese build (CTR-P-AKDJ, 0004000000030000), whose
+  code, data and bss are laid out further apart, is in
+  [jpn-hooks.md](jpn-hooks.md) (`region_map.py --build jpn`).
 
 The 60 FPS patch (`scripts/make_60fps_ips.py`) applies to EUR at the six
 addresses in the last rows, which hold the same original words as USA.

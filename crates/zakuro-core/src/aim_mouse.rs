@@ -12,6 +12,7 @@ mod command_lists;
 mod menu_top;
 mod screen_transform;
 mod script_fades;
+pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
 pub use menu_top::{current_menu, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture};
@@ -25,38 +26,29 @@ pub const PROGRAM_ID: u64 = 0x0004_0000_0003_0100;
 /// byte for byte: the same addresses, so the same hooks.
 pub const UNDUB_PROGRAM_ID: u64 = 0x0004_0000_0085_4200;
 
-/// whether the title runs the USA cartridge's code, which this module hooks.
+/// whether the title runs code this module hooks: the USA cartridge's, at
+/// its own addresses, or the European or Japanese one's, through `region`.
 pub fn ported(program_id: u64) -> bool {
-    [PROGRAM_ID, UNDUB_PROGRAM_ID].contains(&program_id)
+    region::Build::of(program_id).is_some()
 }
 
 /// Kid Icarus: Uprising, the European cartridge: English, French, German,
 /// Italian and Spanish, picked by the console's language. its code is laid
 /// out apart from the USA cartridge's (kiu/analysis/FINDINGS.md, "European
-/// build"), so none of this module's hooks are in it yet.
+/// build"): the hooks reach it through `region`'s table.
 pub const EUR_PROGRAM_ID: u64 = 0x0004_0000_0003_0200;
 
-/// Kid Icarus: Uprising, the Japanese cartridge, unhooked as the European one is.
+/// Kid Icarus: Uprising, the Japanese cartridge, always in Japanese. its code
+/// is laid out apart from the USA cartridge's, and some of its data and bss
+/// (kiu/analysis/jpn-hooks.md): the hooks reach it through `region`'s table.
 pub const JPN_PROGRAM_ID: u64 = 0x0004_0000_0003_0000;
 
-/// every Kid Icarus: Uprising UprisingHack boots: the hooked ones, and the
-/// other regions', which play as they do on a console.
+/// every Kid Icarus: Uprising UprisingHack boots, each one hooked.
 pub const PROGRAM_IDS: [u64; 4] = [PROGRAM_ID, UNDUB_PROGRAM_ID, EUR_PROGRAM_ID, JPN_PROGRAM_ID];
 
 /// whether the title is Kid Icarus: Uprising, of any region.
 pub fn kid_icarus(program_id: u64) -> bool {
     PROGRAM_IDS.contains(&program_id)
-}
-
-/// the region of a Kid Icarus: Uprising whose code isn't hooked yet, for
-/// telling the player why mouse aim and the rest are missing; none for the
-/// hooked ones and for other titles.
-pub fn unported_region(program_id: u64) -> Option<&'static str> {
-    match program_id {
-        EUR_PROGRAM_ID => Some("European"),
-        JPN_PROGRAM_ID => Some("Japanese"),
-        _ => None,
-    }
 }
 
 /// the top screen's right eye, which the game draws every frame even with
@@ -558,7 +550,7 @@ const POWER_LIST_HASH: u32 = 0x104FFC79;
 const REFRESH_LIST: u32 = 0x0031AED8;
 
 fn armory_list(system: &mut System, object: u32) -> Option<u32> {
-    match read_word(system, object) {
+    match read_code(system, object) {
         0x00CEEBFC => Some(read_word(system, object + 0x58)),
         0x00CEE1E8 => Some(read_word(system, object + 0x80)),
         0x00CEC2E0 => Some(object + 0x1B74),
@@ -580,14 +572,14 @@ fn list_row(system: &mut System, list: u32, y: f32) -> Option<u32> {
 /// cursor reach: a category's weapon counts are in the save at +0x6474.
 fn category_unlocked(system: &mut System, category: u32) -> bool {
     if !(1..10).contains(&category) { return true; }
-    let singleton = read_word(system, 0x001FC76C);
+    let singleton = read_fixed(system, 0x001FC76C);
     let save = read_word(system, singleton);
     let counts = save + 0x6474 + (category - 1) * 0x30;
     save != 0 && (0..12).any(|item| read_word(system, counts + item * 4) != 0)
 }
 
 fn outline_armory(system: &mut System, object: u32, found: Found) -> Option<Vec<MenuCall>> {
-    let vtable = read_word(system, object);
+    let vtable = read_code(system, object);
     if vtable == 0x00CEC2B8 {
         let outlined = read_word(system, object + 0x2E4) == found.hash;
         return Some(if outlined { vec![] } else { vec![(0x00334D3C, [object, found.name, 0])] });
@@ -688,7 +680,7 @@ const RECORDS_REFRESH: u32 = 0x00297A58;
 const OFFERING_KEYS: u32 = 0x00245624;
 
 fn scroll_armory(system: &mut System, object: u32, steps: [i32; 2], scratch: u32) -> Vec<MenuCall> {
-    let vtable = read_word(system, object);
+    let vtable = read_code(system, object);
     // the Music Gallery's keys move its Cursor a Row through its own step,
     // which scrolls the Track List to keep it shown (FINDINGS.md)
     // the Offering's keys roll the outlined reel a digit (0 down, 1 up)
@@ -731,10 +723,10 @@ fn scroll_armory(system: &mut System, object: u32, steps: [i32; 2], scratch: u32
             (0, false) => 0x0019CA54, (0, true) => 0x0019CA58,
             (_, false) => 0x0019CA5C, (_, true) => 0x0019CA60,
         };
-        let table = read_word(system, literal);
+        let table = read_fixed(system, literal);
         return (0..steps[axis].unsigned_abs()).flat_map(|_| [(0x001C66BC, [object, table, 0]), (0x001FA9EC, [object, 0, 0])]).collect();
     }
-    if read_word(system, object) == 0x00CEE148 && read_word(system, object + 0x2B20) == 0 {
+    if read_code(system, object) == 0x00CEE148 && read_word(system, object + 0x2B20) == 0 {
         let max = read_word(system, object + 0x2B40).saturating_sub(7);
         for (axis, offset) in [0x2B28, 0x2B30].into_iter().enumerate() {
             let value = (i64::from(read_word(system, object + offset)) + i64::from(steps[axis])).clamp(0, i64::from(max)) as u32;
@@ -747,7 +739,7 @@ fn scroll_armory(system: &mut System, object: u32, steps: [i32; 2], scratch: u32
     if vtable == IDOLS && system.aim_mouse.as_ref().is_some_and(|mouse| mouse.idols_list_shown()) {
         return (0..steps[1].unsigned_abs()).map(|_| (LIST_SCROLL, [object + IDOLS_LIST, u32::from(steps[1] > 0), 1])).collect();
     }
-    if read_word(system, object) == 0x00CEFCA8 && read_word(system, object + 0x5A8) == 3 {
+    if read_code(system, object) == 0x00CEFCA8 && read_word(system, object + 0x5A8) == 3 {
         return (0..steps[1].unsigned_abs()).map(|_| (0x002CC320, [object, u32::from(steps[1] < 0), 0])).collect();
     }
     vec![]
@@ -757,7 +749,7 @@ fn scroll_armory(system: &mut System, object: u32, steps: [i32; 2], scratch: u32
 /// press there uses precisely the same action and validation as the keys.
 fn activate_armory(system: &mut System, object: u32) {
     let Some(found) = system.aim_mouse.as_ref().and_then(|mouse| mouse.menu_part) else { return };
-    let base = match read_word(system, object) {
+    let base = match read_code(system, object) {
         0x00CEC2B8 => 0x514,
         0x00CEFCA8 => 0x930,
         0x00CEEBFC => 0x47DC,
@@ -900,6 +892,8 @@ fn outline_dialog(system: &mut System, object: u32, found: Found) -> Option<Vec<
 /// root), each node's left at +8, right at +0xC, ending at the head,
 /// its kind at +0x14 and what it keeps at +0. 0 for none.
 fn kept_of_kind(system: &mut System, part: u32, kind: u32) -> u32 {
+    // a kind is the address of a static of the game's, keyed by the running build's
+    let kind = region::game(system, kind);
     let head = part + 0x1A8;
     let (mut found, mut node) = (head, read_word(system, part + 0x1AC));
     for _ in 0..64 {
@@ -2509,6 +2503,7 @@ impl AimMouse {
 /// where the game has just summed the aim delta, the camera box on the
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
+    let pc = region::usa(system, pc);
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
     match pc {
@@ -2550,7 +2545,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
         }
         SPRITE_FLUSH => {
-            if system.cpu.regs[14] == SCORE_FLUSH_CALLER {
+            if region::usa(system, system.cpu.regs[14]) == SCORE_FLUSH_CALLER {
                 let context = system.cpu.regs[0];
                 if let Some(aim_mouse) = &mut system.aim_mouse {
                     aim_mouse.context = Some(context);
@@ -2611,7 +2606,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             if !menu_top::text(system, pc) { top_text_viewport(system, pc); }
         }
         CAMERA_CALL | CAMERA_CALL_COPIED => cauldron_hint(system, pc),
-        RIGHT_EYE_LAYER => system.cpu.regs[15] = LEFT_EYE_AGAIN,
+        RIGHT_EYE_LAYER => system.cpu.regs[15] = region::game(system, LEFT_EYE_AGAIN),
         menu_top::SCISSOR => menu_top::scissor(system),
         menu_top::SCISSOR_DONE => menu_top::scissor_done(system),
         menu_top::BOTTOM_TEXT => menu_top::bottom_text(system),
@@ -2645,7 +2640,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         MENU_NO_TOUCH => {
             let (frame, touch) = (system.frames, system.cpu.regs[0]);
-            if read_word(system, touch) == MENU_TOUCH {
+            if read_code(system, touch) == MENU_TOUCH {
                 if let Some(aim_mouse) = &mut system.aim_mouse {
                     aim_mouse.menu_touch = Some((touch, frame));
                 }
@@ -2700,7 +2695,7 @@ pub(crate) fn unwiden_lenses(system: &mut System) -> Vec<(u32, u32, f32)> {
     let lenses = aim_mouse.lenses.clone();
     let mut widened = Vec::new();
     for (lens, given, written, given_fovy, written_fovy) in lenses {
-        if read_word(system, lens) != PERSPECTIVE_LENS {
+        if read_code(system, lens) != PERSPECTIVE_LENS {
             continue;
         }
         for (at, given, written) in [(LENS_ASPECT, given, written), (LENS_FOVY, given_fovy, written_fovy)] {
@@ -2735,13 +2730,25 @@ fn read_word(system: &mut System, at: u32) -> u32 {
     u32::from_le_bytes(word)
 }
 
+/// the word the running build keeps at a USA image address, a literal or a patched word
+fn read_fixed(system: &mut System, usa: u32) -> u32 {
+    let at = region::game(system, usa);
+    read_word(system, at)
+}
+
+/// the vtable or code pointer the game keeps at `at`, as the USA address
+fn read_code(system: &mut System, at: u32) -> u32 {
+    let word = read_word(system, at);
+    region::usa(system, word)
+}
+
 /// makes the view widen times wider, before a camera's projection is
 /// taken: its perspective lens gets the aspect the game gave it times
 /// widen, and the projection is built again whenever that changes.
 fn widen_view(system: &mut System) {
     let camera = system.cpu.regs[0];
     let lens = read_word(system, camera + 4);
-    if lens == 0 || read_word(system, lens) != PERSPECTIVE_LENS {
+    if lens == 0 || read_code(system, lens) != PERSPECTIVE_LENS {
         return;
     }
     let aspect = f32::from_bits(read_word(system, lens + LENS_ASPECT));
@@ -2861,7 +2868,7 @@ fn pull_back_land_camera(system: &mut System) {
         return;
     }
     let aim = system.cpu.regs[10];
-    if aim == 0 || !AIM_VTABLES.contains(&read_word(system, aim)) {
+    if aim == 0 || !AIM_VTABLES.contains(&read_code(system, aim)) {
         return;
     }
     let mut ground = [0u8];
@@ -3029,7 +3036,7 @@ fn apply_circle_pad(system: &mut System) {
     if !system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.circle_pad_only) {
         return;
     }
-    let save = read_word(system, SAVE);
+    let save = read_fixed(system, SAVE);
     if save == 0 || !system.memory.is_writable(save + MOVE_WITH, 1) {
         return;
     }
@@ -3056,14 +3063,14 @@ fn reapply_circle_pad(system: &mut System) {
     if !aim_mouse.circle_pad_only || !aim_mouse.in_battle(frame) {
         return;
     }
-    let save = read_word(system, SAVE);
+    let save = read_fixed(system, SAVE);
     if save == 0 || !system.memory.is_readable(save + MOVE_WITH, 1) {
         return;
     }
     let mut moving = [0u8];
     system.memory.read_bytes(save + MOVE_WITH, &mut moving);
     let circle_pad = moving[0] & MOVE_WITH_CIRCLE_PAD != 0 && read_word(system, save + AIM_WITH) & AIM_WITH_BITS == 0;
-    let global = read_word(system, CONTROLS);
+    let global = read_fixed(system, CONTROLS);
     let controls = if global == 0 { 0 } else { read_word(system, global) };
     if circle_pad || controls == 0 {
         return;
@@ -3075,9 +3082,11 @@ fn reapply_circle_pad(system: &mut System) {
     if let Some(aim_mouse) = &mut system.aim_mouse {
         aim_mouse.controls_call = Some([regs[0], regs[14]]);
     }
+    let (back, to) = (region::game(system, INPUT_FRAME), region::game(system, APPLY_CONTROLS));
+    let regs = &mut system.cpu.regs;
     regs[0] = controls;
-    regs[14] = INPUT_FRAME;
-    regs[15] = APPLY_CONTROLS;
+    regs[14] = back;
+    regs[15] = to;
 }
 
 /// on Step 1 of the pause screen's Control Configuration, the face buttons
@@ -3284,6 +3293,7 @@ fn quit_call(system: &mut System) -> Recorded {
 
 /// the call the bl at site is about to make, and what it is given.
 fn recorded_call(system: &mut System, site: u32) -> Option<Recorded> {
+    let site = region::game(system, site);
     let mut word = [0u8; 4];
     system.memory.read_bytes(site, &mut word);
     let word = u32::from_le_bytes(word);
@@ -3293,7 +3303,7 @@ fn recorded_call(system: &mut System, site: u32) -> Option<Recorded> {
         return None;
     }
     let offset = ((word << 8) as i32 >> 6) as u32;
-    let target = site.wrapping_add(8).wrapping_add(offset);
+    let target = region::usa(system, site.wrapping_add(8).wrapping_add(offset));
     let cpu = &system.cpu;
     Some(Recorded {
         target,
@@ -3385,11 +3395,12 @@ fn place_projection(matrices: &mut [u32], place: Placement, source_width: f32) {
 /// text is in the top screen's 400 as drawn, the game's own screen
 /// squeezed into its middle when it is shown wider.
 fn cauldron_hint(system: &mut System, pc: u32) {
+    let caller = region::usa(system, system.cpu.regs[14]);
     let Some(aim_mouse) = &mut system.aim_mouse else { return };
     if let Some((at, old)) = aim_mouse.hint_back.take() {
         system.memory.write_bytes(at, &old);
     }
-    let from_text = HINT_CAMERA.iter().any(|&site| system.cpu.regs[14] == site + 4);
+    let from_text = HINT_CAMERA.iter().any(|&site| caller == site + 4);
     if pc != CAMERA_CALL || !from_text || !aim_mouse.menu_top.cauldron_font {
         return;
     }
@@ -3628,7 +3639,7 @@ fn light_cauldron_cursor(system: &mut System) {
     }
     let Some(wanted) = aim_mouse.cursor_wanted.take() else { return };
     let cursor = system.cpu.regs[4];
-    if read_word(system, cursor) != CAULDRON_CURSOR {
+    if read_code(system, cursor) != CAULDRON_CURSOR {
         return;
     }
     let (name, hash) = CAULDRON_CURSOR_NAMES[wanted];
@@ -3676,7 +3687,8 @@ fn outline_menu(system: &mut System, pc: u32) {
                 let (layer, element) = (read_word(system, at), read_word(system, at + 4));
                 let part = if layer != 0 && element != u32::MAX { read_word(system, layer + LAYER_PART) } else { 0 };
                 if part != 0 {
-                    system.memory.write_bytes(at + 0x18, &PART_KEY.to_le_bytes());
+                    let key = region::game(system, PART_KEY);
+                    system.memory.write_bytes(at + 0x18, &key.to_le_bytes());
                     call_here(system, PART_LOOKUP, part, at + 0x18, Drawing::Menu(1, index), Vec::new());
                     system.cpu.regs[13] = at;
                     return;
@@ -3709,7 +3721,7 @@ fn outline_menu(system: &mut System, pc: u32) {
         return;
     }
     let object = system.cpu.regs[0];
-    if Some(read_word(system, object)) != screen.vtable() {
+    if Some(read_code(system, object)) != screen.vtable() {
         return;
     }
     if screen.id == screen_transform::Screen::Idols {
@@ -3842,7 +3854,7 @@ fn next_menu_call(system: &mut System, index: usize, object: u32, at: u32) {
                     // Controls' setup (0x00242360) opens on More Controls
                     // when the remembered Row is Try It!'s, as coming back
                     // from it: no frame of Controls first
-                    let menus = read_word(system, CONTROLS_MEMORY);
+                    let menus = read_fixed(system, CONTROLS_MEMORY);
                     if menus != 0 {
                         system.memory.write_bytes(menus + CONTROLS_REMEMBERED, &CONTROLS_TRY_IT.to_le_bytes());
                     }
@@ -3858,7 +3870,7 @@ fn next_menu_call(system: &mut System, index: usize, object: u32, at: u32) {
     if index >= 14 { system.cpu.regs[3] = 0; }
     // the Idols and Records Lists' keys pass 1 for the scroll's fourth word
     // too, which moves the Cursor's row in view and scrolls at the edge
-    if function == LIST_SCROLL && (read_word(system, r0.wrapping_sub(IDOLS_LIST)) == IDOLS || read_word(system, r0.wrapping_sub(RECORDS_LIST)) == RECORDS) { system.cpu.regs[3] = 1; }
+    if function == LIST_SCROLL && (read_code(system, r0.wrapping_sub(IDOLS_LIST)) == IDOLS || read_code(system, r0.wrapping_sub(RECORDS_LIST)) == RECORDS) { system.cpu.regs[3] = 1; }
     system.cpu.regs[13] = at;
 }
 
@@ -3867,7 +3879,7 @@ fn next_menu_call(system: &mut System, index: usize, object: u32, at: u32) {
 /// undoes.
 fn lens_widen(system: &mut System, camera: u32, size: [f32; 2]) -> f32 {
     let lens = read_word(system, camera + 4);
-    let widen = match lens != 0 && read_word(system, lens) == PERSPECTIVE_LENS {
+    let widen = match lens != 0 && read_code(system, lens) == PERSPECTIVE_LENS {
         true => f32::from_bits(read_word(system, lens + LENS_ASPECT)) * size[1] / size[0],
         false => 1.0,
     };
@@ -3970,7 +3982,7 @@ fn cauldron_scenes(system: &mut System, top: u32) -> Option<(ScreenLayout, u32)>
     let layout = aim_mouse.transform.cauldron_layout(system.frames).filter(|_| aim_mouse.cauldron_on_top)?;
     let bottom = aim_mouse.bottom_scene?;
     let scene = read_word(system, top + 0x40);
-    (read_word(system, bottom) == BOTTOM_SCENE && read_word(system, bottom + 0x40) == scene).then_some((layout, bottom))
+    (read_code(system, bottom) == BOTTOM_SCENE && read_word(system, bottom + 0x40) == scene).then_some((layout, bottom))
 }
 
 /// the top screen's viewport for a box of it, x, y, width and height in
@@ -4158,7 +4170,7 @@ fn c_string(system: &mut System, at: u32) -> String {
 fn top_text_viewport(system: &mut System, place: u32) {
     if place == TOP_TEXT && drawing(system) == Some(Drawing::Cauldron(1)) {
         // the panel's, past the text
-        system.cpu.regs[15] = TOP_TEXT_DRAWN;
+        system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return;
     }
     let Some(aim_mouse) = &mut system.aim_mouse else { return };
@@ -4173,7 +4185,7 @@ fn top_text_viewport(system: &mut System, place: u32) {
         system.memory.write_bytes(at, if place == TOP_TEXT { &game } else { &part });
     }
     let viewport = if place == TOP_TEXT { whole } else { smaller };
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 {
         return;
     }
@@ -4201,17 +4213,18 @@ fn cauldron_drawn(system: &mut System) {
     else {
         return;
     };
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 {
         return;
     }
     let viewport: Vec<u32> = (0..4).map(|i| read_word(system, top + 0x44 + i * 4)).collect();
+    let (back, to) = (region::game(system, BOTTOM_SCENE_RETURN), region::game(system, SET_VIEWPORT));
     let cpu = &mut system.cpu;
     let sp = cpu.regs[13];
     cpu.regs[0] = manager;
     cpu.regs[1..4].copy_from_slice(&viewport[..3]);
-    cpu.regs[14] = BOTTOM_SCENE_RETURN;
-    cpu.regs[15] = SET_VIEWPORT;
+    cpu.regs[14] = back;
+    cpu.regs[15] = to;
     cpu.cpsr.thumb = false;
     system.memory.write_bytes(sp, &viewport[3].to_le_bytes());
 }
@@ -4270,11 +4283,12 @@ fn dirty_material(system: &mut System, context: u32) {
 /// has the game's code run function as if called from here with r0 and r1,
 /// coming back here, the CPU kept to be put back then.
 fn call_here(system: &mut System, function: u32, r0: u32, r1: u32, drawing: Drawing, moved: Vec<(u32, Vec<u8>)>) {
+    let (back, function) = (region::game(system, drawing.place()), region::game(system, function));
     let cpu = &mut system.cpu;
     let saved = Saved { regs: cpu.regs, cpsr: cpu.cpsr, vfp: cpu.vfp.regs, drawing, moved };
     cpu.regs[0] = r0;
     cpu.regs[1] = r1;
-    cpu.regs[14] = drawing.place();
+    cpu.regs[14] = back;
     cpu.regs[15] = function;
     cpu.cpsr.thumb = false;
     if let Some(aim_mouse) = &mut system.aim_mouse {
@@ -4461,7 +4475,7 @@ fn place_battle_panel(system: &mut System, index: usize, widen: f32) -> bool {
     let boss_context = boss.map(|kept| kept.call.regs[1]);
     // The normal player's health HUD is enabled once the reveal ends.
     let combat = boss_context.is_some_and(|context| read_word(system, context + 0x31BC) & 1 != 0);
-    let caller = system.cpu.regs[14];
+    let caller = region::usa(system, system.cpu.regs[14]);
     let (source, area, anchor, right, hidden, clip) = match index {
         ILLUSTRATION => (kept.and_then(|kept| kept.bounds).unwrap_or(UiBox { min: [0.0; 2], max: [0.0; 2] }),
             illustration_area(hud, portrait), 400.0, true, caller != 0x00A0F9E8, false),
@@ -4497,7 +4511,7 @@ fn place_battle_panel(system: &mut System, index: usize, widen: f32) -> bool {
 /// it leaves off go far off the screen.
 fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.hud_scale);
-    let caller = system.cpu.regs[14];
+    let caller = region::usa(system, system.cpu.regs[14]);
     let hide = mirrored.hidden.contains(&caller);
     let Some((at, mut quads)) = flushed_quads(system) else { return };
     let apart = mirrored.last.as_ref().filter(|_| caller == TOP_UI_AFTER_HUD);
@@ -4571,7 +4585,7 @@ fn place_loading(system: &mut System, widen: f32) -> bool {
     if !aim_mouse.loading_pass {
         return false;
     }
-    let role = match system.cpu.regs[14] {
+    let role = match region::usa(system, system.cpu.regs[14]) {
         TIP_BAR_FLUSHED => LoadingRole::TipBar,
         LOADING_ORB_FLUSHED => LoadingRole::Orb,
         _ => return false,
@@ -4618,7 +4632,7 @@ fn place_tip(system: &mut System) {
 /// Resume, Retreat and Remove Display go by its edges as they are by the
 /// bottom screen's.
 fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
-    let caller = system.cpu.regs[14];
+    let caller = region::usa(system, system.cpu.regs[14]);
     let (buttons, corner) = (PAUSE_BUTTONS.contains(&caller), REMOVE_DISPLAY.contains(&caller));
     let Some((at, mut quads)) = flushed_quads(system) else { return };
     let frame = system.frames;
@@ -4707,7 +4721,7 @@ fn quad_bounds(quad: &[u8]) -> [f32; 4] {
 /// Paused label, to their rules' places while Pause is shown on the top
 /// screen; a hidden one draws nowhere. Whether the flush was one of them.
 fn place_pause_top(system: &mut System, widen: f32) -> bool {
-    let role = match system.cpu.regs[14] {
+    let role = match region::usa(system, system.cpu.regs[14]) {
         PAUSE_HINT_BAR => QuadRole::HintBar,
         PAUSE_HINT => QuadRole::Hint,
         PAUSED_LABEL => QuadRole::PausedLabel,
@@ -4797,7 +4811,7 @@ fn top_hud(system: &System, caller: u32) -> bool {
 fn shrink_hud(system: &mut System) {
     // The console status pass flushes the battery sprite separately from
     // the scene's menu models. Remove it before any widescreen transform.
-    if system.cpu.regs[14] == 0x00725828 {
+    if region::usa(system, system.cpu.regs[14]) == 0x00725828 {
         if let Some((at, quads)) = flushed_quads(system) {
             let kept: Vec<u8> = quads.chunks_exact(0x60).filter(|quad| {
                 !(0..4).all(|corner| {
@@ -4830,7 +4844,7 @@ fn shrink_hud(system: &mut System) {
         Some(Drawing::PauseMenu(index)) => return place_pause_menu(system, widen, index),
         _ => {}
     }
-    if drawing(system).is_none() && system.cpu.regs[14] == TRAINING_HUD {
+    if drawing(system).is_none() && region::usa(system, system.cpu.regs[14]) == TRAINING_HUD {
         let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.hud_scale);
         if let Some((at, mut quads)) = flushed_quads(system) {
             place_training_hud(&mut quads, scale, widen);
@@ -4839,7 +4853,7 @@ fn shrink_hud(system: &mut System) {
         return;
     }
     // the rest of the top screen's 2D only narrower, on a wider one
-    let hud = top_hud(system, system.cpu.regs[14]);
+    let hud = top_hud(system, region::usa(system, system.cpu.regs[14]));
     let scale = if hud { system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.hud_scale) } else { 1.0 };
     if scale == 1.0 && widen == 1.0 {
         return;
@@ -4932,14 +4946,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_region_boots_but_only_the_usa_code_is_hooked() {
-        for id in [PROGRAM_ID, UNDUB_PROGRAM_ID] {
-            assert!(kid_icarus(id) && ported(id) && unported_region(id).is_none());
-        }
-        assert_eq!(unported_region(EUR_PROGRAM_ID), Some("European"));
-        assert_eq!(unported_region(JPN_PROGRAM_ID), Some("Japanese"));
-        for id in [EUR_PROGRAM_ID, JPN_PROGRAM_ID] {
-            assert!(kid_icarus(id) && !ported(id));
+    fn every_region_boots_and_is_hooked() {
+        for id in PROGRAM_IDS {
+            assert!(kid_icarus(id) && ported(id));
         }
         assert!(!kid_icarus(0x0004_0000_0003_0700));
     }
@@ -5800,6 +5809,38 @@ mod tests {
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 8);
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681D), 0);
         assert_eq!(kept_of_kind(&mut system, part, 0x00D7681B), 0);
+    }
+
+    // the Japanese game keys its parts by its own statics, 0x68 lower: the
+    // hooks' USA kind finds the part there, and as it is finds nothing
+    #[test]
+    fn a_kind_is_the_running_builds_static() {
+        let mut system = armory_test_system();
+        system.build = region::Build::Jpn;
+        let part = 0x1400_0000;
+        let head = part + 0x1A8;
+        let node = part + 0x300;
+        let component = part + 0x500;
+        for (at, value) in [(head, head), (head + 4, node), (node, component), (node + 8, head),
+            (node + 12, head), (node + 16, 2), (node + 20, 0x00D767B4), (component + 0x1C, 8)] {
+            system.memory.write_bytes(at, &value.to_le_bytes());
+        }
+        assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 8);
+        system.build = region::Build::Usa;
+        assert_eq!(kept_of_kind(&mut system, part, 0x00D7681C), 0);
+    }
+
+    // where the Japanese game keeps the save singleton, the hooks read it
+    #[test]
+    fn a_static_is_read_where_the_running_build_has_it() {
+        let mut system = armory_test_system();
+        system.memory.map(0x00D6_3000, 0x2030_0000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.memory.write_bytes(0x00D6_365C, &0x1410_0000u32.to_le_bytes());
+        system.memory.write_bytes(SAVE, &0x1420_0000u32.to_le_bytes());
+        system.build = region::Build::Jpn;
+        assert_eq!(read_fixed(&mut system, SAVE), 0x1410_0000);
+        system.build = region::Build::Usa;
+        assert_eq!(read_fixed(&mut system, SAVE), 0x1420_0000);
     }
 
     #[test]

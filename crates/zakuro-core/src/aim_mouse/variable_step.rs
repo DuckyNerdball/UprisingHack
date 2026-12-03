@@ -17,7 +17,7 @@
 //! game they don't match is left alone, and the variable step stays off so
 //! the game keeps the console's timing (docs/adr/0016).
 
-use super::{read_word, System};
+use super::{read_fixed, read_word, region, System};
 use crate::CYCLES_PER_FRAME;
 
 /// in the update pacing, `cmp r6,#1` right after it worked out the updates
@@ -65,7 +65,7 @@ pub(crate) enum Sixty {
 }
 
 fn sixty(system: &mut System) -> Sixty {
-    let words: Vec<u32> = SIXTY_FPS.iter().map(|&(at, _, _)| read_word(system, at)).collect();
+    let words: Vec<u32> = SIXTY_FPS.iter().map(|&(at, _, _)| read_fixed(system, at)).collect();
     if SIXTY_FPS.iter().zip(&words).all(|(&(_, original, _), &word)| word == original) {
         Sixty::Original
     } else if SIXTY_FPS.iter().zip(&words).all(|(&(_, _, patched), &word)| word == patched) {
@@ -87,7 +87,7 @@ const PATCH_PACING: (u32, u32) = (60, 1);
 /// sets the vsync manager's frame rate and swap interval from one pacing to
 /// the other, where it is made and holds `from`; anything else stays.
 fn set_pacing(system: &mut System, from: (u32, u32), to: (u32, u32)) -> bool {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     if manager == 0 || (read_word(system, manager + RATE), read_word(system, manager + INTERVAL)) != from {
         return false;
     }
@@ -122,6 +122,7 @@ pub(crate) fn write_sixty_fps(system: &mut System) -> bool {
         return false;
     }
     for &(at, _, patched) in &SIXTY_FPS {
+        let at = region::game(system, at);
         system.memory.write32_privileged(at, patched);
         if let Some(library) = system.recompiled.as_mut() {
             library.interpret_at(at);
@@ -135,6 +136,7 @@ pub(crate) fn write_sixty_fps(system: &mut System) -> bool {
 pub(crate) fn unwrite_sixty_fps(system: &mut System) {
     if sixty(system) == Sixty::Patched {
         for &(at, original, _) in &SIXTY_FPS {
+            let at = region::game(system, at);
             system.memory.write32_privileged(at, original);
         }
         set_pacing(system, PATCH_PACING, GAME_PACING);
@@ -156,7 +158,7 @@ pub struct VariableStep {
 }
 
 fn patched(system: &mut System) -> bool {
-    f32::from_bits(read_word(system, STEP_FRAMES)) == PATCHED_STEP
+    f32::from_bits(read_fixed(system, STEP_FRAMES)) == PATCHED_STEP
 }
 
 /// the console frames the guest time from `used` to `vblank` covers,
@@ -186,7 +188,7 @@ fn shown_at(system: &System) -> u64 {
 
 /// the hooks on their own, for a System without the mouse's
 pub(crate) fn apply(system: &mut System, pc: u32) {
-    match pc {
+    match region::usa(system, pc) {
         UPDATES => count_updates(system),
         STEP => set_step(system),
         SECONDS => set_seconds(system),

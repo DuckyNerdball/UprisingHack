@@ -140,14 +140,6 @@ impl Menus {
                         });
                         ui.add_space(12.0);
                     }
-                    if let Some(region) = program_id.and_then(zakuro_core::aim_mouse::unported_region) {
-                        look::panel(ui, SKY, |ui| {
-                            ui.label(RichText::new(format!("The {region} game plays as it does on a 3DS")).strong().size(14.0));
-                            ui.add_space(4.0);
-                            ui.label(unported_text(region));
-                        });
-                        ui.add_space(12.0);
-                    }
                     if self.setup.dropping {
                         look::panel(ui, SKY, |ui| {
                             ui.vertical_centered(|ui| ui.label(RichText::new("Drop your dump to use it").strong()));
@@ -273,17 +265,6 @@ impl Menus {
 }
 
 /// a button in the middle of the card
-/// what the Setup Screen says about a region whose code the port doesn't hook yet
-fn unported_text(region: &str) -> String {
-    let language = match region {
-        "Japanese" => "It's always in Japanese.",
-        _ => "Its language follows Language in Settings, under Emulation: English, French, German, Italian or Spanish.",
-    };
-    format!(
-        "Mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts are made for the USA game's code, and come to the {region} one later. {language}"
-    )
-}
-
 fn centred(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
     ui.vertical_centered(add).inner
 }

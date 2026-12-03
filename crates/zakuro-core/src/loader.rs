@@ -234,6 +234,8 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         }
     }
 
+    // the hooks' addresses are the USA cartridge's, another build's code goes by its own
+    system.build = crate::aim_mouse::region::Build::of(title.program_id()).unwrap_or_default();
     system.title = Some(title);
     Ok(system)
 }

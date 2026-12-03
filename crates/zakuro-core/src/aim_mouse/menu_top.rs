@@ -768,12 +768,12 @@ const WRAP_MASK: u32 = 0x7700;
 /// writes persist: the engine reads them on its own update, and the model
 /// is the Screen's, released with it.
 fn place_texture(system: &mut System, model: u32, transform: [f32; 4]) {
-    if read_word(system, model) != 0x00D14AF4 { return; }
+    if read_code(system, model) != 0x00D14AF4 { return; }
     let (start, end) = (read_word(system, model + 0x164), read_word(system, model + 0x168));
     if start == 0 || end < start || end - start > 128 * 4 || !system.memory.is_readable(start, end - start) { return; }
     for at in (start..end).step_by(4) {
         let material = read_word(system, at);
-        if !system.memory.is_readable(material, 0x18) || read_word(system, material) != 0x00D1510C { continue; }
+        if !system.memory.is_readable(material, 0x18) || read_code(system, material) != 0x00D1510C { continue; }
         for offset in [8, 0x14] {
             let mtob = read_word(system, material + offset);
             if mtob == 0 || !system.memory.is_readable(mtob, MTOB_SAMPLER + 4) || read_word(system, mtob + 4) != u32::from_le_bytes(*b"MTOB") { continue; }
@@ -871,7 +871,7 @@ fn node_names(system: &mut System, model: u32) -> Vec<String> {
 /// (the copy is what draws, and code rebinds some, such as the Armory's
 /// icons), else the file `MTOB`'s.
 fn material_texture(system: &mut System, material: u32) -> Option<(String, u32, u32, u32, u32)> {
-    if !system.memory.is_readable(material, 0x18) || read_word(system, material) != 0x00D1510C { return None; }
+    if !system.memory.is_readable(material, 0x18) || read_code(system, material) != 0x00D1510C { return None; }
     let mut mtob = None;
     for offset in [0x14, 8] {
         let at = read_word(system, material + offset);
@@ -1637,7 +1637,7 @@ fn screen_dialogs(index: usize) -> impl Iterator<Item = DialogModel> {
 fn dialog_host(system: &mut System) -> Option<(usize, u32)> {
     let open: Vec<(u32, u64)> = system.aim_mouse.as_ref()?.menus_open.iter().map(|&(object, first, _)| (object, first)).collect();
     let mut hosts: Vec<(usize, u32, u64)> = open.into_iter().filter_map(|(object, first)| {
-        let vtable = read_word(system, object);
+        let vtable = read_code(system, object);
         let row = (0..ScreenTransform::scripted_len()).find(|&row| !dialog_row(row) && ScreenTransform::scripted(row).vtable() == Some(vtable))?;
         Some((screen_of_row(row), object, first))
     }).collect();
@@ -1760,7 +1760,7 @@ const CATEGORY_BACK: usize = 10;
 
 fn navigate_categories(system: &mut System) {
     if system.cpu.regs[6] != 0 { return; }
-    let (object, table) = (system.cpu.regs[5], system.cpu.regs[7]);
+    let (object, table) = (system.cpu.regs[5], region::usa(system, system.cpu.regs[7]));
     let direction = match table {
         0x00CA3180 => NavigationDirection::Left,
         0x00CA2AA0 => NavigationDirection::Right,
@@ -1775,7 +1775,7 @@ fn navigate_categories(system: &mut System) {
     let Some(to) = mouse.navigation_links.iter().find(|link| link.screen == 20 && link.from == from && link.direction == direction)
         .map(|link| link.to).filter(|&to| to <= CATEGORY_BACK && mouse.menu_top.parts.get(to).is_some_and(|part| mouse.menu_top.enabled(part))) else { return };
     if to == from {
-        system.cpu.regs[15] = CATEGORY_NONE;
+        system.cpu.regs[15] = region::game(system, CATEGORY_NONE);
         return;
     }
     if !category_unlocked(system, to as u32) { return; }
@@ -1784,7 +1784,7 @@ fn navigate_categories(system: &mut System) {
         system.memory.write_bytes(object + CATEGORY_BEFORE, &(to as u32).to_le_bytes());
     }
     system.cpu.regs[4] = to as u32;
-    system.cpu.regs[15] = CATEGORY_TAKE;
+    system.cpu.regs[15] = region::game(system, CATEGORY_TAKE);
 }
 
 /// Redirect the native graph lookup, not pad input. The native caller keeps
@@ -1795,7 +1795,7 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
         let Some(_) = system.aim_mouse.as_ref().filter(|mouse| mouse.menus_on_top
             && mouse.menu_top.dialog.is_none()
             && mouse.menu_screen.is_some_and(|(screen, owner, ..)| screen == CHOICE_BOX && owner == object)) else { return };
-        let direction = match system.cpu.regs[14] {
+        let direction = match region::usa(system, system.cpu.regs[14]) {
             0x002412A4 => NavigationDirection::Left,
             0x0024130C => NavigationDirection::Right,
             _ => return,
@@ -1846,7 +1846,7 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
             system.memory.write_bytes(object + VOLUME_HELD, &[0; 8]);
             system.cpu.regs[0] = object + QUEUED_PART;
             system.cpu.regs[1] = name;
-            system.cpu.regs[15] = QUEUE_PART;
+            system.cpu.regs[15] = region::game(system, QUEUE_PART);
             return;
         }
         return;
@@ -1894,13 +1894,14 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
                 let resume = if matches!(direction, NavigationDirection::Left | NavigationDirection::Right) {
                     0x002BC66C
                 } else { 0x002BC6E8 };
+                let resume = region::game(system, resume);
                 if target == hash {
                     system.cpu.regs[15] = resume;
                 } else {
                     system.cpu.regs[0] = system.cpu.regs[5];
                     system.cpu.regs[1] = at + 0xc;
                     system.cpu.regs[14] = resume;
-                    system.cpu.regs[15] = OUTLINE_FILE_PART;
+                    system.cpu.regs[15] = region::game(system, OUTLINE_FILE_PART);
                 }
                 return;
             }
@@ -2376,7 +2377,7 @@ fn scene(system: &mut System, top: u32) -> Option<(usize, u32, u32, bool)> {
     let last = mouse.menu_screen;
     let rendering = mouse.menu_top.active;
     let current = read_word(system, top + 0x40);
-    if read_word(system, bottom) != BOTTOM_SCENE || current == 0 || read_word(system, bottom + 0x40) != current { return None; }
+    if read_code(system, bottom) != BOTTOM_SCENE || current == 0 || read_word(system, bottom + 0x40) != current { return None; }
     if let Some((index, object, _, native)) = rendering.filter(|&(_, _, scene, _)| scene == current) { return Some((index, object, bottom, native)); }
     // The game's own MENUID changes before a menu's first drawn frame, while
     // the last Screen to take input can still be the one it left.
@@ -2814,13 +2815,13 @@ fn log_model_nodes(system: &mut System, layer: u32, model: u32, name: &str) {
 }
 
 fn foreground_materials(system: &mut System, model: u32, moved: &mut Vec<(u32, Vec<u8>)>) {
-    if read_word(system, model) != 0x00D14AF4 { return; }
+    if read_code(system, model) != 0x00D14AF4 { return; }
     if DEPTH_LAYERED.contains(&model_name(system, model).as_str()) { return; }
     let (start, end) = (read_word(system, model + 0x164), read_word(system, model + 0x168));
     if start == 0 || end < start || end - start > 128 * 4 || !system.memory.is_readable(start, end - start) { return; }
     for at in (start..end).step_by(4) {
         let material = read_word(system, at);
-        if !system.memory.is_readable(material, 0x18) || read_word(system, material) != 0x00D1510C { continue; }
+        if !system.memory.is_readable(material, 0x18) || read_code(system, material) != 0x00D1510C { continue; }
         // Animated material properties can come from either the original
         // MTOB or its runtime copy. Restore both after this replay.
         for offset in [8, 0x14] {
@@ -2835,7 +2836,7 @@ fn foreground_materials(system: &mut System, model: u32, moved: &mut Vec<(u32, V
 }
 
 fn set_clip(system: &mut System, drawing: Drawing, moved: Vec<(u32, Vec<u8>)>) {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     let enabled = system.aim_mouse.as_ref().unwrap().menu_top.clip.is_some();
     call_here(system, SCISSOR, manager, u32::from(enabled), drawing, moved);
     let sp = system.cpu.regs[13] - 0x20;
@@ -2931,13 +2932,13 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
         && system.aim_mouse.as_ref().is_some_and(|mouse| (mouse.menu_top.file_select()
             || mouse.menu_top.active.is_some_and(|(index, _, _, _)| index == 1))
             && !mouse.menu_top.native.is_empty()) {
-        system.cpu.regs[15] = TOP_TEXT_DRAWN;
+        system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return true;
     }
     // Chapter Select's scenery has no words: the Title draws them over it.
     if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::MenuTop(step))
         if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.chapter_top_layer(step / 8).is_some_and(chapter_scenery))) {
-        system.cpu.regs[15] = TOP_TEXT_DRAWN;
+        system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return true;
     }
     // Solo's heart count is text in layer C, separate from the bag mesh.
@@ -2945,7 +2946,7 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
     if place == TOP_TEXT && drawing(system).is_none()
         && system.cpu.regs[1] == 0xC
         && system.aim_mouse.as_ref().is_some_and(|mouse| !mouse.menu_top.native.is_empty() && mouse.menu_top.active.is_some_and(|(index, ..)| index < ScreenTransform::scripted_len() && ScreenTransform::scripted(index).layout.heart())) {
-        system.cpu.regs[15] = TOP_TEXT_DRAWN;
+        system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return true;
     }
     // Only the text pass excludes the old hint location. The background
@@ -2955,7 +2956,7 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
     if native_text {
         if place == TOP_TEXT && system.aim_mouse.as_ref().unwrap().menu_top.active.is_some_and(|(index, ..)| !top_layers(index).is_empty()) {
             // The Details card replays after the split artwork, so backgrounds cannot cover its words.
-            system.cpu.regs[15] = TOP_TEXT_DRAWN;
+            system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
             return true;
         }
         if let Some((index, _, _, _)) = system.aim_mouse.as_ref().unwrap().menu_top.active.filter(|&(index, _, _, _)| !details_of(index)) {
@@ -2987,7 +2988,7 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
                     // the heart counter's part owns its number, as in the native pass
                     || (part.backdrop && heart_layout(index))))) {
                 // Mesh-only layers must not allocate another copy of the details text.
-                system.cpu.regs[15] = TOP_TEXT_DRAWN;
+                system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
                 return true;
             }
             mouse.menu_top.drawing_text = place == TOP_TEXT;
@@ -3024,11 +3025,11 @@ pub(super) fn text(system: &mut System, place: u32) -> bool {
 /// pc at that call. A call `font` skips returns at once.
 pub(super) fn font_draw(system: &mut System) {
     let back = system.cpu.regs[14];
-    if !FONT_DONE.contains(&back) { return; }
+    if !FONT_DONE.contains(&region::usa(system, back)) { return; }
     let site = back - 4;
     system.cpu.regs[15] = site;
     font(system);
-    system.cpu.regs[15] = if system.cpu.regs[15] == site { FONT_DRAW } else { back };
+    system.cpu.regs[15] = if system.cpu.regs[15] == site { region::game(system, FONT_DRAW) } else { back };
 }
 
 pub(super) fn font(system: &mut System) {
@@ -3125,14 +3126,14 @@ pub(super) fn font(system: &mut System) {
             IdolGroup::Counters => (0.0..counters_width).contains(&x) && (0.0..65.0).contains(&y),
             _ => false,
         };
-        if !keep || (group == IdolGroup::Counters && system.cpu.regs[15] == 0x00A36F74) {
+        if !keep || (group == IdolGroup::Counters && region::usa(system, system.cpu.regs[15]) == 0x00A36F74) {
             system.cpu.regs[15] += 4;
             return;
         }
     }
     // A placed bottom Control's text: the native bold effect's
     // same-colour offset copy reads as a doubled label once scaled.
-    if system.cpu.regs[15] == 0x00A36F74 && matches!(drawing(system), Some(Drawing::MenuTop(step))
+    if region::usa(system, system.cpu.regs[15]) == 0x00A36F74 && matches!(drawing(system), Some(Drawing::MenuTop(step))
         if system.aim_mouse.as_ref().and_then(|mouse| mouse.menu_top.part(step / 8)).is_some_and(|part| !part.top)) {
         system.cpu.regs[15] += 4;
         return;
@@ -3175,8 +3176,8 @@ pub(super) fn font(system: &mut System) {
     if !heart { return; }
     // The native number effect draws an offset copy before its main text.
     // At the compact scale it looks like a second count; keep only the main pass.
-    if system.cpu.regs[15] == 0x00A36F74 {
-        system.cpu.regs[15] = 0x00A36F78;
+    if region::usa(system, system.cpu.regs[15]) == 0x00A36F74 {
+        system.cpu.regs[15] = region::game(system, 0x00A36F78);
         return;
     }
     let at = system.cpu.regs[0] + 0x24;
@@ -3224,10 +3225,10 @@ fn screen_of(id: u8) -> Option<usize> {
 
 /// the MENUID the game has current, none outside a menu.
 pub fn current_menu(system: &mut System) -> Option<u8> {
-    let holder = read_word(system, MENU_SLOT);
-    if holder == 0 || !system.memory.is_readable(holder, 0x10) || read_word(system, holder) != MENU_HOLDER { return None; }
+    let holder = read_fixed(system, MENU_SLOT);
+    if holder == 0 || !system.memory.is_readable(holder, 0x10) || read_code(system, holder) != MENU_HOLDER { return None; }
     let body = read_word(system, holder + 0xC);
-    if body == 0 || !system.memory.is_readable(body, 0x730) || read_word(system, body) != MENU_BODY { return None; }
+    if body == 0 || !system.memory.is_readable(body, 0x730) || read_code(system, body) != MENU_BODY { return None; }
     let mut id = [0u8];
     system.memory.read_bytes(body + 0x72C, &mut id);
     Some(id[0])
@@ -3247,7 +3248,7 @@ pub(super) fn bottom_translucent(system: &mut System) {
         // Idol Toss's translucent pass shades the bowl and is drawn with
         // the launcher and the scenery, whose replays hide every other
         // mesh. The counters, Back and the dialog are drawn without it.
-        system.cpu.regs[15] = BOTTOM_TRANSLUCENT + 4;
+        system.cpu.regs[15] = region::game(system, BOTTOM_TRANSLUCENT + 4);
     }
 }
 
@@ -3255,7 +3256,7 @@ pub(super) fn bottom_text(system: &mut System) {
     if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.file_select()) {
         if let Some(Drawing::MenuTop(step)) = drawing(system) {
             if system.aim_mouse.as_ref().unwrap().menu_top.part(step / 8).is_some_and(|part| !part.top && part.model.is_none()) {
-                system.cpu.regs[15] = BOTTOM_TEXT + 4;
+                system.cpu.regs[15] = region::game(system, BOTTOM_TEXT + 4);
             }
         }
         return;
@@ -3266,7 +3267,7 @@ pub(super) fn bottom_text(system: &mut System) {
         // Armory text is one dense pass; replay it only where a Control shows text.
         if armory_board(index) && step.and_then(|step| mouse.menu_top.part(step / 8))
             .is_some_and(|part| !part.top && !part.dialog && part.model.is_some() && !board_text_now(index, part.model, mouse.menu_top.idols_list, mouse.menu_top.fuse_phase)) {
-            system.cpu.regs[15] = BOTTOM_TEXT + 4;
+            system.cpu.regs[15] = region::game(system, BOTTOM_TEXT + 4);
         }
         return;
     }
@@ -3277,13 +3278,13 @@ pub(super) fn bottom_text(system: &mut System) {
             // Hub labels and chapter labels are textures in their meshes.
             // Unrelated text in the other groups must not be replayed with
             // them, and an uncut Row would show the hint enlarged.
-            system.cpu.regs[15] = BOTTOM_TEXT + 4;
+            system.cpu.regs[15] = region::game(system, BOTTOM_TEXT + 4);
         }
     }
 }
 
 fn target(system: &mut System, eye: u32, step: usize, mut moved: Vec<(u32, Vec<u8>)>) {
-    let manager = read_word(system, VSYNC_MANAGER);
+    let manager = read_fixed(system, VSYNC_MANAGER);
     change(system, &mut moved, manager + 0x210, &eye.to_le_bytes());
     call_here(system, 0x00916588, manager, eye, Drawing::MenuTop(step), moved);
 }
@@ -3353,7 +3354,7 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         mouse.menu_top.duration = system.frames.saturating_sub(mouse.menu_top.started);
         mouse.menu_top.active = None;
         mouse.menu_top.drawn = Some((system.frames, index, object, mouse.widen));
-        let manager = read_word(system, VSYNC_MANAGER);
+        let manager = read_fixed(system, VSYNC_MANAGER);
         let view = [0x44, 0x48, 0x4C, 0x50].map(|at| read_word(system, top + at));
         if manager != 0 {
             call_here(system, SET_VIEWPORT, manager, view[0], Drawing::MenuTop(usize::MAX), Vec::new());
@@ -3449,7 +3450,7 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
                     top_layer(top_layers(index), &name, node) == part.model
                 } else { selected && (part.model != Some("MenCmnUpHeart0000") || node != "capbase") };
                 // A particle model has nothing to hide: it leaves the list.
-                if read_word(system, model) == super::PARTICLE_MODEL {
+                if read_code(system, model) == super::PARTICLE_MODEL {
                     if shown("") { kept.push(model); }
                     continue;
                 }
@@ -4733,7 +4734,7 @@ pub(super) fn physics(system: &mut System, pc: u32) {
     // Native-to-interpreter calls consume the entry instruction. Stop
     // after the register push, where all arguments are still unchanged.
     let follow_drag = pc == 0x0025EF84;
-    let return_pc = match pc { 0x002A3374 | 0x002A3470 | 0x002A34C8 => pc + 4, _ => system.cpu.regs[14] };
+    let return_pc = match pc { 0x002A3374 | 0x002A3470 | 0x002A34C8 => pc + 4, _ => region::usa(system, system.cpu.regs[14]) };
     let pc = match pc {
         0x0025EF84 => 0x00A38510,
         0x00A390F0 => 0x00A390EC, 0x00A3872C => 0x00A38728,
