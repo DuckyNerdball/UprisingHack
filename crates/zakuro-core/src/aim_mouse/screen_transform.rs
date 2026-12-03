@@ -1646,10 +1646,13 @@ const PANEL_ZERO: f32 = 64.0;
 const PANEL_STEP: f32 = 30.0;
 /// the top's hearts box on the top screen, x, y, width and height: the
 /// hearts and the number under them.
-const HEARTS_BOX: [f32; 4] = [161.0, 29.0, 77.0, 64.0];
+const HEARTS_BOX: [f32; 4] = [159.0, 29.0, 81.0, 67.0];
 /// its size on the shown screen against the top's, and how far in from the
 /// right and bottom edges it sits.
-const HEARTS_SCALE: f32 = 0.9;
+const HEARTS_SCALE: f32 = 0.9 * PARTS_SCALE;
+/// the size of every Cauldron part but the top's picture against the size
+/// each was first laid out at, so the picture has room around them.
+const PARTS_SCALE: f32 = 0.8;
 const HEARTS_INSET: f32 = 3.0;
 
 /// what the mouse does over one of the Cauldron's parts: the cursor name
@@ -1710,21 +1713,25 @@ impl Default for CauldronRules {
             visible: true,
         };
         let middle = |width: f32| (CAULDRON_WIDTH - width) * 0.5;
+        // every part but the picture at PARTS_SCALE of the size it was
+        // made at, each about its own anchor
+        let k = PARTS_SCALE;
         let bar_from = [14.0, 0.0, 312.0, 32.0];
-        let bar_to = [middle(310.0), 22.0, 310.0, 32.0];
+        let bar_to = [middle(310.0 * k), 20.0, 310.0 * k, 32.0 * k];
         let (along, down) = (bar_to[2] / bar_from[2], bar_to[3] / bar_from[3]);
         // at 0, the dial's arrow tip on the bar's lower edge, the panel's
         // middle on the dial's, just under it
         let dial_middle = bar_to[0] + (DIAL_ZERO - bar_from[0]) * along;
         let dial = [DIAL_SIZE[0] * along * DIAL_SCALE, DIAL_SIZE[1] * down * DIAL_SCALE];
         let dial_top = bar_to[1] + (DIAL_TOP - bar_from[1]) * down;
-        let panel_width = 91.0;
-        // the pot and the pan at 0.8, their middle (the bottom screen's 134)
-        // near the picture's
-        let rest_scale = 0.8;
+        let panel_width = 91.0 * k;
+        // the pot and the pan at 0.8 of the bottom's size (then at k),
+        // their middle (the bottom screen's 134) near the picture's
+        let rest_scale = 0.8 * k;
+        let pot_y = 31.0 + 134.0 * 0.8;
         let mut rules = CauldronRules([
             rule([middle(360.0), 54.0, 360.0, 164.0], [36.0, 22.0, 328.0, 190.0], 0.5, 0.0),
-            rule([dial_middle - panel_width * 0.5, dial_top + dial[1] + 2.0, panel_width, 47.0], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], 0.5, 0.0),
+            rule([dial_middle - panel_width * 0.5, dial_top + dial[1] + 2.0, panel_width, 47.0 * k], [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0], 0.5, 0.0),
             rule(bar_to, bar_from, 0.5, 0.0),
             rule(
                 [dial_middle - dial[0] * 0.5, dial_top, dial[0], dial[1]],
@@ -1732,13 +1739,13 @@ impl Default for CauldronRules {
                 0.5,
                 0.0,
             ),
-            rule([9.0, 207.0, 33.0, 30.0], [6.0, 202.0, 42.0, 38.0], 0.0, 1.0),
-            rule([middle(230.0), 176.0, 230.0, 64.0], [16.0, 160.0, 288.0, 80.0], 0.5, 1.0),
-            rule([middle(320.0 * rest_scale), 31.0, 320.0 * rest_scale, 240.0 * rest_scale], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
+            rule([9.0, 237.0 - 30.0 * k, 33.0 * k, 30.0 * k], [6.0, 202.0, 42.0, 38.0], 0.0, 1.0),
+            rule([middle(230.0 * k), 240.0 - 64.0 * k, 230.0 * k, 64.0 * k], [16.0, 160.0, 288.0, 80.0], 0.5, 1.0),
+            rule([middle(320.0 * rest_scale), pot_y - 134.0 * rest_scale, 320.0 * rest_scale, 240.0 * rest_scale], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
             rule([middle(320.0), 0.0, 320.0, 240.0], [0.0, 0.0, 320.0, 240.0], 0.5, 0.0),
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
-            rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
+            rule([middle(328.0 * k), 0.0, 328.0 * k, 22.0 * k], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
             // the hearts box in the bottom right corner, out from under the
             // panel and clear of Move Out
             hearts_rule(),
@@ -2395,10 +2402,14 @@ mod tests {
             let layout = CauldronRules::default().layout(10, widen, Some(4.0));
             let to = |role| layout.place(role).unwrap().to;
             assert!(near(to(CauldronRole::Top), fitted([33.5, 54.0, 360.0, 164.0], 0.5, false)), "{widen}");
-            assert!(near(to(CauldronRole::Bar), fitted([58.5, 22.0, 310.0, 32.0], 0.5, false)), "{widen}");
-            assert!(near(to(CauldronRole::Back), fitted([9.0, 207.0, 33.0, 30.0], 0.0, true)), "{widen}");
-            assert!(near(to(CauldronRole::MoveOut), fitted([98.5, 176.0, 230.0, 64.0], 0.5, true)), "{widen}");
-            assert!(near(to(CauldronRole::Rest), fitted([85.5, 31.0, 256.0, 192.0], 0.5, false)), "{widen}");
+            // every part but the picture at PARTS_SCALE about its anchor
+            let k = PARTS_SCALE;
+            let middle = |width: f32| (427.0 - width) * 0.5;
+            assert!(near(to(CauldronRole::Bar), fitted([middle(310.0 * k), 20.0, 310.0 * k, 32.0 * k], 0.5, false)), "{widen}");
+            assert!(near(to(CauldronRole::Back), fitted([9.0, 237.0 - 30.0 * k, 33.0 * k, 30.0 * k], 0.0, true)), "{widen}");
+            assert!(near(to(CauldronRole::MoveOut), fitted([middle(230.0 * k), 240.0 - 64.0 * k, 230.0 * k, 64.0 * k], 0.5, true)), "{widen}");
+            let rest = 0.8 * k;
+            assert!(near(to(CauldronRole::Rest), fitted([middle(320.0 * rest), 31.0 + 134.0 * (0.8 - rest), 320.0 * rest, 240.0 * rest], 0.5, false)), "{widen}");
             // the dial's arrow on the bar where the bottom screen's points,
             // 33 + 28.3 per 1, its tip on the bar's lower edge
             let bar = layout.place(CauldronRole::Bar).unwrap();
