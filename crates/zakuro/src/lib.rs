@@ -210,7 +210,7 @@ fn section_hash(key: &SectionKey, layout: &SavedLayout) -> String {
         }
         SectionKey::Pause => toml::to_string(&Rules { rules: layout.pause }),
         SectionKey::Dialog => toml::to_string(&Rules { rules: layout.dialog }),
-        SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.clone() }),
+        SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.as_ref().map(CauldronRules::fingerprint) }),
         SectionKey::Loading => toml::to_string(&Rules { rules: layout.loading.clone() }),
     }.unwrap_or_default();
     let text = format!("{key:?}\n{text}");

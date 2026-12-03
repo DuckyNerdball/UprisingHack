@@ -1187,7 +1187,7 @@ impl From<QuadRole> for usize {
 const ROLES: usize = PAUSE_PARTS;
 
 /// how many roles the Fiend's Cauldron has.
-const CAULDRON_ROLES: usize = 9;
+const CAULDRON_ROLES: usize = 10;
 
 /// one Screen's placements for a completed title frame, indexed by its
 /// role enum (`QuadRole`, `CauldronRole`). A rule that was hidden has no
@@ -1588,6 +1588,9 @@ pub enum CauldronRole {
     Rest,
     Ring,
     Hint,
+    /// the hearts counter, the red box with the hearts there are to bet,
+    /// drawn out of the rest in a place of its own.
+    Hearts,
 }
 
 impl CauldronRole {
@@ -1601,10 +1604,11 @@ impl CauldronRole {
         CauldronRole::Rest,
         CauldronRole::Ring,
         CauldronRole::Hint,
+        CauldronRole::Hearts,
     ];
 
     pub fn name(self) -> &'static str {
-        ["top", "panel", "bar", "dial", "back", "moveout", "rest", "ring", "hint"][self as usize]
+        ["top", "panel", "bar", "dial", "back", "moveout", "rest", "ring", "hint", "hearts"][self as usize]
     }
 
     pub fn from_name(name: &str) -> Option<CauldronRole> {
@@ -1627,8 +1631,9 @@ const DIAL_ZERO: f32 = 33.0;
 const DIAL_STEP: f32 = 28.3;
 const DIAL_TOP: f32 = 30.0;
 const DIAL_SIZE: [f32; 2] = [54.0, 54.0];
-/// the dial's size on the top screen against the bar's.
-const DIAL_SCALE: f32 = 0.55;
+/// the dial's size on the top screen against the bar's: a little under the
+/// bar's own, so the skull does not crowd the numbers it points at.
+const DIAL_SCALE: f32 = 0.45;
 /// where on the bottom screen a press of the dial goes, down the screen:
 /// the dial's middle.
 const DIAL_GRAB: f32 = 60.0;
@@ -1639,6 +1644,9 @@ const MOVE_OUT_BUTTON: [f32; 4] = [55.0, 182.0, 210.0, 58.0];
 /// it goes for each 1, in top screen pixels: it slides with the value.
 const PANEL_ZERO: f32 = 64.0;
 const PANEL_STEP: f32 = 30.0;
+/// the hearts counter on the bottom screen, its box and the number in it,
+/// x, y, width and height: flush with the screen's right edge.
+pub(super) const HEARTS_COUNTER: [f32; 4] = [218.0, 142.0, 104.0, 32.0];
 
 /// what the mouse does over one of the Cauldron's parts: the cursor name
 /// it lights (an index into `CAULDRON_CURSOR_NAMES`), the part of the
@@ -1727,13 +1735,46 @@ impl Default for CauldronRules {
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
             rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
+            // the hearts counter at the rest's size in the bottom right
+            // corner, in as far from the edges as Back is in the left
+            hearts_rule(rest_scale),
         ]);
         rules.rule_mut(CauldronRole::Ring).visible = false;
         rules
     }
 }
 
+/// the hearts counter's default rule: at scale, in the bottom right corner,
+/// as far in from the right and bottom edges as Back is from the left and
+/// bottom ones.
+fn hearts_rule(scale: f32) -> PlacementRule {
+    let [width, height] = [HEARTS_COUNTER[2] * scale, HEARTS_COUNTER[3] * scale];
+    let (inset, foot) = (9.0, 237.0);
+    PlacementRule {
+        from: HEARTS_COUNTER,
+        to: [CAULDRON_WIDTH - inset - width, foot - height, width, height],
+        anchor: 1.0,
+        anchor_y: 1.0,
+        scale: RuleScale::Fit { design_width: CAULDRON_WIDTH },
+        visible: true,
+    }
+}
+
+/// how many roles the Cauldron had when saved layouts began to be told
+/// apart by fingerprint (see CauldronRules::fingerprint).
+const CAULDRON_FINGERPRINTED_ROLES: usize = 9;
+
 impl CauldronRules {
+    /// the rules a saved layout's Cauldron is told apart by: every role
+    /// there was when fingerprints began, and a role added since only once
+    /// it differs from its default, so a layout saved before a role was
+    /// added keeps its fingerprint and still follows the port's.
+    pub fn fingerprint(&self) -> Vec<PlacementRule> {
+        let default = CauldronRules::default();
+        let kept = (CAULDRON_FINGERPRINTED_ROLES..CAULDRON_ROLES).rev().find(|&at| self.0[at] != default.0[at]).map_or(CAULDRON_FINGERPRINTED_ROLES, |at| at + 1);
+        self.0[..kept].to_vec()
+    }
+
     pub fn rule(&self, role: CauldronRole) -> PlacementRule {
         self.0[role as usize]
     }
@@ -2446,6 +2487,14 @@ mod tests {
             assert!(((pot[0] - mx).powi(2) + (pot[1] - my).powi(2)).sqrt() < 10.0, "pot {pot:?} picture {:?}", [mx, my]);
             let (dial, panel) = (place(CauldronRole::Dial), place(CauldronRole::Panel));
             assert!((middle(panel)[0] - middle(dial)[0]).abs() < 4.0, "panel on the dial at {value}");
+            // the hearts counter in the bottom right corner, in from the
+            // edges as Back is, clear of Move Out
+            let (back, hearts) = (place(CauldronRole::Back), place(CauldronRole::Hearts));
+            assert!((427.0 - (hearts[0] + hearts[2]) - back[0]).abs() < 0.5, "hearts {hearts:?} back {back:?}");
+            assert!((hearts[1] + hearts[3] - (back[1] + back[3])).abs() < 0.5, "hearts {hearts:?} back {back:?}");
+            assert!(hearts[0] > move_out[0] + move_out[2], "hearts {hearts:?} clear of Move Out {move_out:?}");
+            // the skull a little under the bar's own size
+            assert!(dial[3] < bar[3] * 0.8, "dial {dial:?} bar {bar:?}");
         }
     }
 

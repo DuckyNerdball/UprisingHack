@@ -3079,3 +3079,10 @@ addresses in the last rows, which hold the same original words as USA.
 | 0x828E8C | 0x829024 | E08160A0 | 17/17 | 60 FPS patch: `add r6,r1,r0,lsr #1` → `add r6,r1,r0` |
 | 0x828E30 | 0x828FC8 | 40000000 | 17/17 | 60 FPS patch: 2.0 → 1.0 (`3F800000`) |
 | 0x57A98C | 0x57AA5C | E1D80FA0 | 17/17 | 60 FPS patch: `bics r0,r8,r0,lsr #31` → `movs r0,r8` (Chapter 8 jump-pad lip) |
+
+## Fiend's Cauldron's hearts counter and Move Out fade (3 December)
+
+From a Cauldron at 5.7 with 1583 hearts:
+
+- `MenBetHeartBt0004`'s hearts counter on the bottom screen: `saracount1` (the red box) around (221, 144, 102, 28), `num` (the number) around (248, 149, 64, 18); `line` runs from the pan to it. The `HEARTS_COUNTER` source box is (218, 142, 104, 32).
+- The top scene's layer 0xC holds `MenBetheartUp0003`, one node `fade`: the full-screen quad the game fades to black after Move Out. Drawn in the picture's pass (its viewport and cropped camera) and again in the panel's (the whole viewport, the camera moved and scaled for the panel), it showed as a dark box offset from the picture, darker where the two overlapped, and the bottom's parts replayed after it stayed bright.
