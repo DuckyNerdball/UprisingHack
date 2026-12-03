@@ -1039,16 +1039,6 @@ const CAULDRON_DIAL: (&str, [&str; 3]) = ("MenBetHeartBt0002", ["ber", "cursor",
 /// the pan's model, in the rest, and its node the native screen never shows:
 /// a white box with the dial's skull off the bottom screen's right edge.
 const CAULDRON_PAN: (&str, &str) = ("MenBetHeartBt0004", "HNKD");
-/// the pan's nodes that make the hearts counter, drawn in the Hearts
-/// placement and left out of the rest, and the line from the pan to it,
-/// which would point at where the counter no longer is, left out of both.
-const CAULDRON_HEARTS: [&str; 2] = ["saracount1", "num"];
-const CAULDRON_HEARTS_LINE: &str = "line";
-/// where the hearts counter's box (saracount1) sits on the bottom screen
-/// at rest. after Move Out the game flies it up to the top right corner;
-/// the Hearts placement's source follows it there, so on the top screen the
-/// counter stays put in its corner and only fades with the rest.
-const CAULDRON_HEARTS_REST: [f32; 2] = [220.94, 143.98];
 
 /// which group a model of the Cauldron's bottom screen is drawn with.
 fn cauldron_group(name: &str) -> usize {
@@ -1080,6 +1070,14 @@ const TOP_FADE_LAYER: u32 = 0xC;
 /// 3D, past the bottom's parts.
 const CAULDRON_FADE_SETUP: usize = 8;
 const CAULDRON_FADE_DRAW: usize = 9;
+/// the top's hearts box, the hearts there are with the number under them:
+/// models of the picture's layer of their own, drawn in the Hearts
+/// placement and left out of the picture, where the pot and the panel
+/// cover it. and the steps of top_screen_cauldron that draw it.
+const TOP_HEARTS: [&str; 3] = ["MenBetheartUp0001", "MenBetheartUp0002", "MenBetheartUp0004"];
+const TOP_HEARTS_NODES: [&str; 1] = ["NN_U0000"];
+const CAULDRON_HEARTS_SETUP: usize = 10;
+const CAULDRON_HEARTS_DRAW: usize = 11;
 
 /// the top's scene drawing's own parts, called again for the panel: the
 /// viewport and the camera, then the 3D, the drawing in r0 and the scene
@@ -3449,8 +3447,8 @@ fn cauldron_hint(system: &mut System, pc: u32) {
 /// over the top's 3D and under its 2D: the bottom's scene drawing the last
 /// bottom pass made, called here for its bar, the bar's dial, Back and then
 /// the rest, each in its place (the ring was drawn before the top's 3D),
-/// and the hearts counter, then the top picture's intensity panel, over
-/// the pot, and last the top's fade over all of it (see top_fade), each
+/// then the top picture's intensity panel, over the pot, and its hearts
+/// box, and last the top's fade over all of it (see top_fade), each
 /// stopped once its layers are drawn (see cauldron_drawn). back here
 /// after each, everything is put back, as it is for the top's picture first.
 fn top_screen_cauldron(system: &mut System) {
@@ -3469,14 +3467,19 @@ fn top_screen_cauldron(system: &mut System) {
                 call_here(system, TOP_SCENE_3D_DRAW, top, scene, Drawing::Cauldron(1), back.moved);
                 return;
             }
-            if part == CAULDRON_FADE_SETUP {
+            if part == CAULDRON_FADE_SETUP || part == CAULDRON_HEARTS_SETUP {
                 let scene = read_word(system, top + 0x40);
-                call_here(system, TOP_SCENE_3D_DRAW, top, scene, Drawing::Cauldron(CAULDRON_FADE_DRAW), back.moved);
+                call_here(system, TOP_SCENE_3D_DRAW, top, scene, Drawing::Cauldron(part + 1), back.moved);
                 return;
             }
             put_back(system, &back.moved);
             if part == 1 {
-                // the panel over the pot, then the fade over everything
+                // the panel over the pot, then the hearts box
+                top_hearts(system, top);
+                return;
+            }
+            if part == CAULDRON_HEARTS_DRAW {
+                // then the fade over everything
                 top_fade(system, top);
                 return;
             }
@@ -3501,23 +3504,22 @@ fn top_screen_cauldron(system: &mut System) {
     let Some((layout, bottom)) = cauldron_scenes(system, top) else { return };
     // each of the bottom's parts shown, from the bar on, with its group of
     // CAULDRON_PARTS
-    const BOTTOM_PARTS: [(CauldronRole, usize); 6] = [
+    const BOTTOM_PARTS: [(CauldronRole, usize); 5] = [
         (CauldronRole::Bar, 0),
         (CauldronRole::Dial, 0),
         (CauldronRole::Back, 1),
         (CauldronRole::MoveOut, 2),
         (CauldronRole::Rest, CAULDRON_REST),
-        (CauldronRole::Hearts, CAULDRON_REST),
     ];
     let Some((next, role, place, group)) = (next..BOTTOM_PARTS.len() + 2).find_map(|next| {
         let (role, group) = BOTTOM_PARTS[next - 2];
         layout.place(role).map(|place| (next, role, place, group))
     }) else {
         // the panel last, so the intensity it names shows over the pot,
-        // then the fade
+        // then the hearts box and the fade
         match layout.place(CauldronRole::Panel) {
             Some(panel) => top_panel(system, top, panel),
-            None => top_fade(system, top),
+            None => top_hearts(system, top),
         }
         return;
     };
@@ -3553,12 +3555,9 @@ fn top_scene_ring(system: &mut System) {
 /// there instead clipped the hearts counter, flush with that edge. the bar
 /// and the dial share their models: each draws only its own
 /// mesh nodes, and the dial alone its "Not enough hearts" tag, the banner
-/// and the text (see cauldron_text). the rest and the hearts counter share
-/// the pan's model the same way.
+/// and the text (see cauldron_text).
 fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Placement, group: usize, role: CauldronRole, drawing: Drawing) {
     let dial = role == CauldronRole::Dial;
-    let hearts = role == CauldronRole::Hearts;
-    let place = if hearts { hearts_pinned(system, bottom, place) } else { place };
     let place = place.whole();
     let scene = read_word(system, top + 0x40);
     let viewport = cauldron_viewport(system, top, place.to);
@@ -3594,7 +3593,7 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
             .copied()
             .filter(|&model| {
                 let name = model_name(system, model);
-                cauldron_group(&name) == group && (!dial || name == CAULDRON_DIAL.0) && (!hearts || name == CAULDRON_PAN.0)
+                cauldron_group(&name) == group && (!dial || name == CAULDRON_DIAL.0)
             })
             .collect();
         if kept.len() < models.len() {
@@ -3604,7 +3603,7 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
         }
         for &model in &kept {
             if group == CAULDRON_REST && model_name(system, model) == CAULDRON_PAN.0 {
-                show_nodes(system, &mut moved, model, |node| node != CAULDRON_PAN.1 && node != CAULDRON_HEARTS_LINE && CAULDRON_HEARTS.contains(&node) == hearts);
+                show_nodes(system, &mut moved, model, |node| node != CAULDRON_PAN.1);
             }
             if model_name(system, model) == CAULDRON_DIAL.0 {
                 show_nodes(system, &mut moved, model, |node| CAULDRON_DIAL.1.contains(&node) == dial);
@@ -3615,43 +3614,6 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
         aim_mouse.cauldron_text_place = dial.then_some((place, 0));
     }
     call_here(system, BOTTOM_SCENE_DRAW, bottom, 0, drawing, moved);
-}
-
-/// the Hearts placement with its source moved as far as the game has moved
-/// the counter from where it rests (CAULDRON_HEARTS_REST), so the counter
-/// is drawn in the same place on the top screen while it flies away below.
-fn hearts_pinned(system: &mut System, bottom: u32, place: Placement) -> Placement {
-    let Some(pan) = bottom_model(system, bottom, CAULDRON_PAN.0) else { return place };
-    let Some(rect) = menu_top::bottom_node_rect(system, bottom, pan, CAULDRON_HEARTS[0]) else { return place };
-    let [x, y] = [rect[0] - CAULDRON_HEARTS_REST[0], rect[1] - CAULDRON_HEARTS_REST[1]];
-    if !(x.is_finite() && y.is_finite()) {
-        return place;
-    }
-    let [left, top, width, height] = place.from;
-    Placement { from: [left + x, top + y, width, height], to: place.to }
-}
-
-/// the first model named name in the bottom scene drawing's layers.
-fn bottom_model(system: &mut System, bottom: u32, name: &str) -> Option<u32> {
-    let scene = read_word(system, bottom + 0x40);
-    let layers = read_word(system, scene + SCENE_LAYERS);
-    for layer in BOTTOM_LAYERS {
-        let list = read_word(system, layers + layer * LAYER_SIZE + 4);
-        if list == 0 {
-            continue;
-        }
-        let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
-        if end < start || end - start > 0x400 {
-            continue;
-        }
-        for at in (start..end).step_by(4) {
-            let model = read_word(system, at);
-            if model_name(system, model) == name {
-                return Some(model);
-            }
-        }
-    }
-    None
 }
 
 /// a line of text the Fiend's Cauldron's bottom screen draws (only the
@@ -4019,12 +3981,31 @@ fn crop_camera(system: &mut System, camera: u32, from: [f32; 4], size: [f32; 2],
 /// only the panel's node of the picture's models shown, then (see
 /// top_screen_cauldron) its 3D, without the hint (see top_text_viewport).
 fn top_panel(system: &mut System, top: u32, place: Placement) {
+    top_part(system, top, place, |name| name == TOP_PANEL, &[], Drawing::Cauldron(0));
+}
+
+/// starts drawing the top's hearts box (TOP_HEARTS) in its Hearts
+/// placement as the panel is drawn in its own, then (see
+/// top_screen_cauldron) the fade; straight to the fade with none.
+fn top_hearts(system: &mut System, top: u32) {
+    let place = cauldron_scenes(system, top).and_then(|(layout, _)| layout.place(CauldronRole::Hearts));
+    let started = place.is_some_and(|place| top_part(system, top, place, |name| TOP_HEARTS_NODES.contains(&name), &TOP_HEARTS, Drawing::Cauldron(CAULDRON_HEARTS_SETUP)));
+    if !started {
+        top_fade(system, top);
+    }
+}
+
+/// starts drawing a part of the top's picture in place: the top's scene
+/// drawing's own setup with the whole screen's viewport and its camera moved
+/// and scaled as placed, the picture's nodes that shown says, and of the
+/// layer's other models only those named in models, all their nodes.
+fn top_part(system: &mut System, top: u32, place: Placement, shown: fn(&str) -> bool, models: &[&str], drawing: Drawing) -> bool {
     let place = place.whole();
     let scene = read_word(system, top + 0x40);
     let layers = read_word(system, scene + SCENE_LAYERS);
     let list = read_word(system, layers + TOP_LAYER * LAYER_SIZE + 4);
     if list == 0 {
-        return;
+        return false;
     }
     let mut moved = Vec::new();
     let viewport = cauldron_viewport(system, top, place.to);
@@ -4038,19 +4019,21 @@ fn top_panel(system: &mut System, top: u32, place: Placement) {
     let screen = read_word(system, top + 0x58);
     let camera = read_word(system, scene + SCENE_CAMERAS + screen * 4);
     crop_camera(system, camera, place.from, [400.0, 240.0], true, &mut moved);
-    let pictures = top_pictures(system, list);
-    for &model in &pictures {
-        show_nodes(system, &mut moved, model, |name| name == TOP_PANEL);
+    let mut kept = top_pictures(system, list);
+    for &model in &kept {
+        show_nodes(system, &mut moved, model, shown);
     }
     for model in top_fades(system, scene) {
         show_nodes(system, &mut moved, model, |name| name != TOP_FADE.1);
     }
-    // the layer's other models, the hearts' number among them, left off
+    kept.extend(top_models(system, list, models));
+    // the layer's other models left off
     let start = read_word(system, list + 0x18);
-    let bytes: Vec<u8> = pictures.iter().flat_map(|model| model.to_le_bytes()).collect();
+    let bytes: Vec<u8> = kept.iter().flat_map(|model| model.to_le_bytes()).collect();
     change(system, &mut moved, start, &bytes);
     change(system, &mut moved, list + 0x1C, &(start + bytes.len() as u32).to_le_bytes());
-    call_here(system, TOP_SCENE_SETUP, top, scene, Drawing::Cauldron(0), moved);
+    call_here(system, TOP_SCENE_SETUP, top, scene, drawing, moved);
+    true
 }
 
 /// starts drawing the top's fade (TOP_FADE) over all the Cauldron's parts:
@@ -4158,11 +4141,15 @@ fn top_scene_viewport(system: &mut System) {
     let mut moved = Vec::new();
     // the picture's background and its panel
     for model in top_pictures(system, list) {
-        show_nodes(system, &mut moved, model, |name| picture.is_some() && !TOP_BACKGROUND.contains(&name) && name != TOP_PANEL);
+        show_nodes(system, &mut moved, model, |name| picture.is_some() && !TOP_BACKGROUND.contains(&name) && name != TOP_PANEL && !TOP_HEARTS_NODES.contains(&name));
     }
-    // the fade is drawn last, through the whole screen (see top_fade)
+    // the fade is drawn last, through the whole screen (see top_fade), and
+    // the hearts box in a place of its own (see top_hearts)
     for model in top_fades(system, scene) {
         show_nodes(system, &mut moved, model, |name| name != TOP_FADE.1);
+    }
+    for model in top_models(system, list, &TOP_HEARTS) {
+        show_nodes(system, &mut moved, model, |_| false);
     }
     // and the part of it shown, while the viewport is the box's
     let screen = read_word(system, top + 0x58);
@@ -4185,6 +4172,16 @@ fn top_layer_drawn(system: &mut System, top: u32) -> bool {
     let layers = read_word(system, scene + SCENE_LAYERS);
     let list = read_word(system, layers + TOP_LAYER * LAYER_SIZE + 4);
     list != 0 && read_word(system, list + 0x18) != read_word(system, list + 0x1C)
+}
+
+/// the models named one of names in a layer's list of them, in its order.
+fn top_models(system: &mut System, list: u32, names: &[&str]) -> Vec<u32> {
+    if list == 0 || names.is_empty() {
+        return Vec::new();
+    }
+    let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
+    let models: Vec<u32> = (start..end.min(start + 0x400)).step_by(4).map(|at| read_word(system, at)).collect();
+    models.into_iter().filter(|&model| names.contains(&model_name(system, model).as_str())).collect()
 }
 
 /// the top picture's models in a layer's list of them.
@@ -4295,8 +4292,8 @@ fn c_string(system: &mut System, at: u32) -> String {
 /// whole screen's viewport and the game's projection, and what is drawn
 /// after with the smaller one and the part's again.
 fn top_text_viewport(system: &mut System, place: u32) {
-    if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::Cauldron(1 | CAULDRON_FADE_DRAW))) {
-        // the panel's and the fade's, past the text
+    if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::Cauldron(1 | CAULDRON_HEARTS_DRAW | CAULDRON_FADE_DRAW))) {
+        // the panel's, the hearts box's and the fade's, past the text
         system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return;
     }

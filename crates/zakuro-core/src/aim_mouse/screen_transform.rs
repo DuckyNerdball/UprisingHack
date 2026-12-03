@@ -1588,8 +1588,8 @@ pub enum CauldronRole {
     Rest,
     Ring,
     Hint,
-    /// the hearts counter, the red box with the hearts there are to bet,
-    /// drawn out of the rest in a place of its own.
+    /// the top's hearts box, the hearts there are to bet, drawn out of the
+    /// top's picture in a place of its own.
     Hearts,
 }
 
@@ -1644,10 +1644,12 @@ const MOVE_OUT_BUTTON: [f32; 4] = [55.0, 182.0, 210.0, 58.0];
 /// it goes for each 1, in top screen pixels: it slides with the value.
 const PANEL_ZERO: f32 = 64.0;
 const PANEL_STEP: f32 = 30.0;
-/// the hearts counter on the bottom screen, its box and the number in it,
-/// x, y, width and height: flush with the screen's right edge.
-pub(super) const HEARTS_COUNTER: [f32; 4] = [218.0, 142.0, 104.0, 32.0];
-/// how far in from the right and bottom edges the hearts counter sits.
+/// the top's hearts box on the top screen, x, y, width and height: the
+/// hearts and the number under them.
+const HEARTS_BOX: [f32; 4] = [161.0, 29.0, 77.0, 64.0];
+/// its size on the shown screen against the top's, and how far in from the
+/// right and bottom edges it sits.
+const HEARTS_SCALE: f32 = 0.9;
 const HEARTS_INSET: f32 = 3.0;
 
 /// what the mouse does over one of the Cauldron's parts: the cursor name
@@ -1737,25 +1739,22 @@ impl Default for CauldronRules {
             // the hint's line as the game draws it, centred across the top;
             // its box is the line's, so it does not cover the other parts
             rule([CAULDRON_WIDTH * 0.5 - 164.0, 0.0, 328.0, 22.0], [36.0, 2.0, 328.0, 22.0], 0.5, 0.0),
-            // the hearts counter at the rest's size, tight in the bottom
-            // right corner
-            hearts_rule(rest_scale),
+            // the hearts box in the bottom right corner, out from under the
+            // panel and clear of Move Out
+            hearts_rule(),
         ]);
         rules.rule_mut(CauldronRole::Ring).visible = false;
         rules
     }
 }
 
-/// the hearts counter's default rule: at scale, tight in the bottom right
-/// corner, as far in from the right edge as from the bottom (where Back's
-/// foot is).
-fn hearts_rule(scale: f32) -> PlacementRule {
-    let [width, height] = [HEARTS_COUNTER[2] * scale, HEARTS_COUNTER[3] * scale];
-    let inset = HEARTS_INSET;
-    let foot = 240.0 - inset;
+/// the hearts box's default rule: at HEARTS_SCALE, in the bottom right
+/// corner, HEARTS_INSET in from the right edge and the bottom.
+fn hearts_rule() -> PlacementRule {
+    let [width, height] = [HEARTS_BOX[2] * HEARTS_SCALE, HEARTS_BOX[3] * HEARTS_SCALE];
     PlacementRule {
-        from: HEARTS_COUNTER,
-        to: [CAULDRON_WIDTH - inset - width, foot - height, width, height],
+        from: HEARTS_BOX,
+        to: [CAULDRON_WIDTH - HEARTS_INSET - width, 240.0 - HEARTS_INSET - height, width, height],
         anchor: 1.0,
         anchor_y: 1.0,
         scale: RuleScale::Fit { design_width: CAULDRON_WIDTH },
@@ -2490,12 +2489,13 @@ mod tests {
             assert!(((pot[0] - mx).powi(2) + (pot[1] - my).powi(2)).sqrt() < 10.0, "pot {pot:?} picture {:?}", [mx, my]);
             let (dial, panel) = (place(CauldronRole::Dial), place(CauldronRole::Panel));
             assert!((middle(panel)[0] - middle(dial)[0]).abs() < 4.0, "panel on the dial at {value}");
-            // the hearts counter tight in the bottom right corner, its foot
-            // level with Back's, clear of Move Out
-            let (back, hearts) = (place(CauldronRole::Back), place(CauldronRole::Hearts));
-            assert!((427.0 - (hearts[0] + hearts[2]) - HEARTS_INSET).abs() < 0.5, "hearts {hearts:?}");
-            assert!((hearts[1] + hearts[3] - (back[1] + back[3])).abs() < 0.5, "hearts {hearts:?} back {back:?}");
-            assert!(hearts[0] > move_out[0] + move_out[2], "hearts {hearts:?} clear of Move Out {move_out:?}");
+            // the hearts box in the bottom right corner, clear of Move
+            // Out's button and out from under the panel
+            let hearts = place(CauldronRole::Hearts);
+            let [right, _] = layout.place(CauldronRole::MoveOut).unwrap().map_point([MOVE_OUT_BUTTON[0] + MOVE_OUT_BUTTON[2], 0.0]);
+            assert!((427.0 - (hearts[0] + hearts[2]) - HEARTS_INSET).abs() < 0.5 && (240.0 - (hearts[1] + hearts[3]) - HEARTS_INSET).abs() < 0.5, "hearts {hearts:?}");
+            assert!(hearts[0] > right * widen, "hearts {hearts:?} clear of Move Out's button, to {}", right * widen);
+            assert!(hearts[1] > panel[1] + panel[3] || hearts[0] > panel[0] + panel[2], "hearts {hearts:?} under the panel {panel:?}");
             // the skull a little under the bar's own size
             assert!(dial[3] < bar[3] * 0.8, "dial {dial:?} bar {bar:?}");
         }
