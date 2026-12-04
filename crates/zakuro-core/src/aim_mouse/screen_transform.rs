@@ -509,8 +509,9 @@ const CONTROLS: &[(&str, [f32; 4])] = &[
     ("MenOptionControlBt0007", [0.0, 106.0, 320.0, 48.0]),
     ("MenOptionControlBt0008", [0.0, 58.0, 320.0, 48.0]),
     ("MenOptionControlBt0005", [80.0, 198.0, 220.0, 42.0]),
-    // generated (menu_top::GENERATED_ROWS): natively under its source, Guide Arrow
-    ("MenOptionControlBt0010", [0.0, 0.0, 320.0, 58.0]),
+    // generated (menu_top::GENERATED_ROWS): natively Guide Arrow's box,
+    // parked 240 below the screen
+    ("MenOptionControlBt0010", [0.0, 240.0, 320.0, 58.0]),
 ];
 const RETICLE_CAMERA: &[(&str, [f32; 4])] = &[
     ("MenOptionCtlTpenBt0001", [0.0, 24.0, 166.0, 160.0]),

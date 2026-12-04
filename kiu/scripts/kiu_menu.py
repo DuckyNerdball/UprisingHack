@@ -492,6 +492,9 @@ def moved(blob, other, by):
     return bytes(out)
 
 
+TOP_FILES = 25  # mdl.arc files from 25 on are the top screen's
+
+
 def add_row(menu, source, name, model, texture, help_label, toward=None, by=0.0):
     head, root = pslb_read(menu["json"]["00.json"])
     entries = root["menuParams_"]
@@ -503,8 +506,19 @@ def add_row(menu, source, name, model, texture, help_label, toward=None, by=0.0)
     for p in entry["params_"]:
         if "bodyName_" in p:
             p["bodyName_"] = name
-    hand = next((i for i, e in enumerate(entries) if body_name(e) == "hand"), len(entries))
-    entries.insert(hand, entry)
+    # Bodies, NODE_PATH models and model files go in one order, and a file
+    # numbered 25 or more is a top-screen model: the copy goes after the
+    # last model of its source's screen, at the same place in all three.
+    nodes = nodepath_read(menu["bin"]["00.bin"])
+    number = {m[0]: int(k.split(".")[0]) for k, v in menu["mdl"].items()
+              for m in nodes["models"] if m[0].encode() + b"\0" in v}
+    top = number[old_model] >= TOP_FILES
+    screen = [n for n in number.values() if (n >= TOP_FILES) == top]
+    file_number = max(screen) + 1
+    assert file_number not in {int(k.split(".")[0]) for k in menu["mdl"]}, f"no free model file after {max(screen):02d}"
+    assert top or file_number < TOP_FILES, "the bottom screen's model files are full"
+    at = 1 + max(i for i, m in enumerate(nodes["models"]) if m[0] in number and number[m[0]] < file_number)
+    entries.insert(1 + at, entry)
 
     control = entries[0]["params_"][0]
     if help_label:
@@ -539,15 +553,14 @@ def add_row(menu, source, name, model, texture, help_label, toward=None, by=0.0)
         # compare like with like: the other Row under the source's names
         blob = moved(blob, other.replace(toward_model.encode(), old_model.encode()), by)
     clone = blob.replace(old_model.encode(), model.encode()).replace(atlas[0].encode() + b"\0", texture.encode() + b"\0")
-    used = {int(k.split(".")[0]) for k in menu["mdl"]}
-    menu["mdl"][f"{max(used) + 1:02d}.bcres"] = clone
+    menu["mdl"][f"{file_number:02d}.bcres"] = clone
+    menu["mdl"] = dict(sorted(menu["mdl"].items()))
     texs.append([texture, atlas[1], atlas[2]])
     menu["bind"]["00.bcres"] = textures_write(texs, struct.unpack_from("<I", menu["bind"]["00.bcres"], 8)[0])
 
-    nodes = nodepath_read(menu["bin"]["00.bin"])
     src_model = next(m for m in nodes["models"] if m[0] == old_model)
     copied = [model, [[model if row[0] == old_model else row[0]] + row[1:] for row in copy.deepcopy(src_model[1])]]
-    nodes["models"].append(copied)
+    nodes["models"].insert(at, copied)
     menu["bin"]["00.bin"] = nodepath_write(nodes)
     return old_model, mdl_name
 

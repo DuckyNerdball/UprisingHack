@@ -657,7 +657,9 @@ pub(super) struct GeneratedRow {
 }
 
 /// The generated Rows. Each is also in its Screen's group table, after
-/// the native parts, with its source's box.
+/// the native parts, with its native box: parked below the screen (moved
+/// five Rows down, `kiu_menu.py add-row --toward lead --by 5`), so that
+/// the game's hit test finds it apart from its source.
 pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
     GeneratedRow { screen: 5, model: "MenOptionControlBt0010", body: "pcrow", source: "MenOptionControlBt0004" },
 ];
@@ -697,7 +699,7 @@ fn stack_generated(index: usize, parts: &mut [Part], present: impl Fn(&str) -> b
         for row in shown.iter().filter(|row| page(row.model) == Some(name)) {
             let Some(after) = column.iter().position(|&at| parts[at].model == Some(row.source)) else { continue };
             let Some(at) = parts.iter().position(|part| part.model == Some(row.model)) else { continue };
-            parts[at].place = parts[column[after]].place;
+            parts[at].place.to = parts[column[after]].place.to;
             column.insert(after + 1, at);
         }
         let total: f32 = column.iter().map(|&at| parts[at].place.to[3]).sum();
@@ -3677,6 +3679,9 @@ mod tests {
         let last = place(&before, "MenOptionControlBt0003");
         assert!((boxes[0][1] - first).abs() < 0.01);
         assert!(boxes[4][1] + boxes[4][3] <= last[1] + last[3] + 0.01);
+        // the copy keeps its own native box, apart from Guide Arrow's
+        let native = parts.iter().find(|part| part.model == Some("MenOptionControlBt0010")).unwrap().place.from;
+        assert!(native[1] >= 240.0, "{native:?}");
         // Controls' own page is untouched
         assert_eq!(place(&parts, "MenOptionControlBt0001"), place(&before, "MenOptionControlBt0001"));
     }

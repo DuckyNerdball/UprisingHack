@@ -745,6 +745,9 @@ pub fn textures_write(revision: u32, texs: &[Texture]) -> Vec<u8> {
 /// one folder's files, (name, data) in archive order
 pub type Files = Vec<(String, Vec<u8>)>;
 
+/// model files (`mdl.arc`) numbered from this on are the top screen's
+pub const TOP_FILES: u32 = 25;
+
 /// a menu archive: parts (bin, bind, json, mdl...) in archive order, each its files
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
@@ -935,11 +938,44 @@ impl Menu {
                 }
             }
         }
-        let hand = entries
+        // Bodies, NODE_PATH models and model files go in one order, and a
+        // file numbered TOP_FILES or more is a top-screen model: the copy
+        // goes after the last model of its source's screen, at the same
+        // place in all three.
+        let nodes = NodePaths::read(
+            self.file("bin", "00.bin")
+                .ok_or(bad("menu has no node paths"))?,
+        )?;
+        let mdl = self.files("mdl").ok_or(bad("menu has no models"))?;
+        let number = |model: &str| {
+            let key = [model.as_bytes(), b"\0"].concat();
+            mdl.iter()
+                .find(|(_, d)| contains(d, &key))
+                .and_then(|(n, _)| n.split('.').next()?.parse::<u32>().ok())
+        };
+        let numbers: Vec<Option<u32>> = nodes.models.iter().map(|(n, _)| number(n)).collect();
+        let top = number(&old_model).ok_or(bad("no model for the source"))? >= TOP_FILES;
+        let file_number = numbers
             .iter()
-            .position(|e| body_name(e) == Some("hand"))
-            .unwrap_or(entries.len());
-        entries.insert(hand, entry);
+            .flatten()
+            .filter(|&&n| (n >= TOP_FILES) == top)
+            .max()
+            .map_or(0, |n| n + 1);
+        if mdl.iter().any(|(n, _)| {
+            n.split('.').next().and_then(|n| n.parse::<u32>().ok()) == Some(file_number)
+        }) || (!top && file_number >= TOP_FILES)
+        {
+            return Err(bad("no free model file on the source's screen"));
+        }
+        let at = numbers
+            .iter()
+            .rposition(|n| n.is_some_and(|n| n < file_number))
+            .map_or(0, |i| i + 1);
+        let entries = root
+            .get_mut("menuParams_")
+            .and_then(Value::as_array_mut)
+            .ok_or(bad("no menuParams_"))?;
+        entries.insert(1 + at, entry);
 
         let control = entries[0]
             .get_mut("params_")
@@ -1010,12 +1046,6 @@ impl Menu {
             .ok_or(bad("no model for the source"))?
             .1
             .clone();
-        let next = mdl
-            .iter()
-            .filter_map(|(n, _)| n.split('.').next()?.parse::<u32>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
         let (revision, mut texs) = textures_read(
             self.file("bind", "00.bcres")
                 .ok_or(bad("menu has no textures"))?,
@@ -1050,9 +1080,9 @@ impl Menu {
             atlas.name.as_bytes(),
             row.texture.as_bytes(),
         );
-        self.files_mut("mdl")
-            .unwrap()
-            .push((format!("{next:02}.bcres"), clone));
+        let mdl = self.files_mut("mdl").unwrap();
+        mdl.push((format!("{file_number:02}.bcres"), clone));
+        mdl.sort_by(|a, b| a.0.cmp(&b.0));
         let mut copy = atlas;
         copy.name = row.texture.to_owned();
         if let Some(pixels) = &row.atlas {
@@ -1064,10 +1094,7 @@ impl Menu {
         texs.push(copy);
         *self.file_mut("bind", "00.bcres").unwrap() = textures_write(revision, &texs);
 
-        let mut nodes = NodePaths::read(
-            self.file("bin", "00.bin")
-                .ok_or(bad("menu has no node paths"))?,
-        )?;
+        let mut nodes = nodes;
         let (_, rows) = nodes
             .models
             .iter()
@@ -1080,7 +1107,9 @@ impl Menu {
             }
             r
         });
-        nodes.models.push((row.model.to_owned(), rows.collect()));
+        nodes
+            .models
+            .insert(at, (row.model.to_owned(), rows.collect()));
         *self.file_mut("bin", "00.bin").unwrap() = nodes.write();
         Ok(())
     }
@@ -1304,18 +1333,39 @@ mod tests {
             .unwrap();
         let again = Menu::read(&controls.zrc()).unwrap();
         let (_, root) = pslb_read(again.file("json", "00.json").unwrap()).unwrap();
-        assert!(root
+        // bodies, node paths and model files keep one order: the copy is
+        // the bottom screen's last, before the top screen's first
+        let bodies: Vec<_> = root
             .get("menuParams_")
             .unwrap()
             .as_array()
             .unwrap()
             .iter()
-            .any(|e| body_name(e) == Some("pcrow")));
-        assert!(NodePaths::read(again.file("bin", "00.bin").unwrap())
+            .skip(1)
+            .map(|e| body_name(e).unwrap().to_owned())
+            .collect();
+        assert_eq!(bodies[9..12], ["lead", "pcrow", "UpBg"]);
+        let models: Vec<_> = NodePaths::read(again.file("bin", "00.bin").unwrap())
             .unwrap()
             .models
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            models[9..12],
+            [
+                "MenOptionControlBt0008",
+                "MenOptionControlBt0010",
+                "MenOptionControlUp0000"
+            ]
+        );
+        let files: Vec<_> = again
+            .files("mdl")
+            .unwrap()
             .iter()
-            .any(|(n, _)| n == "MenOptionControlBt0010"));
+            .map(|(n, _)| n.clone())
+            .collect();
+        assert_eq!(files[11..14], ["11.bcres", "12.bcres", "25.bcres"]);
         assert!(textures_read(again.file("bind", "00.bcres").unwrap())
             .unwrap()
             .1
