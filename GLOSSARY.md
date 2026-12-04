@@ -101,7 +101,7 @@ What a Layer is for, set in the layout editor: Background, Board, Control, Infor
 _Avoid_: Type, kind, category
 
 **Anchor**:
-The point of the window (or of its Board, for a Control in one) that a Layer is placed from: one of nine, left, centre or right by top, middle or bottom, plus an offset in pixels. Every Layer declares one; the port never guesses it from where the Layer sits.
+The point of the window (or of its Board, for a Control in one) that a Layer is placed from: left, centre, right or span by top, middle, bottom or span, plus an offset in pixels. On a span axis the Layer's box runs the window's length, its edges following the window's as it widens; any Role may span. Every Layer declares one; the port never guesses it from where the Layer sits.
 _Avoid_: Pin, origin, alignment
 
 **Scale Mode**:

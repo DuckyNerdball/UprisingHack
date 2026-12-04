@@ -37,14 +37,18 @@ impl Role {
     }
 }
 
+/// where a Layer sits across: from the left edge, the middle or the right
+/// edge, or spanning, its edges following the window's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Horizontal { Left, Centre, Right }
+pub enum Horizontal { Left, Centre, Right, Span }
 
+/// where a Layer sits down: from the top, the middle or the bottom, or
+/// spanning, its edges following the window's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Vertical { Top, Middle, Bottom }
+pub enum Vertical { Top, Middle, Bottom, Span }
 
-/// one of the window's nine points a Layer is placed from; the offset is
-/// kept beside it in the `LayerRule`.
+/// one of the window's nine points a Layer is placed from, or a span
+/// across or down it; the offset is kept beside it in the `LayerRule`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Anchor {
@@ -55,28 +59,25 @@ pub struct Anchor {
 impl Anchor {
     pub const TOP_LEFT: Anchor = Anchor { h: Horizontal::Left, v: Vertical::Top };
 
-    /// "top-left", "middle-centre", "bottom-right" and so on.
-    pub fn name(self) -> &'static str {
-        use Horizontal::*;
-        use Vertical::*;
-        match (self.v, self.h) {
-            (Top, Left) => "top-left", (Top, Centre) => "top-centre", (Top, Right) => "top-right",
-            (Middle, Left) => "middle-left", (Middle, Centre) => "middle-centre", (Middle, Right) => "middle-right",
-            (Bottom, Left) => "bottom-left", (Bottom, Centre) => "bottom-centre", (Bottom, Right) => "bottom-right",
-        }
+    /// "top-left", "middle-centre", "top-span", "span-span" and so on: the
+    /// row, then the column.
+    pub fn name(self) -> String {
+        let v = match self.v { Vertical::Top => "top", Vertical::Middle => "middle", Vertical::Bottom => "bottom", Vertical::Span => "span" };
+        let h = match self.h { Horizontal::Left => "left", Horizontal::Centre => "centre", Horizontal::Right => "right", Horizontal::Span => "span" };
+        format!("{v}-{h}")
     }
 }
 
 impl From<Anchor> for String {
-    fn from(anchor: Anchor) -> String { anchor.name().to_owned() }
+    fn from(anchor: Anchor) -> String { anchor.name() }
 }
 
 impl TryFrom<String> for Anchor {
     type Error = String;
     fn try_from(text: String) -> Result<Anchor, String> {
         let (v, h) = text.split_once('-').ok_or_else(|| format!("{text:?} is not an anchor such as \"top-left\""))?;
-        let v = match v { "top" => Vertical::Top, "middle" => Vertical::Middle, "bottom" => Vertical::Bottom, _ => return Err(format!("{text:?}: no row {v:?}")) };
-        let h = match h { "left" => Horizontal::Left, "centre" | "center" => Horizontal::Centre, "right" => Horizontal::Right, _ => return Err(format!("{text:?}: no column {h:?}")) };
+        let v = match v { "top" => Vertical::Top, "middle" => Vertical::Middle, "bottom" => Vertical::Bottom, "span" => Vertical::Span, _ => return Err(format!("{text:?}: no row {v:?}")) };
+        let h = match h { "left" => Horizontal::Left, "centre" | "center" => Horizontal::Centre, "right" => Horizontal::Right, "span" => Horizontal::Span, _ => return Err(format!("{text:?}: no column {h:?}")) };
         Ok(Anchor { h, v })
     }
 }
@@ -142,7 +143,8 @@ impl TryFrom<String> for ScaleMode {
 pub struct LayerRule {
     pub role: Role,
     pub anchor: Anchor,
-    /// from the anchored position at the design width, in pixels.
+    /// from the anchored position at the design width, in pixels; on a
+    /// spanning axis, where the box starts at the design.
     pub offset: [f32; 2],
     /// at the design size, 400×240.
     pub size: [f32; 2],
@@ -150,39 +152,59 @@ pub struct LayerRule {
     pub visible: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Align { Start, Middle, End, Span }
+
+impl From<Horizontal> for Align {
+    fn from(h: Horizontal) -> Align { match h { Horizontal::Left => Align::Start, Horizontal::Centre => Align::Middle, Horizontal::Right => Align::End, Horizontal::Span => Align::Span } }
+}
+
+impl From<Vertical> for Align {
+    fn from(v: Vertical) -> Align { match v { Vertical::Top => Align::Start, Vertical::Middle => Align::Middle, Vertical::Bottom => Align::End, Vertical::Span => Align::Span } }
+}
+
+fn horizontal(align: Align) -> Horizontal {
+    match align { Align::Start => Horizontal::Left, Align::Middle => Horizontal::Centre, Align::End => Horizontal::Right, Align::Span => Horizontal::Span }
+}
+
+fn vertical(align: Align) -> Vertical {
+    match align { Align::Start => Vertical::Top, Align::Middle => Vertical::Middle, Align::End => Vertical::Bottom, Align::Span => Vertical::Span }
+}
+
 /// where a box `size` long sits on an axis `extent` long at `align`.
 fn base(align: Align, extent: f32, size: f32) -> f32 {
     match align {
-        Align::Start => 0.0,
+        Align::Start | Align::Span => 0.0,
         Align::Middle => (extent - size) * 0.5,
         Align::End => extent - size,
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Align { Start, Middle, End }
-
-impl From<Horizontal> for Align {
-    fn from(h: Horizontal) -> Align { match h { Horizontal::Left => Align::Start, Horizontal::Centre => Align::Middle, Horizontal::Right => Align::End } }
+/// one axis of a box: its start and length on an axis `extent` long (the
+/// design's `design`), scaled by `k` unless it spans. A span's edges keep
+/// their share of the axis, as `seat_override` kept a box as wide as the
+/// screen.
+fn place(align: Align, offset: f32, size: f32, extent: f32, design: f32, k: f32) -> [f32; 2] {
+    if align == Align::Span { return [offset * extent / design, size * extent / design]; }
+    let length = size * k;
+    [base(align, extent, length) + offset * k, length]
 }
 
-impl From<Vertical> for Align {
-    fn from(v: Vertical) -> Align { match v { Vertical::Top => Align::Start, Vertical::Middle => Align::Middle, Vertical::Bottom => Align::End } }
-}
-
-fn horizontal(align: Align) -> Horizontal {
-    match align { Align::Start => Horizontal::Left, Align::Middle => Horizontal::Centre, Align::End => Horizontal::Right }
-}
-
-fn vertical(align: Align) -> Vertical {
-    match align { Align::Start => Vertical::Top, Align::Middle => Vertical::Middle, Align::End => Vertical::Bottom }
+/// `place` the other way: the offset and size that put a box at `at`,
+/// `length` long.
+fn unplace(align: Align, at: f32, length: f32, extent: f32, design: f32, k: f32) -> [f32; 2] {
+    if align == Align::Span { return [at * design / extent, length * design / extent]; }
+    let k = k.max(f32::EPSILON);
+    [(at - base(align, extent, length)) / k, length / k]
 }
 
 /// the edge or middle a box sits nearest, by where it sits in the room
 /// between the axis' edges: the first third, the middle one or the last.
-/// A box on or past an edge keeps that edge.
+/// A box on or past an edge keeps that edge, and one as long as the axis
+/// spans it.
 fn nearest(at: f32, size: f32, extent: f32) -> Align {
     let room = extent - size;
+    if room <= 0.0 { return Align::Span; }
     if at <= 0.0 { return Align::Start; }
     if at >= room { return Align::End; }
     let share = at / room;
@@ -206,72 +228,49 @@ impl LayerRule {
         }
     }
 
-    fn stretched(self) -> bool {
-        matches!(self.scale, ScaleMode::Stretch | ScaleMode::Tile { .. })
+    /// the alignment across: Stretch and Tile span the width whatever the
+    /// Anchor says.
+    fn across(self) -> Align {
+        if matches!(self.scale, ScaleMode::Stretch | ScaleMode::Tile { .. }) { Align::Span } else { self.anchor.h.into() }
     }
 
     /// the target box at the design width.
     pub fn design_box(self) -> [f32; 4] {
-        let [w, h] = self.size;
-        [base(self.anchor.h.into(), DESIGN_WIDTH, w) + self.offset[0], base(self.anchor.v.into(), DESIGN_HEIGHT, h) + self.offset[1], w, h]
+        self.resolve(DESIGN_WIDTH)
     }
 
     /// the target box on a top screen `width` wide (and 240 tall).
     pub fn resolve(self, width: f32) -> [f32; 4] {
-        if self.stretched() {
-            let [x, y, w, h] = self.design_box();
-            let across = width / DESIGN_WIDTH;
-            return [x * across, y, w * across, h];
-        }
         let k = self.factor(width);
-        let [w, h] = [self.size[0] * k, self.size[1] * k];
-        [base(self.anchor.h.into(), width, w) + self.offset[0] * k, base(self.anchor.v.into(), DESIGN_HEIGHT, h) + self.offset[1] * k, w, h]
+        let [x, w] = place(self.across(), self.offset[0], self.size[0], width, DESIGN_WIDTH, k);
+        let [y, h] = place(self.anchor.v.into(), self.offset[1], self.size[1], DESIGN_HEIGHT, DESIGN_HEIGHT, k);
+        [x, y, w, h]
     }
 
     /// the same rule with its offset and size moved so it resolves to
     /// `shown` at `width`, its Anchor and Scale Mode kept: what an editor
     /// drag, nudge or resize writes.
     pub fn moved_to(self, shown: [f32; 4], width: f32) -> LayerRule {
-        let [x, y, w, h] = shown;
-        let (size, at) = if self.stretched() {
-            let across = DESIGN_WIDTH / width;
-            ([w * across, h], [x * across, y])
-        } else {
-            let k = self.factor(width).max(f32::EPSILON);
-            let size = [w / k, h / k];
-            // the position at the design width that lands on `shown`
-            let at = [
-                (x - base(self.anchor.h.into(), width, w)) / k + base(self.anchor.h.into(), DESIGN_WIDTH, size[0]),
-                (y - base(self.anchor.v.into(), DESIGN_HEIGHT, h)) / k + base(self.anchor.v.into(), DESIGN_HEIGHT, size[1]),
-            ];
-            (size, at)
-        };
-        let offset = [
-            at[0] - base(self.anchor.h.into(), DESIGN_WIDTH, size[0]),
-            at[1] - base(self.anchor.v.into(), DESIGN_HEIGHT, size[1]),
-        ];
-        LayerRule { offset, size, ..self }
+        let k = self.factor(width);
+        let [ox, w] = unplace(self.across(), shown[0], shown[2], width, DESIGN_WIDTH, k);
+        let [oy, h] = unplace(self.anchor.v.into(), shown[1], shown[3], DESIGN_HEIGHT, DESIGN_HEIGHT, k);
+        LayerRule { offset: [ox, oy], size: [w, h], ..self }
     }
 
     /// a rule for a box placed on a top screen `width` wide, with the
     /// Anchor where it sits: a third of the room from either edge or the
-    /// middle third, an edge it is on or past kept. A box as wide as the
-    /// window stretches if it is a Background and is centred, Fit,
-    /// otherwise. It resolves to `to` at `width` exactly.
+    /// middle third, an edge it is on or past kept, and a span on an axis
+    /// it is as long as. Fit. It resolves to `to` at `width` exactly.
     pub fn seated(role: Role, to: [f32; 4], width: f32) -> LayerRule {
         let [x, y, w, h] = to;
-        let (h_align, scale) = if w >= width {
-            if role == Role::Background { (Align::Start, ScaleMode::Stretch) } else { (Align::Middle, ScaleMode::Fit) }
-        } else {
-            (nearest(x, w, width), ScaleMode::Fit)
-        };
-        let v_align = if h >= DESIGN_HEIGHT { Align::Start } else { nearest(y, h, DESIGN_HEIGHT) };
-        let anchor = Anchor { h: horizontal(h_align), v: vertical(v_align) };
-        LayerRule::new(role, anchor, [0.0, 0.0], [w, h], scale, true).moved_to(to, width)
+        let anchor = Anchor { h: horizontal(nearest(x, w, width)), v: vertical(nearest(y, h, DESIGN_HEIGHT)) };
+        LayerRule::new(role, anchor, [0.0, 0.0], [w, h], ScaleMode::Fit, true).moved_to(to, width)
     }
 
     /// an index-keyed layout's 400-wide box as a rule (ADR 0019): the same
-    /// box at 400, its Anchor where `seat_override` kept its edge.
+    /// box at 400, and where `seat_override` put it at any width at least
+    /// 400: its Anchor where `seat_override` kept its edge, a span where
+    /// it stretched the box.
     pub fn from_box(role: Role, to: [f32; 4]) -> LayerRule {
         LayerRule::seated(role, to, DESIGN_WIDTH)
     }
@@ -327,25 +326,37 @@ mod tests {
     }
 
     #[test]
-    fn only_a_background_stretches() {
-        let wide = [-8.0, -20.0, 420.0, 260.0];
-        let background = LayerRule::from_box(Role::Background, wide);
-        assert_eq!(background.scale, ScaleMode::Stretch);
-        assert!(close(background.resolve(800.0), [-16.0, -20.0, 840.0, 260.0]));
-        let board = LayerRule::from_box(Role::Board, wide);
-        assert_eq!(board.scale, ScaleMode::Fit);
-        assert_eq!(board.anchor.h, Horizontal::Centre);
+    fn a_box_as_wide_as_the_screen_spans_it() {
+        for role in Role::ALL {
+            let wide = [-8.0, -20.0, 420.0, 260.0];
+            let rule = LayerRule::from_box(role, wide);
+            assert_eq!(rule.anchor, Anchor { h: Horizontal::Span, v: Vertical::Span });
+            assert_eq!(rule.scale, ScaleMode::Fit);
+            assert!(close(rule.resolve(800.0), [-16.0, -20.0, 840.0, 260.0]));
+        }
         for mode in [ScaleMode::Stretch, ScaleMode::Cover, ScaleMode::Tile { mirror: true }] {
             assert_eq!(LayerRule::new(Role::Control, Anchor::TOP_LEFT, [0.0; 2], [1.0; 2], mode, true).scale, ScaleMode::Fit);
             assert_eq!(LayerRule::new(Role::Background, Anchor::TOP_LEFT, [0.0; 2], [1.0; 2], mode, true).scale, mode);
         }
     }
 
+    /// a converted box is where `seat_override` put it at every width from
+    /// 400 to 32:9, wherever it sat or however big it was.
+    #[test]
+    fn a_converted_box_is_where_seat_override_put_it_when_it_spans() {
+        for to in [[-8.35, -19.5, 421.9, 261.9], [0.0, 0.0, 400.0, 240.0], [0.0, 30.0, 400.0, 120.0], [-3.0, 0.0, 410.0, 240.0]] {
+            let rule = LayerRule::from_box(Role::Information, to);
+            for width in [400.0, 427.0, 560.0, 853.0] {
+                assert!(close(rule.resolve(width), crate::aim_mouse::seat_override(to, width)), "{to:?} at {width}: {:?}", rule.resolve(width));
+            }
+        }
+    }
+
     #[test]
     fn a_moved_rule_resolves_to_where_it_was_put() {
         for scale in [ScaleMode::Fixed, ScaleMode::Fit, ScaleMode::Stretch, ScaleMode::Cover] {
-            for h in [Horizontal::Left, Horizontal::Centre, Horizontal::Right] {
-                for v in [Vertical::Top, Vertical::Middle, Vertical::Bottom] {
+            for h in [Horizontal::Left, Horizontal::Centre, Horizontal::Right, Horizontal::Span] {
+                for v in [Vertical::Top, Vertical::Middle, Vertical::Bottom, Vertical::Span] {
                     let rule = LayerRule::new(Role::Background, Anchor { h, v }, [3.0, 4.0], [100.0, 60.0], scale, true);
                     for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
                         let to = [37.0, 51.0, 120.0, 70.0];
@@ -360,7 +371,7 @@ mod tests {
 
     #[test]
     fn rules_read_and_write_as_words() {
-        for anchor in ["top-left", "middle-centre", "bottom-right"] {
+        for anchor in ["top-left", "middle-centre", "bottom-right", "top-span", "span-span"] {
             assert_eq!(String::from(Anchor::try_from(anchor.to_owned()).unwrap()), anchor);
         }
         for mode in ["Fixed", "Fit", "Stretch", "Cover", "Tile", "Tile mirrored"] {

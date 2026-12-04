@@ -4,7 +4,7 @@ A Screen on the top screen has to hold its shape anywhere from 4:3 (320 wide) to
 
 We decided on one model for every Screen (decided with Patrick, 4 December 2026):
 
-- **Every Layer declares its rules.** It has a **Role** (Background, Board, Control, Information, Hint, Decoration), an **Anchor** (one of nine points on the window, or on its Board, plus a pixel offset) and a **Scale Mode** (Fixed or Fit). Backgrounds alone can also take Stretch, Cover or Tile, optionally mirrored. Nothing is guessed from position. Only Controls take clicks, and a Background is always at the back. A Role can be locked in the editor.
+- **Every Layer declares its rules.** It has a **Role** (Background, Board, Control, Information, Hint, Decoration), an **Anchor** (one of nine points on the window, or on its Board, or a span across or down it, plus a pixel offset) and a **Scale Mode** (Fixed or Fit). Backgrounds alone can also take Stretch, Cover or Tile, optionally mirrored. Nothing is guessed from position. Only Controls take clicks, and a Background is always at the back. A Role can be locked in the editor.
 - **A Board carries its Controls.** Controls inside it anchor to it, one level deep. This mostly replaces Linked folders, so folders only tidy the list.
 - **The committed `kiu/menu-layout.toml` is the source of truth.** It is built into the executable. This replaces [ADR 0005](0005-screen-transform-pipeline.md)'s "committed Rust remains the only source of truth". The data folder's copy is still for the editor only.
 - **Rust keeps only what rules cannot say, as a named Driver on a Layer.** Examples are Chapter Select's scrolling Row strip, the Cauldron's panel and dial riding the bar's value, and a List's Row pitch. The rules place the Layer, and the Driver moves things inside it. The width-dependent code in `menu_top.rs` (`chapter_top`, `armory_wide`, the Cauldron's `PARTS_SCALE`, Pause's `PlacementRule`s) becomes rules.
@@ -15,7 +15,7 @@ We decided on one model for every Screen (decided with Patrick, 4 December 2026)
 
 ## Status
 
-Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role, Anchor, offset, size, Scale Mode) and are saved by name, the committed layout converted with every edit the same box at 400 wide; the Role is shown, not yet used (`docs/agents/screen-transform.md`, Committed layout).
+Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role, Anchor, offset, size, Scale Mode) and are saved by name, the committed layout converted with every edit the same box at 400 wide, and a box as wide (or tall) as the screen spanning it, where `seat_override` put it at every width; the Role is shown, not yet used (`docs/agents/screen-transform.md`, Committed layout).
 
 ## Considered options
 
