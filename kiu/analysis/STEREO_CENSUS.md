@@ -1,6 +1,7 @@
 # Stereo eye census: where the top screen switches to the right eye
 
-Research for skipping the right eye's drawing when 3D is off. No code changed.
+Research for skipping the right eye's drawing when 3D is off, and (under
+[Single View, done](#single-view-done-4-december-2026)) the hooks that do it.
 
 ## Method
 
@@ -98,5 +99,79 @@ test falls through harmlessly. Caveats:
 
 - Other scenes (on-rails ground, cutscenes, Vs., the Idol Toss, the map)
   may have more callers; rerun the same script on their states.
-- The skips are read from the code, not tried; each needs a run with
-  screenshots of the left eye before and after.
+- ~~The skips are read from the code, not tried~~: done, see below.
+
+## Single View, done (4 December 2026)
+
+`crates/zakuro-core/src/aim_mouse/single_view.rs`. One predicate,
+`single_view::active` (hooks attached and the 3D slider at 0), gates every skip,
+`RIGHT_EYE_LAYER` and the `RIGHT_EYE` GPU drop, so Stereo 3D can turn them all
+off at runtime.
+
+**Where the stop is.** Not at each span's start, as the census table puts
+it: that would interpret each containing function (the text loop must stay
+compiled, `the_text_loop_stays_compiled`, and `0x006F21B4`/`0x0098E1B0` are
+large). The stop is on `EYE_SWITCH` (`0x00916588`, 18 instructions) itself.
+At its entry, with r1 = 2 and lr one of the passes' return addresses, pc goes
+to where that pass switches back. Every caller stays recompiled; only the
+switch runs in the interpreter. Jumping from the `bl` rather
+than from the `ldr [ctx,#0x210]` before it differs only in r0, r1 and the
+pass's own "2" register, each checked dead below.
+
+| Pass | Switch returns | Resume | Change from the census |
+|---|---|---|---|
+| battle scene `0x0099F46C` | `0x0099F4C4` | `0x0099F4F0` | none (r6 dead) |
+| top HUD `0x0060D39C` | `0x0060D748` | `0x0060D774` | none (r6 restored by the pop) |
+| top 2D `0x007255AC` | `0x00725868` | `0x00725894` | none (r4 rewritten at `0x007258A4`) |
+| text loop `0x00A35684` | `0x00A35A68` | `0x00A35B04` | resumes at the switch back's `ldr r5,[sp,#0x2c]` instead of past it; same result |
+| battle commands `0x006F21B4` | `0x006F2BB4` | `0x006F2E1C` | none. The right half writes only r0–r3, ip, r8 and sb: r8 is set at `0x006F2E4C` before it is read, sb at `0x006F2530`, and the code after the loop reads neither |
+| targets loop 1 `0x0098E1B0` | `0x0098E9A8` | `0x0098EA58` | **changed**: the census span (`0x0098EA48` → `0x0098EA58`) skips the `str r0,[sp,#0x164]` of the first turn. The hook fires in the second turn instead (r4 = 1 only), and sets r4 = 2 and r5 = 0x100 as the loop leaves them |
+| targets loop 2 `0x0098E1B0` | `0x0098FC00` | `0x0098FCBC` | the same way, r4 = 2; the resume is the epilogue |
+| dialogue `0x007EE378` | `0x007EE610` | `0x007EE7A4` | kept: the dialogue's captures are byte-identical (below) |
+
+The 2D batches' right-eye begin (`0x0092F9A0`) writes the eye offset at
+`batch+0xD4`; nothing begins the left eye in those functions, but with the
+slider at 0 the offset is 0 for both, and the captures do not change.
+
+**Dropped: the right eye's clear** (`0x00916830` in `0x009167C0`). Tried as a
+stop on the clear `0x009165D8` (r1 = 2, returning to `0x00916838`): captures
+stayed identical, but on the hardware renderer at 3× the Fiend's Cauldron ran
+2–3 times slower (1.7–2.7 s against 0.8–1.05 s per 300 frames; with the clear
+kept, 1.07 s). The bottom screen draws into the right eye's VRAM, so the clear
+is likely what keeps that memory on the GPU. It costs little on the
+CPU, so it stays.
+
+Any other switch to target 2 in Single View is logged once per caller
+(`RUST_LOG=stereo=info`: "the right eye is still switched to from lr ..."),
+and its draws are still dropped by `RIGHT_EYE`.
+
+### Results
+
+kiutrace (release, `KIUTRACE_LIB` the installed recompiled DLL, software
+renderer), `Downloads/kiu.cci`, the hooks of the benchmark script (`wide`,
+`hud`, `narrtop`, `portraits`, `mirror`, `pausetop`), against `origin/main`
+(`e56786f`'s code) built the same way. Each state: `checkcode`, 2 frames,
+`calls 0x0091658C 4 24` (the switch's second instruction, which runs only
+when no hook skipped the call), then shots at frames 30 and 60.
+
+| State | Scene | Right-eye switches per 4 frames, main | Single View |
+|---|---|---|---|
+| RecompLauncher 1 | Ch8 air, scripted | `0099F4C4`×4, `006F2BB4`×8, `0098E9A8`×4, `0098FC00`×4, `0060D748`×4, `00725868`×4 | 0 |
+| RecompLauncher 2 | dialogue | `007EE610`×4, `0060D748`×4, `00725868`×4 | 0 |
+| RecompLauncher 3 | Fiend's Cauldron | `00A35A68`×4, `00725868`×4 | 0 |
+| RecompLauncher 3, `cauldron` (on top) | Cauldron, hint shown and hidden | `00A35A68`, `00725868` | 0 |
+| RecompLauncher 4 | land battle; then Pause, then the Retreat Dialog | as slot 1 (`006F2BB4`×4) | 0 |
+| UprisingHack 1 | as RecompLauncher 1 | as slot 1 | 0 |
+| UprisingHack 2, 3 | as RecompLauncher 2, 3 | as 2, 3 | 0 |
+| UprisingHack 4 | (no top 3D) | none | 0 |
+| UprisingHack 5 | battle | `0099F4C4`, `0098E9A8`, `0098FC00`, `0060D748`, `00725868` | 0 |
+| UprisingHack 8 | free-flight air | `0099F4C4`×8, `006F2BB4`×4, `0060D748`×4, `00725868`×4 | 0 |
+| UprisingHack 9 | menu | `00A35A68`×4, `00725868`×4 | 0 |
+
+No new caller was logged in any state. RecompLauncher 5–9 and UprisingHack
+6–7 were saved by Zakuro 0.2.30/0.2.32 and no longer load, in either build.
+
+Captures: all 56 (top and bottom, frames 30 and 60 of every state, Pause, the
+Retreat Dialog twice, the Cauldron with and without its hint) are
+byte-identical to main's. The hint does draw (hiding it changes the top), so
+`HINT_CAMERA[1]` alone places it. The bottom is identical too.
