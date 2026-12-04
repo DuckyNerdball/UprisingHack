@@ -1,0 +1,32 @@
+# Declared Layer rules for every width
+
+A Screen on the top screen has to hold its shape anywhere from 4:3 (320 wide) to 32:9 (853 wide), and the layout editor that arranges it felt fragile. Four separate rulebooks decided how a Screen followed the width. Pause used an anchor and a scale mode per part. The Fiend's Cauldron used `Fit`, authored for 427 wide. Scripted Menu edits were 400×240 boxes whose edge `seat_override` guessed from where they sat, so a box 2 px from an edge slid at 21:9. Chapter Select and the Armory were laid out in Rust, and an editor move froze one of the boxes that code computed. Saved edits were keyed by Screen and part index, so a port change could move an edit onto the wrong Layer. The fingerprint and `SHIPPED_SECTIONS` code only kept that in check. The editor showed only the window's current width, and it had no snapping and no number fields outside Pause.
+
+We decided on one model for every Screen (decided with Patrick, 4 December 2026):
+
+- **Every Layer declares its rules.** It has a **Role** (Background, Board, Control, Information, Hint, Decoration), an **Anchor** (one of nine points on the window, or on its Board, plus a pixel offset) and a **Scale Mode** (Fixed or Fit). Backgrounds alone can also take Stretch, Cover or Tile, optionally mirrored. Nothing is guessed from position. Only Controls take clicks, and a Background is always at the back. A Role can be locked in the editor.
+- **A Board carries its Controls.** Controls inside it anchor to it, one level deep. This mostly replaces Linked folders, so folders only tidy the list.
+- **The committed `kiu/menu-layout.toml` is the source of truth.** It is built into the executable. This replaces [ADR 0005](0005-screen-transform-pipeline.md)'s "committed Rust remains the only source of truth". The data folder's copy is still for the editor only.
+- **Rust keeps only what rules cannot say, as a named Driver on a Layer.** Examples are Chapter Select's scrolling Row strip, the Cauldron's panel and dial riding the bar's value, and a List's Row pitch. The rules place the Layer, and the Driver moves things inside it. The width-dependent code in `menu_top.rs` (`chapter_top`, `armory_wide`, the Cauldron's `PARTS_SCALE`, Pause's `PlacementRule`s) becomes rules.
+- **Layouts are saved by name.** A Screen is saved by its glossary name and a Layer by a stable key. The key is the model name, plus the node for a node Layer, or a fixed port name for a Layer with no model, with `#2`, `#3` for repeats. A save only holds what was changed, so untouched Layers follow the port. A saved key the port no longer has is listed as missing and applies to nothing. Index-keyed files are converted once on load, and the fingerprint machinery goes.
+- **One editor window for every Screen.** It gets a **Preview Width** (4:3, 5:3, 16:9, 21:9, 32:9 or the window), which renders the top screen at that shape letterboxed in the window, with input still mapped. It also gets **Check all widths**, which sweeps 320 to 853 and flags overlapping Controls, Layers off the screen and Controls outside their Board. An optional onion skin shows outlines at other widths.
+- **Alignment.** Smart guides snap to the window's, the Board's and other Layers' edges and centres, and Alt turns them off. Each Screen has a **Safe Margin**, which edge snapping lands on. Align and distribute work on a selection. An inspector has Role, a 3×3 Anchor picker, offset, size and Scale Mode as fields. A snap also sets the Anchor.
+- **Tests.** The same all-widths check runs as a `cargo test` over the committed layout, so a layout that breaks at some width fails CI.
+
+## Status
+
+Accepted, 4 December 2026. Not built yet.
+
+## Considered options
+
+- **Keep inferring the edge from position.** Rejected: it is the drift this ADR exists to remove, and it can't say "centred" or "8 px from the right".
+- **Keep Rust layouts for the rearranged Screens and put the editor on top.** Rejected: an editor move freezes a computed box, and the same drag means a different thing on each Screen.
+- **Ghost outlines only, instead of a real Preview Width.** Rejected as the main preview: it shows boxes, not what the Screen looks like. It is kept as the onion skin.
+- **A grid.** Rejected in favour of smart guides and the Safe Margin.
+
+## Consequences
+
+- Migration goes one Screen at a time, as in ADR 0005. A Screen's Rust layout is deleted only when its rules pass the all-widths check and its `kiutrace` scenario.
+- Existing layouts load with the Anchor that `seat_override` implies today, so nothing moves on the first day.
+- 4:3 ([issue #106](https://github.com/patricksmill/UprisingHack/issues/106)) needs the top width's lower clamp (`lib.rs`, 400) to reach 320 before Preview Width offers it.
+- `docs/agents/screen-transform.md`'s Editor and Committed layout sections are rewritten as each piece lands.

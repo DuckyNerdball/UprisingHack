@@ -108,6 +108,18 @@ _Avoid_: Pin, origin, alignment
 How a Layer's size follows the window: Fixed (its own size), Fit (shrinks evenly when there is no room, keeping its shape). Backgrounds alone also take Stretch (fill the window, out of shape), Cover (grow evenly to fill it, cropping the overflow) and Tile (repeat at its own size from its Anchor, optionally mirrored).
 _Avoid_: Resize mode, fill (for anything but a Background)
 
+**Driver**:
+Port code attached to a Layer that moves what is inside it where rules can't: Chapter Select's scrolling Row strip, the Fiend's Cauldron's panel and dial riding the bar's value. The Layer's rules place it; the Driver works within that box ([ADR 0019](docs/adr/0019-declared-layer-rules-for-every-width.md)).
+_Avoid_: Script, controller, custom layout
+
+**Safe Margin**:
+A Screen's inset from the window's edges, which snapping to an edge lands on.
+_Avoid_: Padding, safe area, gutter
+
+**Preview Width**:
+The top-screen shape the layout editor renders a Screen at (4:3, 5:3, 16:9, 21:9, 32:9 or the window's own), letterboxed in the window, so a layout can be edited at any width.
+_Avoid_: Viewport, preview mode, aspect preview
+
 ### Input
 
 **PC Preferences**:
