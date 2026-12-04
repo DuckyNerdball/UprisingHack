@@ -142,7 +142,9 @@ fn main() {
     let direct = std::env::var_os("KIUTRACE_DIRECT").is_some();
     let device = direct.then(|| std::sync::Arc::new(zakuro_gpu::SharedDevice::new().expect("create the shared GPU device")));
     let data_dir = std::env::var_os("KIUTRACE_DATA_DIR").map(PathBuf::from);
-    let config = Config { hardware_renderer: scale > 0, resolution: scale.max(1), device, find_recompiled: false, new3ds, recompiled, data_dir, ..Config::default() };
+    // KIUTRACE_LANGUAGE=<n> the console's language, as the frontend's picker sets it (0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish)
+    let language = std::env::var("KIUTRACE_LANGUAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(Config::default().language);
+    let config = Config { language, hardware_renderer: scale > 0, resolution: scale.max(1), device, find_recompiled: false, new3ds, recompiled, data_dir, ..Config::default() };
     let mut system = loader::load(&args[1], config).unwrap_or_else(|error| {
         eprintln!("could not load {}: {error}", args[1]);
         std::process::exit(1);
