@@ -133,7 +133,7 @@ An action that does all its work when its input goes down, so a Wheel Notch can 
 _Avoid_: One-shot, trigger action
 
 **Dodge**:
-A Tap Action that makes Pit dash the way the movement input points, backward when none is held, as a flick of the Circle Pad would, in Land Battles and Air Battles alike. Timed against an attack, the dash dodges it.
+A Tap Action that makes Pit dash the way the movement input points, as a flick of the Circle Pad does in a Land Battle and a quick reversal of it does in an Air Battle. With no movement held, Pit dashes backward on land and the way he last moved in the air. Timed against an attack, the dash dodges it.
 _Avoid_: Dash button, Roll, Flick
 
 **Synthetic Touch**:
