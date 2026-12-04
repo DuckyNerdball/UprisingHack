@@ -206,6 +206,8 @@ struct EditorSnapshot {
     layers: Vec<[f32; 4]>,
     /// each Scripted Menu layer's own rule, none for one not edited.
     rules: Vec<Option<LayerRule>>,
+    /// the Screen's Safe Margin.
+    margin: f32,
     visibility: Vec<bool>,
     order: Vec<usize>,
     folders: Vec<EditorFolder>,
@@ -933,6 +935,7 @@ impl Menus {
         let before = EditorSnapshot {
             layers: layers.iter().map(|&(_, to)| to).collect(),
             rules: self.editor_rules.clone(),
+            margin: self.safe_margin(),
             visibility: visibility.clone(),
             order: self.editor_order.clone(),
             folders: folders.clone(),
@@ -1312,6 +1315,13 @@ impl Menus {
         ui.separator();
     }
 
+    /// sets the edited Screen's Safe Margin.
+    fn keep_margin(&mut self, margin: f32) {
+        let Some(screen) = self.editor_screen else { return };
+        self.editor_margins.retain(|&(kept, _)| kept != screen);
+        if margin != crate::layout_file::SAFE_MARGIN { self.editor_margins.push((screen, margin)); }
+    }
+
     /// the edited Screen's Safe Margin, the default when none is set.
     fn safe_margin(&self) -> f32 {
         self.editor_screen.and_then(|screen| self.editor_margins.iter().find(|&&(kept, _)| kept == screen).map(|&(_, margin)| margin))
@@ -1327,10 +1337,9 @@ impl Menus {
             let mut margin = self.safe_margin();
             ui.horizontal(|ui| {
                 ui.label("Safe Margin");
-                if ui.add(egui::DragValue::new(&mut margin).range(0.0..=40.0).speed(0.25).suffix(" px")).on_hover_text("Edge snapping lands this far in from the window's edges, on this Screen.").changed() {
-                    self.editor_margins.retain(|&(kept, _)| kept != screen);
-                    if margin != crate::layout_file::SAFE_MARGIN { self.editor_margins.push((screen, margin)); }
-                }
+                let field = ui.add(egui::DragValue::new(&mut margin).range(0.0..=40.0).speed(0.25).suffix(" px")).on_hover_text("Edge snapping lands this far in from the window's edges, on this Screen.");
+                began |= starts_edit(&field);
+                if field.changed() { let _ = screen; self.keep_margin(margin); }
             });
         }
         let Some(index) = self.editor_layer else { return false };
@@ -1533,6 +1542,7 @@ impl Menus {
                     if was != is { actions.push(Action::EditorLayerVisible(index, was)); }
                 }
                 if snapshot.order != before.order { actions.push(Action::EditorLayerOrder(snapshot.order.clone())); }
+                if snapshot.margin != before.margin { self.keep_margin(snapshot.margin); }
                 self.keep_folders(snapshot.folders);
                 self.keep_names(snapshot.names);
                 return;

@@ -60,6 +60,10 @@ pub struct SavedLayerEntry {
     pub size: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScaleMode>,
+    /// in the data folder's file, `true` takes the port's rule away: the
+    /// layer follows the port's layout again (an edit undone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmoved: Option<bool>,
 }
 
 /// the rule fields of an entry, all or none.
@@ -79,7 +83,7 @@ impl SavedLayerEntry {
     }
 
     fn is_empty(&self) -> bool {
-        self.name.is_none() && self.visible.is_none() && self.geometry().is_none()
+        self.name.is_none() && self.visible.is_none() && self.geometry().is_none() && self.unmoved.is_none()
     }
 
     /// its rule, with the Role the port gives the layer when it names none.
@@ -317,6 +321,8 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
             let mut entry = SavedLayerEntry { key: key.to_owned(), ..SavedLayerEntry::default() };
             // a rule is only ever replaced: the editor has no way back to none
             if a.geometry().is_some() && a.geometry() != b.geometry() { entry.set_geometry(a.geometry()); }
+            // an edit undone back to the port's layout
+            if a.geometry().is_none() && b.geometry().is_some() { entry.unmoved = Some(true); }
             if a.visible.unwrap_or(true) != b.visible.unwrap_or(true) { entry.visible = Some(a.visible.unwrap_or(true)); }
             if a.name != b.name { entry.name = Some(a.name.clone().unwrap_or_default()); }
             if !entry.is_empty() { edit.layers.push(entry); }
@@ -357,6 +363,7 @@ pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> 
             });
             let entry = &mut saved.layers[at];
             if change.geometry().is_some() { entry.set_geometry(change.geometry()); }
+            if change.unmoved == Some(true) { entry.set_geometry(None); }
             if let Some(visible) = change.visible { entry.visible = (!visible).then_some(false); }
             if let Some(name) = &change.name { entry.name = Some(name.clone()).filter(|name| !name.is_empty()); }
         }
@@ -448,6 +455,21 @@ mod tests {
         let (merged, _) = to_runtime(&overlay(&later, &edits));
         assert!(merged.overrides.iter().any(|&(at, part, _)| (at, part) == (screen, 2)), "the port's new move is kept");
         assert!(merged.overrides.iter().any(|&(at, part, rule)| (at, part) == (screen, 0) && rule.offset == edited.overrides[0].2.offset));
+    }
+
+    /// an edit undone back to the port's layout is saved as such, and the
+    /// port's rule is gone from the merged layout.
+    #[test]
+    fn an_undone_edit_takes_the_ports_rule_away() {
+        let base = from_runtime(&sample(), &[]);
+        let (screen, first, _) = main_menu();
+        let mut undone = sample();
+        undone.overrides.clear();
+        let full = from_runtime(&undone, &[]);
+        let edits = diff(&full, &base);
+        assert_eq!(edits[0].layers.iter().find(|entry| entry.key == first).unwrap().unmoved, Some(true));
+        let (merged, _) = to_runtime(&overlay(&base, &edits));
+        assert!(!merged.overrides.iter().any(|&(at, part, _)| (at, part) == (screen, 0)));
     }
 
     #[test]
