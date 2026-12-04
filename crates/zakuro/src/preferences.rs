@@ -420,6 +420,21 @@ mod tests {
         }
     }
 
+    /// a settings file from when Subtitles was a PC Preference still loads,
+    /// its other Presentation choices kept: the game's own option decides now.
+    #[test]
+    fn the_old_subtitles_preference_is_ignored() {
+        let text = "[pc.presentation]
+hud_scale = 0.9
+portrait_scale = 0.5
+land_camera_distance = 1.25
+field_of_view = 1.0
+subtitles = false
+";
+        let settings = Settings::parse(text).unwrap();
+        assert_eq!(settings.pc.presentation, Presentation { hud_scale: 0.9, ..Presentation::default() });
+    }
+
     /// a settings file from before the PC Preferences keeps its choices,
     /// its changed console keys carried over as actions where they have one
     /// meaning and listed for review where not.

@@ -28,7 +28,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - Dual screen mode for the 3DS's two screens, in a choice of arrangements ([see below](#original-layout)).
 - Starting a new file looks right on PC: the profile card shows its numeral and zodiac sign, the birthday picker sits beside the card where you can click it, and the How to Play video can be skipped.
 - Chapter Select and Fiend's Cauldron fit a PC screen, with full records, a corner hearts pouch and a clean Move Out! fade. The Armory and Treasure Hunt use the 3DS's two screens for now.
-- HUD, reticle and portrait size, camera distance and field of view settings settings. The game's own Subtitles option (Options > Other) also hides the dialogue line on the top screen when Off.
+- HUD, reticle and portrait size, camera distance and field of view settings. The dialogue line follows the game's own Subtitles option (Options > Other): Upper and Lower show it (Lower also on the top screen), Off hides it on both screens and keeps the voices.
 - Sharp text: without a dumped system font, the stand-in font is drawn from outlines on the GPU, so it stays smooth when scaled up.
 
 ### Performance

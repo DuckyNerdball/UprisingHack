@@ -4519,14 +4519,21 @@ fn start_portraits(system: &mut System) -> bool {
 
 /// the game's own Subtitles option (Options > Other, and Pause in battle):
 /// Upper, Lower or Off, kept in the save's flags at
-/// `[0x00D636C4] + 0x16278 + 0x170`, bits 0x400 and 0x800, both clear for
-/// Off (its A, 0x002E5448, writes them). Without a save yet, on.
+/// `[0x00D636C4] + 0x16278 + 0x170`, bit 0x400 Upper (the game draws the
+/// line on the top screen), 0x800 Lower (on the bottom screen), both clear
+/// for Off (its A, 0x002E5448, writes them). Without a save yet, Lower.
 const SAVE_SUBTITLES: u32 = 0x16278 + 0x170;
-const SUBTITLES_SHOWN: u32 = 0xC00;
+const SUBTITLES_UPPER: u32 = 0x400;
+const SUBTITLES_LOWER: u32 = 0x800;
+
+fn subtitles_flags(system: &mut System) -> u32 {
+    let save = read_fixed(system, SAVE);
+    if save == 0 || !system.memory.is_readable(save + SAVE_SUBTITLES, 4) { return SUBTITLES_LOWER; }
+    read_word(system, save + SAVE_SUBTITLES) & (SUBTITLES_UPPER | SUBTITLES_LOWER)
+}
 
 fn subtitles_on(system: &mut System) -> bool {
-    let save = read_fixed(system, SAVE);
-    save == 0 || !system.memory.is_readable(save + SAVE_SUBTITLES, 4) || read_word(system, save + SAVE_SUBTITLES) & SUBTITLES_SHOWN != 0
+    subtitles_flags(system) != 0
 }
 
 /// with the subtitles off, returns from drawing the narration's line, the
@@ -4544,7 +4551,8 @@ fn hide_subtitles(system: &mut System) {
 /// starts drawing the narration's line on the top screen, centred at its
 /// bottom, when a line is shown.
 fn start_narration(system: &mut System) {
-    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top) && subtitles_on(system);
+    // on Upper the game draws the line on the top screen itself: only Lower's needs the copy
+    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top) && subtitles_flags(system) & SUBTITLES_LOWER != 0;
     let Some(context) = context(system).filter(|_| on) else { return };
     let message = context + NARRATION;
     let mut head = [0u8; 0x24];
@@ -5537,6 +5545,8 @@ mod tests {
             system.cpu.regs[15] = DRAW_MESSAGE_LINE;
             hide_subtitles(&mut system);
             assert_eq!(system.cpu.regs[15] == back, skipped, "flags {flags:X}, message {message:08X}");
+            // the top screen's copy is only for Lower: Upper's line is already there
+            assert_eq!(subtitles_flags(&mut system) & SUBTITLES_LOWER != 0, flags == 0x800, "flags {flags:X}");
         }
     }
 
