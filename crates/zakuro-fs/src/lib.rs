@@ -6,6 +6,7 @@ pub mod dlp;
 pub mod exefs;
 pub mod layered;
 pub mod lz77;
+pub mod menu;
 pub mod ncch;
 pub mod ncsd;
 pub mod patch;
@@ -77,6 +78,9 @@ pub enum FsError {
 
     #[error("path not found in RomFS: {0}")]
     PathNotFound(String),
+
+    #[error("malformed menu archive: {0}")]
+    BadMenu(&'static str),
 
     #[error("malformed patch: {0}")]
     BadPatch(&'static str),

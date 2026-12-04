@@ -64,7 +64,7 @@ def lz11_decompress(d):
 def lz11_compress(d):
     """greedy, 32 candidates a position: valid LZ11, not Nintendo's bytes"""
     n = len(d)
-    out = bytearray([0x11]) + (n.to_bytes(3, "little") if n < 0x1000000 else bytes(3) + n.to_bytes(4, "little"))
+    out = bytearray([0x11]) + (n.to_bytes(3, "little") if 0 < n < 0x1000000 else bytes(3) + n.to_bytes(4, "little"))
     heads = {}
     i = 0
     while i < n:
