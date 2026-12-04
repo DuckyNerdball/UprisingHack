@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
-    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, LayerRule,
-    NavigationDirection, NavigationLink, Role, ScaleMode,
+    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, DialogRules, LayerRule,
+    LoadingRules, NavigationDirection, NavigationLink, Role, RuledLayers, ScaleMode,
 };
 
 use crate::menus::{EditorFolder, EditorName};
@@ -153,6 +153,8 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
     let mut scripted = Scripted::default();
     let mut missing = Vec::new();
     for saved in screens {
+        // a Rust-placed Screen's Layers are read by `ruled_from`
+        if RULED_SCREENS.contains(&saved.screen.as_str()) { continue; }
         let Some(screen) = scripted_screen_named(&saved.screen) else {
             log::warn!("menu-layout.toml names a Screen the port has not, {:?}; kept, applied to nothing", saved.screen);
             missing.push(saved.clone());
@@ -396,6 +398,43 @@ pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> 
     }
     screens.retain(|saved| *saved != SavedScreen { screen: saved.screen.clone(), ..SavedScreen::default() });
     screens
+}
+
+/// the Rust-placed Screens kept by name beside the Scripted Menus, each
+/// Layer a whole rule (ADR 0019, step 5).
+pub const RULED_SCREENS: [&str; 2] = [LoadingRules::SCREEN, DialogRules::SCREEN];
+
+/// a Rust-placed Screen's Layers as a whole layout entry, every Layer's
+/// rule by key.
+pub fn ruled_saved<T: RuledLayers>(rules: &T) -> SavedScreen {
+    let layers = T::LAYERS.iter().zip(rules.rules()).map(|(&(key, _), rule)| SavedLayerEntry {
+        key: key.to_owned(),
+        visible: (!rule.visible).then_some(false),
+        role: Some(rule.role),
+        anchor: Some(rule.anchor),
+        offset: Some(rule.offset),
+        size: Some(rule.size),
+        scale: Some(rule.scale),
+        ..SavedLayerEntry::default()
+    }).collect();
+    SavedScreen { screen: T::SCREEN.to_owned(), layers, ..SavedScreen::default() }
+}
+
+/// a Rust-placed Screen's rules from a whole layout: each Layer's saved
+/// rule by key, the port's own default where it has none.
+pub fn ruled_from<T: RuledLayers>(screens: &[SavedScreen]) -> T {
+    let mut rules = T::default();
+    let Some(saved) = screens.iter().find(|saved| saved.screen == T::SCREEN) else { return rules };
+    for entry in &saved.layers {
+        let Some(index) = T::LAYERS.iter().position(|&(key, _)| key == entry.key) else {
+            log::warn!("menu-layout.toml names a Layer {} has not, {:?}; applied to nothing", T::SCREEN, entry.key);
+            continue;
+        };
+        let port = rules.rule(index);
+        let rule = entry.rule(port.role).unwrap_or(LayerRule { visible: entry.visible.unwrap_or(port.visible), ..port });
+        rules.set_rule(index, rule);
+    }
+    rules
 }
 
 /// an index-keyed layout's 400-wide box as the rule it is now (ADR 0019).

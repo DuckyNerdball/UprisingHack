@@ -286,42 +286,6 @@ anchor_y = 0.0
 scale = "Narrow"
 visible = true
 
-[dialog.span]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    240.0,
-]
-to = [
-    0.0,
-    0.0,
-    400.0,
-    240.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Stretch"
-visible = true
-
-[dialog.panel]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    240.0,
-]
-to = [
-    40.0,
-    0.0,
-    320.0,
-    240.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
 [[cauldron]]
 from = [
     36.0,
@@ -521,78 +485,6 @@ visible = true
 
 [cauldron.scale.Fit]
 design_width = 427.0
-
-[[loading]]
-from = [
-    0.0,
-    181.0,
-    400.0,
-    59.0,
-]
-to = [
-    0.0,
-    181.0,
-    400.0,
-    59.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Stretch"
-visible = true
-
-[[loading]]
-from = [
-    0.0,
-    181.0,
-    400.0,
-    59.0,
-]
-to = [
-    86.63135,
-    196.55556,
-    201.12993,
-    29.666666,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[[loading]]
-from = [
-    164.6,
-    73.3,
-    64.0,
-    64.0,
-]
-to = [
-    180.58334,
-    83.0,
-    48.0,
-    48.0,
-]
-anchor = 1.0
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[[loading]]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    230.0,
-]
-to = [
-    -4.263886,
-    36.444443,
-    183.11111,
-    131.61113,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
 
 [[screens]]
 screen = "File Select"
@@ -3602,3 +3494,93 @@ size = [
     21.0,
 ]
 scale = "Fit"
+
+[[screens]]
+screen = "Retreat Dialog"
+
+[[screens.layers]]
+key = "dimming"
+role = "Background"
+anchor = "top-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "panel"
+role = "Board"
+anchor = "top-centre"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fixed"
+
+[[screens]]
+screen = "Midstage Loading"
+
+[[screens.layers]]
+key = "tip-bar"
+role = "Board"
+anchor = "top-span"
+offset = [
+    0.0,
+    181.0,
+]
+size = [
+    400.0,
+    59.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "tip"
+role = "Information"
+anchor = "top-share:0.4679908"
+offset = [
+    -6.438011,
+    196.55556,
+]
+size = [
+    201.12993,
+    29.666666,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "loading-orb"
+role = "Decoration"
+anchor = "top-share:0.57145834"
+offset = [
+    -20.57,
+    83.0,
+]
+size = [
+    48.0,
+    48.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "midstage-progress"
+role = "Information"
+anchor = "top-share:0.21822917"
+offset = [
+    -51.59537,
+    36.444443,
+]
+size = [
+    183.11111,
+    131.61113,
+]
+scale = "Fixed"

@@ -15,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver};
 use egui::{Align, Color32, Layout, RichText, Vec2};
 use winit::keyboard::KeyCode;
 use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, ScaleMode, Vertical};
-use zakuro_core::aim_mouse::{CauldronRules, DialogRules, LoadingRules, NavigationDirection, PauseRules, PlacementRule, RuleScale};
+use zakuro_core::aim_mouse::{CauldronRules, NavigationDirection, PauseRules};
 use zakuro_core::services::keyboard::Request;
 
 use crate::library::{Game, Library, ICON_SIZE};
@@ -25,12 +25,12 @@ use crate::settings::{
 };
 
 /// the rules of the Screen the layout editor edits, which pick its window.
+/// A Screen whose Layers have rules (a Scripted Menu, the Retreat Dialog,
+/// the Midstage Loading) has none and is edited in the Menu editor window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EditorRules {
     Pause(PauseRules),
-    RetreatDialog(DialogRules),
     Cauldron(CauldronRules),
-    Loading(LoadingRules),
 }
 
 /// a game's Mods as its Mod List shows them
@@ -144,12 +144,8 @@ pub enum Action {
     CheatsFolder,
     /// the pause layout rules as the editor left them.
     PauseRules(PauseRules),
-    /// the Retreat Dialog's rules, edited.
-    DialogRules(DialogRules),
     /// the Fiend's Cauldron's rules, edited.
     CauldronRules(CauldronRules),
-    /// the Midstage Loading's rules, edited.
-    LoadingRules(LoadingRules),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -1160,16 +1156,6 @@ impl Menus {
                 self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
                 return NavigationEditorResponse::default();
             }
-            Some(EditorRules::Loading(loading)) => {
-                let list = self.loading_editor(ctx, loading, &layers, &visibility, actions);
-                self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
-                return NavigationEditorResponse::default();
-            }
-            Some(EditorRules::RetreatDialog(dialog)) => {
-                self.dialog_editor(ctx, dialog, actions);
-                self.editor_history(before, folders, edited, undo, redo, actions);
-                return NavigationEditorResponse::default();
-            }
             Some(EditorRules::Pause(pause)) => Some(pause),
             None => None,
         };
@@ -1649,42 +1635,6 @@ impl Menus {
     /// the Retreat Dialog's window: its dimming and its panel (box, buttons
     /// and words) as rules, then saved, reset or exported as Rust and a
     /// change request.
-    fn dialog_editor(&mut self, ctx: &egui::Context, mut rules: DialogRules, actions: &mut Vec<Action>) {
-        let mut window_open = true;
-        let (mut changed, mut save) = (false, false);
-        let mut message = None;
-        let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
-        egui::Window::new("Menu editor — Retreat Dialog").id(egui::Id::new("menu_editor_dialog")).open(&mut window_open).default_width(420.0).show(ctx, |ui| {
-                self.preview_widths(ui);
-            ui.label(RichText::new("Edits apply live. The panel carries the box, its buttons and its words.").weak());
-            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                changed |= rule_editor(ui, "span", &mut rules.span);
-                changed |= rule_editor(ui, "panel", &mut rules.panel);
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Save layout").on_hover_text("Write the Retreat Dialog's rules with the rest of the layout to menu-layout.toml.").clicked() {
-                    save = true;
-                }
-                if ui.button("Reset").clicked() {
-                    rules = DialogRules::default();
-                    changed = true;
-                }
-                if ui.button("Export Rust + change request").clicked() {
-                    let text = format!("// Retreat Dialog layout rules\n{}\n// Change request\n{}\n", rules.rust_fragment(), rules.change_request());
-                    message = Some(match std::fs::write("menu-layout-export.txt", text) {
-                        Ok(()) => "Wrote menu-layout-export.txt".to_owned(),
-                        Err(error) => format!("Could not write menu-layout-export.txt: {error}"),
-                    });
-                }
-            });
-        });
-        if !window_open { self.editor_open = false; }
-        if changed { actions.push(Action::DialogRules(rules)); }
-        if save { actions.push(Action::SaveLayout); }
-        if let Some(message) = message { self.message = Some(message); }
-    }
-
     /// the Fiend's Cauldron's window: its eight parts listed with Visible
     /// checkboxes, moved and resized on the canvas, then saved, reset or
     /// exported as Rust and a change request.
@@ -1720,46 +1670,6 @@ impl Menus {
         });
         if !window_open { self.editor_open = false; }
         if reset { actions.push(Action::CauldronRules(CauldronRules::default())); }
-        if save { actions.push(Action::SaveLayout); }
-        if let Some(message) = message { self.message = Some(message); }
-        list
-    }
-
-    /// the Midstage Loading's window: its four parts listed with Visible
-    /// checkboxes, moved and resized on the canvas, then saved, reset or
-    /// exported as Rust and a change request.
-    fn loading_editor(&mut self, ctx: &egui::Context, rules: LoadingRules, layers: &[(String, [f32; 4])], visibility: &[bool], actions: &mut Vec<Action>) -> LayerListResponse {
-        let mut window_open = true;
-        let (mut save, mut reset) = (false, false);
-        let mut message = None;
-        let mut list = LayerListResponse::default();
-        let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
-        egui::Window::new("Menu editor — Midstage Loading").id(egui::Id::new("menu_editor_loading")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
-                self.preview_widths(ui);
-            ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Edits apply live.").weak());
-            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                // the loading is not a Scripted Menu, so it keeps no folders
-                list = self.editor_layer_list(ui, layers, visibility, &mut Vec::new(), actions);
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Save layout").on_hover_text("Write the Midstage Loading's rules with the rest of the layout to menu-layout.toml.").clicked() {
-                    save = true;
-                }
-                if ui.button("Reset").clicked() {
-                    reset = true;
-                }
-                if ui.button("Export Rust + change request").clicked() {
-                    let text = format!("// Midstage Loading layout rules\n{}\n// Change request\n{}\n", rules.rust_fragment(), rules.change_request());
-                    message = Some(match std::fs::write("menu-layout-export.txt", text) {
-                        Ok(()) => "Wrote menu-layout-export.txt".to_owned(),
-                        Err(error) => format!("Could not write menu-layout-export.txt: {error}"),
-                    });
-                }
-            });
-        });
-        if !window_open { self.editor_open = false; }
-        if reset { actions.push(Action::LoadingRules(LoadingRules::default())); }
         if save { actions.push(Action::SaveLayout); }
         if let Some(message) = message { self.message = Some(message); }
         list
@@ -3753,38 +3663,6 @@ mod tests {
         assert_eq!(editor.layers[1].1, [10.0, 10.0, 80.0, 40.0], "the hidden layer moved");
     }
 
-}
-
-/// one rule's visibility, source and target boxes, its anchor and its
-/// scale mode.
-fn rule_editor(ui: &mut egui::Ui, name: &str, rule: &mut PlacementRule) -> bool {
-    let mut changed = false;
-    ui.collapsing(name, |ui| {
-        changed |= ui.checkbox(&mut rule.visible, "Visible").changed();
-        changed |= vec4(ui, "from", &mut rule.from);
-        changed |= vec4(ui, "to", &mut rule.to);
-        ui.horizontal(|ui| {
-            ui.label("anchor");
-            changed |= ui.add(egui::DragValue::new(&mut rule.anchor).speed(0.01)).changed();
-        });
-        egui::ComboBox::from_id_salt(name).selected_text(format!("{:?}", rule.scale)).show_ui(ui, |ui| {
-            changed |= ui.selectable_value(&mut rule.scale, RuleScale::Fixed, "Fixed").changed();
-            changed |= ui.selectable_value(&mut rule.scale, RuleScale::Narrow, "Narrow").changed();
-            changed |= ui.selectable_value(&mut rule.scale, RuleScale::Stretch, "Stretch").changed();
-        });
-    });
-    changed
-}
-
-fn vec4(ui: &mut egui::Ui, label: &str, values: &mut [f32; 4]) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(label);
-        for value in values.iter_mut() {
-            changed |= ui.add(egui::DragValue::new(value).speed(1.0)).changed();
-        }
-    });
-    changed
 }
 
 /// each layer's name and whether it is drawn, with a Visible checkbox that

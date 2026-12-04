@@ -161,6 +161,14 @@ pub fn check(mut at: impl FnMut(f32) -> Vec<CheckedLayer>) -> Vec<Problem> {
     problems
 }
 
+/// Check all widths for a Rust-placed Screen (ADR 0019, step 5): its
+/// Layers, keyed by `keys`, where `rules` place them at every width.
+pub fn check_rules(keys: &[&str], rules: &[LayerRule]) -> Vec<Problem> {
+    check(|width| rules.iter().zip(keys).enumerate()
+        .map(|(index, (&rule, &key))| CheckedLayer::new(index, key.to_owned(), rule.role, rule.resolve(width), rule.visible, Some(rule), width))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

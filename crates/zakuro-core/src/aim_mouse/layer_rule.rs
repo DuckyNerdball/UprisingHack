@@ -363,6 +363,39 @@ impl LayerRule {
     }
 }
 
+impl LayerRule {
+    /// the target box as the Screen Transform draws a Rust-placed Screen:
+    /// laid out on a top screen `400 × widen` wide as shown, then squeezed
+    /// back across into the top screen's 400.
+    pub fn squeezed(self, widen: f32) -> [f32; 4] {
+        let widen = if widen.is_finite() && widen > 0.0 { widen } else { 1.0 };
+        let [x, y, w, h] = self.resolve(DESIGN_WIDTH * widen);
+        [x / widen, y, w / widen, h]
+    }
+}
+
+/// the Anchor across for a share of the room: an edge or the middle when
+/// it is one exactly, otherwise that share.
+pub fn horizontal_at(share: f32) -> Horizontal {
+    if share == 0.0 { Horizontal::Left } else if share == 0.5 { Horizontal::Centre } else if share == 1.0 { Horizontal::Right } else { Horizontal::Share(share) }
+}
+
+/// A Screen the port places in Rust rather than through a Scripted Menu's
+/// layout (ADR 0019, step 5): its Layers by key, each with a rule, kept
+/// under its name in `menu-layout.toml` like a Scripted Menu's.
+pub trait RuledLayers: Default {
+    /// its name in GLOSSARY.md's Screens table.
+    const SCREEN: &'static str;
+    /// each Layer's key in the layout file and label in the editor, by index.
+    const LAYERS: &'static [(&'static str, &'static str)];
+    fn rule(&self, index: usize) -> LayerRule;
+    fn set_rule(&mut self, index: usize, rule: LayerRule);
+
+    fn rules(&self) -> Vec<LayerRule> {
+        (0..Self::LAYERS.len()).map(|index| self.rule(index)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

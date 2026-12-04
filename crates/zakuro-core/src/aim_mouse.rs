@@ -20,8 +20,8 @@ use menu_top::MenuTop;
 pub use menu_top::{current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture,
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
-pub use layer_rule::{Anchor, LayerRule, Role, ScaleMode};
-pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LoadingRole, LoadingRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
+pub use layer_rule::{Anchor, LayerRule, Role, RuledLayers, ScaleMode};
+pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
 use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 
 /// Kid Icarus: Uprising, the USA cartridge.
@@ -2257,11 +2257,6 @@ impl AimMouse {
         self.transform.set_dialog_rules(rules);
     }
 
-    /// the Retreat Dialog's rules while the layout editor edits them.
-    pub fn editor_dialog_rules(&self) -> Option<DialogRules> {
-        (self.editor_screen() == Some(Screen::RetreatDialog)).then(|| self.dialog_rules())
-    }
-
     /// the Midstage Loading's editable placement rules.
     pub fn loading_rules(&self) -> LoadingRules {
         self.transform.loading_rules()
@@ -2283,40 +2278,89 @@ impl AimMouse {
         self.pause_on_top && self.editor_screen() == Some(Screen::MidstageLoading)
     }
 
-    /// the Midstage Loading's rules while the layout editor edits them.
-    pub fn editor_loading_rules(&self) -> Option<LoadingRules> {
-        self.editing_loading().then(|| self.loading_rules())
+    /// whether the layout editor edits the Retreat Dialog's Layers.
+    fn editing_dialog(&self) -> bool {
+        self.pause_on_top && self.editor_screen() == Some(Screen::RetreatDialog)
     }
 
-    /// the Midstage Loading's parts as editor layers, by LoadingRole, hidden
-    /// ones too, in pixels as shown.
-    fn loading_editor_layers(&self) -> Vec<(String, [f32; 4])> {
-        let boxes = self.loading_rules().boxes(self.widen);
-        LoadingRole::ALL.iter().zip(boxes).enumerate().map(|(index, (role, place))| {
-            let [x, y, width, height] = place.to;
-            (format!("{} #{index}", role.label()), [x * self.widen, y, width * self.widen, height])
-        }).collect()
+    /// the Rust-placed Screen whose Layer rules the layout editor edits
+    /// in the Menu editor window (ADR 0019, step 5), if it edits one.
+    pub(crate) fn editing_ruled(&self) -> Option<Ruled> {
+        if self.editing_loading() { Some(Ruled::Loading) } else if self.editing_dialog() { Some(Ruled::Dialog) } else { None }
     }
 
-    fn loading_editor_visibility(&self) -> Vec<bool> {
-        let rules = self.loading_rules();
-        LoadingRole::ALL.iter().map(|&role| rules.rule(role).visible).collect()
+    /// the name of the Rust-placed Screen the layout editor edits as
+    /// Layers with rules, in the Menu editor window, if it edits one.
+    pub fn editor_ruled_screen(&self) -> Option<&'static str> {
+        self.editing_ruled().map(Self::ruled_name)
     }
 
-    /// moves one of the Midstage Loading's parts to `to`, in pixels as shown.
-    fn set_loading_editor_layer(&mut self, index: usize, to: [f32; 4]) {
-        let Some(&role) = LoadingRole::ALL.get(index) else { return };
-        let mut rules = self.loading_rules();
-        let [x, y, width, height] = to;
-        rules.set_box(role, self.widen, [x / self.widen, y, width / self.widen, height]);
-        self.set_loading_rules(rules);
+    fn ruled_name(which: Ruled) -> &'static str {
+        match which {
+            Ruled::Loading => LoadingRules::SCREEN,
+            Ruled::Dialog => DialogRules::SCREEN,
+        }
     }
 
-    fn set_loading_editor_visible(&mut self, index: usize, visible: bool) {
-        let Some(&role) = LoadingRole::ALL.get(index) else { return };
-        let mut rules = self.loading_rules();
-        rules.rule_mut(role).visible = visible;
-        self.set_loading_rules(rules);
+    /// a Rust-placed Screen's Layer's rule, by the Screen's GLOSSARY.md
+    /// name and the Layer's key.
+    pub fn ruled_rule_named(&self, screen: &str, key: &str) -> Option<LayerRule> {
+        let which = Ruled::named(screen)?;
+        let index = Self::ruled_layers(which).iter().position(|&(kept, _)| kept == key)?;
+        self.ruled_rules(which).get(index).copied()
+    }
+
+    /// sets a Rust-placed Screen's Layer's rule by names; whether it has it.
+    pub fn set_ruled_rule_named(&mut self, screen: &str, key: &str, rule: LayerRule) -> bool {
+        let Some(which) = Ruled::named(screen) else { return false };
+        let Some(index) = Self::ruled_layers(which).iter().position(|&(kept, _)| kept == key) else { return false };
+        self.set_ruled_rule(which, index, rule);
+        true
+    }
+
+    /// a Rust-placed Screen's Layers: key and label, by index.
+    pub(crate) fn ruled_layers(which: Ruled) -> &'static [(&'static str, &'static str)] {
+        match which {
+            Ruled::Loading => LoadingRules::LAYERS,
+            Ruled::Dialog => DialogRules::LAYERS,
+        }
+    }
+
+    /// a Rust-placed Screen's rules, by index.
+    pub(crate) fn ruled_rules(&self, which: Ruled) -> Vec<LayerRule> {
+        match which {
+            Ruled::Loading => self.loading_rules().rules(),
+            Ruled::Dialog => self.dialog_rules().rules(),
+        }
+    }
+
+    pub(crate) fn set_ruled_rule(&mut self, which: Ruled, index: usize, rule: LayerRule) {
+        if index >= Self::ruled_layers(which).len() { return; }
+        match which {
+            Ruled::Loading => { let mut rules = self.loading_rules(); rules.set_rule(index, rule); self.set_loading_rules(rules); }
+            Ruled::Dialog => { let mut rules = self.dialog_rules(); rules.set_rule(index, rule); self.set_dialog_rules(rules); }
+        }
+    }
+
+    /// a Rust-placed Screen's Layers as editor layers: label and box, in
+    /// pixels as shown, hidden ones too.
+    pub(crate) fn ruled_editor_layers(&self, which: Ruled) -> Vec<(String, [f32; 4])> {
+        let width = 400.0 * self.widen;
+        Self::ruled_layers(which).iter().zip(self.ruled_rules(which)).enumerate()
+            .map(|(index, (&(_, label), rule))| (format!("{label} #{index}"), rule.resolve(width))).collect()
+    }
+
+    /// moves one of a Rust-placed Screen's Layers to `to`, in pixels as
+    /// shown, its Anchor and Scale Mode kept.
+    pub(crate) fn set_ruled_editor_layer(&mut self, which: Ruled, index: usize, to: [f32; 4]) {
+        let Some(rule) = self.ruled_rules(which).get(index).copied() else { return };
+        if !(to[2] > 0.0 && to[3] > 0.0) { return; }
+        self.set_ruled_rule(which, index, rule.moved_to(to, 400.0 * self.widen));
+    }
+
+    pub(crate) fn set_ruled_editor_visible(&mut self, which: Ruled, index: usize, visible: bool) {
+        let Some(rule) = self.ruled_rules(which).get(index).copied() else { return };
+        self.set_ruled_rule(which, index, LayerRule { visible, ..rule });
     }
 
     /// caps a Screen at 60, the title's own frames only, or returns it to
@@ -5199,6 +5243,22 @@ fn shrink_reticle(system: &mut System) {
     system.memory.write_bytes(at, &size.to_le_bytes());
 }
 
+/// the Rust-placed Screens whose Layers have rules the Menu editor edits
+/// (ADR 0019, step 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ruled {
+    Loading,
+    Dialog,
+}
+
+impl Ruled {
+    const ALL: [Ruled; 2] = [Ruled::Loading, Ruled::Dialog];
+
+    fn named(name: &str) -> Option<Ruled> {
+        Ruled::ALL.into_iter().find(|&which| AimMouse::ruled_name(which) == name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5771,7 +5831,7 @@ mod tests {
         assert_eq!(aim_mouse.pause_menu_touch(11, 135.0, 170.0), Some((95.0, 170.0)));
 
         let mut dialog = DialogRules::default();
-        dialog.panel.to = [100.0, 20.0, 160.0, 120.0];
+        dialog.panel = LayerRule::new(Role::Board, Anchor::TOP_LEFT, [100.0, 20.0], [160.0, 120.0], ScaleMode::Fixed, true);
         aim_mouse.set_dialog_rules(dialog);
         assert_eq!(aim_mouse.pause_menu_touch(11, 147.5, 105.0), Some((95.0, 170.0)));
         assert_eq!(aim_mouse.pause_menu_touch(11, 135.0, 170.0), None, "outside the moved panel");
@@ -5796,14 +5856,15 @@ mod tests {
         let mut aim_mouse = AimMouse { transform, pause_on_top: true, ..AimMouse::default() };
         let names: Vec<String> = aim_mouse.editor_layers().into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["Tip bar #0", "Tip #1", "Loading orb #2", "Midstage Progress #3"]);
-        assert!(aim_mouse.editor_loading_rules().is_some() && aim_mouse.editor_scripted_index().is_none());
+        assert!(aim_mouse.editor_ruled_screen() == Some("Midstage Loading") && aim_mouse.editor_scripted_index().is_none());
         aim_mouse.set_editor_layer(2, [10.0, 20.0, 30.0, 40.0]);
-        assert_eq!(aim_mouse.editor_layers()[2].1, [10.0, 20.0, 30.0, 40.0]);
+        let moved = aim_mouse.editor_layers()[2].1;
+        assert!(moved.iter().zip([10.0, 20.0, 30.0, 40.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{moved:?}");
         aim_mouse.set_editor_layer_visible(3, false);
         assert_eq!(aim_mouse.editor_layer_visibility(), [true, true, true, false]);
         assert!(!aim_mouse.loading_rules().rule(LoadingRole::Progress).visible);
         aim_mouse.pause_on_top = false;
-        assert!(aim_mouse.editor_layers().is_empty() && aim_mouse.editor_loading_rules().is_none());
+        assert!(aim_mouse.editor_layers().is_empty() && aim_mouse.editor_ruled_screen().is_none());
     }
 
     /// the pause menu left on the bottom screen still pauses the battle, for

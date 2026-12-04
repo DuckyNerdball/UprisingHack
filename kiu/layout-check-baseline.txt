@@ -81,6 +81,7 @@ Main Menu | Overlap: MenTopBt0002, MenTopBt0004 at 361–853 wide
 Main Menu | Overlap: MenTopBt0002, MenTopBt0005 at 333–853 wide
 Main Menu | Overlap: MenTopBt0003, MenTopBt0001 at 375–853 wide
 Main Menu | Overlap: MenTopBt0003, MenTopBt0005 at 320–411 wide
+Midstage Loading | Off-screen: midstage-progress at 320–417 wide
 Music Gallery | Off-screen: MenColSdtstMusicUp0001 at 320–853 wide
 Options | Overlap: MenOptionTopBt0001, MenOptionTopBt0002 at 333–853 wide
 Options | Overlap: MenOptionTopBt0002, MenOptionTopBt0003 at 328–853 wide

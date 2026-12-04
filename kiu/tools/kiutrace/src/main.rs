@@ -674,20 +674,33 @@ fn main() {
                 rule.visible = num(2) != 0;
                 mouse.set_pause_rules(rules);
             }
-            "dialogrule" | "dialogvisible" => {
+            "layerrule" | "layervisible" => {
+                // layerrule <screen> <key> <anchor> <x> <y> <width> <height> [scale]
+                // layervisible <screen> <key> <0|1>
+                // a Rust-placed Screen's Layer by key (ADR 0019, step 5):
+                // loading, dialog, or its GLOSSARY.md name with _ for spaces
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
-                let mut rules = mouse.dialog_rules();
-                let rule = match words.get(1).copied() {
-                    Some("span") => &mut rules.span,
-                    Some("panel") => &mut rules.panel,
-                    _ => panic!("{} requires a Retreat Dialog rule: span or panel", words[0]),
-                };
-                if words[0] == "dialogvisible" {
-                    rule.visible = num(2) != 0;
+                let screen = ruled_screen(words.get(1).copied().expect("a Screen"));
+                let key = words.get(2).copied().expect("a Layer key");
+                let rule = mouse.ruled_rule_named(&screen, key).unwrap_or_else(|| panic!("{screen} has no Layer {key:?}"));
+                let rule = if words[0] == "layervisible" {
+                    zakuro_core::aim_mouse::LayerRule { visible: num(3) != 0, ..rule }
                 } else {
-                    rule.to = [float(2), float(3), float(4), float(5)];
-                }
-                mouse.set_dialog_rules(rules);
+                    let anchor: zakuro_core::aim_mouse::Anchor = words[3].to_owned().try_into().expect("an anchor such as top-left");
+                    let scale = words.get(8).map_or(rule.scale, |scale| scale.replace('_', " ").try_into().expect("a Scale Mode"));
+                    zakuro_core::aim_mouse::LayerRule::new(rule.role, anchor, [float(4), float(5)], [float(6), float(7)], scale, rule.visible)
+                };
+                mouse.set_ruled_rule_named(&screen, key, rule);
+            }
+            "dialogvisible" => {
+                let mouse = system.aim_mouse.get_or_insert_with(Default::default);
+                let key = match words.get(1).copied() {
+                    Some("span") => "dimming",
+                    Some("panel") => "panel",
+                    _ => panic!("dialogvisible requires a Retreat Dialog Layer: span or panel"),
+                };
+                let rule = mouse.ruled_rule_named("Retreat Dialog", key).expect("the Retreat Dialog's Layers");
+                mouse.set_ruled_rule_named("Retreat Dialog", key, zakuro_core::aim_mouse::LayerRule { visible: num(2) != 0, ..rule });
             }
             "navlink" => {
                 use zakuro_core::aim_mouse::NavigationDirection;
@@ -1439,3 +1452,12 @@ mod tests {
     }
 }
 
+/// a Rust-placed Screen as a script names it: its GLOSSARY.md name with _
+/// for spaces, or loading or dialog.
+fn ruled_screen(word: &str) -> String {
+    match word {
+        "loading" => "Midstage Loading".to_owned(),
+        "dialog" => "Retreat Dialog".to_owned(),
+        _ => word.replace('_', " "),
+    }
+}

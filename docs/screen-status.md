@@ -28,8 +28,8 @@ touch screen beside the large top screen at the lower right. Launch with
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Pause | ✅ | ✅ | ✅ | ? | Split into layers (`[pause]` rules). |
-| Retreat Dialog | ✅ | ✅ | ✅ | ? | Its own `DialogRules`; moved No click checked on `trace/s5.state`. |
-| Midstage Loading | ✅ | — | — | ✅ | No Controls. Four layers, apart by default. |
+| Retreat Dialog | ✅ | ✅ | ✅ | ? | Its own `DialogRules`, two Layers with rules (ADR 0019 step 5); moved No click checked on `trace/s5.state`. |
+| Midstage Loading | ✅ | — | — | ✅ | No Controls. Four Layers with rules (ADR 0019 step 5), apart by default; Midstage Progress 4 px off the left edge below 418 wide. |
 | Control Configuration | ☐ | ? | ◐ | ☐ | No `ScreenId`; Step 1 has input hooks only. |
 
 ## Scripted Menus
