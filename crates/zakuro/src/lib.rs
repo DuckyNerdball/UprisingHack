@@ -1700,7 +1700,6 @@ impl App {
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
             aim_mouse.field_of_view = self.settings.pc.presentation.field_of_view();
-            aim_mouse.subtitles = self.settings.pc.presentation.subtitles;
             system.aim_mouse = Some(aim_mouse);
             if let Some(mouse) = system.aim_mouse.as_mut() {
                 mouse.set_editor_overrides(self.layout_overrides.clone());
@@ -2492,7 +2491,6 @@ impl App {
                 mouse.portrait_scale = shown.portrait_scale;
                 mouse.land_camera_distance = shown.land_camera_distance();
                 mouse.field_of_view = shown.field_of_view();
-                mouse.subtitles = shown.subtitles;
                 // Dual Screen Mode switched at once: what the top screen was showing goes back below, or comes up
                 if set_screen_mode(mouse, self.settings.dual_screen || self.scripted_layout_fallback) {
                     mouse.clear_menus_top_pointer();
