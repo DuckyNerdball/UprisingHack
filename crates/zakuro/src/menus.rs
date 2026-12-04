@@ -165,6 +165,8 @@ pub enum Action {
     /// keep the dev editor's Scripted Menu moves, hidden layers and
     /// navigation links.
     SaveLayout,
+    /// Check all widths for the edited Scripted Menu (`Menus::width_problems`).
+    CheckWidths,
 }
 
 /// a name the editor gave one Screen's layer, in place of the one the
@@ -298,6 +300,15 @@ pub struct Menus {
     editor_redo: Vec<EditorSnapshot>,
     /// the folder whose name is being written, by its place on the Screen.
     editor_renaming: Option<usize>,
+    /// the top width the editor previews the Screen at, letterboxed in the
+    /// window; none for the window's own (ADR 0019, Preview Width).
+    pub preview_width: Option<f32>,
+    /// Check all widths' problems for the edited Screen, once checked.
+    pub width_problems: Option<Vec<zakuro_core::aim_mouse::layout_check::Problem>>,
+    /// whether the selected layer's outlines at the other named widths show.
+    pub onion_skin: bool,
+    /// the selected layer's boxes at the named widths, for the onion skin.
+    pub editor_onion: Vec<(f32, [f32; 4])>,
     /// the cheats window, and the cheat being written in it.
     pub cheats_open: bool,
     cheat_name: String,
@@ -877,6 +888,9 @@ impl Menus {
         if !open {
             self.editor_resizing = false;
             self.editor_drag.clear();
+            // closing the editor shows the window's own width again
+            self.preview_width = None;
+            self.width_problems = None;
             return NavigationEditorResponse::default();
         }
         // an index and a box belong to the layer list they were picked from
@@ -891,6 +905,7 @@ impl Menus {
             self.editor_redo.clear();
             self.editor_renaming = None;
             self.editor_naming = None;
+            self.width_problems = None;
         }
         // this Screen's folders, kept to layers it has
         self.editor_layer_count = layers.len();
@@ -937,6 +952,7 @@ impl Menus {
             let area = egui::Rect::from_min_size(egui::pos2(x / pixels, y / pixels), egui::vec2(width / pixels, height / pixels));
             let scale_x = area.width() / (400.0 * widen);
             let scale_y = area.height() / 240.0;
+            let onion = if self.onion_skin && self.editor_layer.is_some() { self.editor_onion.clone() } else { Vec::new() };
             let mut selected = self.editor_layer;
             let mut group = std::mem::take(&mut self.editor_group);
             let mut resizing = self.editor_resizing;
@@ -949,6 +965,15 @@ impl Menus {
             egui::Area::new(egui::Id::new("layout canvas")).order(egui::Order::Background).fixed_pos(area.min).show(ctx, |ui| {
                 let (canvas, response) = ui.allocate_exact_size(area.size(), egui::Sense::click_and_drag());
                 let painter = ui.painter();
+                // the onion skin: the selected layer at the other named
+                // widths, each fitted to this canvas's width
+                for &(width, [x, y, w, h]) in &onion {
+                    if (width - 400.0 * widen).abs() < 0.5 || width <= 0.0 { continue; }
+                    let across = canvas.width() / width;
+                    let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, y * scale_y), egui::vec2(w * across, h * scale_y));
+                    painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 140)), egui::StrokeKind::Inside);
+                    painter.text(rect.left_top() + egui::vec2(2.0, 1.0), egui::Align2::LEFT_TOP, format!("{width:.0}"), egui::FontId::proportional(10.0), Color32::from_rgba_unmultiplied(120, 200, 255, 200));
+                }
                 let rect_of = |to: [f32; 4]| egui::Rect::from_min_size(
                     canvas.min + egui::vec2(to[0] * scale_x, to[1] * scale_y),
                     egui::vec2(to[2] * scale_x, to[3] * scale_y),
@@ -1089,10 +1114,12 @@ impl Menus {
             let mut open_texture = None;
             let room = (ctx.content_rect().height() - 150.0).clamp(120.0, 420.0);
             egui::Window::new("Menu editor").id(egui::Id::new("menu_editor")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
+                self.preview_widths(ui);
                 ui.label(if layers.is_empty() { "Open a Scripted Menu or the Pause menu to edit its layout." } else { "Select a layer on the canvas to move or resize it." });
                 egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                     list = self.editor_layer_list(ui, &layers, &visibility, &mut folders, actions);
                     navigation = navigation_editor(ui, &layers, &navigation_controls, navigation_directions, self.editor_layer, actions);
+                    if !layers.is_empty() { self.width_check(ui, actions); }
                 });
                 if !layers.is_empty() {
                     ui.separator();
@@ -1140,6 +1167,7 @@ impl Menus {
         let mut open_texture = None;
         let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
         egui::Window::new("Menu editor — Pause").id(egui::Id::new("menu_editor_pause")).open(&mut window_open).default_width(420.0).show(ctx, |ui| {
+                self.preview_widths(ui);
             ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Parts the page now shown leaves out wait off the canvas. Edits apply live.").weak());
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 // a Scripted Menu's layers keep their folders here too;
@@ -1194,6 +1222,57 @@ impl Menus {
         if save { actions.push(Action::SaveLayout); }
         if let Some(message) = message { self.message = Some(message); }
         navigation
+    }
+
+    /// Preview Width: the named top widths and the window's own, and the
+    /// onion skin.
+    fn preview_widths(&mut self, ui: &mut egui::Ui) {
+        use zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Preview:");
+            for (name, width) in NAMED_WIDTHS {
+                let label = if width < 400.0 { "4:3 (preview only, issue #106)".to_owned() } else { name.to_owned() };
+                let on = self.preview_width.is_some_and(|shown| (shown - width).abs() < 0.01);
+                if ui.selectable_label(on, label).on_hover_text(format!("Show the top screen {width:.0} wide, letterboxed in the window.")).clicked() {
+                    self.preview_width = Some(width);
+                }
+            }
+            if ui.selectable_label(self.preview_width.is_none(), "Window").on_hover_text("The window's own width, as without the editor.").clicked() {
+                self.preview_width = None;
+            }
+            if let Some(width) = self.preview_width.filter(|width| !NAMED_WIDTHS.iter().any(|&(_, named)| (named - width).abs() < 0.01)) {
+                ui.label(RichText::new(format!("{width:.0} wide")).weak());
+            }
+            ui.checkbox(&mut self.onion_skin, "Onion skin").on_hover_text("Outline the selected layer where it is at the other named widths.");
+        });
+        ui.separator();
+    }
+
+    /// Check all widths: the button, and each problem found, which shows
+    /// its first width and selects its layers when clicked.
+    fn width_check(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Check all widths").on_hover_text("Look at this Screen at every top width from 4:3 to 32:9 for overlapping Controls and layers off the screen.").clicked() {
+                actions.push(Action::CheckWidths);
+            }
+            if let Some(problems) = &self.width_problems {
+                ui.label(if problems.is_empty() { "No problems at any width.".to_owned() } else { format!("{} problems", problems.len()) });
+            }
+        });
+        let mut picked = None;
+        if let Some(problems) = &self.width_problems {
+            for problem in problems {
+                if ui.link(problem.describe()).on_hover_text("Preview its first width and select its layers.").clicked() {
+                    picked = Some((problem.widths[0], problem.layers.iter().map(|&(index, _)| index).collect::<Vec<_>>()));
+                }
+            }
+        }
+        if let Some((width, layers)) = picked {
+            self.preview_width = Some(width);
+            self.editor_layer = layers.first().copied();
+            self.editor_group = layers;
+        }
     }
 
     /// the layer list with this editor's selection and folder state.
@@ -1313,6 +1392,7 @@ impl Menus {
         let mut message = None;
         let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
         egui::Window::new("Menu editor — Retreat Dialog").id(egui::Id::new("menu_editor_dialog")).open(&mut window_open).default_width(420.0).show(ctx, |ui| {
+                self.preview_widths(ui);
             ui.label(RichText::new("Edits apply live. The panel carries the box, its buttons and its words.").weak());
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 changed |= rule_editor(ui, "span", &mut rules.span);
@@ -1352,6 +1432,7 @@ impl Menus {
         let mut list = LayerListResponse::default();
         let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
         egui::Window::new("Menu editor — Fiend's Cauldron").id(egui::Id::new("menu_editor_cauldron")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
+                self.preview_widths(ui);
             ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Edits apply live.").weak());
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 // the Cauldron is not a Scripted Menu, so it keeps no folders
@@ -1391,6 +1472,7 @@ impl Menus {
         let mut list = LayerListResponse::default();
         let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
         egui::Window::new("Menu editor — Midstage Loading").id(egui::Id::new("menu_editor_loading")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
+                self.preview_widths(ui);
             ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Edits apply live.").weak());
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 // the loading is not a Scripted Menu, so it keeps no folders

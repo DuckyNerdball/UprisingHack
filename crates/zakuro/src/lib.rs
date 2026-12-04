@@ -530,6 +530,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         data_dir,
         layout_overrides,
         layout_missing,
+        shown_top_width: 0.0,
         pause_rules,
         dialog_rules,
         cauldron_rules,
@@ -905,6 +906,9 @@ struct App {
     /// what the saved layout names that the port no longer has, kept to be
     /// written again (ADR 0019).
     layout_missing: Vec<layout_file::SavedScreen>,
+    /// the top width the backend was last given, so a Preview Width or its
+    /// end reaches it.
+    shown_top_width: f32,
     /// the editor's Pause rules, kept across a game restart.
     pause_rules: PauseRules,
     /// the editor's Retreat Dialog rules, kept across a game restart.
@@ -2635,7 +2639,7 @@ impl App {
         if scale != self.scale || layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
             // a window the top screen fits keeps the top screen's width, so another
             // arrangement, Dual Screen Mode's say, leaves a wide one as wide
-            let top = if self.active.top_shape == self.top_shape { self.top_width() } else { self.active.top_shape.width() };
+            let top = if self.active.top_shape == self.top_shape { self.window_top_width() } else { self.active.top_shape.width() };
             self.scale = scale;
             self.layout = layout;
             self.orientation = self.active.orientation;
@@ -2675,10 +2679,22 @@ impl App {
         self.apply_layout();
     }
 
-    /// the top screen's width at its height of 240: the shape chosen, or
+    /// the top screen's width at its height of 240: the layout editor's
+    /// Preview Width while it is open, otherwise the window's
+    /// (`window_top_width`). A preview is letterboxed in the window, and the
+    /// game, the pointer and the editor's canvas all follow it as they
+    /// follow a resize.
+    fn top_width(&self) -> f32 {
+        match self.menus.preview_width.filter(|_| self.menus.editor_open && self.options.menu_editor) {
+            Some(width) => width,
+            None => self.window_top_width(),
+        }
+    }
+
+    /// the top screen's width the window gives it: the shape chosen, or
     /// fitting the window, as wide as the window leaves it beside or over
     /// the bottom screen, from the console's 5:3 to 32:9.
-    fn top_width(&self) -> f32 {
+    fn window_top_width(&self) -> f32 {
         if self.top_shape != settings::TopShape::Fit {
             return self.top_shape.width();
         }
@@ -2945,6 +2961,9 @@ impl App {
 
     fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
         match action {
+            Action::CheckWidths => {
+                self.menus.width_problems = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_check_widths());
+            }
             Action::SaveLayout => {
                 let (layers, pause, dialog, cauldron, loading, navigation, hidden, orders) = match self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()) {
                     Some(mouse) => (mouse.editor_overrides(), mouse.pause_rules(), mouse.dialog_rules(), mouse.cauldron_rules(), mouse.loading_rules(), mouse.editor_navigation(), mouse.editor_hidden_layers(), mouse.editor_orders()),
@@ -3907,6 +3926,12 @@ impl App {
         self.menus.editor_layer_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
             .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
         self.menus.editor_missing = self.menus.editor_screen.map_or(Vec::new(), |screen| layout_file::missing_keys(&self.layout_missing, screen));
+        // the selected layer at the named widths, for the onion skin
+        let named: Vec<f32> = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.iter().map(|&(_, width)| width).collect();
+        self.menus.editor_onion = match (edited, self.menus.editor_layer) {
+            (Some(mouse), Some(index)) if self.menus.onion_skin => mouse.editor_layer_at_widths(index, &named),
+            _ => Vec::new(),
+        };
         let editor_enabled = self.options.menu_editor;
         let (editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen) = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref())
             .map_or((Vec::new(), Vec::new(), Vec::new(), [true; 4], 1.0), |mouse| (mouse.editor_layers(), mouse.editor_layer_visibility(), mouse.editor_navigation_controls(), mouse.editor_navigation_directions(), mouse.widen()));
@@ -3982,6 +4007,14 @@ impl App {
         self.library.changed = false;
         for action in actions {
             self.act(action, event_loop);
+        }
+        // a Preview Width picked or ended reaches the backend and the game
+        // as a resize would
+        let top_width = self.top_width();
+        if top_width != self.shown_top_width {
+            self.shown_top_width = top_width;
+            if let Some(backend) = &mut self.backend { backend.set_top_width(top_width); }
+            if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) { mouse.cancel_menu_touch(); }
         }
         overlay
     }
@@ -4576,6 +4609,40 @@ mod tests {
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));
+    }
+
+    /// Check all widths over the committed layout: every Scripted Menu at
+    /// every top width from 4:3 to 32:9 has only the problems listed in
+    /// `kiu/layout-check-baseline.txt`, and each listed one still happens,
+    /// so the list only shrinks. `ZAKURO_WRITE_BASELINE=1` rewrites it.
+    #[test]
+    fn the_committed_layout_has_only_the_known_width_problems() {
+        use zakuro_core::aim_mouse::{check_scripted_screen, scripted_screen_name, scripted_screen_named, scripted_screens};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kiu/layout-check-baseline.txt");
+        let scripted = StartLayout::of(default_layout()).scripted;
+        let mut found = std::collections::BTreeSet::new();
+        for screen in 0..scripted_screens() {
+            let Some(name) = scripted_screen_name(screen) else { continue };
+            // Idol Toss's two rows share one Screen and its edits
+            if scripted_screen_named(name) != Some(screen) { continue; }
+            let overrides: Vec<_> = scripted.overrides.iter().copied().filter(|&(kept, ..)| kept == screen).collect();
+            let hidden: Vec<_> = scripted.hidden.iter().copied().filter(|&(kept, _)| kept == screen).collect();
+            for problem in check_scripted_screen(screen, &overrides, &hidden) {
+                found.insert(format!("{name} | {}", problem.describe()));
+            }
+        }
+        if std::env::var_os("ZAKURO_WRITE_BASELINE").is_some() {
+            let mut text = String::from("# Check all widths' problems in the committed layout (ADR 0019, step 2), by Screen.\n# the_committed_layout_has_only_the_known_width_problems fails on a new one and on one fixed but still listed.\n");
+            for line in &found { text.push_str(line); text.push('\n'); }
+            std::fs::write(&path, text).expect("the baseline is written");
+            return;
+        }
+        let text = std::fs::read_to_string(&path).expect("kiu/layout-check-baseline.txt is read");
+        let known: std::collections::BTreeSet<String> = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect();
+        let new: Vec<_> = found.difference(&known).collect();
+        let gone: Vec<_> = known.difference(&found).collect();
+        assert!(new.is_empty() && gone.is_empty(), "new problems:\n{}\nlisted but no longer found (take them out):\n{}",
+            new.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n"), gone.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n"));
     }
 
     /// writes `kiu/menu-layout.toml` by name from the index-keyed one in
