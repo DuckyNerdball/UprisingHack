@@ -155,6 +155,8 @@ pub enum Action {
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
     /// none returns it to the port's layout.
     EditorLayerRule(usize, Option<LayerRule>),
+    /// puts a Scripted Menu Control in a Board, or takes it out.
+    EditorLayerParent(usize, Option<usize>),
     /// a Scripted Menu layer hidden or shown again by the editor.
     EditorLayerVisible(usize, bool),
     /// a Scripted Menu's layers restacked by the editor, front to back by
@@ -208,6 +210,8 @@ struct EditorSnapshot {
     rules: Vec<Option<LayerRule>>,
     /// the Screen's Safe Margin.
     margin: f32,
+    /// each layer's Board.
+    parents: Vec<Option<usize>>,
     visibility: Vec<bool>,
     order: Vec<usize>,
     folders: Vec<EditorFolder>,
@@ -322,6 +326,8 @@ pub struct Menus {
     /// the inspector shows for each, by layer index; set by the app.
     pub editor_rules: Vec<Option<LayerRule>>,
     pub editor_effective: Vec<Option<LayerRule>>,
+    /// each Scripted Menu layer's Board, by layer index; set by the app.
+    pub editor_parents: Vec<Option<usize>>,
     /// every Screen's Safe Margin that is not the default, saved with the layout.
     pub editor_margins: Vec<(usize, f32)>,
     /// the guides that caught the dragged layers this drag, drawn on the
@@ -936,6 +942,7 @@ impl Menus {
             layers: layers.iter().map(|&(_, to)| to).collect(),
             rules: self.editor_rules.clone(),
             margin: self.safe_margin(),
+            parents: self.editor_parents.clone(),
             visibility: visibility.clone(),
             order: self.editor_order.clone(),
             folders: folders.clone(),
@@ -1181,7 +1188,7 @@ impl Menus {
                 ui.label(if layers.is_empty() { "Open a Scripted Menu or the Pause menu to edit its layout." } else { "Select a layer on the canvas to move or resize it." });
                 egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                     if !layers.is_empty() {
-                        tools_edited |= self.inspector(ui, 400.0 * widen, actions);
+                        tools_edited |= self.inspector(ui, &layers, actions);
                         tools_edited |= self.arrange(ui, &layers, &visibility, actions);
                     }
                     list = self.editor_layer_list(ui, &layers, &visibility, &mut folders, actions);
@@ -1331,7 +1338,8 @@ impl Menus {
     /// the inspector: the selected Scripted Menu layer's Role, Anchor,
     /// offset, size and Scale Mode as fields, and the Screen's Safe Margin.
     /// Whether an edit began this frame (one step to undo).
-    fn inspector(&mut self, ui: &mut egui::Ui, width: f32, actions: &mut Vec<Action>) -> bool {
+    fn inspector(&mut self, ui: &mut egui::Ui, layers: &[(String, [f32; 4])], actions: &mut Vec<Action>) -> bool {
+        let mut keep_box = false;
         let mut began = false;
         if let Some(screen) = self.editor_screen {
             let mut margin = self.safe_margin();
@@ -1368,14 +1376,13 @@ impl Menus {
                 });
             });
             // the 3x3 picker: a new Anchor keeps the box where it is
-            let shown = rule.resolve(width);
             ui.horizontal(|ui| {
                 egui::Grid::new("inspector anchor").spacing([2.0, 2.0]).show(ui, |ui| {
                     for (v, row) in [(Vertical::Top, ["↖", "↑", "↗"]), (Vertical::Middle, ["←", "·", "→"]), (Vertical::Bottom, ["↙", "↓", "↘"])] {
                         for (h, label) in [Horizontal::Left, Horizontal::Centre, Horizontal::Right].into_iter().zip(row) {
                             let on = next.anchor == Anchor { h, v };
                             if ui.selectable_label(on, label).on_hover_text(Anchor { h, v }.label()).clicked() {
-                                next = LayerRule { anchor: Anchor { h, v }, ..next }.moved_to(shown, width);
+                                next = LayerRule { anchor: Anchor { h, v }, ..next }; keep_box = true;
                                 began = true;
                             }
                         }
@@ -1391,12 +1398,12 @@ impl Menus {
                     ui.horizontal(|ui| {
                         if ui.checkbox(&mut across_span, "Span across").changed() {
                             let h = if across_span { Horizontal::Span } else { Horizontal::Left };
-                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }.moved_to(shown, width);
+                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }; keep_box = true;
                             began = true;
                         }
                         if ui.checkbox(&mut across_share, "Share").on_hover_text("At a share of the room beside it, kept at every width.").changed() {
                             let h = if across_share { Horizontal::Share(0.0) } else { Horizontal::Left };
-                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }.moved_to(shown, width);
+                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }; keep_box = true;
                             began = true;
                         }
                         if let Horizontal::Share(share) = next.anchor.h {
@@ -1409,12 +1416,12 @@ impl Menus {
                     ui.horizontal(|ui| {
                         if ui.checkbox(&mut down_span, "Span down").changed() {
                             let v = if down_span { Vertical::Span } else { Vertical::Top };
-                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }.moved_to(shown, width);
+                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }; keep_box = true;
                             began = true;
                         }
                         if ui.checkbox(&mut down_share, "Share").changed() {
                             let v = if down_share { Vertical::Share(0.0) } else { Vertical::Top };
-                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }.moved_to(shown, width);
+                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }; keep_box = true;
                             began = true;
                         }
                         if let Vertical::Share(share) = next.anchor.v {
@@ -1434,9 +1441,35 @@ impl Menus {
                 for value in &mut next.size { let field = ui.add(egui::DragValue::new(value).speed(0.25).range(1.0..=2000.0)); began |= starts_edit(&field); }
                 ui.end_row();
             });
-            ui.label(RichText::new("At the 400×240 design; edits keep this layer's rule, saved by its key.").weak());
+            // a Control sits in a Board: its rule is then inside the Board's box
+            if next.role != Role::Board {
+                let boards: Vec<usize> = self.editor_effective.iter().enumerate()
+                    .filter(|&(at, rule)| at != index && rule.is_some_and(|rule| rule.role == Role::Board) && self.editor_parents.get(at).copied().flatten().is_none())
+                    .map(|(at, _)| at).collect();
+                let current = self.editor_parents.get(index).copied().flatten();
+                let label = |at: Option<usize>| at.map_or_else(|| "None (the window)".to_owned(), |at| self.layer_name(at).map(str::to_owned)
+                    .or_else(|| self.editor_seen.get(at).cloned()).unwrap_or_else(|| format!("#{at}")));
+                ui.horizontal(|ui| {
+                    ui.label("Board");
+                    let mut picked = current;
+                    egui::ComboBox::from_id_salt("inspector board").selected_text(label(current)).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut picked, None, label(None));
+                        for &board in &boards { ui.selectable_value(&mut picked, Some(board), label(Some(board))); }
+                    }).response.on_hover_text("A Control in a Board is placed inside the Board's box, and moves and resizes with it. Boards are the way to move a group.");
+                    if picked != current {
+                        actions.push(Action::EditorLayerParent(index, picked));
+                        began = true;
+                    }
+                });
+            }
+            ui.label(RichText::new("At the 400×240 design (inside its Board when it has one); edits keep this layer's rule, saved by its key.").weak());
         });
-        if next != rule { actions.push(Action::EditorLayerRule(index, Some(next))); }
+        if next != rule {
+            actions.push(Action::EditorLayerRule(index, Some(next)));
+            // a new Anchor keeps the box where it is: the rule is moved back
+            // to it under the new Anchor, inside its Board if it has one
+            if keep_box { if let Some(&(_, shown)) = layers.get(index) { actions.push(Action::EditorLayer(index, shown)); } }
+        }
         began
     }
 
@@ -1531,6 +1564,12 @@ impl Menus {
                 to.push(before.clone());
                 // a layer whose rule changed gets its rule back, which puts
                 // its box back too; any other its box
+                // a Board first, so the rule given back is read inside it
+                if snapshot.parents.len() == before.parents.len() {
+                    for (index, (&was, &is)) in snapshot.parents.iter().zip(&before.parents).enumerate() {
+                        if was != is { actions.push(Action::EditorLayerParent(index, was)); }
+                    }
+                }
                 let ruled = |index: usize| snapshot.rules.get(index) != before.rules.get(index) && snapshot.rules.len() == before.rules.len();
                 for index in (0..snapshot.rules.len()).filter(|&index| ruled(index)) {
                     actions.push(Action::EditorLayerRule(index, snapshot.rules[index]));

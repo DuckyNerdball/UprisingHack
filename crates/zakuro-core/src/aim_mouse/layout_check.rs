@@ -28,6 +28,8 @@ pub struct CheckedLayer {
     pub visible: bool,
     /// whether it spans across and down, which the off-screen check skips.
     pub span: [bool; 2],
+    /// the Board it sits in, by index.
+    pub board: Option<usize>,
 }
 
 impl CheckedLayer {
@@ -41,7 +43,7 @@ impl CheckedLayer {
             ],
             None => [to[2] >= width, to[3] >= DESIGN_HEIGHT],
         };
-        CheckedLayer { index, key, role, to, visible, span }
+        CheckedLayer { index, key, role, to, visible, span, board: None }
     }
 }
 
@@ -51,8 +53,7 @@ pub enum ProblemKind {
     Overlap,
     /// a visible Layer past the screen's edge, on an axis it does not span.
     OffScreen,
-    /// a Control outside its Board. Boards do not hold Controls yet (ADR
-    /// 0019, step 4), so none is found.
+    /// a visible Control past the edge of the Board it sits in.
     OutsideBoard,
 }
 
@@ -113,6 +114,13 @@ pub fn problems_at(layers: &[CheckedLayer], width: f32) -> Vec<(ProblemKind, Vec
         let down = !layer.span[1] && (y < -SLACK || y + h > DESIGN_HEIGHT + SLACK);
         if across || down { found.push((ProblemKind::OffScreen, vec![(layer.index, layer.key.clone())])); }
     }
+    for layer in &shown {
+        let Some(board) = layer.board.and_then(|board| layers.iter().find(|other| other.index == board)) else { continue };
+        let ([x, y, w, h], [bx, by, bw, bh]) = (layer.to, board.to);
+        if x < bx - SLACK || y < by - SLACK || x + w > bx + bw + SLACK || y + h > by + bh + SLACK {
+            found.push((ProblemKind::OutsideBoard, vec![(layer.index, layer.key.clone()), (board.index, board.key.clone())]));
+        }
+    }
     let controls: Vec<&&CheckedLayer> = shown.iter().filter(|layer| layer.role == Role::Control).collect();
     for (at, a) in controls.iter().enumerate() {
         for b in &controls[at + 1..] {
@@ -158,7 +166,7 @@ mod tests {
     use super::*;
 
     fn control(index: usize, to: [f32; 4]) -> CheckedLayer {
-        CheckedLayer { index, key: format!("c{index}"), role: Role::Control, to, visible: true, span: [false; 2] }
+        CheckedLayer { index, key: format!("c{index}"), role: Role::Control, to, visible: true, span: [false; 2], board: None }
     }
 
     #[test]
@@ -183,6 +191,16 @@ mod tests {
     }
 
     #[test]
+    fn a_control_past_its_board_is_outside_it() {
+        let board = CheckedLayer { role: Role::Board, ..control(0, [100.0, 50.0, 120.0, 80.0]) };
+        let mut inside = control(1, [110.0, 60.0, 40.0, 20.0]);
+        inside.board = Some(0);
+        assert!(problems_at(&[board.clone(), inside.clone()], 400.0).is_empty());
+        inside.to[0] = 200.0;
+        assert_eq!(problems_at(&[board, inside], 400.0), vec![(ProblemKind::OutsideBoard, vec![(1, "c1".to_owned()), (0, "c0".to_owned())])]);
+    }
+
+    #[test]
     fn a_problem_is_reported_over_the_widths_it_happens_at() {
         // a Control 30 wide at 370 is off a screen narrower than 400
         let problems = check(|_| vec![control(0, [370.0, 0.0, 30.0, 20.0])]);
@@ -200,7 +218,7 @@ mod screens {
     fn every_scripted_menu_lays_out_at_every_width() {
         for screen in 0..crate::aim_mouse::scripted_screens() {
             for width in super::widths() {
-                for layer in crate::aim_mouse::scripted_layers_at(screen, width, &[], &[]) {
+                for layer in crate::aim_mouse::scripted_layers_at(screen, width, &[], &[], &[]) {
                     assert!(layer.to.iter().all(|value| value.is_finite()), "Screen {screen} {} at {width}: {:?}", layer.key, layer.to);
                 }
             }

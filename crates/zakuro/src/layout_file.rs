@@ -64,6 +64,10 @@ pub struct SavedLayerEntry {
     /// layer follows the port's layout again (an edit undone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmoved: Option<bool>,
+    /// the key of the Board it sits in (ADR 0019); its rule is inside the
+    /// Board's box. In the data folder's file, empty takes it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
 }
 
 /// the rule fields of an entry, all or none.
@@ -83,7 +87,7 @@ impl SavedLayerEntry {
     }
 
     fn is_empty(&self) -> bool {
-        self.name.is_none() && self.visible.is_none() && self.geometry().is_none() && self.unmoved.is_none()
+        self.name.is_none() && self.visible.is_none() && self.geometry().is_none() && self.unmoved.is_none() && self.board.is_none()
     }
 
     /// its rule, with the Role the port gives the layer when it names none.
@@ -125,6 +129,8 @@ pub struct Scripted {
     pub names: Vec<EditorName>,
     /// each Screen's Safe Margin where it is not the default.
     pub margins: Vec<(usize, f32)>,
+    /// each Control's Board: Screen, Control and Board part index.
+    pub parents: Vec<(usize, usize, usize)>,
 }
 
 /// a Screen's Safe Margin when none is saved, in pixels.
@@ -161,6 +167,12 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
             };
             if let Some(rule) = entry.rule(role_of(screen, part)) { scripted.overrides.push((screen, part, rule)); }
             if entry.visible == Some(false) { scripted.hidden.push((screen, part)); }
+            if let Some(board) = entry.board.as_deref().filter(|board| !board.is_empty()) {
+                match index(board) {
+                    Some(board) => scripted.parents.push((screen, part, board)),
+                    None => log::warn!("{}'s {} sits in a Board the port has not, {board:?}", saved.screen, entry.key),
+                }
+            }
             if let Some(name) = entry.name.clone().filter(|name| !name.is_empty()) { scripted.names.push(EditorName { screen, part, name }); }
         }
         if let Some(order) = saved.order.as_ref().filter(|order| !order.is_empty()) {
@@ -224,6 +236,10 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
     }
     for &(screen, part) in &scripted.hidden {
         if let Some(entry) = entry(&mut entries, screen, part) { entry.visible = Some(false); }
+    }
+    for &(screen, part, board) in &scripted.parents {
+        let Some(board) = key_of(screen, board) else { continue };
+        if let Some(entry) = entry(&mut entries, screen, part) { entry.board = Some(board); }
     }
     for name in &scripted.names {
         if let Some(entry) = entry(&mut entries, name.screen, name.part) { entry.name = Some(name.name.clone()); }
@@ -325,6 +341,7 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
             if a.geometry().is_none() && b.geometry().is_some() { entry.unmoved = Some(true); }
             if a.visible.unwrap_or(true) != b.visible.unwrap_or(true) { entry.visible = Some(a.visible.unwrap_or(true)); }
             if a.name != b.name { entry.name = Some(a.name.clone().unwrap_or_default()); }
+            if a.board != b.board { entry.board = Some(a.board.clone().unwrap_or_default()); }
             if !entry.is_empty() { edit.layers.push(entry); }
         }
         if now.order != was.order { edit.order = Some(now.order.clone().unwrap_or_default()); }
@@ -366,6 +383,7 @@ pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> 
             if change.unmoved == Some(true) { entry.set_geometry(None); }
             if let Some(visible) = change.visible { entry.visible = (!visible).then_some(false); }
             if let Some(name) = &change.name { entry.name = Some(name.clone()).filter(|name| !name.is_empty()); }
+            if let Some(board) = &change.board { entry.board = Some(board.clone()).filter(|board| !board.is_empty()); }
         }
         saved.layers.retain(|entry| !entry.is_empty());
         if let Some(order) = &edit.order { saved.order = Some(order.clone()).filter(|order| !order.is_empty()); }
@@ -407,6 +425,7 @@ mod tests {
             folders: vec![EditorFolder { screen, name: "Pair".to_owned(), parts: vec![0, 1], linked: true, collapsed: false }],
             names: vec![EditorName { screen, part: 0, name: "Solo".to_owned() }],
             margins: vec![(screen, 6.0)],
+            parents: vec![(screen, 2, 1)],
         }
     }
 

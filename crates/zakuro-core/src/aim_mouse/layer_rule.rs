@@ -258,20 +258,21 @@ impl LayerRule {
         LayerRule { role, anchor, offset, size, scale, visible }
     }
 
-    /// how much the size (and the offset) is scaled at `width`; Stretch and
-    /// Tile scale across only and have none.
-    fn factor(self, width: f32) -> f32 {
+    /// how much the size (and the offset) is scaled in a box `extent` wide
+    /// that was `design` wide: Fit shrinks without room, Cover grows to
+    /// fill, Fixed, Stretch (across only, by its span) and Tile keep it.
+    fn factor(self, extent: f32, design: f32) -> f32 {
+        let ratio = extent / design.max(f32::EPSILON);
         match self.scale {
             ScaleMode::Fixed | ScaleMode::Stretch | ScaleMode::Tile { .. } => 1.0,
-            ScaleMode::Fit => (width / DESIGN_WIDTH).min(1.0),
-            ScaleMode::Cover => (width / DESIGN_WIDTH).max(1.0),
+            ScaleMode::Fit => ratio.min(1.0),
+            ScaleMode::Cover => ratio.max(1.0),
         }
     }
 
-    /// the alignment across: Stretch and Tile span the width whatever the
-    /// Anchor says.
+    /// the alignment across: Stretch spans the width whatever the Anchor says.
     fn across(self) -> Align {
-        if matches!(self.scale, ScaleMode::Stretch | ScaleMode::Tile { .. }) { Align::Span } else { self.anchor.h.into() }
+        if self.scale == ScaleMode::Stretch { Align::Span } else { self.anchor.h.into() }
     }
 
     /// the target box at the design width.
@@ -279,12 +280,46 @@ impl LayerRule {
         self.resolve(DESIGN_WIDTH)
     }
 
-    /// the target box on a top screen `width` wide (and 240 tall).
+    /// the target box on a top screen `width` wide (and 240 tall); for
+    /// Tile, the one tile at its Anchor (`tiles` gives them all).
     pub fn resolve(self, width: f32) -> [f32; 4] {
-        let k = self.factor(width);
-        let [x, w] = place(self.across(), self.offset[0], self.size[0], width, DESIGN_WIDTH, k);
-        let [y, h] = place(self.anchor.v.into(), self.offset[1], self.size[1], DESIGN_HEIGHT, DESIGN_HEIGHT, k);
-        [x, y, w, h]
+        self.resolve_in([0.0, 0.0, width, DESIGN_HEIGHT], [DESIGN_WIDTH, DESIGN_HEIGHT])
+    }
+
+    /// the target box inside `within` (a Board's box, or the window), which
+    /// was `design` large at the design: the Anchor, offset and share are
+    /// its, and Fit and Cover follow how far it grew or shrank across.
+    pub fn resolve_in(self, within: [f32; 4], design: [f32; 2]) -> [f32; 4] {
+        let k = self.factor(within[2], design[0]);
+        let [x, w] = place(self.across(), self.offset[0], self.size[0], within[2], design[0], k);
+        let [y, h] = place(self.anchor.v.into(), self.offset[1], self.size[1], within[3], design[1], k);
+        [within[0] + x, within[1] + y, w, h]
+    }
+
+    /// a Tile's copies, each at its own size, covering the screen from the
+    /// tile at its Anchor; with mirroring every other column (row) is
+    /// flipped across (down), so the seams meet. A flipped copy's width
+    /// (height) is negative, its start on the far side. Empty for a rule
+    /// that does not tile.
+    pub fn tiles(self, width: f32) -> Vec<[f32; 4]> {
+        let ScaleMode::Tile { mirror } = self.scale else { return Vec::new() };
+        let [x, y, w, h] = self.resolve(width);
+        if w < 1.0 || h < 1.0 { return Vec::new(); }
+        // the columns and rows before and after the anchored tile that reach the screen
+        let (left, right) = ((x / w).ceil() as i32, ((width - x - w) / w).ceil() as i32);
+        let (above, below) = ((y / h).ceil() as i32, ((DESIGN_HEIGHT - y - h) / h).ceil() as i32);
+        let mut tiles = Vec::new();
+        for row in -above.max(0)..=below.max(0) {
+            for column in -left.max(0)..=right.max(0) {
+                let (at_x, at_y) = (x + column as f32 * w, y + row as f32 * h);
+                let flip = [mirror && column.rem_euclid(2) == 1, mirror && row.rem_euclid(2) == 1];
+                tiles.push([
+                    if flip[0] { at_x + w } else { at_x }, if flip[1] { at_y + h } else { at_y },
+                    if flip[0] { -w } else { w }, if flip[1] { -h } else { h },
+                ]);
+            }
+        }
+        tiles
     }
 
     /// the same rule with its offset and size moved so it resolves to
@@ -292,9 +327,14 @@ impl LayerRule {
     /// drag, nudge or resize writes. A Share anchor takes its share from
     /// where the box was put, its offset none.
     pub fn moved_to(self, shown: [f32; 4], width: f32) -> LayerRule {
-        let k = self.factor(width);
-        let (across, [ox, w]) = unplace(self.across(), shown[0], shown[2], width, DESIGN_WIDTH, k);
-        let (down, [oy, h]) = unplace(self.anchor.v.into(), shown[1], shown[3], DESIGN_HEIGHT, DESIGN_HEIGHT, k);
+        self.moved_to_in(shown, [0.0, 0.0, width, DESIGN_HEIGHT], [DESIGN_WIDTH, DESIGN_HEIGHT])
+    }
+
+    /// `moved_to` inside a Board's box `within`, `design` large at the design.
+    pub fn moved_to_in(self, shown: [f32; 4], within: [f32; 4], design: [f32; 2]) -> LayerRule {
+        let k = self.factor(within[2], design[0]);
+        let (across, [ox, w]) = unplace(self.across(), shown[0] - within[0], shown[2], within[2], design[0], k);
+        let (down, [oy, h]) = unplace(self.anchor.v.into(), shown[1] - within[1], shown[3], within[3], design[1], k);
         let anchor = Anchor {
             h: match (self.anchor.h, across) { (Horizontal::Share(_), Align::Share(share)) => Horizontal::Share(share), (h, _) => h },
             v: vertical(down),
@@ -431,6 +471,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn background(anchor: Anchor, size: [f32; 2], scale: ScaleMode) -> LayerRule {
+        LayerRule::new(Role::Background, anchor, [0.0; 2], size, scale, true)
+    }
+
+    #[test]
+    fn stretch_fills_the_window_out_of_shape_and_cover_evenly() {
+        let full = Anchor { h: Horizontal::Left, v: Vertical::Top };
+        assert!(close(background(full, [400.0, 240.0], ScaleMode::Stretch).resolve(560.0), [0.0, 0.0, 560.0, 240.0]));
+        // Cover grows evenly to the width and crops what runs past the bottom
+        let middle = Anchor { h: Horizontal::Centre, v: Vertical::Middle };
+        let cover = background(middle, [400.0, 240.0], ScaleMode::Cover).resolve(560.0);
+        assert!(close(cover, [0.0, -48.0, 560.0, 336.0]), "{cover:?}");
+        // and keeps the design below it
+        assert!(close(background(middle, [400.0, 240.0], ScaleMode::Cover).resolve(320.0), [-40.0, 0.0, 400.0, 240.0]));
+    }
+
+    #[test]
+    fn tiles_cover_the_screen_from_the_anchor() {
+        let rule = background(Anchor::TOP_LEFT, [100.0, 60.0], ScaleMode::Tile { mirror: false });
+        let tiles = rule.tiles(560.0);
+        // 6 columns (560/100) by 4 rows (240/60)
+        assert_eq!(tiles.len(), 24);
+        assert!(tiles.iter().all(|tile| tile[2] == 100.0 && tile[3] == 60.0));
+        let covers = |x: f32, y: f32| tiles.iter().any(|t| x >= t[0] && x <= t[0] + t[2] && y >= t[1] && y <= t[1] + t[3]);
+        assert!(covers(0.0, 0.0) && covers(559.0, 239.0));
+        // centred: a tile on the middle, columns either side
+        let centred = background(Anchor { h: Horizontal::Centre, v: Vertical::Middle }, [100.0, 60.0], ScaleMode::Tile { mirror: false }).tiles(560.0);
+        assert!(centred.iter().any(|t| (t[0] - 230.0).abs() < 0.01 && (t[1] - 90.0).abs() < 0.01));
+        assert!(centred.iter().any(|t| t[0] <= 0.0) && centred.iter().any(|t| t[0] + t[2] >= 560.0));
+    }
+
+    #[test]
+    fn mirrored_tiles_flip_every_other_column_and_row() {
+        let tiles = background(Anchor::TOP_LEFT, [100.0, 60.0], ScaleMode::Tile { mirror: true }).tiles(400.0);
+        assert_eq!(tiles.len(), 16);
+        // the second column is flipped across: it starts on its far side
+        let second = tiles.iter().find(|t| t[1] == 0.0 && t[2] < 0.0).expect("a flipped column");
+        assert_eq!(second[0], 200.0);
+        assert!(tiles.iter().any(|t| t[3] < 0.0), "a flipped row");
+        assert!(tiles.iter().any(|t| t[2] > 0.0 && t[3] > 0.0 && t[0] == 0.0 && t[1] == 0.0), "the anchored tile is as it is");
+        assert!(background(Anchor::TOP_LEFT, [100.0, 60.0], ScaleMode::Fit).tiles(400.0).is_empty());
+    }
+
+    /// a Control in a Board is placed inside the Board's box, so it follows
+    /// the Board wherever it goes, and is where it was put at any width.
+    #[test]
+    fn a_rule_resolves_inside_its_board() {
+        let rule = LayerRule::new(Role::Control, Anchor { h: Horizontal::Right, v: Vertical::Bottom }, [-8.0, -6.0], [40.0, 20.0], ScaleMode::Fit, true);
+        let board = [100.0, 50.0, 200.0, 120.0];
+        let placed = rule.resolve_in(board, [200.0, 120.0]);
+        assert!(close(placed, [252.0, 144.0, 40.0, 20.0]), "{placed:?}");
+        // the Board moved: the Control with it
+        assert!(close(rule.resolve_in([300.0, 60.0, 200.0, 120.0], [200.0, 120.0]), [452.0, 154.0, 40.0, 20.0]));
+        // the Board shrunk evenly (Fit, 4:3): so does the Control
+        let small = rule.resolve_in([80.0, 40.0, 160.0, 96.0], [200.0, 120.0]);
+        assert!(close(small, [80.0 + 160.0 - 32.0 - 6.4, 40.0 + 96.0 - 16.0 - 4.8, 32.0, 16.0]), "{small:?}");
+        // and a drag inside it comes back to where it was dropped
+        let moved = rule.moved_to_in([120.0, 70.0, 40.0, 20.0], board, [200.0, 120.0]);
+        assert!(close(moved.resolve_in(board, [200.0, 120.0]), [120.0, 70.0, 40.0, 20.0]));
     }
 
     #[test]

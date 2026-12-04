@@ -44,6 +44,12 @@ pub(super) struct MenuTop {
     overrides: Vec<(usize, usize, LayerRule)>,
     /// hidden editor items, by stable Screen and part index.
     hidden: Vec<(usize, usize)>,
+    /// each Control's Board (ADR 0019): Screen, Control and Board part
+    /// index. The Control's rule resolves inside the Board's box.
+    parents: Vec<(usize, usize, usize)>,
+    /// a Tile's copy each step of `draw_order` replays, by the same index;
+    /// none for a step drawn where its part is.
+    tile_places: Vec<Option<[f32; 4]>>,
     /// the editor's layer orders: each Screen's stable part indices, back
     /// to front, as the layer list was last arranged.
     orders: Vec<(usize, Vec<usize>)>,
@@ -1406,27 +1412,101 @@ pub fn scripted_layer_roles(screen: usize) -> Vec<Role> {
 /// with `overrides` and `hidden` over it, for Check all widths. The parts
 /// only the running game adds (a Dialog, Chapter Select's Rows) are not
 /// among them.
-pub fn scripted_layers_at(screen: usize, width: f32, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)]) -> Vec<super::layout_check::CheckedLayer> {
+pub fn scripted_layers_at(screen: usize, width: f32, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)], parents: &[(usize, usize, usize)]) -> Vec<super::layout_check::CheckedLayer> {
     if screen >= ScreenTransform::scripted_len() { return Vec::new(); }
     let keys = scripted_layer_keys(screen);
     let roles = scripted_layer_roles(screen);
-    layout(screen, width).1.iter().enumerate().map(|(index, part)| {
+    let mut parts = layout(screen, width).1;
+    seat_parts(screen, width, &mut parts, overrides, parents);
+    let boards = boards_of(screen, parents);
+    parts.iter().enumerate().map(|(index, part)| {
         let rule = overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, index)).map(|&(.., rule)| rule);
-        let to = rule.map_or(part.place.to, |rule| rule.resolve(width));
         let visible = part.visible && !hidden.contains(&(screen, index));
         let role = rule.map_or_else(|| roles.get(index).copied().unwrap_or(Role::Control), |rule| rule.role);
-        super::layout_check::CheckedLayer::new(index, keys.get(index).cloned().unwrap_or_default(), role, to, visible, rule, width)
+        let mut layer = super::layout_check::CheckedLayer::new(index, keys.get(index).cloned().unwrap_or_default(), role, part.place.to, visible, rule, width);
+        layer.board = boards.iter().find(|&&(child, _)| child == index).map(|&(_, board)| board);
+        layer
     }).collect()
 }
 
-/// Check all widths for a Scripted Menu with `overrides` and `hidden`.
-pub fn check_scripted_screen(screen: usize, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)]) -> Vec<super::layout_check::Problem> {
-    super::layout_check::check(|width| scripted_layers_at(screen, width, overrides, hidden))
+/// Check all widths for a Scripted Menu with `overrides`, `hidden` and
+/// its Controls' Boards.
+pub fn check_scripted_screen(screen: usize, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)], parents: &[(usize, usize, usize)]) -> Vec<super::layout_check::Problem> {
+    super::layout_check::check(|width| scripted_layers_at(screen, width, overrides, hidden, parents))
 }
 
 /// the Role of a layer the port has now, Chapter Select's Rows included.
 fn layer_role(screen: usize, index: usize) -> Role {
     scripted_layer_roles(screen).get(index).copied().unwrap_or(Role::Control)
+}
+
+/// the edits' rules, as `begin` reads them.
+fn mouse_overrides(system: &System) -> Vec<(usize, usize, LayerRule)> {
+    system.aim_mouse.as_ref().map_or_else(Vec::new, |mouse| mouse.menu_top.overrides.clone())
+}
+
+/// the parts of `screen` whose rule gives them the Background Role: drawn
+/// at the back, taking no pointer.
+fn background_parts(screen: usize, overrides: &[(usize, usize, LayerRule)]) -> Vec<usize> {
+    overrides.iter().filter(|&&(kept, _, rule)| kept == screen && rule.role == Role::Background).map(|&(_, part, _)| part).collect()
+}
+
+/// at most this many copies of a tiled Background are replayed.
+const MOST_TILES: usize = 64;
+
+/// `order` with each tiled Background's step repeated once per copy, and
+/// the copy's box for every step (none for the rest).
+fn tile_order(screen: usize, width: f32, order: Vec<usize>, overrides: &[(usize, usize, LayerRule)]) -> (Vec<usize>, Vec<Option<[f32; 4]>>) {
+    let mut steps = Vec::with_capacity(order.len());
+    let mut places = Vec::with_capacity(order.len());
+    for part in order {
+        let rule = overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, part)).map(|&(.., rule)| rule)
+            .filter(|rule| rule.role == Role::Background);
+        let tiles = rule.map_or_else(Vec::new, |rule| rule.tiles(width));
+        if tiles.is_empty() {
+            steps.push(part);
+            places.push(None);
+            continue;
+        }
+        for tile in tiles.into_iter().take(MOST_TILES) {
+            steps.push(part);
+            places.push(Some(tile));
+        }
+    }
+    (steps, places)
+}
+
+/// a Board's size at the design: its rule's, or where the port lays it out
+/// at 400 wide.
+fn board_design(screen: usize, board: usize, overrides: &[(usize, usize, LayerRule)]) -> [f32; 2] {
+    match overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, board)) {
+        Some(&(.., rule)) => rule.size,
+        None => layout(screen, 400.0).1.get(board).map_or([400.0, 240.0], |part| [part.place.to[2], part.place.to[3]]),
+    }
+}
+
+/// the Board each Control of `screen` sits in, one level only: a Board
+/// that is itself in a Board carries nothing.
+fn boards_of(screen: usize, parents: &[(usize, usize, usize)]) -> Vec<(usize, usize)> {
+    let of_screen: Vec<(usize, usize)> = parents.iter().filter(|&&(kept, ..)| kept == screen).map(|&(_, child, board)| (child, board)).collect();
+    of_screen.iter().copied().filter(|&(child, board)| child != board && !of_screen.iter().any(|&(other, _)| other == board)).collect()
+}
+
+/// puts `screen`'s parts at `width` where their rules say: each edited
+/// layer's rule over the port's layout, a Control in a Board inside the
+/// Board's box.
+fn seat_parts(screen: usize, width: f32, parts: &mut [Part], overrides: &[(usize, usize, LayerRule)], parents: &[(usize, usize, usize)]) {
+    for &(kept, part, rule) in overrides {
+        if kept == screen {
+            if let Some(part) = parts.get_mut(part) { part.place.to = rule.resolve(width); }
+        }
+    }
+    for (child, board) in boards_of(screen, parents) {
+        let Some(rule) = overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, child)).map(|&(.., rule)| rule) else { continue };
+        let Some(within) = parts.get(board).map(|part| part.place.to) else { continue };
+        let design = board_design(screen, board, overrides);
+        if let Some(part) = parts.get_mut(child) { part.place.to = rule.resolve_in(within, design); }
+    }
 }
 
 fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
@@ -2162,8 +2242,10 @@ impl AimMouse {
             let on_screen = inside(point, [0.0, 0.0, 400.0 * self.widen, 240.0]);
             let idols = self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::Idols);
             let fuse = self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::ArmoryFuseWeapons);
+            // a Background takes no pointer
+            let backgrounds = self.menu_screen.map_or_else(Vec::new, |(screen, ..)| background_parts(screen, &self.menu_top.overrides));
             self.menu_top.candidates = self.menu_top.parts.iter().enumerate().rev().filter_map(|(index, part)| {
-                if !self.menu_top.enabled(part) || part.top || part.idol == Some(IdolGroup::Fountain)
+                if !self.menu_top.enabled(part) || part.top || part.idol == Some(IdolGroup::Fountain) || backgrounds.contains(&index)
                     || (self.menu_top.dialog.is_some() && !part.dialog)
                     || self.menu_top.dialog_owners.contains(&index)
                     // a Dialog takes the pointer by its own rule, whichever Screen it is over
@@ -2421,12 +2503,68 @@ impl AimMouse {
         let Some((screen, at)) = self.menu_top.saved_as(screen, index) else { return };
         let width = 400.0 * self.widen;
         self.menu_top.overrides.retain(|&(kept, part, _)| (kept, part) != (screen, at));
+        // a layer back to the port's layout leaves its Board
+        if rule.is_none() { self.menu_top.parents.retain(|&(kept, child, _)| (kept, child) != (screen, at)); }
         let to = match rule {
-            Some(rule) => { self.menu_top.overrides.push((screen, at, rule)); rule.resolve(width) }
+            Some(rule) => {
+                self.menu_top.overrides.push((screen, at, rule));
+                match self.board_box(screen, at) { Some((within, design)) => rule.resolve_in(within, design), None => rule.resolve(width) }
+            }
             None => layout(screen, width).1.get(at).map_or([0.0; 4], |part| part.place.to),
         };
         if let Some(part) = self.menu_top.parts.get_mut(index) { part.place.to = to; }
         self.clear_menus_top_pointer();
+    }
+
+    /// the Board a Control of `screen` sits in, as its box now and its size
+    /// at the design.
+    fn board_box(&self, screen: usize, child: usize) -> Option<([f32; 4], [f32; 2])> {
+        let (_, board) = boards_of(screen, &self.menu_top.parents).into_iter().find(|&(kept, _)| kept == child)?;
+        Some((self.menu_top.parts.get(board)?.place.to, board_design(screen, board, &self.menu_top.overrides)))
+    }
+
+    /// each layer's Board by the same indices as `editor_layers`.
+    pub fn editor_layer_parents(&self) -> Vec<Option<usize>> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        let boards = boards_of(screen, &self.menu_top.parents);
+        (0..self.menu_top.parts.len()).map(|index| boards.iter().find(|&&(child, _)| child == index).map(|&(_, board)| board)).collect()
+    }
+
+    /// every Control's Board, by Screen and part index, to save.
+    pub fn editor_parents(&self) -> Vec<(usize, usize, usize)> {
+        self.menu_top.parents.clone()
+    }
+
+    pub fn set_editor_parents(&mut self, parents: Vec<(usize, usize, usize)>) {
+        self.menu_top.parents = parents;
+    }
+
+    /// puts a Scripted Menu layer in a Board, or with none takes it out,
+    /// where it is now: its rule is written again inside the Board's box
+    /// (or the window's), its Anchor kept. A Board cannot go in a Board.
+    pub fn set_editor_layer_parent(&mut self, index: usize, board: Option<usize>) {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return; }
+        let Some(screen) = self.edited_screen() else { return };
+        let Some((screen, at)) = self.menu_top.saved_as(screen, index) else { return };
+        if board == Some(at) || board.is_some_and(|board| self.menu_top.parents.iter().any(|&(kept, child, _)| (kept, child) == (screen, board))) { return; }
+        let width = 400.0 * self.widen;
+        let shown = self.menu_top.parts.get(index).map_or([0.0, 0.0, 1.0, 1.0], |part| part.place.to);
+        let rule = self.editor_effective_rules().get(index).copied().flatten()
+            .unwrap_or_else(|| LayerRule::seated(layer_role(screen, at), shown, width));
+        self.menu_top.parents.retain(|&(kept, child, _)| (kept, child) != (screen, at));
+        // the Controls it carried leave it, as it cannot be a Board in a Board
+        if board.is_some() {
+            let carried: Vec<usize> = self.menu_top.parents.iter().filter(|&&(kept, _, parent)| (kept, parent) == (screen, at)).map(|&(_, child, _)| child).collect();
+            for child in carried { self.set_editor_layer_parent(child, None); }
+        }
+        if let Some(board) = board { self.menu_top.parents.push((screen, at, board)); }
+        let rule = match self.board_box(screen, at) {
+            Some((within, design)) => rule.moved_to_in(shown, within, design),
+            None => rule.moved_to(shown, width),
+        };
+        self.menu_top.overrides.retain(|&(kept, part, _)| (kept, part) != (screen, at));
+        self.menu_top.overrides.push((screen, at, rule));
     }
 
     /// Check all widths for the edited Scripted Menu, with its edits now;
@@ -2434,7 +2572,7 @@ impl AimMouse {
     pub fn editor_check_widths(&self) -> Option<Vec<super::layout_check::Problem>> {
         if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return None; }
         let screen = self.edited_screen()?;
-        Some(check_scripted_screen(screen, &self.menu_top.overrides, &self.menu_top.hidden))
+        Some(check_scripted_screen(screen, &self.menu_top.overrides, &self.menu_top.hidden, &self.menu_top.parents))
     }
 
     /// where the edited Scripted Menu's layer `index` is at each of
@@ -2444,7 +2582,7 @@ impl AimMouse {
         if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         widths.iter().filter_map(|&width| {
-            let layers = scripted_layers_at(screen, width, &self.menu_top.overrides, &self.menu_top.hidden);
+            let layers = scripted_layers_at(screen, width, &self.menu_top.overrides, &self.menu_top.hidden, &self.menu_top.parents);
             Some((width, layers.get(index)?.to))
         }).collect()
     }
@@ -2574,8 +2712,12 @@ impl AimMouse {
         let Some((screen, index)) = self.menu_top.saved_as(screen, index) else { return };
         // offset and size move under the layer's Anchor: its rule's, or
         // for a layer not edited yet, where the port puts it now
+        let board = self.board_box(screen, index);
         match self.menu_top.overrides.iter_mut().find(|(kept, part, _)| *kept == screen && *part == index) {
-            Some(entry) => entry.2 = entry.2.moved_to(to, width),
+            Some(entry) => entry.2 = match board {
+                Some((within, design)) => entry.2.moved_to_in(to, within, design),
+                None => entry.2.moved_to(to, width),
+            },
             None => {
                 let role = layer_role(screen, index);
                 let was = layout(screen, width).1.get(index).map_or(to, |part| part.place.to);
@@ -2596,6 +2738,7 @@ impl AimMouse {
             blocked: self.menu_top.blocked,
             overrides: std::mem::take(&mut self.menu_top.overrides),
             hidden: std::mem::take(&mut self.menu_top.hidden),
+            parents: std::mem::take(&mut self.menu_top.parents),
             ..MenuTop::default()
         };
         self.pointer = None;
@@ -2820,13 +2963,7 @@ pub(super) fn begin(system: &mut System) -> bool {
         mouse.menu_top.chapter_outlined = None;
     }
     let (mut native, mut parts) = layout(index, 400.0 * mouse.widen);
-    for &(screen, part, rule) in &mouse.menu_top.overrides {
-        if screen == index {
-            if let Some(part) = parts.get_mut(part) {
-                part.place.to = rule.resolve(400.0 * mouse.widen);
-            }
-        }
-    }
+    seat_parts(index, 400.0 * mouse.widen, &mut parts, &mouse.menu_top.overrides, &mouse.menu_top.parents);
     for &(screen, part) in &mouse.menu_top.hidden {
         if screen == index {
             if let Some(part) = parts.get_mut(part) { part.visible = false; }
@@ -2908,24 +3045,34 @@ pub(super) fn begin(system: &mut System) -> bool {
     // The editor's saved order comes over the game's; a part it does not
     // name (new since it was saved) keeps its place after its neighbour.
     let mut layer_order = merge_order(&full, saved_order.as_deref());
+    // a layer given the Background Role draws at the back of its Screen
+    let backgrounds: Vec<usize> = background_parts(index, &mouse_overrides(system));
+    if !backgrounds.is_empty() {
+        let (back, front): (Vec<usize>, Vec<usize>) = layer_order.iter().partition(|part| backgrounds.contains(part));
+        layer_order = back.into_iter().chain(front).collect();
+    }
     // the Dialog is in front of everything
     if let Some(dialog) = system.aim_mouse.as_ref().unwrap().menu_top.dialog {
         layer_order.retain(|&part| part != dialog.part);
         layer_order.push(dialog.part);
     }
+    let width = 400.0 * system.aim_mouse.as_ref().unwrap().widen;
     let menu_top = &mut system.aim_mouse.as_mut().unwrap().menu_top;
     let replay_details = !top_layers(index).is_empty();
-    let order = layer_order.iter().copied().filter(|&at| {
+    let order: Vec<usize> = layer_order.iter().copied().filter(|&at| {
         let part = &parts[at];
         menu_top.enabled(part) && !menu_top.dialog_owners.contains(&at) && if file_select { FILE_SELECT_ORDER.contains(&at) } else {
             // A texture layer draws through its owner's mesh, never by itself.
             drawable(part, replay_details) && texture_layer(index, part.model).is_none()
         }
     }).collect();
+    // a tiled Background replays once per copy
+    let (order, tile_places) = tile_order(index, width, order, &menu_top.overrides);
     menu_top.parts = parts;
     menu_top.ordered = saved_order.is_some();
     menu_top.layer_order = layer_order;
     menu_top.draw_order = order;
+    menu_top.tile_places = tile_places;
     let idols_list = !bottom_layers(index).is_empty() && {
         let found = std::cell::Cell::new(false);
         filter_models(system, bottom, false, false, &mut Vec::new(), |name| { found.set(found.get() || name == "MenColViewlistBt0000"); true });
@@ -3654,7 +3801,14 @@ pub(super) fn draw(system: &mut System) -> bool {
 /// starts replaying part `next` of the shown menu, or ends the replays.
 fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     let Some((index, object, bottom, _)) = scene(system, top) else { return true };
-    let part = system.aim_mouse.as_ref().unwrap().menu_top.part(next).cloned();
+    let part = {
+        let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
+        // a Tile's copy replays its part at the copy's box
+        menu_top.part(next).cloned().map(|mut part| {
+            if let Some(to) = menu_top.tile_places.get(next).copied().flatten() { part.place.to = to; }
+            part
+        })
+    };
     let Some(part) = part else {
         let mouse = system.aim_mouse.as_mut().unwrap();
         mouse.menu_top.duration = system.frames.saturating_sub(mouse.menu_top.started);

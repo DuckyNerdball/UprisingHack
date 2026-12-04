@@ -106,6 +106,7 @@ impl SavedLayout {
             folders: self.folders.clone(),
             names: self.names.clone(),
             margins: Vec::new(),
+            parents: Vec::new(),
         }
     }
 
@@ -492,7 +493,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         }
     };
     let StartLayout { pause: pause_rules, dialog: dialog_rules, cauldron: cauldron_rules, loading: loading_rules, scripted, missing: layout_missing } = start_layout;
-    let layout_file::Scripted { overrides: layout_overrides, hidden, orders, navigation, folders, names, margins } = scripted;
+    let layout_file::Scripted { overrides: layout_overrides, hidden, orders, navigation, folders, names, margins, parents } = scripted;
     if let Some(dir) = &data_dir {
         report::to_file(dir);
         bring_saves(dir);
@@ -530,6 +531,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         library: Library::new(data_dir.clone()),
         data_dir,
         layout_overrides,
+        layout_parents: parents,
         layout_missing,
         shown_top_width: 0.0,
         pause_rules,
@@ -905,6 +907,8 @@ struct App {
     overlay_corner: Option<String>,
     data_dir: Option<PathBuf>,
     layout_overrides: Vec<(usize, usize, LayerRule)>,
+    /// each Control's Board, by Screen and part index (ADR 0019).
+    layout_parents: Vec<(usize, usize, usize)>,
     /// what the saved layout names that the port no longer has, kept to be
     /// written again (ADR 0019).
     layout_missing: Vec<layout_file::SavedScreen>,
@@ -1769,6 +1773,7 @@ impl App {
             system.aim_mouse = Some(aim_mouse);
             if let Some(mouse) = system.aim_mouse.as_mut() {
                 mouse.set_editor_overrides(self.layout_overrides.clone());
+                mouse.set_editor_parents(self.layout_parents.clone());
                 mouse.set_pause_rules(self.pause_rules);
                 mouse.set_dialog_rules(self.dialog_rules);
                 mouse.set_cauldron_rules(self.cauldron_rules);
@@ -2979,6 +2984,7 @@ impl App {
                     folders: self.menus.editor_folders.clone(),
                     names: self.menus.editor_names.clone(),
                     margins: self.menus.editor_margins.clone(),
+                    parents: self.layout_parents.clone(),
                 };
                 let written = save_layout(&self.data_dir, pause, dialog, cauldron, loading, &scripted, &self.layout_missing);
                 let path = layout_path(&self.data_dir);
@@ -3019,6 +3025,14 @@ impl App {
                 if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                     mouse.set_editor_layer_rule(index, rule);
                     self.layout_overrides = mouse.editor_overrides();
+                    self.layout_parents = mouse.editor_parents();
+                }
+            }
+            Action::EditorLayerParent(index, board) => {
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    mouse.set_editor_layer_parent(index, board);
+                    self.layout_overrides = mouse.editor_overrides();
+                    self.layout_parents = mouse.editor_parents();
                 }
             }
             Action::EditorLayerVisible(index, visible) => {
@@ -3938,6 +3952,7 @@ impl App {
         // each layer's rule, for the inspector and undo
         self.menus.editor_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_edited_rules());
         self.menus.editor_effective = edited.map_or(Vec::new(), |mouse| mouse.editor_effective_rules());
+        self.menus.editor_parents = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_parents());
         // the selected layer at the named widths, for the onion skin
         let named: Vec<f32> = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.iter().map(|&(_, width)| width).collect();
         self.menus.editor_onion = match (edited, self.menus.editor_layer) {
@@ -4639,7 +4654,7 @@ mod tests {
             if scripted_screen_named(name) != Some(screen) { continue; }
             let overrides: Vec<_> = scripted.overrides.iter().copied().filter(|&(kept, ..)| kept == screen).collect();
             let hidden: Vec<_> = scripted.hidden.iter().copied().filter(|&(kept, _)| kept == screen).collect();
-            for problem in check_scripted_screen(screen, &overrides, &hidden) {
+            for problem in check_scripted_screen(screen, &overrides, &hidden, &scripted.parents) {
                 found.insert(format!("{name} | {}", problem.describe()));
             }
         }
@@ -4655,6 +4670,39 @@ mod tests {
         let gone: Vec<_> = known.difference(&found).collect();
         assert!(new.is_empty() && gone.is_empty(), "new problems:\n{}\nlisted but no longer found (take them out):\n{}",
             new.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n"), gone.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n"));
+    }
+
+    /// lists the committed layout's Controls inside a Board at 400 wide,
+    /// and which of them would stay where they are at 427, 560 and 853 with
+    /// that Board as their parent (ADR 0019, step 4).
+    #[test]
+    #[ignore]
+    fn print_board_candidates() {
+        use zakuro_core::aim_mouse::{scripted_layers_at, scripted_screen_name, scripted_screen_named, scripted_screens, Role};
+        let scripted = StartLayout::of(default_layout()).scripted;
+        let inside = |a: [f32; 4], b: [f32; 4]| a[0] >= b[0] - 0.5 && a[1] >= b[1] - 0.5 && a[0] + a[2] <= b[0] + b[2] + 0.5 && a[1] + a[3] <= b[1] + b[3] + 0.5;
+        for screen in 0..scripted_screens() {
+            let Some(name) = scripted_screen_name(screen) else { continue };
+            if scripted_screen_named(name) != Some(screen) { continue; }
+            let at = |width: f32, parents: &[(usize, usize, usize)], overrides: &[(usize, usize, LayerRule)]| scripted_layers_at(screen, width, overrides, &scripted.hidden, parents);
+            let base = at(400.0, &[], &scripted.overrides);
+            for control in base.iter().filter(|layer| layer.role == Role::Control && layer.visible) {
+                let Some(rule) = scripted.overrides.iter().find(|&&(kept, part, _)| (kept, part) == (screen, control.index)).map(|&(.., rule)| rule) else { continue };
+                for board in base.iter().filter(|layer| layer.role == Role::Board && layer.index != control.index && inside(control.to, layer.to)) {
+                    let design = scripted.overrides.iter().find(|&&(kept, part, _)| (kept, part) == (screen, board.index)).map_or([board.to[2], board.to[3]], |&(.., rule)| rule.size);
+                    let inner = rule.moved_to_in(control.to, board.to, design);
+                    let mut overrides = scripted.overrides.clone();
+                    overrides.retain(|&(kept, part, _)| (kept, part) != (screen, control.index));
+                    overrides.push((screen, control.index, inner));
+                    let parents = [(screen, control.index, board.index)];
+                    let same = [427.0_f32, 560.0, 240.0 * 32.0 / 9.0].iter().all(|&width| {
+                        let (was, now) = (at(width, &[], &scripted.overrides), at(width, &parents, &overrides));
+                        was[control.index].to.iter().zip(now[control.index].to).all(|(a, b)| (a - b).abs() < 0.05)
+                    });
+                    println!("{} | {name} | {} in {}", if same { "SAME" } else { "moves" }, control.key, board.key);
+                }
+            }
+        }
     }
 
     /// writes `kiu/menu-layout.toml` by name from the index-keyed one in
