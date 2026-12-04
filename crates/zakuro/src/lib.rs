@@ -1674,21 +1674,8 @@ impl App {
             None => None,
         };
         let mut system = loader::load(path, config).map_err(|error| format!("could not open {}, {error}", path.display()))?;
-        // the mouse aims through stops the interpreter makes, which the
-        // recompiled code doesn't: the functions they are in are left to it
         if system.title.as_ref().is_some_and(|title| zakuro_core::aim_mouse::ported(title.program_id())) {
-            if let Some(library) = &mut system.recompiled {
-                let build = system.build;
-                let unplaced: Vec<String> = zakuro_core::aim_mouse::PLACES
-                    .iter()
-                    .filter(|&&address| library.interpret_at(build.game(address)) == 0)
-                    .map(|&address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
-                    .collect();
-                if !unplaced.is_empty() {
-                    log::warn!("the recompiled code lacks a function mouse aiming stops in, interpreting all of it: {}", unplaced.join(", "));
-                    system.recompiled = None;
-                }
-            }
+            interpret_aim_stops(&mut system);
             // the HUD, reticle and portraits at the PC Preferences' scales
             let hud_scale = self.settings.pc.presentation.hud_scale;
             let portrait_scale = self.settings.pc.presentation.portrait_scale;
@@ -2742,7 +2729,16 @@ impl App {
                     let installed = zakuro_core::recompiled::installed(program_id);
                     if let (true, Some(game), Some(path)) = (playing, self.game.as_mut(), installed) {
                         // from here on the game runs on the new code, no reset needed
-                        match zakuro_core::loader::swap_recompiled(&mut game.system, &path) {
+                        let swapped = zakuro_core::loader::swap_recompiled(&mut game.system, &path).and_then(|()| {
+                            // the new code has to stop where mouse aiming
+                            // does too, or its hooks, the reticle's among
+                            // them, go quiet until a reset
+                            match game.system.aim_mouse.is_none() || interpret_aim_stops(&mut game.system) {
+                                true => Ok(()),
+                                false => Err("it lacks a function mouse aiming stops in".to_owned()),
+                            }
+                        });
+                        match swapped {
                             Ok(()) => self.menus.message = Some(format!("{name} is recompiled, and it runs on the new code now.")),
                             Err(error) => {
                                 log::warn!("could not switch {name} to its new code, {error}");
@@ -4111,6 +4107,26 @@ fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> 
     mouse.cauldron_on_top = on("ZAKURO_CAULDRON_TOP");
     mouse.menus_on_top = on("ZAKURO_MENUS_TOP");
     before != (mouse.narration_on_top, mouse.mirror_bottom, mouse.pause_on_top, mouse.cauldron_on_top, mouse.menus_on_top)
+}
+
+/// the mouse aims through stops the interpreter makes, which the recompiled
+/// code doesn't: has the interpreter run the functions they are in, the rest
+/// of the game staying recompiled. a lib missing one of them is dropped and
+/// all of the game interpreted; whether the recompiled code is kept.
+fn interpret_aim_stops(system: &mut zakuro_core::System) -> bool {
+    let build = system.build;
+    let Some(library) = &mut system.recompiled else { return false };
+    let unplaced: Vec<String> = zakuro_core::aim_mouse::PLACES
+        .iter()
+        .filter(|&&address| library.interpret_at(build.game(address)) == 0)
+        .map(|&address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
+        .collect();
+    if unplaced.is_empty() {
+        return true;
+    }
+    log::warn!("the recompiled code lacks a function mouse aiming stops in, interpreting all of it: {}", unplaced.join(", "));
+    system.recompiled = None;
+    false
 }
 
 #[cfg(test)]
