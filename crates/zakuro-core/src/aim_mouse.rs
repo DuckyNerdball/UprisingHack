@@ -1788,9 +1788,6 @@ pub struct AimMouse {
     /// screen. while set, the game applies that scheme whatever the save
     /// says, and Step 1's face buttons card cannot be chosen.
     pub circle_pad_only: bool,
-    /// whether the narration's line, the chapter's subtitles, is drawn at
-    /// all, on either screen.
-    pub subtitles: bool,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1918,7 +1915,6 @@ impl Default for AimMouse {
             vehicle_requested: None,
             menu_hover: false,
             circle_pad_only: true,
-            subtitles: true,
             controls_call: None,
             menus_on_top: true,
             native_unfinished_menus: false,
@@ -4521,11 +4517,23 @@ fn start_portraits(system: &mut System) -> bool {
     true
 }
 
+/// the game's own Subtitles option (Options > Other, and Pause in battle):
+/// Upper, Lower or Off, kept in the save's flags at
+/// `[0x00D636C4] + 0x16278 + 0x170`, bits 0x400 and 0x800, both clear for
+/// Off (its A, 0x002E5448, writes them). Without a save yet, on.
+const SAVE_SUBTITLES: u32 = 0x16278 + 0x170;
+const SUBTITLES_SHOWN: u32 = 0xC00;
+
+fn subtitles_on(system: &mut System) -> bool {
+    let save = read_fixed(system, SAVE);
+    save == 0 || !system.memory.is_readable(save + SAVE_SUBTITLES, 4) || read_word(system, save + SAVE_SUBTITLES) & SUBTITLES_SHOWN != 0
+}
+
 /// with the subtitles off, returns from drawing the narration's line, the
 /// message at NARRATION in the 2D context it is drawn through, before it
 /// draws anything; every other message is drawn.
 fn hide_subtitles(system: &mut System) {
-    let shown = system.aim_mouse.as_ref().is_none_or(|aim_mouse| aim_mouse.subtitles);
+    let shown = subtitles_on(system);
     let (message, context) = (system.cpu.regs[0], system.cpu.regs[1]);
     if shown || message != context.wrapping_add(NARRATION) {
         return;
@@ -4536,7 +4544,7 @@ fn hide_subtitles(system: &mut System) {
 /// starts drawing the narration's line on the top screen, centred at its
 /// bottom, when a line is shown.
 fn start_narration(system: &mut System) {
-    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top && aim_mouse.subtitles);
+    let on = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.narration_on_top) && subtitles_on(system);
     let Some(context) = context(system).filter(|_| on) else { return };
     let message = context + NARRATION;
     let mut head = [0u8; 0x24];
@@ -5514,15 +5522,21 @@ mod tests {
     #[test]
     fn subtitles_off_skips_only_the_narrations_line() {
         let mut system = armory_test_system();
-        let (context, back) = (0x1400_0000, 0x0060_0000);
-        for (subtitles, message, skipped) in [(true, context + NARRATION, false), (false, context + NARRATION, true), (false, context + 0x100, false)] {
-            system.aim_mouse = Some(AimMouse { subtitles, ..AimMouse::default() });
+        system.memory.map(0x00D6_3000, 0x2030_0000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.memory.map(0x1410_0000, 0x2040_0000, 0x20000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let (context, back, save) = (0x1400_0000, 0x0060_0000, 0x1410_0000u32);
+        system.memory.write_bytes(SAVE, &save.to_le_bytes());
+        // the game's option: Off clears both bits, Upper and Lower set one
+        for (flags, message, skipped) in [(0x400, context + NARRATION, false), (0x800, context + NARRATION, false),
+            (0, context + NARRATION, true), (0, context + 0x100, false)] {
+            system.memory.write_bytes(save + SAVE_SUBTITLES, &(0x1234_0000u32 | flags).to_le_bytes());
+            system.aim_mouse = Some(AimMouse::default());
             system.cpu.regs[0] = message;
             system.cpu.regs[1] = context;
             system.cpu.regs[14] = back;
             system.cpu.regs[15] = DRAW_MESSAGE_LINE;
             hide_subtitles(&mut system);
-            assert_eq!(system.cpu.regs[15] == back, skipped, "subtitles {subtitles}, message {message:08X}");
+            assert_eq!(system.cpu.regs[15] == back, skipped, "flags {flags:X}, message {message:08X}");
         }
     }
 
