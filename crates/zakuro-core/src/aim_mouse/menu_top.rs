@@ -205,7 +205,8 @@ impl MenuTop {
         }
         if fuse_dialog_part(part.model) && !part.top && !fuse_dialog(self.fuse_phase) { return false; }
         if fuse_board_part(part.model) && !part.top && fuse_dialog(self.fuse_phase) { return false; }
-        match part.model {
+        // a generated Row is on its source's page
+        match part.model.map(|model| generated_row(model).map_or(model, |row| row.source)) {
             Some("MenOptionControlBt0001" | "MenOptionControlBt0002" | "MenOptionControlBt0006") => !self.controls_more,
             Some("MenOptionControlBt0003" | "MenOptionControlBt0004" | "MenOptionControlBt0005" |
                 "MenOptionControlBt0007" | "MenOptionControlBt0008") => self.controls_more,
@@ -497,21 +498,7 @@ fn drawable(part: &Part, replay_details: bool) -> bool {
 /// Every part's place in the game's stacking, back to front, whether it
 /// draws this frame or not: the order the editor's layer list shows.
 fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: bool, layers_below: &'static [super::screen_transform::TopLayer]) -> Vec<usize> {
-    let scene = read_word(system, bottom + 0x40);
-    let layers = read_word(system, scene + SCENE_LAYERS);
-    let mut names = Vec::new();
-    for layer in BOTTOM_LAYERS {
-        let list = read_word(system, layers + layer * LAYER_SIZE + 4);
-        if list == 0 { continue; }
-        let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
-        if end >= start && end - start <= 0x1000 {
-            for at in (start..end).step_by(4) {
-                let model = read_word(system, at);
-                let name = model_name(system, model);
-                names.push(name);
-            }
-        }
-    }
+    let names = bottom_model_names(system, bottom);
     let mut order: Vec<usize> = (0..parts.len()).collect();
     // each key searches the names: work it out once per part
     order.sort_by_cached_key(|&index| {
@@ -542,6 +529,25 @@ fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: b
         (1 + part.model.and_then(|name| names.iter().position(|model| model == name)).unwrap_or(0), 0)
     });
     order
+}
+
+/// the names of the bottom scene's models, back to front
+fn bottom_model_names(system: &mut System, bottom: u32) -> Vec<String> {
+    let scene = read_word(system, bottom + 0x40);
+    let layers = read_word(system, scene + SCENE_LAYERS);
+    let mut names = Vec::new();
+    for layer in BOTTOM_LAYERS {
+        let list = read_word(system, layers + layer * LAYER_SIZE + 4);
+        if list == 0 { continue; }
+        let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
+        if end >= start && end - start <= 0x1000 {
+            for at in (start..end).step_by(4) {
+                let model = read_word(system, at);
+                names.push(model_name(system, model));
+            }
+        }
+    }
+    names
 }
 
 fn fitted(from: [f32; 4], area: [f32; 4]) -> Placement {
@@ -626,8 +632,84 @@ fn button_hash(model: &str) -> Option<u32> {
         "MenOptionOtherBt9999" | "MenOptionControlBt9999" |
         "MenOptionCtlTpenBt9999" | "MenOptionSoundBt9999" => 0x928BEAA4,
         "MenCmnWindowBt0000" => 0xB1EBC922,
-        _ => return None,
+        _ => return generated_row(model).map(|row| name_hash(row.body)),
     })
+}
+
+/// the hash the game knows a part by, from its body's name (0x001BA2B8):
+/// boost's hash_combine over its signed bytes.
+fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0u32, |hash, byte| {
+        hash ^ (byte as i8 as i32 as u32).wrapping_add(0x9E37_79B9).wrapping_add(hash << 6).wrapping_add(hash >> 2)
+    })
+}
+
+/// A Row the port adds to a Scripted Menu, copied from one of its own
+/// (`zakuro_fs::menu::RowCopy`): drawn and placed as its own part, on its
+/// source's page, after its source.
+pub(super) struct GeneratedRow {
+    pub screen: usize,
+    pub model: &'static str,
+    /// its body in the menu's json; the game knows the part by its hash
+    pub body: &'static str,
+    /// the model of the Row it is copied from, under which it sits natively
+    pub source: &'static str,
+}
+
+/// The generated Rows. Each is also in its Screen's group table, after
+/// the native parts, with its source's box.
+pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0010", body: "pcrow", source: "MenOptionControlBt0004" },
+];
+
+fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
+    GENERATED_ROWS.iter().find(|row| row.model == model)
+}
+
+/// Gives each generated Row the scene has a slot after its source among
+/// the Rows of that page, shrinking the page's Rows to fit the room they
+/// had. A generated Row the scene lacks (the menu was not patched) is
+/// hidden, and the page keeps its native layout.
+fn stack_generated(index: usize, parts: &mut [Part], present: impl Fn(&str) -> bool) {
+    let rows: Vec<&GeneratedRow> = GENERATED_ROWS.iter().filter(|row| row.screen == index).collect();
+    if rows.is_empty() { return; }
+    for part in parts.iter_mut() {
+        if part.model.is_some_and(|model| rows.iter().any(|row| row.model == model && !present(model))) { part.visible = false; }
+    }
+    let shown: Vec<&GeneratedRow> = rows.into_iter().filter(|row| present(row.model)).collect();
+    // each page: the Rows that share a source's page, as one column
+    let page = |model: &str| -> Option<&'static str> {
+        let model = generated_row(model).map_or(model, |row| row.source);
+        match (index, model) {
+            (5, "MenOptionControlBt0004" | "MenOptionControlBt0008" | "MenOptionControlBt0007" | "MenOptionControlBt0003") => Some("more"),
+            (5, "MenOptionControlBt0001" | "MenOptionControlBt0002" | "MenOptionControlBt0006") => Some("controls"),
+            _ => None,
+        }
+    };
+    let pages: Vec<&'static str> = shown.iter().filter_map(|row| page(row.source)).collect();
+    for name in pages {
+        let mut column: Vec<usize> = (0..parts.len()).filter(|&at| !parts[at].top
+            && parts[at].model.is_some_and(|model| generated_row(model).is_none() && page(model) == Some(name))).collect();
+        if column.is_empty() { continue; }
+        column.sort_by(|&a, &b| parts[a].place.to[1].total_cmp(&parts[b].place.to[1]));
+        let start = parts[column[0]].place.to[1];
+        let end = column.iter().map(|&at| parts[at].place.to[1] + parts[at].place.to[3]).fold(start, f32::max);
+        for row in shown.iter().filter(|row| page(row.model) == Some(name)) {
+            let Some(after) = column.iter().position(|&at| parts[at].model == Some(row.source)) else { continue };
+            let Some(at) = parts.iter().position(|part| part.model == Some(row.model)) else { continue };
+            parts[at].place = parts[column[after]].place;
+            column.insert(after + 1, at);
+        }
+        let total: f32 = column.iter().map(|&at| parts[at].place.to[3]).sum();
+        let fit = ((end - start) / total).min(1.0);
+        let mut y = start;
+        for at in column {
+            let to = &mut parts[at].place.to;
+            let middle = to[0] + to[2] * 0.5;
+            *to = [middle - to[2] * fit * 0.5, y, to[2] * fit, to[3] * fit];
+            y += to[3];
+        }
+    }
 }
 
 fn hint_of(index: usize) -> Option<[f32; 4]> {
@@ -2538,6 +2620,11 @@ pub(super) fn begin(system: &mut System) -> bool {
         mouse.menu_top.chapter_outlined = None;
     }
     let (mut native, mut parts) = layout(index, 400.0 * mouse.widen);
+    if GENERATED_ROWS.iter().any(|row| row.screen == index) {
+        let names = bottom_model_names(system, bottom);
+        stack_generated(index, &mut parts, |model| names.iter().any(|name| name == model));
+    }
+    let mouse = system.aim_mouse.as_mut().unwrap();
     for &(screen, part, to) in &mouse.menu_top.overrides {
         if screen == index {
             if let Some(part) = parts.get_mut(part) {
@@ -3563,6 +3650,47 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn part_hashes_are_the_games() {
+        for (name, hash) in [("guide", 0x8D79_D12E), ("book_02", 0xA70D_5C64), ("return", 0x928B_EAA4), ("lead", 0x4998_C4E7)] {
+            assert_eq!(name_hash(name), hash, "{name}");
+        }
+        assert_eq!(button_hash("MenOptionControlBt0010"), Some(name_hash("pcrow")));
+    }
+
+    #[test]
+    fn a_generated_row_gets_its_own_slot_after_its_source() {
+        let (_, before) = layout(5, 400.0);
+        let mut parts = before.clone();
+        stack_generated(5, &mut parts, |_| true);
+        let place = |parts: &[Part], model: &str| parts.iter().find(|part| part.model == Some(model)).unwrap().place.to;
+        let more = ["MenOptionControlBt0004", "MenOptionControlBt0010", "MenOptionControlBt0008", "MenOptionControlBt0007", "MenOptionControlBt0003"];
+        let mut boxes: Vec<[f32; 4]> = more.iter().map(|model| place(&parts, model)).collect();
+        boxes.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let guide = place(&parts, "MenOptionControlBt0004");
+        let copy = place(&parts, "MenOptionControlBt0010");
+        assert!((copy[1] - (guide[1] + guide[3])).abs() < 0.01, "{copy:?} under {guide:?}");
+        for pair in boxes.windows(2) { assert!(pair[0][1] + pair[0][3] <= pair[1][1] + 0.01, "{pair:?}"); }
+        // the page keeps its room: from the first native Row to Try It!
+        let first = place(&before, "MenOptionControlBt0004")[1];
+        let last = place(&before, "MenOptionControlBt0003");
+        assert!((boxes[0][1] - first).abs() < 0.01);
+        assert!(boxes[4][1] + boxes[4][3] <= last[1] + last[3] + 0.01);
+        // Controls' own page is untouched
+        assert_eq!(place(&parts, "MenOptionControlBt0001"), place(&before, "MenOptionControlBt0001"));
+    }
+
+    #[test]
+    fn an_unpatched_menu_keeps_its_layout_and_hides_the_row() {
+        let (_, before) = layout(5, 400.0);
+        let mut parts = before.clone();
+        stack_generated(5, &mut parts, |model| model != "MenOptionControlBt0010");
+        for (a, b) in parts.iter().zip(&before) {
+            assert_eq!(a.place.to, b.place.to);
+            assert_eq!(a.visible, b.model != Some("MenOptionControlBt0010"));
+        }
+    }
 
     #[test]
     fn details_text_draws_after_split_artwork_instead_of_under_its_background() {
