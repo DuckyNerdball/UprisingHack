@@ -59,7 +59,7 @@ _Avoid_: Offset, box, viewport
 ### UI structure
 
 **Board**:
-The fixed layout container of a Screen, holding Controls at anchored positions.
+The fixed layout container of a Screen, holding Controls at anchored positions. A Control inside a Board anchors to the Board, not the window, so moving or resizing the Board takes its Controls with it. One level only: a Board holds no Board.
 _Avoid_: Panel, layout, canvas, scene
 
 **Control**:
@@ -89,6 +89,24 @@ _Avoid_: Pointer, mouse cursor
 **Pointer**:
 The host's mouse position in window space.
 _Avoid_: Cursor (when the mouse is meant)
+
+### Layout
+
+**Layer**:
+One editable piece of a Screen in the layout editor: a Control, a Board, a background, a Hint strip, a decoration, or the game's own top-screen drawing.
+_Avoid_: Part (outside code), element, item, sprite
+
+**Role**:
+What a Layer is for, set in the layout editor: Background, Board, Control, Information, Hint or Decoration. The Role gives a new Layer its Anchor and Scale Mode, decides which Scale Modes the editor offers, and can be locked as a whole so a drag can't pick its Layers. Only Control Layers take clicks; a Background is always at the back.
+_Avoid_: Type, kind, category
+
+**Anchor**:
+The point of the window (or of its Board, for a Control in one) that a Layer is placed from: one of nine, left, centre or right by top, middle or bottom, plus an offset in pixels. Every Layer declares one; the port never guesses it from where the Layer sits.
+_Avoid_: Pin, origin, alignment
+
+**Scale Mode**:
+How a Layer's size follows the window: Fixed (its own size), Fit (shrinks evenly when there is no room, keeping its shape). Backgrounds alone also take Stretch (fill the window, out of shape), Cover (grow evenly to fill it, cropping the overflow) and Tile (repeat at its own size from its Anchor, optionally mirrored).
+_Avoid_: Resize mode, fill (for anything but a Background)
 
 ### Input
 
