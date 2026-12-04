@@ -1,6 +1,6 @@
 # Dodge Calls the Game's Own Dash Through Hooks
 
-Players dash and dodge by flicking the Circle Pad: the lean has to reach 0.88 within 5 frames of rest (`kiu/analysis/FINDINGS.md`, Pit's ground movement), which a controller's stick misses often and a held movement key can't do at all. We decided that the **Dodge** action (`GLOSSARY.md`) starts the dash through the game's own code from a hook, in Land Battles and Air Battles, rather than by playing a flick into the Circle Pad.
+Players dash and dodge by flicking the Circle Pad: the game's lean has to pass 0.95 within 3 updates of rest (`kiu/analysis/FINDINGS.md`, Dash and Dodge), which a controller's stick misses often and a held movement key can't do at all. We decided that the **Dodge** action (`GLOSSARY.md`) starts the dash through the game's own code from a hook, in Land Battles and Air Battles, rather than by playing a flick into the Circle Pad.
 
 On land, the hook ORs the flick bit 0x800 into the result of the game's flick decision (0x0060F94C) for the one update after the press. Everything after it, Pit's input ring, the ground states and the dash starter, stays the game's code (`kiu/analysis/FINDINGS.md`, Dash and Dodge).
 
@@ -15,7 +15,7 @@ Accepted for Land Battles, 4 December 2026. The air hook is proposed until its r
 
 ## Considered options
 
-- **A synthetic flick**: set the Circle Pad to rest for a few frames, then to full lean. Rejected: it depends on how many rest frames the game wants and on its 5-frame window, which counts updates, and High Refresh Mode's variable step ([ADR 0016](0016-high-refresh-mode-by-a-variable-step-on-by-default.md)) makes an update shorter above 60 Hz. It would also overwrite the player's lean for those frames.
+- **A synthetic flick**: set the Circle Pad to rest for a few frames, then to full lean. Rejected: it depends on how many rest frames the game wants and on its 3-update window, and High Refresh Mode's variable step ([ADR 0016](0016-high-refresh-mode-by-a-variable-step-on-by-default.md)) makes an update shorter above 60 Hz. It would also overwrite the player's lean for those frames.
 - **Calling the dash starter (0x004E6EE8) directly.** Rejected: it needs the ground state's context and skips the game's own checks.
 
 ## Consequences
