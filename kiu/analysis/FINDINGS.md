@@ -180,6 +180,38 @@ the dead zone and stays short of a dash).
 `trace/` states are Zakuro 0.2.30 and do not load in 0.2.32; these runs
 used a probe built against the 0.2.30 tree.
 
+## Dash and Dodge (issue #39, 4 December 2026)
+
+Found on PAT-PC with kiutrace on launcher states (8c32792): state 4 a Land
+Battle (Pit's position at 0x14216514), state 1 the Chapter 8 Air Battle.
+
+- **The flick decision is 0x0060F94C**, called through 0x0060FDA0 by the
+  input manager 0x00A41898 for each pad every update. It keeps the last 15
+  stick values and returns bit 0x800 when the lean passes 0.95 and, within
+  the last 3 updates, the stick was at rest (under 0.25) or pointed more
+  than 45 degrees away, so a quick reversal dashes too. It ages the history
+  by a fixed 1/60 from its caller: it counts updates, not time. A second set
+  of limits (0.925, 0.35, 2 updates) applies when 0x00B499D8 returns 0
+  (unknown switch).
+- 0x00A275BC copies the bit into the global pad at 0x00EFD4AC; 0x00A27674
+  clears it when no stick direction is held; 0x00610468 writes it into Pit's
+  input ring as byte +0x12.
+- The ground states' update (e.g. 0x004BD65C) calls 0x004E928C, which reads
+  +0x12, takes the direction (0x004EAF0C), sorts it into one of 6
+  (0x004EB284) and calls the dash starter 0x004E6EE8(ctrl, &params, &dir,
+  ...). That queues the dash state at actor+0x16C (0x0036BFF8); the state
+  switches on the next update (0x00920898). Dash state: enter 0x004B7CC8,
+  update 0x004B7748 and 0x004B7F4C, then the sprint.
+- Forcing 0x800 for one update (patching 0x0060F9F8 to `mov r8,#0x800`)
+  dashed while running at full lean (speed 1.18 to 3.8-4.3), while walking
+  at 0.5 and from a 0.3 lean, in the lean's direction (sideways gives the
+  side dash). With no lean nothing happens.
+- Air: the same bit is set for 3 updates and reaches the air actor's input
+  ring, but no air code reads +0x12 and no function ran only on a flick.
+  State 1 is a scripted stretch; a free-flight state is needed.
+- Open: whether forced dashes tire Pit as flicks do; which of the two pads
+  feeds Pit; EUR/JPN addresses.
+
 ## Still to find
 
 - the lens virtual that fills the projection (camera+4, vtable+8)
