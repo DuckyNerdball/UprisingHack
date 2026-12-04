@@ -287,6 +287,10 @@ pub struct Menus {
     editor_layer_count: usize,
     /// every Screen's layer names, saved with the layout.
     pub editor_names: Vec<EditorName>,
+    /// each edited layer's Role and Anchor, as a label, by layer index.
+    pub editor_layer_rules: Vec<String>,
+    /// the edited Screen's saved keys the port no longer has.
+    pub editor_missing: Vec<String>,
     /// the layer whose name is being written, and the words so far.
     editor_naming: Option<(usize, String)>,
     /// the edits to step back through and forward again, the latest last.
@@ -1204,8 +1208,15 @@ impl Menus {
         let can_undo = !self.editor_undo.is_empty();
         let can_redo = !self.editor_redo.is_empty();
         let mut names = self.screen_names();
-        let list = layer_list(ui, layers, visibility, &self.editor_order, &mut self.editor_layer, &mut self.editor_group, folders, &mut names, self.editor_screen, &mut self.editor_renaming, &mut self.editor_naming, [can_undo, can_redo], actions);
+        let list = layer_list(ui, layers, visibility, &self.editor_layer_rules, &self.editor_order, &mut self.editor_layer, &mut self.editor_group, folders, &mut names, self.editor_screen, &mut self.editor_renaming, &mut self.editor_naming, [can_undo, can_redo], actions);
         self.keep_names(names);
+        if !self.editor_missing.is_empty() {
+            ui.separator();
+            ui.label(RichText::new("Missing").strong()).on_hover_text("Saved layers this port no longer has. They stay in menu-layout.toml and apply to nothing.");
+            for key in &self.editor_missing {
+                ui.label(RichText::new(key).small().color(look::SOFT));
+            }
+        }
         list
     }
 
@@ -3440,6 +3451,7 @@ fn layer_list(
     ui: &mut egui::Ui,
     layers: &[(String, [f32; 4])],
     visibility: &[bool],
+    rules: &[String],
     stacking: &[usize],
     selected: &mut Option<usize>,
     group: &mut Vec<usize>,
@@ -3521,7 +3533,7 @@ fn layer_list(
     let mut dropped = None;
     for &index in &order {
         let Some(at) = folders.iter().position(|folder| folder.parts.contains(&index)) else {
-            let (_, row, done) = layer_row(ui, index, &label(names, index), &layers[index].0, shown(index), false, can_order, adding, screen.is_some(), naming, selected, group, actions, &mut boxes, &mut response.edited);
+            let (_, row, done) = layer_row(ui, index, &label(names, index), &layers[index].0, rules.get(index).map(String::as_str), shown(index), false, can_order, adding, screen.is_some(), naming, selected, group, actions, &mut boxes, &mut response.edited);
             if done { named = naming.take(); }
             dropped = dropped.or(drop_on(ui, &row, index));
             continue;
@@ -3585,7 +3597,7 @@ fn layer_list(
         });
         if !folders[at].collapsed {
             for &member in &members {
-                let (out, row, done) = layer_row(ui, member, &label(names, member), &layers[member].0, shown(member), true, can_order, adding, screen.is_some(), naming, selected, group, actions, &mut boxes, &mut response.edited);
+                let (out, row, done) = layer_row(ui, member, &label(names, member), &layers[member].0, rules.get(member).map(String::as_str), shown(member), true, can_order, adding, screen.is_some(), naming, selected, group, actions, &mut boxes, &mut response.edited);
                 if out { take_out = Some(member); }
                 if done { named = naming.take(); }
                 dropped = dropped.or(drop_on(ui, &row, member));
@@ -3641,6 +3653,7 @@ fn layer_row(
     index: usize,
     name: &str,
     original: &str,
+    rule: Option<&str>,
     visible: bool,
     nested: bool,
     draggable: bool,
@@ -3696,6 +3709,9 @@ fn layer_row(
                 group.push(index);
                 *selected = Some(index);
             }
+        }
+        if let Some(rule) = rule {
+            ui.label(RichText::new(rule).small().color(look::SOFT)).on_hover_text("Role · Anchor");
         }
         if nested && ui.small_button("Take out").on_hover_text("Take this layer out of its folder.").clicked() {
             take_out = true;

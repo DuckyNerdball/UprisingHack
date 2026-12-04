@@ -654,7 +654,9 @@ fn main() {
                 let mut overrides = mouse.editor_overrides();
                 let (screen, part) = (num(1) as usize, num(2) as usize);
                 overrides.retain(|&(kept, index, _)| (kept, index) != (screen, part));
-                overrides.push((screen, part, [float(3), float(4), float(5), float(6)]));
+                // a 400-wide box, as index-keyed layouts kept them, made a rule
+                let role = zakuro_core::aim_mouse::scripted_layer_roles(screen).get(part).copied().unwrap_or(zakuro_core::aim_mouse::Role::Control);
+                overrides.push((screen, part, zakuro_core::aim_mouse::LayerRule::from_box(role, [float(3), float(4), float(5), float(6)])));
                 mouse.set_editor_overrides(overrides);
             }
             "visible" => {

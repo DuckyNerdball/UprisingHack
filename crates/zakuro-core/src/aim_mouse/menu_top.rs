@@ -40,7 +40,8 @@ pub(super) struct MenuTop {
     drag_target: Option<(u32, [f32; 2])>,
     parts: Vec<Part>,
     /// dev editor moves, by screen index and part index.
-    overrides: Vec<(usize, usize, [f32; 4])>,
+    /// the edited layers' rules, by Screen and part index (ADR 0019).
+    overrides: Vec<(usize, usize, LayerRule)>,
     /// hidden editor items, by stable Screen and part index.
     hidden: Vec<(usize, usize)>,
     /// the editor's layer orders: each Screen's stable part indices, back
@@ -1217,7 +1218,7 @@ fn chapter_top(width: f32) -> [(usize, Placement); 6] {
 /// its share of the room between the edges, or its gap to the edge it
 /// overhangs; one spanning the screen stretches. Narrower, it shrinks
 /// evenly, keeping its share of the room vertically too.
-fn seat_override(to: [f32; 4], width: f32) -> [f32; 4] {
+pub fn seat_override(to: [f32; 4], width: f32) -> [f32; 4] {
     let scale = (width / 400.0).min(1.0);
     let [x, w] = seat_axis(to[0], to[2], 400.0, width, scale);
     let [y, h] = seat_axis(to[1], to[3], 240.0, 240.0, scale);
@@ -1232,6 +1233,7 @@ fn seat_axis(at: f32, size: f32, from: f32, to: f32, scale: f32) -> [f32; 2] {
 }
 
 /// The inverse of `seat_override`: a box placed at `width`, kept at 400.
+#[cfg(test)]
 fn unseat_override(to: [f32; 4], width: f32) -> [f32; 4] {
     let scale = (width / 400.0).min(1.0);
     let [x, w] = unseat_axis(to[0], to[2], 400.0, width, scale);
@@ -1239,11 +1241,164 @@ fn unseat_override(to: [f32; 4], width: f32) -> [f32; 4] {
     [x, y, w, h]
 }
 
+#[cfg(test)]
 fn unseat_axis(at: f32, shown: f32, from: f32, to: f32, scale: f32) -> [f32; 2] {
     if shown >= to { return [at * from / to, shown * from / to]; }
     let size = (shown / scale).min(from - 0.01);
     let at = if at < 0.0 { at } else if at > to - shown { at - (to - shown) + (from - size) } else { at / (to - shown) * (from - size) };
     [at, size]
+}
+
+/// File Select's layers, by index, as the editor names them.
+const FILE_SELECT_NAMES: [&str; 16] = [
+    "Book I", "Book II", "Book III", "Back", "How to Play", "HOME hint", "Player information Board", "Bottom-screen background",
+    "Paper background", "Coloured ribbons", "Top-left decoration", "Bottom-left decoration", "Bottom-right decoration",
+    "Right-edge decoration", "Feather decoration", "Coloured crest",
+];
+
+/// a name as a key's words: lower case, spaces as dashes.
+fn kebab(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
+
+/// a Layer's key before repeats are numbered (ADR 0019): its model's name,
+/// with its nodes for a node layer, or the port's fixed name for a layer
+/// with no model of its own.
+fn layer_key_base(screen: usize, index: usize, part: &Part) -> String {
+    if part.dialog { return "dialog".to_owned(); }
+    if part.backdrop { return if details_of(screen) { "details-card" } else { "top-screen" }.to_owned(); }
+    if part.chapter { return CHAPTER_LAYERS.get(index).map_or_else(|| "row".to_owned(), |&(name, ..)| kebab(name)); }
+    if let Some(group) = part.idol { return kebab(group.name()); }
+    let file_select = screen < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(screen).layout, LayoutKind::FileSelect);
+    let Some(label) = part.model else {
+        if file_select { return kebab(FILE_SELECT_NAMES.get(index).copied().unwrap_or("board")); }
+        if screen == CHOICE_BOX && index == 0 { return "caption".to_owned(); }
+        return if part.top { "hint" } else { "controls" }.to_owned();
+    };
+    let node_key = |&(_, model, nodes): &super::screen_transform::TopLayer| {
+        if nodes.is_empty() { model.to_owned() } else { format!("{model}:{}", nodes.join("+")) }
+    };
+    if part.top {
+        if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) { return node_key(layer); }
+        if let Some((_, model, _)) = texture_layer(screen, Some(label)) { return format!("{model}:texture"); }
+    } else if let Some(layer) = bottom_layers(screen).iter().find(|&&(name, ..)| name == label) {
+        return node_key(layer);
+    }
+    label.to_owned()
+}
+
+/// numbers repeated keys `#2`, `#3`, in order.
+fn number_keys(bases: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    bases.into_iter().map(|base| {
+        let count = seen.entry(base.clone()).or_insert(0);
+        *count += 1;
+        if *count == 1 { base } else { format!("{base}#{count}") }
+    }).collect()
+}
+
+/// the Scripted Menus' registry length: Screens are indexed below it.
+pub fn scripted_screens() -> usize {
+    ScreenTransform::scripted_len()
+}
+
+/// a Scripted Menu's name in GLOSSARY.md's Screens table, which layouts are
+/// saved by.
+pub fn scripted_screen_name(screen: usize) -> Option<&'static str> {
+    (screen < ScreenTransform::scripted_len()).then(|| ScreenTransform::scripted(screen).id.name())
+}
+
+/// the Scripted Menu a saved name means: the row its edits are kept under
+/// (Idol Toss's, `screen_of_row`).
+pub fn scripted_screen_named(name: &str) -> Option<usize> {
+    (0..ScreenTransform::scripted_len()).map(screen_of_row).find(|&screen| ScreenTransform::scripted(screen).id.name() == name)
+}
+
+/// a Scripted Menu's Layer keys, by part index, as the port lays it out.
+/// Chapter Select's Rows come after these (`scripted_layer_key`).
+pub fn scripted_layer_keys(screen: usize) -> Vec<String> {
+    if screen >= ScreenTransform::scripted_len() { return Vec::new(); }
+    let parts = layout(screen, 400.0).1;
+    number_keys(parts.iter().enumerate().map(|(index, part)| layer_key_base(screen, index, part)))
+}
+
+/// one Layer's key, Chapter Select's Rows (`row`, `row#2`, ...) included.
+pub fn scripted_layer_key(screen: usize, index: usize) -> Option<String> {
+    let keys = scripted_layer_keys(screen);
+    if let Some(key) = keys.get(index) { return Some(key.clone()); }
+    let chapter = screen < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(screen).layout, LayoutKind::Chapter);
+    chapter.then(|| match index - keys.len() { 0 => "row".to_owned(), row => format!("row#{}", row + 1) })
+}
+
+/// the part index a saved key means on the port's layout now, if it has it.
+pub fn scripted_layer_index(screen: usize, key: &str) -> Option<usize> {
+    let keys = scripted_layer_keys(screen);
+    if let Some(index) = keys.iter().position(|known| known == key) { return Some(index); }
+    let chapter = screen < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(screen).layout, LayoutKind::Chapter);
+    if !chapter { return None; }
+    let row = match key.strip_prefix("row") {
+        Some("") => 1,
+        Some(number) => number.strip_prefix('#')?.parse::<usize>().ok().filter(|&row| row >= 2)?,
+        None => return None,
+    };
+    Some(keys.len() + row - 1)
+}
+
+/// the Role a layer's name suggests: Background, Hint, Decoration,
+/// Information or Board, or `otherwise`.
+fn role_named(name: &str, otherwise: Role) -> Role {
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    if has(&["background", "backdrop", "paper", "sky", "hall"]) { Role::Background }
+    else if has(&["hint"]) { Role::Hint }
+    else if has(&["frame", "fade", "mask", "flash", "sparkle", "shadow", "ornament", "decoration", "flourish", "ribbon", "rays", "rings", "crest", "border", "rainbow", "ink wash"]) { Role::Decoration }
+    else if has(&["board"]) { Role::Board }
+    else if has(&["title", "description", "counter", "message", "number", "badge", "card", "stats", "label", "total", "price", "value"]) { Role::Information }
+    else { otherwise }
+}
+
+/// a layer's Role inferred from what it is today (ADR 0019 step 1): it is
+/// stored and shown, and decides nothing yet.
+fn part_role(screen: usize, index: usize, part: &Part) -> Role {
+    if part.dialog { return Role::Control; }
+    if part.backdrop { return if details_of(screen) { Role::Information } else { Role::Background }; }
+    if part.chapter {
+        return match CHAPTER_LAYERS.get(index).map(|&(name, ..)| name) {
+            None | Some("Back") => Role::Control,
+            Some("Hint strip") => Role::Hint,
+            Some("Band") => Role::Background,
+            Some("Board") => Role::Board,
+            Some(_) => Role::Information,
+        };
+    }
+    if let Some(group) = part.idol {
+        return match group { IdolGroup::Counters => Role::Information, IdolGroup::Fountain => Role::Decoration, _ => Role::Control };
+    }
+    let file_select = screen < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(screen).layout, LayoutKind::FileSelect);
+    if file_select {
+        return match index { 0..=4 => Role::Control, 5 => Role::Hint, 6 => Role::Information, 7 | 8 => Role::Background, _ => Role::Decoration };
+    }
+    let Some(label) = part.model else {
+        return if part.top { Role::Hint } else if screen == CHOICE_BOX && index == 0 { Role::Information } else { Role::Board };
+    };
+    if part.top {
+        if label == "MenCmnUpHeart0000" { return Role::Information; }
+        if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
+        return role_named(label, Role::Decoration);
+    }
+    if bottom_layers(screen).iter().any(|&(name, ..)| name == label) { return role_named(label, Role::Control); }
+    Role::Control
+}
+
+/// a Scripted Menu's Layers' Roles, by part index (`scripted_layer_keys`).
+pub fn scripted_layer_roles(screen: usize) -> Vec<Role> {
+    if screen >= ScreenTransform::scripted_len() { return Vec::new(); }
+    layout(screen, 400.0).1.iter().enumerate().map(|(index, part)| part_role(screen, index, part)).collect()
+}
+
+/// the Role of a layer the port has now, Chapter Select's Rows included.
+fn layer_role(screen: usize, index: usize) -> Role {
+    scripted_layer_roles(screen).get(index).copied().unwrap_or(Role::Control)
 }
 
 fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
@@ -2173,12 +2328,40 @@ impl AimMouse {
     }
 
     /// the dev editor's saved moves, by screen and part index.
-    pub fn editor_overrides(&self) -> Vec<(usize, usize, [f32; 4])> {
+    pub fn editor_overrides(&self) -> Vec<(usize, usize, LayerRule)> {
         self.menu_top.overrides.clone()
     }
 
-    pub fn set_editor_overrides(&mut self, overrides: Vec<(usize, usize, [f32; 4])>) {
+    pub fn set_editor_overrides(&mut self, overrides: Vec<(usize, usize, LayerRule)>) {
         self.menu_top.overrides = overrides;
+    }
+
+    /// the edited Scripted Menu's layers' Roles and Anchors, by the same
+    /// indices as `editor_layers`: an edited layer's rule's, otherwise its
+    /// inferred Role and the Anchor where the port puts it now (what a
+    /// first drag keeps). Empty for the Cauldron, the Loading and Pause.
+    pub fn editor_layer_rules(&self) -> Vec<(Role, Anchor)> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        let width = 400.0 * self.widen;
+        let defaults = layout(screen, width).1;
+        self.menu_top.parts.iter().enumerate().map(|(index, part)| {
+            match self.menu_top.overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, index)) {
+                Some(&(_, _, rule)) => (rule.role, rule.anchor),
+                None => {
+                    let role = layer_role(screen, index);
+                    (role, LayerRule::seated(role, defaults.get(index).map_or(part.place.to, |part| part.place.to), width).anchor)
+                }
+            }
+        }).collect()
+    }
+
+    /// the edited Scripted Menu's layers' keys, by the same indices as
+    /// `editor_layers`; the Dialog has none.
+    pub fn editor_layer_keys(&self) -> Vec<Option<String>> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        (0..self.menu_top.parts.len()).map(|index| self.menu_top.saved_as(screen, index).and_then(|(screen, index)| scripted_layer_key(screen, index))).collect()
     }
 
     /// Visibility follows the same stable indices as `editor_layers`.
@@ -2294,11 +2477,17 @@ impl AimMouse {
         if let Some(part) = self.menu_top.parts.get(index).filter(|part| part.idol == Some(IdolGroup::Counters)) {
             to[2] *= IDOL_COUNTERS_WIDTH / part.place.from[2];
         }
-        let kept = unseat_override(to, 400.0 * self.widen);
+        let width = 400.0 * self.widen;
         let Some((screen, index)) = self.menu_top.saved_as(screen, index) else { return };
+        // offset and size move under the layer's Anchor: its rule's, or
+        // for a layer not edited yet, where the port puts it now
         match self.menu_top.overrides.iter_mut().find(|(kept, part, _)| *kept == screen && *part == index) {
-            Some(entry) => entry.2 = kept,
-            None => self.menu_top.overrides.push((screen, index, kept)),
+            Some(entry) => entry.2 = entry.2.moved_to(to, width),
+            None => {
+                let role = layer_role(screen, index);
+                let was = layout(screen, width).1.get(index).map_or(to, |part| part.place.to);
+                self.menu_top.overrides.push((screen, index, LayerRule::seated(role, was, width).moved_to(to, width)));
+            }
         }
     }
 
@@ -2538,10 +2727,10 @@ pub(super) fn begin(system: &mut System) -> bool {
         mouse.menu_top.chapter_outlined = None;
     }
     let (mut native, mut parts) = layout(index, 400.0 * mouse.widen);
-    for &(screen, part, to) in &mouse.menu_top.overrides {
+    for &(screen, part, rule) in &mouse.menu_top.overrides {
         if screen == index {
             if let Some(part) = parts.get_mut(part) {
-                part.place.to = seat_override(to, 400.0 * mouse.widen);
+                part.place.to = rule.resolve(400.0 * mouse.widen);
             }
         }
     }
@@ -4564,6 +4753,47 @@ mod tests {
         assert_eq!(mouse.menus_top_touch(11, 500.0, point[1], false), None);
     }
 
+    /// every registered Scripted Menu's Layers have keys of their own, and
+    /// a key finds its layer again; keys need numbering only where one
+    /// mesh is cut into several Controls.
+    #[test]
+    fn layer_keys_are_unique_per_screen() {
+        for screen in 0..scripted_screens() {
+            let keys = scripted_layer_keys(screen);
+            let parts = layout(screen, 400.0).1;
+            assert_eq!(keys.len(), parts.len(), "{screen}");
+            let unique: std::collections::HashSet<&String> = keys.iter().collect();
+            assert_eq!(unique.len(), keys.len(), "Screen {screen} repeats a key: {keys:?}");
+            for (index, key) in keys.iter().enumerate() {
+                assert_eq!(scripted_layer_index(screen, key), Some(index), "{screen} {key}");
+                // SpotPass's No and Yes and Birthday Entry's Controls are
+                // cut from one mesh each, so their model repeats
+                assert!(!key.contains('#') || [CHOICE_BOX, BIRTHDAY_ENTRY].contains(&screen), "Screen {screen}'s {key} needed numbering: {keys:?}");
+            }
+            assert_eq!(scripted_layer_roles(screen).len(), keys.len());
+            let name = scripted_screen_name(screen).expect("a Scripted Menu has a name");
+            assert_eq!(scripted_screen_named(name), Some(screen_of_row(screen)), "{name}");
+        }
+        // Chapter Select's Rows follow its own layers
+        let layers = scripted_layer_keys(1).len();
+        assert_eq!(scripted_layer_key(1, layers).as_deref(), Some("row"));
+        assert_eq!(scripted_layer_key(1, layers + 2).as_deref(), Some("row#3"));
+        assert_eq!(scripted_layer_index(1, "row#3"), Some(layers + 2));
+        assert_eq!(scripted_layer_index(2, "row"), None);
+    }
+
+    /// prints every Scripted Menu's keys and Roles, for review.
+    #[test]
+    #[ignore]
+    fn print_layer_keys() {
+        for screen in 0..scripted_screens() {
+            println!("{}", scripted_screen_name(screen).unwrap());
+            for (key, role) in scripted_layer_keys(screen).iter().zip(scripted_layer_roles(screen)) {
+                println!("    {key}  {role:?}");
+            }
+        }
+    }
+
     #[test]
     fn editor_moves_a_scripted_layer() {
         let mut mouse = shown(13);
@@ -4574,7 +4804,9 @@ mod tests {
         moved[0] += 7.0;
         mouse.set_editor_layer(0, moved);
         assert_eq!(mouse.editor_layers()[0].1, moved);
-        assert_eq!(mouse.menu_top.overrides, vec![(13, 0, moved)]);
+        let [(screen, part, rule)] = mouse.menu_top.overrides[..] else { panic!("one edit: {:?}", mouse.menu_top.overrides) };
+        assert_eq!((screen, part), (13, 0));
+        assert!(rule.resolve(400.0 * mouse.widen).iter().zip(moved).all(|(a, b)| (a - b).abs() < 0.01));
     }
 
     #[test]
@@ -4583,7 +4815,9 @@ mod tests {
         let moved = [23.0, 42.0, 150.0, 80.0];
         mouse.set_editor_layer(0, moved);
         mouse.reset_menu_after_load();
-        assert_eq!(mouse.editor_overrides(), vec![(13, 0, moved)]);
+        let kept: Vec<_> = mouse.editor_overrides().into_iter().map(|(screen, part, rule)| (screen, part, rule.resolve(400.0 * mouse.widen))).collect();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].2.iter().zip(moved).all(|(a, b)| (a - b).abs() < 0.01) && kept[0].0 == 13 && kept[0].1 == 0);
         assert!(mouse.editor_layers().is_empty());
         assert!(mouse.menu_screen.is_none());
         assert!(mouse.menu_top.drawn.is_none());

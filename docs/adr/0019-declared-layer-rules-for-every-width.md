@@ -15,7 +15,7 @@ We decided on one model for every Screen (decided with Patrick, 4 December 2026)
 
 ## Status
 
-Accepted, 4 December 2026. Not built yet.
+Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role, Anchor, offset, size, Scale Mode) and are saved by name, the committed layout converted with every edit the same box at 400 wide; the Role is shown, not yet used (`docs/agents/screen-transform.md`, Committed layout).
 
 ## Considered options
 

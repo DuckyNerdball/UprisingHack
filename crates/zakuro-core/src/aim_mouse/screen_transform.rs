@@ -56,6 +56,53 @@ pub enum Screen {
     MidstageLoading,
 }
 
+impl Screen {
+    /// its name in GLOSSARY.md's Screens table, which saved layouts are
+    /// keyed by. Both Idol Toss rows are the one Screen.
+    pub fn name(self) -> &'static str {
+        use Screen::*;
+        match self {
+            FileSelect => "File Select",
+            ChapterSelect => "Chapter Select",
+            MainMenu => "Main Menu",
+            Options => "Options",
+            Other => "Other",
+            Controls => "Controls",
+            ReticleCamera => "Reticle/Camera",
+            Subtitles => "Subtitles",
+            Volume => "Volume",
+            Profile => "Profile",
+            ProfileYesNo => "Profile Yes/No",
+            SpotPassDialog => "SpotPass Dialog",
+            SoloHub => "Solo Hub",
+            ArmsAltar => "Arms Altar",
+            ArmoryGear => "Armory — Gear",
+            ArmoryRedeemHearts => "Armory — Redeem Hearts",
+            ArmoryConvertToHearts => "Armory — Convert to Hearts",
+            ArmoryFuseWeapons => "Armory — Fuse Weapons",
+            ArmoryPowers => "Armory — Powers",
+            ArmoryWeapons => "Armory — Weapons",
+            ArmoryCategories => "Armory — Categories",
+            PracticeRange => "Practice Range",
+            IdolTossSolo | IdolTossVault => "Idol Toss",
+            TreasureHunt => "Treasure Hunt",
+            Vault => "Vault",
+            Idols => "Idols",
+            PowerPortrait => "Power Portrait",
+            ChapterResults => "Chapter Results",
+            MusicGallery => "Music Gallery",
+            Offering => "Offering",
+            Records => "Records",
+            ImFinished => "I'm Finished!",
+            BirthdayEntry => "Birthday Entry",
+            FiendsCauldron => "Fiend's Cauldron",
+            Pause => "Pause",
+            RetreatDialog => "Retreat Dialog",
+            MidstageLoading => "Midstage Loading",
+        }
+    }
+}
+
 /// the fastest a Screen may be drawn in High Refresh Mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenRate {
