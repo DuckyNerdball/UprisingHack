@@ -206,11 +206,37 @@ Battle (Pit's position at 0x14216514), state 1 the Chapter 8 Air Battle.
   dashed while running at full lean (speed 1.18 to 3.8-4.3), while walking
   at 0.5 and from a 0.3 lean, in the lean's direction (sideways gives the
   side dash). With no lean nothing happens.
-- Air: the same bit is set for 3 updates and reaches the air actor's input
-  ring, but no air code reads +0x12 and no function ran only on a flick.
-  State 1 is a scripted stretch; a free-flight state is needed.
-- Open: whether forced dashes tire Pit as flicks do; which of the two pads
-  feeds Pit; EUR/JPN addresses.
+- Open (land): whether forced dashes tire Pit as flicks do; which of the
+  two pads feeds Pit; EUR/JPN addresses.
+
+Air (free-flight training state, Patrick's `%APPDATA%` slot 8): a flick
+only changes Pit's speed gradually. 0x0060F94C still returns 0x800, but the
+ring push takes r2 = byte +0x1EFD of 0x00EB7858 (1 on land, 0 in the air),
+and with 0 the record writer stores held bit 0x1000000 at +0x12 instead.
+Setting that byte to 1 in the air freezes Pit.
+
+- **The air dodge is a quick reversal**, decided at 0x004E3AE4-0x004E3C34
+  in the air message handler 0x004E376C (once per input record), with its
+  own history: sectors split at 45 degrees, a stick under 0.8 counts as
+  neutral, time in the current sector and the last angle. It fires when the
+  sector changes, the old one was held under 0.2 s, the angle changed by
+  more than 120 degrees, fire (L) isn't held and [r5+0x80] <= 0; the strb at
+  0x004E3C20 sets flight state +0x28 to 1 or 2. Measured: left 3 to 14
+  frames then right dodges, 15 or more doesn't; up/down works; 135 degrees
+  works, 90 doesn't; a 0.7 stick doesn't count; holding fire blocks it.
+- The flight state update 0x004E31B8 reads the request at 0x004E36AC
+  (`ldrb r0,[r5,#0x28]`); if set it calls 0x004C34D4, then 0x0036BFF8 on
+  the actor, which switches to the dodge state (enter 0x004E3E10, about 54
+  updates). Pit moves about 4.5 a frame instead of at most 2.4 for about 11
+  frames, in the normalised wanted velocity's direction (ctrl+0x48).
+- Forcing 0x004E36AC to `mov r0,#2` or `#1` for one update dodged left at
+  full left lean, right at 0.3 right, up at 0.3 up. With no lean the
+  normalise divides 0 by 0 and Pit snaps to the screen edge. 1 or 2 only
+  picks the parameter block (+0x88 or +0xA4); the direction is the stick's.
+- Open (air): whether the dodge gives invincibility; what [r5+0x80] is (a
+  cooldown?); how long before a second dodge, and why a reversal 60 updates
+  after one set no request; what +0x88 and +0xA4 change; EUR/JPN addresses
+  for 0x004E36AC and 0x004E3C20.
 
 ## Still to find
 
