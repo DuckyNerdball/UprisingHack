@@ -63,8 +63,8 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 159] = [
-    DRAW_MESSAGE_LINE,
+pub const PLACES: [u32; 160] = [
+    DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
     0x00A390F0, 0x00A3872C, 0x00A38514,
@@ -1309,6 +1309,11 @@ const REMOVE_DISPLAY_CORNER: [f32; 2] = [193.0, 204.0];
 /// x at +0x14, y at +0x18, its size at +0x1C, +0x20: r0 the message, r1 the
 /// 2D context.
 const DRAW_MESSAGE_LINE: u32 = 0x009E9A14;
+
+/// the same line placed on the top screen (+38, +183), large, where the
+/// game draws it for its Upper option, over the pause menu's layers too:
+/// r0 the message, r1 the 2D context.
+const DRAW_MESSAGE_LINE_TOP: u32 = 0x009E9B94;
 
 /// the top HUD's score, flushed from the 2D context the narration's message
 /// is part of.
@@ -2646,6 +2651,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         RETICLE_DRAW => shrink_reticle(system),
         TOP_UI_AFTER_HUD => top_screen_extras(system),
         DRAW_MESSAGE_LINE => hide_subtitles(system),
+        DRAW_MESSAGE_LINE_TOP => hide_top_subtitles(system),
         BOTTOM_BATTLE_UI => {
             if drawing(system).is_some() { return; }
             // A skipped call must not survive a fade, pause or scene change.
@@ -4557,6 +4563,17 @@ fn hide_subtitles(system: &mut System) {
     system.cpu.regs[15] = system.cpu.regs[14];
 }
 
+/// returns from the game's own top-screen narration line (its Upper
+/// option): Upper is always the port's smaller copy, `start_narration`,
+/// which draws through `DRAW_MESSAGE_LINE`.
+fn hide_top_subtitles(system: &mut System) {
+    let (message, context) = (system.cpu.regs[0], system.cpu.regs[1]);
+    if message != context.wrapping_add(NARRATION) {
+        return;
+    }
+    system.cpu.regs[15] = system.cpu.regs[14];
+}
+
 /// starts drawing the narration's line on the top screen, centred at its
 /// bottom, when a line is shown.
 fn start_narration(system: &mut System) {
@@ -5562,6 +5579,15 @@ mod tests {
             system.cpu.regs[15] = DRAW_MESSAGE_LINE;
             hide_subtitles(&mut system);
             assert_eq!(system.cpu.regs[15] == back, skipped, "flags {flags:X}, one screen {one_screen}, message {message:08X}");
+        }
+        // the game's own large top-screen line (Upper) is always skipped, other messages drawn
+        for (message, skipped) in [(context + NARRATION, true), (context + 0x100, false)] {
+            system.cpu.regs[0] = message;
+            system.cpu.regs[1] = context;
+            system.cpu.regs[14] = back;
+            system.cpu.regs[15] = DRAW_MESSAGE_LINE_TOP;
+            hide_top_subtitles(&mut system);
+            assert_eq!(system.cpu.regs[15] == back, skipped, "top, message {message:08X}");
         }
         // the port's own copy is never skipped
         system.memory.write_bytes(save + SAVE_SUBTITLES, &0x400u32.to_le_bytes());
