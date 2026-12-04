@@ -1378,6 +1378,12 @@ fn part_role(screen: usize, index: usize, part: &Part) -> Role {
     if file_select {
         return match index { 0..=4 => Role::Control, 5 => Role::Hint, 6 => Role::Information, 7 | 8 => Role::Background, _ => Role::Decoration };
     }
+    // a bottom-screen part drawn over most of the screen is the panel the
+    // Controls sit on, not one of them
+    let [_, _, from_width, from_height] = part.place.from;
+    if !part.top && from_width * from_height >= 0.75 * 320.0 * 240.0 {
+        return Role::Board;
+    }
     let Some(label) = part.model else {
         return if part.top { Role::Hint } else if screen == CHOICE_BOX && index == 0 { Role::Information } else { Role::Board };
     };
@@ -2376,6 +2382,51 @@ impl AimMouse {
                 }
             }
         }).collect()
+    }
+
+    /// the edited Scripted Menu's layers' rules by the same indices as
+    /// `editor_layers`: each edited layer's own (`Some`), what the
+    /// inspector shows and undo restores. Empty for the Cauldron, the
+    /// Loading and Pause; none for a Dialog.
+    pub fn editor_edited_rules(&self) -> Vec<Option<LayerRule>> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        (0..self.menu_top.parts.len()).map(|index| {
+            let (screen, index) = self.menu_top.saved_as(screen, index)?;
+            self.menu_top.overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, index)).map(|&(.., rule)| rule)
+        }).collect()
+    }
+
+    /// each layer's rule as the inspector shows it: its own, or for one not
+    /// edited yet its inferred Role with the Anchor where the port puts it
+    /// now (`LayerRule::seated`), which resolves to where it is.
+    pub fn editor_effective_rules(&self) -> Vec<Option<LayerRule>> {
+        let edited = self.editor_edited_rules();
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        let width = 400.0 * self.widen;
+        edited.into_iter().enumerate().map(|(index, rule)| {
+            let (screen, at) = self.menu_top.saved_as(screen, index)?;
+            Some(rule.unwrap_or_else(|| {
+                let shown = self.menu_top.parts.get(index).map_or([0.0, 0.0, 1.0, 1.0], |part| part.place.to);
+                LayerRule::seated(layer_role(screen, at), shown, width)
+            }))
+        }).collect()
+    }
+
+    /// sets a Scripted Menu layer's rule, or with none returns it to the
+    /// port's layout: what the inspector and undo write.
+    pub fn set_editor_layer_rule(&mut self, index: usize, rule: Option<LayerRule>) {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return; }
+        let Some(screen) = self.edited_screen() else { return };
+        let Some((screen, at)) = self.menu_top.saved_as(screen, index) else { return };
+        let width = 400.0 * self.widen;
+        self.menu_top.overrides.retain(|&(kept, part, _)| (kept, part) != (screen, at));
+        let to = match rule {
+            Some(rule) => { self.menu_top.overrides.push((screen, at, rule)); rule.resolve(width) }
+            None => layout(screen, width).1.get(at).map_or([0.0; 4], |part| part.place.to),
+        };
+        if let Some(part) = self.menu_top.parts.get_mut(index) { part.place.to = to; }
+        self.clear_menus_top_pointer();
     }
 
     /// Check all widths for the edited Scripted Menu, with its edits now;

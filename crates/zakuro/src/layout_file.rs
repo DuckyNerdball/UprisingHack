@@ -30,6 +30,10 @@ pub struct SavedScreen {
     /// port's); empty: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<Vec<SavedFolder>>,
+    /// the Safe Margin edge snapping lands on, in pixels. Absent: the
+    /// default (`SAFE_MARGIN`; in the data folder's file, the port's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_margin: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<SavedLayerEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -115,7 +119,12 @@ pub struct Scripted {
     pub navigation: Vec<NavigationLink>,
     pub folders: Vec<EditorFolder>,
     pub names: Vec<EditorName>,
+    /// each Screen's Safe Margin where it is not the default.
+    pub margins: Vec<(usize, f32)>,
 }
+
+/// a Screen's Safe Margin when none is saved, in pixels.
+pub const SAFE_MARGIN: f32 = 4.0;
 
 fn role_of(screen: usize, index: usize) -> Role {
     scripted_layer_roles(screen).get(index).copied().unwrap_or(Role::Control)
@@ -154,6 +163,7 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
             scripted.orders.push((screen, order.iter().filter_map(|key| index(key)).collect()));
             if order.iter().any(|key| index(key).is_none()) { lost.order = Some(order.clone()); }
         }
+        if let Some(margin) = saved.safe_margin { scripted.margins.push((screen, margin)); }
         for folder in saved.folders.iter().flatten() {
             scripted.folders.push(EditorFolder {
                 screen,
@@ -230,6 +240,9 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
         if let Some(saved) = saved(&mut screens, folder.screen) {
             saved.folders.get_or_insert_with(Vec::new).push(SavedFolder { name: folder.name.clone(), parts, linked: folder.linked, collapsed: folder.collapsed });
         }
+    }
+    for &(screen, margin) in &scripted.margins {
+        if let Some(saved) = saved(&mut screens, screen) { saved.safe_margin = Some(margin); }
     }
     for link in &scripted.navigation {
         let (Some(from), Some(to)) = (key_of(link.screen, link.from), key_of(link.screen, link.to)) else { continue };
@@ -312,6 +325,9 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
         if now.folders.clone().unwrap_or_default() != was.folders.clone().unwrap_or_default() {
             edit.folders = Some(now.folders.clone().unwrap_or_default());
         }
+        if now.safe_margin.unwrap_or(SAFE_MARGIN) != was.safe_margin.unwrap_or(SAFE_MARGIN) {
+            edit.safe_margin = Some(now.safe_margin.unwrap_or(SAFE_MARGIN));
+        }
         for link in &now.navigation {
             if !was.navigation.contains(link) { edit.navigation.push(link.clone()); }
         }
@@ -347,6 +363,7 @@ pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> 
         saved.layers.retain(|entry| !entry.is_empty());
         if let Some(order) = &edit.order { saved.order = Some(order.clone()).filter(|order| !order.is_empty()); }
         if let Some(folders) = &edit.folders { saved.folders = Some(folders.clone()).filter(|folders| !folders.is_empty()); }
+        if let Some(margin) = edit.safe_margin { saved.safe_margin = Some(margin).filter(|&margin| margin != SAFE_MARGIN); }
         for link in &edit.navigation {
             saved.navigation.retain(|kept| !(kept.from == link.from && kept.direction == link.direction));
             if link.to.is_some() { saved.navigation.push(link.clone()); }
@@ -382,6 +399,7 @@ mod tests {
             navigation: vec![NavigationLink { screen, from: 0, direction: NavigationDirection::Up, to: 1 }],
             folders: vec![EditorFolder { screen, name: "Pair".to_owned(), parts: vec![0, 1], linked: true, collapsed: false }],
             names: vec![EditorName { screen, part: 0, name: "Solo".to_owned() }],
+            margins: vec![(screen, 6.0)],
         }
     }
 

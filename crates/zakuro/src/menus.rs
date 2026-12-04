@@ -3,6 +3,7 @@
 mod look;
 mod move_data;
 mod setup;
+pub mod guides;
 
 pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
@@ -13,6 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use egui::{Align, Color32, Layout, RichText, Vec2};
 use winit::keyboard::KeyCode;
+use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, ScaleMode, Vertical};
 use zakuro_core::aim_mouse::{CauldronRules, DialogRules, LoadingRules, NavigationDirection, PauseRules, PlacementRule, RuleScale};
 use zakuro_core::services::keyboard::Request;
 
@@ -150,6 +152,9 @@ pub enum Action {
     LoadingRules(LoadingRules),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
+    /// a Scripted Menu layer's rule from the inspector, a snap or undo;
+    /// none returns it to the port's layout.
+    EditorLayerRule(usize, Option<LayerRule>),
     /// a Scripted Menu layer hidden or shown again by the editor.
     EditorLayerVisible(usize, bool),
     /// a Scripted Menu's layers restacked by the editor, front to back by
@@ -199,6 +204,8 @@ pub struct EditorFolder {
 #[derive(Clone, Debug, PartialEq)]
 struct EditorSnapshot {
     layers: Vec<[f32; 4]>,
+    /// each Scripted Menu layer's own rule, none for one not edited.
+    rules: Vec<Option<LayerRule>>,
     visibility: Vec<bool>,
     order: Vec<usize>,
     folders: Vec<EditorFolder>,
@@ -309,6 +316,15 @@ pub struct Menus {
     pub onion_skin: bool,
     /// the selected layer's boxes at the named widths, for the onion skin.
     pub editor_onion: Vec<(f32, [f32; 4])>,
+    /// each Scripted Menu layer's own rule (none: not edited), and the rule
+    /// the inspector shows for each, by layer index; set by the app.
+    pub editor_rules: Vec<Option<LayerRule>>,
+    pub editor_effective: Vec<Option<LayerRule>>,
+    /// every Screen's Safe Margin that is not the default, saved with the layout.
+    pub editor_margins: Vec<(usize, f32)>,
+    /// the guides that caught the dragged layers this drag, drawn on the
+    /// canvas; the window's set the primary layer's Anchor when it drops.
+    editor_guides: Vec<guides::Guide>,
     /// the cheats window, and the cheat being written in it.
     pub cheats_open: bool,
     cheat_name: String,
@@ -916,6 +932,7 @@ impl Menus {
         folders.retain(|folder| !folder.parts.is_empty());
         let before = EditorSnapshot {
             layers: layers.iter().map(|&(_, to)| to).collect(),
+            rules: self.editor_rules.clone(),
             visibility: visibility.clone(),
             order: self.editor_order.clone(),
             folders: folders.clone(),
@@ -953,6 +970,10 @@ impl Menus {
             let scale_x = area.width() / (400.0 * widen);
             let scale_y = area.height() / 240.0;
             let onion = if self.onion_skin && self.editor_layer.is_some() { self.editor_onion.clone() } else { Vec::new() };
+            let effective = self.editor_effective.clone();
+            let margin = self.safe_margin();
+            let mut guides_now = std::mem::take(&mut self.editor_guides);
+            let mut dropped: Option<(usize, LayerRule)> = None;
             let mut selected = self.editor_layer;
             let mut group = std::mem::take(&mut self.editor_group);
             let mut resizing = self.editor_resizing;
@@ -1057,9 +1078,45 @@ impl Menus {
                     // asks for the same boxes again and released moves stop
                     if let Some(by) = response.total_drag_delta() {
                         moved = dragged(&drag, [by.x / scale_x, by.y / scale_y], resizing);
+                        // smart guides: the moved layers together snap to the
+                        // window's edges (the Safe Margin in) and middle and to
+                        // the other shown layers', unless Alt is held
+                        guides_now.clear();
+                        if !resizing && !ctx.input(|input| input.modifiers.alt) {
+                            let boxes: Vec<[f32; 4]> = moved.iter().map(|&(_, to)| to).collect();
+                            let others: Vec<[f32; 4]> = layers.iter().enumerate()
+                                .filter(|&(index, _)| shown(index) && !drag.iter().any(|&(dragged, _)| dragged == index))
+                                .map(|(_, &(_, to))| to).collect();
+                            if let Some(around) = guides::bounds(&boxes) {
+                                let snap = guides::snap(around, 400.0 * widen, margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
+                                for (_, to) in &mut moved { to[0] += snap.by[0]; to[1] += snap.by[1]; }
+                                guides_now = snap.guides;
+                            }
+                        }
                     }
                 }
+                for guide in &guides_now {
+                    let colour = if guide.window.is_some() { Color32::from_rgb(255, 90, 200) } else { Color32::from_rgb(90, 255, 160) };
+                    let line = if guide.axis == 0 {
+                        let x = canvas.min.x + guide.at * scale_x;
+                        [egui::pos2(x, canvas.min.y), egui::pos2(x, canvas.max.y)]
+                    } else {
+                        let y = canvas.min.y + guide.at * scale_y;
+                        [egui::pos2(canvas.min.x, y), egui::pos2(canvas.max.x, y)]
+                    };
+                    painter.line_segment(line, egui::Stroke::new(1.0, colour));
+                }
                 if response.drag_stopped() {
+                    // a layer dropped on the window's edge or middle line takes
+                    // that Anchor on that axis, where it was dropped
+                    if let Some(rule) = selected.and_then(|index| Some((index, effective.get(index).copied().flatten()?))).and_then(|(index, rule)| {
+                        let to = moved.iter().find(|&&(moved, _)| moved == index).map_or(layers[index].1, |&(_, to)| to);
+                        let anchored = anchor_from_guides(rule, &guides_now)?;
+                        Some((index, anchored.moved_to(to, 400.0 * widen)))
+                    }) {
+                        dropped = Some(rule);
+                    }
+                    guides_now.clear();
                     resizing = false;
                     drag.clear();
                 }
@@ -1083,7 +1140,9 @@ impl Menus {
             self.editor_group = group;
             self.editor_resizing = resizing;
             self.editor_drag = drag;
+            self.editor_guides = guides_now;
             actions.extend(moved.into_iter().map(|(index, to)| Action::EditorLayer(index, to)));
+            if let Some((index, rule)) = dropped { actions.push(Action::EditorLayerRule(index, Some(rule))); }
         }
         let rules = match rules {
             Some(EditorRules::Cauldron(cauldron)) => {
@@ -1113,10 +1172,15 @@ impl Menus {
             #[cfg(test)]
             let mut open_texture = None;
             let room = (ctx.content_rect().height() - 150.0).clamp(120.0, 420.0);
+            let mut tools_edited = false;
             egui::Window::new("Menu editor").id(egui::Id::new("menu_editor")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
                 self.preview_widths(ui);
                 ui.label(if layers.is_empty() { "Open a Scripted Menu or the Pause menu to edit its layout." } else { "Select a layer on the canvas to move or resize it." });
                 egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                    if !layers.is_empty() {
+                        tools_edited |= self.inspector(ui, 400.0 * widen, actions);
+                        tools_edited |= self.arrange(ui, &layers, &visibility, actions);
+                    }
                     list = self.editor_layer_list(ui, &layers, &visibility, &mut folders, actions);
                     navigation = navigation_editor(ui, &layers, &navigation_controls, navigation_directions, self.editor_layer, actions);
                     if !layers.is_empty() { self.width_check(ui, actions); }
@@ -1154,7 +1218,7 @@ impl Menus {
                     Err(error) => format!("Could not write editor-layers-export.txt: {error}"),
                 });
             }
-            self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
+            self.editor_history(before, folders, edited || list.edited || tools_edited, undo || list.undo, redo || list.redo, actions);
             if save { actions.push(Action::SaveLayout); }
             return navigation;
         };
@@ -1248,6 +1312,150 @@ impl Menus {
         ui.separator();
     }
 
+    /// the edited Screen's Safe Margin, the default when none is set.
+    fn safe_margin(&self) -> f32 {
+        self.editor_screen.and_then(|screen| self.editor_margins.iter().find(|&&(kept, _)| kept == screen).map(|&(_, margin)| margin))
+            .unwrap_or(crate::layout_file::SAFE_MARGIN)
+    }
+
+    /// the inspector: the selected Scripted Menu layer's Role, Anchor,
+    /// offset, size and Scale Mode as fields, and the Screen's Safe Margin.
+    /// Whether an edit began this frame (one step to undo).
+    fn inspector(&mut self, ui: &mut egui::Ui, width: f32, actions: &mut Vec<Action>) -> bool {
+        let mut began = false;
+        if let Some(screen) = self.editor_screen {
+            let mut margin = self.safe_margin();
+            ui.horizontal(|ui| {
+                ui.label("Safe Margin");
+                if ui.add(egui::DragValue::new(&mut margin).range(0.0..=40.0).speed(0.25).suffix(" px")).on_hover_text("Edge snapping lands this far in from the window's edges, on this Screen.").changed() {
+                    self.editor_margins.retain(|&(kept, _)| kept != screen);
+                    if margin != crate::layout_file::SAFE_MARGIN { self.editor_margins.push((screen, margin)); }
+                }
+            });
+        }
+        let Some(index) = self.editor_layer else { return false };
+        let Some(rule) = self.editor_effective.get(index).copied().flatten() else { return false };
+        let edited = self.editor_rules.get(index).copied().flatten().is_some();
+        let mut next = rule;
+        egui::CollapsingHeader::new(if edited { "Inspector" } else { "Inspector (the port's place; an edit keeps it)" }).id_salt("layer inspector").default_open(true).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Role");
+                egui::ComboBox::from_id_salt("inspector role").selected_text(next.role.name()).show_ui(ui, |ui| {
+                    for role in Role::ALL {
+                        if ui.selectable_label(next.role == role, role.name()).clicked() {
+                            next = LayerRule::new(role, next.anchor, next.offset, next.size, next.scale, next.visible);
+                            began = true;
+                        }
+                    }
+                });
+                ui.label("Scale");
+                egui::ComboBox::from_id_salt("inspector scale").selected_text(next.scale.name()).show_ui(ui, |ui| {
+                    for scale in [ScaleMode::Fixed, ScaleMode::Fit, ScaleMode::Stretch, ScaleMode::Cover, ScaleMode::Tile { mirror: false }, ScaleMode::Tile { mirror: true }] {
+                        let allowed = !scale.background_only() || next.role == Role::Background;
+                        let label = ui.add_enabled(allowed, egui::Button::selectable(next.scale == scale, scale.name()))
+                            .on_disabled_hover_text("Stretch, Cover and Tile are for Backgrounds.");
+                        if label.clicked() { next.scale = scale; began = true; }
+                    }
+                });
+            });
+            // the 3x3 picker: a new Anchor keeps the box where it is
+            let shown = rule.resolve(width);
+            ui.horizontal(|ui| {
+                egui::Grid::new("inspector anchor").spacing([2.0, 2.0]).show(ui, |ui| {
+                    for (v, row) in [(Vertical::Top, ["↖", "↑", "↗"]), (Vertical::Middle, ["←", "·", "→"]), (Vertical::Bottom, ["↙", "↓", "↘"])] {
+                        for (h, label) in [Horizontal::Left, Horizontal::Centre, Horizontal::Right].into_iter().zip(row) {
+                            let on = next.anchor == Anchor { h, v };
+                            if ui.selectable_label(on, label).on_hover_text(Anchor { h, v }.label()).clicked() {
+                                next = LayerRule { anchor: Anchor { h, v }, ..next }.moved_to(shown, width);
+                                began = true;
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(next.anchor.label()).strong());
+                    let mut across_span = next.anchor.h == Horizontal::Span;
+                    let mut down_span = next.anchor.v == Vertical::Span;
+                    let mut across_share = matches!(next.anchor.h, Horizontal::Share(_));
+                    let mut down_share = matches!(next.anchor.v, Vertical::Share(_));
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut across_span, "Span across").changed() {
+                            let h = if across_span { Horizontal::Span } else { Horizontal::Left };
+                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }.moved_to(shown, width);
+                            began = true;
+                        }
+                        if ui.checkbox(&mut across_share, "Share").on_hover_text("At a share of the room beside it, kept at every width.").changed() {
+                            let h = if across_share { Horizontal::Share(0.0) } else { Horizontal::Left };
+                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }.moved_to(shown, width);
+                            began = true;
+                        }
+                        if let Horizontal::Share(share) = next.anchor.h {
+                            let mut percent = share * 100.0;
+                            let field = ui.add(egui::DragValue::new(&mut percent).speed(0.5).suffix("%"));
+                            began |= starts_edit(&field);
+                            if field.changed() { next.anchor.h = Horizontal::Share(percent / 100.0); next.offset[0] = 0.0; }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut down_span, "Span down").changed() {
+                            let v = if down_span { Vertical::Span } else { Vertical::Top };
+                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }.moved_to(shown, width);
+                            began = true;
+                        }
+                        if ui.checkbox(&mut down_share, "Share").changed() {
+                            let v = if down_share { Vertical::Share(0.0) } else { Vertical::Top };
+                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }.moved_to(shown, width);
+                            began = true;
+                        }
+                        if let Vertical::Share(share) = next.anchor.v {
+                            let mut percent = share * 100.0;
+                            let field = ui.add(egui::DragValue::new(&mut percent).speed(0.5).suffix("%"));
+                            began |= starts_edit(&field);
+                            if field.changed() { next.anchor.v = Vertical::Share(percent / 100.0); next.offset[1] = 0.0; }
+                        }
+                    });
+                });
+            });
+            egui::Grid::new("inspector numbers").num_columns(3).show(ui, |ui| {
+                ui.label("Offset");
+                for value in &mut next.offset { let field = ui.add(egui::DragValue::new(value).speed(0.25)); began |= starts_edit(&field); }
+                ui.end_row();
+                ui.label("Size");
+                for value in &mut next.size { let field = ui.add(egui::DragValue::new(value).speed(0.25).range(1.0..=2000.0)); began |= starts_edit(&field); }
+                ui.end_row();
+            });
+            ui.label(RichText::new("At the 400×240 design; edits keep this layer's rule, saved by its key.").weak());
+        });
+        if next != rule { actions.push(Action::EditorLayerRule(index, Some(next))); }
+        began
+    }
+
+    /// Align and Distribute evenly for two or more selected layers, each one
+    /// step to undo. Whether one was pressed.
+    fn arrange(&mut self, ui: &mut egui::Ui, layers: &[(String, [f32; 4])], visibility: &[bool], actions: &mut Vec<Action>) -> bool {
+        use guides::Edge;
+        let picked: Vec<(usize, [f32; 4])> = self.editor_group.iter()
+            .filter(|&&index| visibility.get(index).copied().unwrap_or(true))
+            .filter_map(|&index| Some((index, layers.get(index)?.1))).collect();
+        if picked.len() < 2 { return false; }
+        let mut moved = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Align");
+            for (label, axis, edge) in [("Left", 0, Edge::Start), ("Centre", 0, Edge::Middle), ("Right", 0, Edge::End), ("Top", 1, Edge::Start), ("Middle", 1, Edge::Middle), ("Bottom", 1, Edge::End)] {
+                if ui.small_button(label).clicked() { moved = Some(guides::align(&picked, axis, edge)); }
+            }
+            let enough = picked.len() >= 3;
+            if ui.add_enabled(enough, egui::Button::new("Distribute across").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&picked, 0)); }
+            if ui.add_enabled(enough, egui::Button::new("Distribute down").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&picked, 1)); }
+        });
+        let Some(moved) = moved else { return false };
+        for (index, to) in moved {
+            if picked.iter().any(|&(kept, was)| kept == index && was != to) { actions.push(Action::EditorLayer(index, to)); }
+        }
+        true
+    }
+
     /// Check all widths: the button, and each problem found, which shows
     /// its first width and selects its layers when clicked.
     fn width_check(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -1312,8 +1520,14 @@ impl Menus {
             while let Some(snapshot) = from.pop() {
                 if snapshot == before { continue; }
                 to.push(before.clone());
+                // a layer whose rule changed gets its rule back, which puts
+                // its box back too; any other its box
+                let ruled = |index: usize| snapshot.rules.get(index) != before.rules.get(index) && snapshot.rules.len() == before.rules.len();
+                for index in (0..snapshot.rules.len()).filter(|&index| ruled(index)) {
+                    actions.push(Action::EditorLayerRule(index, snapshot.rules[index]));
+                }
                 for (index, (&was, &is)) in snapshot.layers.iter().zip(&before.layers).enumerate() {
-                    if was != is { actions.push(Action::EditorLayer(index, was)); }
+                    if was != is && !ruled(index) { actions.push(Action::EditorLayer(index, was)); }
                 }
                 for (index, (&was, &is)) in snapshot.visibility.iter().zip(&before.visibility).enumerate() {
                     if was != is { actions.push(Action::EditorLayerVisible(index, was)); }
@@ -2908,6 +3122,8 @@ mod tests {
         assert!(editor.ctx.memory(|memory| memory.area_rect(egui::Id::new("menu_editor_cauldron"))).is_some());
         let before = editor.layers[0].1;
         let start = editor.point(before[0] + 20.0, before[1] + 20.0);
+        // Alt: no smart guide catches it, so it moves by the pointer's distance
+        editor.modifiers = egui::Modifiers::ALT;
         editor.press(start);
         let target = start + egui::vec2(25.0, 10.0);
         let actions = editor.frame(vec![egui::Event::PointerMoved(target)]);
@@ -3861,6 +4077,37 @@ fn restack(order: &[usize], moving: &[usize], how: Restack) -> Vec<usize> {
 /// the boxes a drag asks for, by `by` layer units from where each began:
 /// moved together, or scaled evenly about the group's top left corner, so
 /// each layer keeps its aspect ratio and a group its arrangement.
+/// whether a number field's edit began this frame: a drag starting, or a
+/// typed or stepped change.
+fn starts_edit(response: &egui::Response) -> bool {
+    response.drag_started() || (response.changed() && !response.dragged())
+}
+
+/// how near a guide catches a dragged layer, in screen points.
+const SNAP_DISTANCE: f32 = 4.0;
+
+/// `rule` with the Anchor the window's guides that caught it give: its
+/// left, middle or right on that axis, unless it spans there. None when no
+/// window guide caught it.
+pub(crate) fn anchor_from_guides(rule: LayerRule, caught: &[guides::Guide]) -> Option<LayerRule> {
+    use guides::Edge;
+    let mut anchor = rule.anchor;
+    let mut changed = false;
+    for guide in caught {
+        let Some(edge) = guide.window else { continue };
+        let spans_across = anchor.h == Horizontal::Span || matches!(rule.scale, ScaleMode::Stretch | ScaleMode::Tile { .. });
+        if guide.axis == 0 && !spans_across {
+            anchor.h = match edge { Edge::Start => Horizontal::Left, Edge::Middle => Horizontal::Centre, Edge::End => Horizontal::Right };
+            changed = true;
+        }
+        if guide.axis == 1 && anchor.v != Vertical::Span {
+            anchor.v = match edge { Edge::Start => Vertical::Top, Edge::Middle => Vertical::Middle, Edge::End => Vertical::Bottom };
+            changed = true;
+        }
+    }
+    changed.then_some(LayerRule { anchor, ..rule })
+}
+
 fn dragged(start: &[(usize, [f32; 4])], by: [f32; 2], resizing: bool) -> Vec<(usize, [f32; 4])> {
     if !resizing {
         return start.iter().map(|&(index, to)| (index, [to[0] + by[0], to[1] + by[1], to[2], to[3]])).collect();

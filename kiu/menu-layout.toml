@@ -1912,7 +1912,7 @@ screen = "Armory — Redeem Hearts"
 [[screens.layers]]
 key = "MenAlterbuyBt0100"
 visible = false
-role = "Control"
+role = "Board"
 anchor = "share:0.30914766-share:0.42082503"
 offset = [
     0.0,
@@ -2589,7 +2589,7 @@ screen = "Idols"
 [[screens.layers]]
 key = "MenColViewerBt0000:bg"
 visible = false
-role = "Background"
+role = "Board"
 anchor = "middle-share:0.7826014"
 offset = [
     0.0,
@@ -2675,7 +2675,7 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewlistBt0000"
 visible = false
-role = "Control"
+role = "Board"
 anchor = "share:0.77432543-share:0.919947"
 offset = [
     0.0,
@@ -2979,7 +2979,7 @@ order = [
 [[screens.layers]]
 key = "MenColSdtstMusicBt0100"
 visible = false
-role = "Background"
+role = "Board"
 anchor = "share:0.4824253-share:0.73563814"
 offset = [
     0.0,
@@ -2993,7 +2993,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColSdtstMusicBt0103"
-role = "Control"
+role = "Board"
 anchor = "share:0.55205077-share:0.7299848"
 offset = [
     0.0,
@@ -3007,7 +3007,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColSdtstMusicBt0104"
-role = "Control"
+role = "Board"
 anchor = "share:0.55205077-share:0.7299848"
 offset = [
     0.0,
@@ -3116,7 +3116,7 @@ visible = false
 
 [[screens.layers]]
 key = "MenColGifBt0002"
-role = "Control"
+role = "Board"
 anchor = "share:0.5416667-centre"
 offset = [
     0.0,
@@ -3130,7 +3130,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColGifBt0003"
-role = "Control"
+role = "Board"
 anchor = "share:0.5416667-centre"
 offset = [
     0.0,
@@ -3144,7 +3144,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColGifBt0004"
-role = "Control"
+role = "Board"
 anchor = "share:0.5416667-centre"
 offset = [
     0.0,
@@ -3231,7 +3231,7 @@ screen = "Records"
 
 [[screens.layers]]
 key = "MenColRecordBt0001"
-role = "Background"
+role = "Board"
 anchor = "middle-right"
 offset = [
     0.0,
@@ -3245,7 +3245,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColRecordBt0000"
-role = "Decoration"
+role = "Board"
 anchor = "middle-right"
 offset = [
     0.0,
@@ -3259,7 +3259,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColRecordBt0002"
-role = "Control"
+role = "Board"
 anchor = "middle-share:0.8988764"
 offset = [
     0.0,
@@ -3273,7 +3273,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColRecordBt0003"
-role = "Control"
+role = "Board"
 anchor = "middle-share:0.8988764"
 offset = [
     0.0,
@@ -3287,7 +3287,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColRecordBt0004"
-role = "Control"
+role = "Board"
 anchor = "middle-share:0.8988764"
 offset = [
     0.0,
@@ -3301,7 +3301,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColRecordBt0005"
-role = "Decoration"
+role = "Board"
 anchor = "middle-right"
 offset = [
     0.0,

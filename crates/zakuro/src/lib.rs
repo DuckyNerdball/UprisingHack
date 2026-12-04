@@ -105,6 +105,7 @@ impl SavedLayout {
             navigation: self.navigation.clone(),
             folders: self.folders.clone(),
             names: self.names.clone(),
+            margins: Vec::new(),
         }
     }
 
@@ -491,7 +492,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         }
     };
     let StartLayout { pause: pause_rules, dialog: dialog_rules, cauldron: cauldron_rules, loading: loading_rules, scripted, missing: layout_missing } = start_layout;
-    let layout_file::Scripted { overrides: layout_overrides, hidden, orders, navigation, folders, names } = scripted;
+    let layout_file::Scripted { overrides: layout_overrides, hidden, orders, navigation, folders, names, margins } = scripted;
     if let Some(dir) = &data_dir {
         report::to_file(dir);
         bring_saves(dir);
@@ -545,6 +546,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             menus.editor_open = menu_editor;
             menus.editor_folders = folders;
             menus.editor_names = names;
+            menus.editor_margins = margins;
             menus
         },
         jobs: Vec::new(),
@@ -2976,6 +2978,7 @@ impl App {
                     navigation: navigation.clone(),
                     folders: self.menus.editor_folders.clone(),
                     names: self.menus.editor_names.clone(),
+                    margins: self.menus.editor_margins.clone(),
                 };
                 let written = save_layout(&self.data_dir, pause, dialog, cauldron, loading, &scripted, &self.layout_missing);
                 let path = layout_path(&self.data_dir);
@@ -3010,6 +3013,12 @@ impl App {
                 });
                 if let Some(overrides) = overrides {
                     self.layout_overrides = overrides;
+                }
+            }
+            Action::EditorLayerRule(index, rule) => {
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    mouse.set_editor_layer_rule(index, rule);
+                    self.layout_overrides = mouse.editor_overrides();
                 }
             }
             Action::EditorLayerVisible(index, visible) => {
@@ -3926,6 +3935,9 @@ impl App {
         self.menus.editor_layer_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
             .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
         self.menus.editor_missing = self.menus.editor_screen.map_or(Vec::new(), |screen| layout_file::missing_keys(&self.layout_missing, screen));
+        // each layer's rule, for the inspector and undo
+        self.menus.editor_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_edited_rules());
+        self.menus.editor_effective = edited.map_or(Vec::new(), |mouse| mouse.editor_effective_rules());
         // the selected layer at the named widths, for the onion skin
         let named: Vec<f32> = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.iter().map(|&(_, width)| width).collect();
         self.menus.editor_onion = match (edited, self.menus.editor_layer) {
