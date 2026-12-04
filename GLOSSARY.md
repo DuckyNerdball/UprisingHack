@@ -166,6 +166,10 @@ _Avoid_: Scroll tick, wheel press
 An action that does all its work when its input goes down, so a Wheel Notch can trigger it; held actions such as Move, Aim, Walk and Attack are not Tap Actions.
 _Avoid_: One-shot, trigger action
 
+**Dodge**:
+A Tap Action that makes Pit dash the way the movement input points, backward when none is held, as a flick of the Circle Pad would, in Land Battles and Air Battles alike. Timed against an attack, the dash dodges it.
+_Avoid_: Dash button, Roll, Flick
+
 **Synthetic Touch**:
 Stylus touch state synthesized from the host pointer and mouse buttons (touching, began, x, y).
 _Avoid_: Virtual touch, mouse emulation, fake stylus
