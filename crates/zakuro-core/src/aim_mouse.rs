@@ -10,6 +10,8 @@ use crate::System;
 mod idol_view;
 mod command_lists;
 mod menu_top;
+mod generated_rows;
+pub use generated_rows::RowSettings;
 mod screen_transform;
 mod script_fades;
 pub mod region;
@@ -63,7 +65,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 159] = [
+pub const PLACES: [u32; 162] = [
     DRAW_MESSAGE_LINE,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -173,6 +175,7 @@ pub const PLACES: [u32; 159] = [
     0x002B75E4, 0x002B7638, 0x002B7688, 0x002B76E0,
     0x001C66CC,
     variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
+    generated_rows::BODY_FOUND, generated_rows::TOGGLE, generated_rows::REDRAWN,
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -1791,6 +1794,13 @@ pub struct AimMouse {
     /// whether the narration's line, the chapter's subtitles, is drawn at
     /// all, on either screen.
     pub subtitles: bool,
+    /// the port's settings the generated Rows show (`generated_rows`)
+    pub row_settings: RowSettings,
+    /// whether the game changed `row_settings` since the frontend took them
+    row_settings_changed: bool,
+    /// each generated Row's body in the shown menu, by its hash
+    generated_bodies: Vec<(u32, u32)>,
+    row_call: Option<generated_rows::RowCall>,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1919,6 +1929,10 @@ impl Default for AimMouse {
             menu_hover: false,
             circle_pad_only: true,
             subtitles: true,
+            row_settings: RowSettings::default(),
+            row_settings_changed: false,
+            generated_bodies: Vec::new(),
+            row_call: None,
             controls_call: None,
             menus_on_top: true,
             native_unfinished_menus: false,
@@ -2171,6 +2185,13 @@ impl AimMouse {
 
     pub fn set_pause_rules(&mut self, rules: PauseRules) {
         self.transform.set_pause_rules(rules);
+    }
+
+    /// the generated Rows' settings, when the game changed them since the
+    /// last call: the frontend saves them, and otherwise sets
+    /// `row_settings` from its own.
+    pub fn take_changed_row_settings(&mut self) -> Option<RowSettings> {
+        std::mem::take(&mut self.row_settings_changed).then_some(self.row_settings)
     }
 
     /// keeps that a Pause part was drawn in `frame`, over `bounds`, with
@@ -2600,6 +2621,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
+    generated_rows::apply(system, pc);
     match pc {
         SOLO_CAMERA => {
             let object = system.cpu.regs[0];

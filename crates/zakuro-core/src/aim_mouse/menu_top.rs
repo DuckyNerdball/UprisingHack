@@ -638,7 +638,7 @@ fn button_hash(model: &str) -> Option<u32> {
 
 /// the hash the game knows a part by, from its body's name (0x001BA2B8):
 /// boost's hash_combine over its signed bytes.
-fn name_hash(name: &str) -> u32 {
+pub(super) fn name_hash(name: &str) -> u32 {
     name.bytes().fold(0u32, |hash, byte| {
         hash ^ (byte as i8 as i32 as u32).wrapping_add(0x9E37_79B9).wrapping_add(hash << 6).wrapping_add(hash >> 2)
     })
