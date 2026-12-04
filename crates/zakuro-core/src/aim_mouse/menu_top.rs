@@ -1396,6 +1396,28 @@ pub fn scripted_layer_roles(screen: usize) -> Vec<Role> {
     layout(screen, 400.0).1.iter().enumerate().map(|(index, part)| part_role(screen, index, part)).collect()
 }
 
+/// a Scripted Menu's Layers at a top `width`, as the port lays them out
+/// with `overrides` and `hidden` over it, for Check all widths. The parts
+/// only the running game adds (a Dialog, Chapter Select's Rows) are not
+/// among them.
+pub fn scripted_layers_at(screen: usize, width: f32, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)]) -> Vec<super::layout_check::CheckedLayer> {
+    if screen >= ScreenTransform::scripted_len() { return Vec::new(); }
+    let keys = scripted_layer_keys(screen);
+    let roles = scripted_layer_roles(screen);
+    layout(screen, width).1.iter().enumerate().map(|(index, part)| {
+        let rule = overrides.iter().find(|&&(kept, at, _)| (kept, at) == (screen, index)).map(|&(.., rule)| rule);
+        let to = rule.map_or(part.place.to, |rule| rule.resolve(width));
+        let visible = part.visible && !hidden.contains(&(screen, index));
+        let role = rule.map_or_else(|| roles.get(index).copied().unwrap_or(Role::Control), |rule| rule.role);
+        super::layout_check::CheckedLayer::new(index, keys.get(index).cloned().unwrap_or_default(), role, to, visible, rule, width)
+    }).collect()
+}
+
+/// Check all widths for a Scripted Menu with `overrides` and `hidden`.
+pub fn check_scripted_screen(screen: usize, overrides: &[(usize, usize, LayerRule)], hidden: &[(usize, usize)]) -> Vec<super::layout_check::Problem> {
+    super::layout_check::check(|width| scripted_layers_at(screen, width, overrides, hidden))
+}
+
 /// the Role of a layer the port has now, Chapter Select's Rows included.
 fn layer_role(screen: usize, index: usize) -> Role {
     scripted_layer_roles(screen).get(index).copied().unwrap_or(Role::Control)
@@ -2353,6 +2375,26 @@ impl AimMouse {
                     (role, LayerRule::seated(role, defaults.get(index).map_or(part.place.to, |part| part.place.to), width).anchor)
                 }
             }
+        }).collect()
+    }
+
+    /// Check all widths for the edited Scripted Menu, with its edits now;
+    /// none for the Cauldron, the Loading and Pause.
+    pub fn editor_check_widths(&self) -> Option<Vec<super::layout_check::Problem>> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return None; }
+        let screen = self.edited_screen()?;
+        Some(check_scripted_screen(screen, &self.menu_top.overrides, &self.menu_top.hidden))
+    }
+
+    /// where the edited Scripted Menu's layer `index` is at each of
+    /// `widths`, for the onion skin; empty for one the port does not lay
+    /// out (a Dialog, a Row).
+    pub fn editor_layer_at_widths(&self, index: usize, widths: &[f32]) -> Vec<(f32, [f32; 4])> {
+        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        let Some(screen) = self.edited_screen() else { return Vec::new() };
+        widths.iter().filter_map(|&width| {
+            let layers = scripted_layers_at(screen, width, &self.menu_top.overrides, &self.menu_top.hidden);
+            Some((width, layers.get(index)?.to))
         }).collect()
     }
 
