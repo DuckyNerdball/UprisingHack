@@ -600,10 +600,10 @@ screen = "File Select"
 [[screens.layers]]
 key = "MenSelfileBt0000"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.95826614-share:0.29787448"
 offset = [
-    99.26667,
-    -6.033325,
+    0.0,
+    0.0,
 ]
 size = [
     66.75,
@@ -614,10 +614,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelfileBt0001"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.9582083-share:0.50764805"
 offset = [
-    2.5250092,
-    -6.033325,
+    0.0,
+    0.0,
 ]
 size = [
     69.85,
@@ -628,10 +628,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelfileBt0002"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.96024185-share:0.7289857"
 offset = [
-    -88.933334,
-    -5.699997,
+    0.0,
+    0.0,
 ]
 size = [
     71.85,
@@ -642,10 +642,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelfileBt0003"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.97063017-share:0.029610172"
 offset = [
-    11.26667,
-    -6.533325,
+    0.0,
+    0.0,
 ]
 size = [
     19.5,
@@ -656,10 +656,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelfileBt0004"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.9614365-share:0.9666043"
 offset = [
-    -11.600006,
-    -8.533325,
+    0.0,
+    0.0,
 ]
 size = [
     52.65,
@@ -674,10 +674,10 @@ visible = false
 [[screens.layers]]
 key = "player-information-board"
 role = "Information"
-anchor = "top-centre"
+anchor = "share:0.055555552-share:0.5781711"
 offset = [
-    8.833328,
-    4.333333,
+    0.0,
+    0.0,
 ]
 size = [
     287.0,
@@ -716,9 +716,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "NN_U0004"
 role = "Decoration"
-anchor = "span-left"
+anchor = "span-share:0.00020641717"
 offset = [
-    0.0000020661876,
+    0.0,
     0.11957204,
 ]
 size = [
@@ -730,9 +730,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "NN_U0005"
 role = "Decoration"
-anchor = "span-left"
+anchor = "span-share:0.00020641432"
 offset = [
-    0.000002066159,
+    0.0,
     0.11957204,
 ]
 size = [
@@ -744,9 +744,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "NN_U0003"
 role = "Decoration"
-anchor = "span-left"
+anchor = "span-share:0.00020641432"
 offset = [
-    0.000002066159,
+    0.0,
     0.11957204,
 ]
 size = [
@@ -800,9 +800,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "NN_U0009"
 role = "Decoration"
-anchor = "span-centre"
+anchor = "span-share:0.3849563"
 offset = [
-    -0.0011515606,
+    0.0,
     -0.5093864,
 ]
 size = [
@@ -817,10 +817,10 @@ screen = "Chapter Select"
 [[screens.layers]]
 key = "back"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9814473-share:0.0134539325"
 offset = [
-    5.070673,
-    -4.1177063,
+    0.0,
+    0.0,
 ]
 size = [
     23.108503,
@@ -831,10 +831,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "hint-strip"
 role = "Hint"
-anchor = "bottom-right"
+anchor = "share:0.97452724-share:0.79995376"
 offset = [
-    -71.376495,
-    -5.7955627,
+    0.0,
+    0.0,
 ]
 size = [
     43.2,
@@ -848,10 +848,10 @@ screen = "Main Menu"
 [[screens.layers]]
 key = "MenTopBt0002"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.78675395-share:0.3815261"
 offset = [
-    -34.416664,
-    -39.737335,
+    0.0,
+    0.0,
 ]
 size = [
     109.5,
@@ -862,10 +862,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTopBt0003"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.84399545-share:0.04663068"
 offset = [
-    15.333334,
-    -29.070663,
+    0.0,
+    0.0,
 ]
 size = [
     71.175,
@@ -876,10 +876,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTopBt0004"
 role = "Control"
-anchor = "middle-centre"
+anchor = "share:0.5511927-share:0.3947671"
 offset = [
-    -35.064133,
-    9.875839,
+    0.0,
+    0.0,
 ]
 size = [
     66.795,
@@ -890,10 +890,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTopBt0005"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.93819934-share:0.28058892"
 offset = [
-    83.35455,
-    -12.6666565,
+    0.0,
+    0.0,
 ]
 size = [
     102.93,
@@ -904,9 +904,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTopBt0007"
 role = "Control"
-anchor = "bottom-right"
+anchor = "bottom-share:0.892641"
 offset = [
-    -40.00464,
+    0.0,
     0.33332825,
 ]
 size = [
@@ -918,10 +918,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTopBt0001"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.5793972-share:0.052626964"
 offset = [
-    15.0,
-    14.708336,
+    0.0,
+    0.0000076293945,
 ]
 size = [
     114.975006,
@@ -952,10 +952,10 @@ order = [
 [[screens.layers]]
 key = "MenOptionTopBt0001"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.40339363-share:0.037456065"
 offset = [
-    10.737353,
-    -18.839417,
+    0.0,
+    0.0,
 ]
 size = [
     113.334724,
@@ -966,10 +966,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionTopBt0002"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.58347756-share:0.007131612"
 offset = [
-    2.0320456,
-    16.351357,
+    0.0,
+    0.0,
 ]
 size = [
     115.065025,
@@ -980,10 +980,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionTopBt0003"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.74533933-share:0.04567238"
 offset = [
-    13.922468,
-    -50.98384,
+    0.0,
+    0.0,
 ]
 size = [
     95.166565,
@@ -994,10 +994,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionTopBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9779232-share:0.009886731"
 offset = [
-    3.736354,
-    -4.8888855,
+    0.0,
+    0.0,
 ]
 size = [
     22.083994,
@@ -1054,10 +1054,10 @@ order = [
 key = "MenOptionOtherBt0001"
 name = "Profile"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.38169393-share:0.028079908"
 offset = [
-    7.9859257,
-    -25.82917,
+    0.0,
+    0.0,
 ]
 size = [
     115.600006,
@@ -1069,10 +1069,10 @@ scale = "Fit"
 key = "MenOptionOtherBt0002"
 name = "Subtitles"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.47821483-share:0.027434727"
 offset = [
-    7.8024364,
-    -4.7562485,
+    0.0,
+    0.0,
 ]
 size = [
     115.600006,
@@ -1084,10 +1084,10 @@ scale = "Fit"
 key = "MenOptionOtherBt0004"
 name = "SpotPass"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.5765741-share:0.026789553"
 offset = [
-    7.618949,
-    16.71804,
+    0.0,
+    0.0,
 ]
 size = [
     115.600006,
@@ -1099,10 +1099,10 @@ scale = "Fit"
 key = "MenOptionOtherBt9999"
 name = "Back"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.985955-share:0.013557484"
 offset = [
-    5.0,
-    -3.0000153,
+    0.0,
+    0.0,
 ]
 size = [
     31.2,
@@ -1167,10 +1167,10 @@ collapsed = false
 [[screens.layers]]
 key = "MenOptionControlBt0001"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.33694795-share:0.014635387"
 offset = [
-    3.836332,
-    -34.77691,
+    0.0,
+    0.0,
 ]
 size = [
     137.87286,
@@ -1181,10 +1181,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionControlBt0002"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.46331385-share:0.015590788"
 offset = [
-    4.0867686,
-    -7.824684,
+    0.0,
+    0.0,
 ]
 size = [
     137.87286,
@@ -1195,10 +1195,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionControlBt0006"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.58855754-share:0.015590788"
 offset = [
-    4.0867686,
-    18.888184,
+    0.0,
+    0.0,
 ]
 size = [
     137.87286,
@@ -1210,10 +1210,10 @@ scale = "Fit"
 key = "MenOptionControlBt9999"
 name = "Back"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.97503114-share:0.0171728"
 offset = [
-    6.3333282,
-    -5.3333435,
+    -0.00000047683716,
+    0.0,
 ]
 size = [
     31.2,
@@ -1225,10 +1225,10 @@ scale = "Fit"
 key = "MenOptionControlBt0003"
 name = "Autofire"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.7048795-share:0.027028687"
 offset = [
-    7.0977936,
-    -65.000015,
+    0.0,
+    0.0,
 ]
 size = [
     137.39777,
@@ -1240,10 +1240,10 @@ scale = "Fit"
 key = "MenOptionControlBt0004"
 name = "GuideArrow"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.41583374-share:0.027091987"
 offset = [
-    7.1144166,
-    -18.103882,
+    0.0,
+    0.0,
 ]
 size = [
     137.39777,
@@ -1255,10 +1255,10 @@ scale = "Fit"
 key = "MenOptionControlBt0007"
 name = "AimAssist"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.6115235-share:0.026119497"
 offset = [
-    6.8590384,
-    24.467186,
+    0.0,
+    0.0,
 ]
 size = [
     137.39777,
@@ -1270,10 +1270,10 @@ scale = "Fit"
 key = "MenOptionControlBt0008"
 name = "ShotHoming"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.5186701-share:0.02707094"
 offset = [
-    7.108889,
-    4.096039,
+    0.0,
+    0.0,
 ]
 size = [
     137.39777,
@@ -1285,10 +1285,10 @@ scale = "Fit"
 key = "MenOptionControlBt0005"
 name = "TryIt"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.96275604-share:0.9988688"
 offset = [
-    -0.30316162,
-    -8.0,
+    0.0,
+    0.0,
 ]
 size = [
     132.0,
@@ -1326,10 +1326,10 @@ collapsed = true
 [[screens.layers]]
 key = "MenOptionSoundBt0002"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.43354967-left"
 offset = [
     -2.5491195,
-    -14.642433,
+    0.0,
 ]
 size = [
     128.6082,
@@ -1340,10 +1340,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionSoundBt0003"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.51851517-left"
 offset = [
     -2.8262973,
-    4.112915,
+    0.0,
 ]
 size = [
     128.6082,
@@ -1354,10 +1354,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionSoundBt0004"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.6026553-left"
 offset = [
     -2.5491195,
-    22.620255,
+    0.0,
 ]
 size = [
     128.6082,
@@ -1368,10 +1368,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionSoundBt0005"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.99843943-right"
 offset = [
     2.3650818,
-    -0.3333435,
+    0.0,
 ]
 size = [
     120.0,
@@ -1382,10 +1382,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOptionSoundBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9797128-share:0.020788135"
 offset = [
-    7.666664,
-    -4.3333435,
+    0.0,
+    0.0,
 ]
 size = [
     31.2,
@@ -1413,10 +1413,10 @@ screen = "Profile"
 [[screens.layers]]
 key = "MenOptionNameBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.97503114-share:0.016268982"
 offset = [
-    6.0,
-    -5.3333435,
+    0.0,
+    0.0,
 ]
 size = [
     31.2,
@@ -1430,10 +1430,10 @@ screen = "Profile Yes/No"
 [[screens.layers]]
 key = "MenSelnameBt0001"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.88832486-share:0.3"
 offset = [
-    88.5,
-    -22.0,
+    0.0,
+    0.0,
 ]
 size = [
     105.0,
@@ -1444,10 +1444,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelnameBt0002"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.89637303-share:0.6943463"
 offset = [
-    -86.5,
-    -20.0,
+    0.0,
+    0.0,
 ]
 size = [
     117.0,
@@ -1458,10 +1458,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelnameBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9655172-share:0.0056179776"
 offset = [
-    2.0,
-    -7.0,
+    0.0,
+    0.0,
 ]
 size = [
     44.0,
@@ -1500,10 +1500,10 @@ screen = "Solo Hub"
 [[screens.layers]]
 key = "MenCmnUpHeart0000"
 role = "Information"
-anchor = "top-left"
+anchor = "share:0.016663453-share:0.0037243941"
 offset = [
-    1.3333331,
-    3.453334,
+    0.0,
+    0.0,
 ]
 size = [
     42.0,
@@ -1514,10 +1514,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSgHomeBt0004"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.017922051-share:0.9917081"
 offset = [
-    -2.8900146,
-    3.5555558,
+    0.0,
+    0.0,
 ]
 size = [
     51.465,
@@ -1528,10 +1528,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSgHomeBt0005"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.98527575-right"
 offset = [
     20.222168,
-    -2.8889008,
+    0.0,
 ]
 size = [
     77.745,
@@ -1619,10 +1619,10 @@ screen = "Arms Altar"
 [[screens.layers]]
 key = "MenAlterBt0002"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.8700292-share:0.06489006"
 offset = [
-    19.561108,
-    -21.800003,
+    0.0,
+    0.0,
 ]
 size = [
     98.55,
@@ -1633,10 +1633,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenAlterBt0003"
 role = "Control"
-anchor = "middle-left"
+anchor = "share:0.4397669-share:0.025145717"
 offset = [
-    7.222227,
-    -10.432671,
+    0.0,
+    0.0,
 ]
 size = [
     112.785,
@@ -1652,10 +1652,10 @@ name = "Back"
 key = "MenAlterBt0001"
 name = "Redeem Hearts"
 role = "Control"
-anchor = "top-left"
+anchor = "share:0.11180533-share:0.120791584"
 offset = [
-    35.22222,
-    20.222229,
+    0.0,
+    0.0,
 ]
 size = [
     108.40501,
@@ -1719,10 +1719,10 @@ screen = "Armory — Gear"
 [[screens.layers]]
 key = "MenEquipBt0001"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.8540605-left"
 offset = [
     -0.1405487,
-    -22.399734,
+    0.0,
 ]
 size = [
     194.96028,
@@ -1733,10 +1733,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenEquipBt0002"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.90323335-share:0.7996446"
 offset = [
-    -59.971405,
-    -17.947098,
+    0.0,
+    0.0,
 ]
 size = [
     100.67493,
@@ -1747,10 +1747,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenEquipBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.98712105-share:0.009597942"
 offset = [
-    3.6266785,
-    -2.8533325,
+    0.00000023841858,
+    0.0,
 ]
 size = [
     22.14,
@@ -1761,10 +1761,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "hint"
 role = "Hint"
-anchor = "bottom-centre"
+anchor = "share:0.99970686-share:0.5804598"
 offset = [
-    18.666672,
-    -0.06666565,
+    0.0,
+    0.0,
 ]
 size = [
     168.0,
@@ -1776,9 +1776,9 @@ scale = "Fit"
 key = "details-card"
 visible = false
 role = "Information"
-anchor = "top-right"
+anchor = "top-share:0.735984"
 offset = [
-    -17.766659,
+    0.0,
     -2.6603622,
 ]
 size = [
@@ -1804,10 +1804,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenEquipUp0000:NN_U0027"
 role = "Decoration"
-anchor = "middle-left"
+anchor = "share:0.38630623-left"
 offset = [
     -1.0,
-    -18.20002,
+    0.0,
 ]
 size = [
     152.22993,
@@ -1818,10 +1818,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenEquipUp0000:NN_U0002"
 role = "Decoration"
-anchor = "middle-left"
+anchor = "share:0.3894298-left"
 offset = [
     -0.000005722046,
-    -17.699997,
+    0.0,
 ]
 size = [
     152.22993,
@@ -1860,10 +1860,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenEquipUp0001:NN_U0002+NN_U00022"
 role = "Decoration"
-anchor = "top-centre"
+anchor = "share:0.10900836-share:0.58702576"
 offset = [
-    14.931847,
-    13.089645,
+    0.0,
+    0.0,
 ]
 size = [
     228.42041,
@@ -1913,10 +1913,10 @@ screen = "Armory — Redeem Hearts"
 key = "MenAlterbuyBt0100"
 visible = false
 role = "Control"
-anchor = "top-centre"
+anchor = "share:0.30914766-share:0.42082503"
 offset = [
-    -17.396645,
-    32.39653,
+    0.0,
+    0.0,
 ]
 size = [
     180.27592,
@@ -1931,10 +1931,10 @@ visible = false
 [[screens.layers]]
 key = "MenAlterbuyBt0123"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.23020713-share:0.7826014"
 offset = [
-    -47.7677,
-    52.39653,
+    0.0,
+    0.0,
 ]
 size = [
     180.27592,
@@ -1945,10 +1945,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenAlterbuyBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9803187-share:0.00999507"
 offset = [
-    3.7552743,
-    -4.325165,
+    0.0,
+    0.0,
 ]
 size = [
     24.287365,
@@ -1959,10 +1959,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "middle-left"
+anchor = "share:0.5067267-left"
 offset = [
     0.0,
-    1.0,
+    0.0,
 ]
 size = [
     152.22993,
@@ -2172,10 +2172,10 @@ screen = "Practice Range"
 [[screens.layers]]
 key = "MenTrymissionBt0002"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.8650824-share:0.6404371"
 offset = [
-    40.359665,
-    -25.615189,
+    0.0,
+    0.0,
 ]
 size = [
     112.614006,
@@ -2186,10 +2186,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTrymissionBt0003"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.9092032-right"
 offset = [
     41.55551,
-    -20.0,
+    0.0,
 ]
 size = [
     112.614006,
@@ -2200,10 +2200,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTrymissionBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9909876-share:0.0035138577"
 offset = [
-    1.3333334,
-    -2.0,
+    0.0,
+    0.0,
 ]
 size = [
     20.550001,
@@ -2214,10 +2214,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenTrymissionBt0001"
 role = "Control"
-anchor = "middle-centre"
+anchor = "share:0.60257107-share:0.39960298"
 offset = [
-    -28.027435,
-    19.726883,
+    0.0,
+    0.0000076293945,
 ]
 size = [
     120.83401,
@@ -2228,9 +2228,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "hint"
 role = "Hint"
-anchor = "bottom-centre"
+anchor = "bottom-share:0.5651341"
 offset = [
-    15.1111145,
+    0.0,
     7.471115,
 ]
 size = [
@@ -2295,10 +2295,10 @@ order = [
 [[screens.layers]]
 key = "MenCollectionTopBt0002"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.8292048-share:0.82279867"
 offset = [
-    -58.671356,
-    -31.033493,
+    0.0,
+    0.0,
 ]
 size = [
     68.9,
@@ -2309,10 +2309,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopBt0003"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.9989429-share:0.90003407"
 offset = [
-    -31.721191,
-    -0.22232056,
+    0.0,
+    0.0,
 ]
 size = [
     82.68001,
@@ -2323,10 +2323,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopBt0005"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.8277481-share:0.30143407"
 offset = [
-    103.00002,
-    -32.941452,
+    0.0,
+    0.0,
 ]
 size = [
     58.300003,
@@ -2337,10 +2337,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopBt0006"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.826005-share:0.47038776"
 offset = [
-    -10.1185,
-    -33.27481,
+    0.0,
+    0.0,
 ]
 size = [
     58.300003,
@@ -2351,10 +2351,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopBt0007"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.8260052-share:0.63823104"
 offset = [
-    47.38008,
-    -33.274765,
+    0.000015258789,
+    0.0,
 ]
 size = [
     57.24,
@@ -2365,10 +2365,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "CmnBack0000"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9861547-share:0.012494422"
 offset = [
-    4.6666665,
-    -3.0,
+    0.0,
+    0.0,
 ]
 size = [
     26.500002,
@@ -2379,10 +2379,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopBt0001"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.82920575-share:0.08174688"
 offset = [
-    25.333359,
-    -31.03331,
+    0.0,
+    0.0,
 ]
 size = [
     90.100006,
@@ -2516,10 +2516,10 @@ screen = "Idol Toss"
 [[screens.layers]]
 key = "counters"
 role = "Information"
-anchor = "top-left"
+anchor = "share:0.019021012-left"
 offset = [
     0.0,
-    4.0,
+    0.0,
 ]
 size = [
     66.01387,
@@ -2530,10 +2530,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "launcher"
 role = "Control"
-anchor = "middle-right"
+anchor = "share:0.6174334-share:0.8440832"
 offset = [
-    -36.921097,
-    19.400002,
+    0.0,
+    0.0,
 ]
 size = [
     163.20001,
@@ -2544,9 +2544,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "hint"
 role = "Hint"
-anchor = "bottom-left"
+anchor = "bottom-share:0.3154043"
 offset = [
-    50.464684,
+    0.0,
     0.0,
 ]
 size = [
@@ -2558,10 +2558,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "fountain"
 role = "Decoration"
-anchor = "bottom-right"
+anchor = "share:0.9829932-share:0.814899"
 offset = [
-    -48.866653,
-    -2.0,
+    0.0,
+    0.0,
 ]
 size = [
     136.00002,
@@ -2572,9 +2572,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "egg-queue"
 role = "Control"
-anchor = "bottom-right"
+anchor = "bottom-share:0.9560793"
 offset = [
-    -15.825287,
+    0.0,
     4.2131195,
 ]
 size = [
@@ -2590,9 +2590,9 @@ screen = "Idols"
 key = "MenColViewerBt0000:bg"
 visible = false
 role = "Background"
-anchor = "middle-right"
+anchor = "middle-share:0.7826014"
 offset = [
-    -47.7677,
+    0.0,
     -0.0000038146973,
 ]
 size = [
@@ -2604,10 +2604,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt0000:sousa+sousa_base"
 role = "Hint"
-anchor = "bottom-centre"
+anchor = "share:0.9685567-share:0.46926323"
 offset = [
-    -8.562134,
-    -7.3172913,
+    0.0,
+    0.0,
 ]
 size = [
     121.43682,
@@ -2618,10 +2618,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt0000:title+L_button+R_button"
 role = "Information"
-anchor = "middle-right"
+anchor = "share:0.5767941-share:0.95955664"
 offset = [
-    -11.174011,
-    17.417206,
+    0.0,
+    0.0,
 ]
 size = [
     123.712006,
@@ -2633,10 +2633,10 @@ scale = "Fit"
 key = "MenColViewerBt0000:bar+NN_B0002"
 visible = false
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.71071875-share:0.95879877"
 offset = [
-    -16.072723,
-    -46.046295,
+    0.0,
+    0.0,
 ]
 size = [
     9.89696,
@@ -2647,10 +2647,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt0000"
 role = "Information"
-anchor = "bottom-right"
+anchor = "share:0.86019105-share:0.95955664"
 offset = [
-    -11.174011,
-    -23.407135,
+    0.0,
+    0.0,
 ]
 size = [
     123.712006,
@@ -2661,10 +2661,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt0000:pbase"
 role = "Information"
-anchor = "bottom-right"
+anchor = "share:0.8971698-share:0.8853385"
 offset = [
-    -40.190613,
-    -23.407104,
+    0.0,
+    0.0,
 ]
 size = [
     49.484802,
@@ -2676,10 +2676,10 @@ scale = "Fit"
 key = "MenColViewlistBt0000"
 visible = false
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.77432543-share:0.919947"
 offset = [
-    -22.117676,
-    -32.7576,
+    0.0,
+    0.0,
 ]
 size = [
     123.712006,
@@ -2690,10 +2690,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewlistBt0003"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.74306375-share:0.8972985"
 offset = [
-    -29.625305,
-    -42.02456,
+    0.0,
+    0.0,
 ]
 size = [
     111.539635,
@@ -2704,10 +2704,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCmnScbar"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.7061199-share:0.9584151"
 offset = [
-    -16.050903,
-    -46.77832,
+    0.0,
+    0.0,
 ]
 size = [
     14.020693,
@@ -2718,10 +2718,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.9749245-share:0.014791694"
 offset = [
-    5.4833574,
-    -5.3965454,
+    0.0,
+    0.0,
 ]
 size = [
     29.294836,
@@ -2732,10 +2732,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt0002"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.97946364-share:0.9879591"
 offset = [
-    -4.409363,
-    -4.39653,
+    0.0,
+    0.0,
 ]
 size = [
     33.801735,
@@ -2764,10 +2764,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "CircleShadow"
 role = "Decoration"
-anchor = "bottom-left"
+anchor = "share:0.86092097-share:0.14331849"
 offset = [
-    21.178183,
-    -12.331032,
+    0.0,
+    0.0,
 ]
 size = [
     252.22993,
@@ -2778,10 +2778,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "Dol*"
 role = "Decoration"
-anchor = "bottom-left"
+anchor = "share:0.85896236-share:0.14648668"
 offset = [
-    21.69571,
-    -12.533203,
+    0.0,
+    0.0,
 ]
 size = [
     251.89296,
@@ -2792,10 +2792,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerUp0000:texture"
 role = "Decoration"
-anchor = "top-right"
+anchor = "share:0.12657368-share:0.8719697"
 offset = [
-    -43.525726,
-    22.845404,
+    0.0,
+    0.0,
 ]
 size = [
     60.035683,
@@ -2824,10 +2824,10 @@ visible = false
 [[screens.layers]]
 key = "MenOnlineRsltteBt0008:bace2+base2"
 role = "Information"
-anchor = "bottom-centre"
+anchor = "share:0.98888886-share:0.5110759"
 offset = [
-    2.7999954,
-    -2.0,
+    0.0,
+    0.0,
 ]
 size = [
     147.2,
@@ -2838,10 +2838,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteBt0010:MN_B1010"
 role = "Information"
-anchor = "bottom-centre"
+anchor = "share:0.98888886-share:0.5110759"
 offset = [
-    2.7999954,
-    -2.0,
+    0.0,
+    0.0,
 ]
 size = [
     147.2,
@@ -2852,10 +2852,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteBt0001:base+cursor"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.99351084-share:0.91346127"
 offset = [
-    -28.960175,
-    -1.3965454,
+    0.0,
+    0.0,
 ]
 size = [
     65.35002,
@@ -2866,10 +2866,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteBt0014:base15+heart+fukuro"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.86481565-share:0.08667065"
 offset = [
-    29.0,
-    -29.699997,
+    0.0,
+    0.0,
 ]
 size = [
     65.4,
@@ -2880,10 +2880,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteBt0014:base+cursor"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.97314525-share:0.08607896"
 offset = [
-    29.0,
-    -5.899994,
+    0.0,
+    0.0,
 ]
 size = [
     63.1,
@@ -2894,10 +2894,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "top-centre"
+anchor = "share:0.27826896-share:0.5187279"
 offset = [
-    2.729187,
-    24.331024,
+    0.0,
+    0.0,
 ]
 size = [
     254.27155,
@@ -2908,9 +2908,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteUp0001:bg_play+kazari"
 role = "Background"
-anchor = "span-centre"
+anchor = "span-share:0.49382883"
 offset = [
-    -0.00006177183,
+    0.0,
     0.33102417,
 ]
 size = [
@@ -2922,10 +2922,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteUp0006:MN_U6001+nameBase"
 role = "Decoration"
-anchor = "top-centre"
+anchor = "share:0.27826896-share:0.5187279"
 offset = [
-    2.729187,
-    24.331024,
+    0.0,
+    0.0,
 ]
 size = [
     254.27155,
@@ -2936,10 +2936,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteUp0007:hanko+hanko2"
 role = "Decoration"
-anchor = "top-centre"
+anchor = "share:0.27826896-share:0.5187279"
 offset = [
-    2.729187,
-    24.331024,
+    0.0,
+    0.0,
 ]
 size = [
     254.27155,
@@ -2950,10 +2950,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenOnlineRsltteUp0005:NN_U5002"
 role = "Decoration"
-anchor = "top-centre"
+anchor = "share:0.27826896-share:0.5187279"
 offset = [
-    2.729187,
-    24.331024,
+    0.0,
+    0.0,
 ]
 size = [
     254.27155,
@@ -2980,10 +2980,10 @@ order = [
 key = "MenColSdtstMusicBt0100"
 visible = false
 role = "Background"
-anchor = "middle-right"
+anchor = "share:0.4824253-share:0.73563814"
 offset = [
-    -61.26146,
-    -2.0,
+    0.0,
+    0.0,
 ]
 size = [
     168.26666,
@@ -2994,10 +2994,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColSdtstMusicBt0103"
 role = "Control"
-anchor = "middle-right"
+anchor = "share:0.55205077-share:0.7299848"
 offset = [
-    -79.90886,
-    7.2506104,
+    0.0,
+    0.0,
 ]
 size = [
     104.05792,
@@ -3008,10 +3008,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColSdtstMusicBt0104"
 role = "Control"
-anchor = "middle-right"
+anchor = "share:0.55205077-share:0.7299848"
 offset = [
-    -79.90886,
-    7.2506104,
+    0.0,
+    0.0,
 ]
 size = [
     104.05792,
@@ -3026,10 +3026,10 @@ visible = false
 [[screens.layers]]
 key = "MenCmnScbar"
 role = "Control"
-anchor = "middle-right"
+anchor = "share:0.55205077-share:0.81672"
 offset = [
-    -71.31253,
-    7.2506104,
+    0.0,
+    0.0,
 ]
 size = [
     10.909298,
@@ -3040,10 +3040,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColViewerBt9999"
 role = "Control"
-anchor = "bottom-left"
+anchor = "share:0.980008-share:0.0032541004"
 offset = [
-    1.2244409,
-    -4.3444214,
+    0.0,
+    0.0,
 ]
 size = [
     23.723688,
@@ -3054,10 +3054,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "bottom-centre"
+anchor = "share:0.9058441-share:0.44233015"
 offset = [
-    -9.573196,
-    -9.37793,
+    0.0,
+    0.0,
 ]
 size = [
     234.0,
@@ -3068,9 +3068,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopUp0000"
 role = "Background"
-anchor = "span-left"
+anchor = "span-share:0.0010181435"
 offset = [
-    0.000010191377,
+    0.0,
     0.44444874,
 ]
 size = [
@@ -3082,10 +3082,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColSdtstMusicUp0001"
 role = "Decoration"
-anchor = "bottom-left"
+anchor = "share:0.84589595-left"
 offset = [
     -17.0,
-    -12.2666855,
+    0.0,
 ]
 size = [
     267.3333,
@@ -3117,10 +3117,10 @@ visible = false
 [[screens.layers]]
 key = "MenColGifBt0002"
 role = "Control"
-anchor = "middle-centre"
+anchor = "share:0.5416667-centre"
 offset = [
     0.0,
-    4.0,
+    0.0,
 ]
 size = [
     192.0,
@@ -3131,10 +3131,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColGifBt0003"
 role = "Control"
-anchor = "middle-centre"
+anchor = "share:0.5416667-centre"
 offset = [
     0.0,
-    4.0,
+    0.0,
 ]
 size = [
     192.0,
@@ -3145,10 +3145,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColGifBt0004"
 role = "Control"
-anchor = "middle-centre"
+anchor = "share:0.5416667-centre"
 offset = [
     0.0,
-    4.0,
+    0.0,
 ]
 size = [
     192.0,
@@ -3159,10 +3159,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "CmnBack0000"
 role = "Control"
-anchor = "top-left"
+anchor = "share:0.019351717-share:0.011111111"
 offset = [
-    4.0,
-    4.0,
+    0.0,
+    0.00000023841858,
 ]
 size = [
     40.0,
@@ -3260,9 +3260,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColRecordBt0002"
 role = "Control"
-anchor = "middle-right"
+anchor = "middle-share:0.8988764"
 offset = [
-    -18.0,
+    0.0,
     0.0,
 ]
 size = [
@@ -3274,9 +3274,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColRecordBt0003"
 role = "Control"
-anchor = "middle-right"
+anchor = "middle-share:0.8988764"
 offset = [
-    -18.0,
+    0.0,
     0.0,
 ]
 size = [
@@ -3288,9 +3288,9 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenColRecordBt0004"
 role = "Control"
-anchor = "middle-right"
+anchor = "middle-share:0.8988764"
 offset = [
-    -18.0,
+    0.0,
     0.0,
 ]
 size = [
@@ -3330,10 +3330,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "CmnBack0000"
 role = "Control"
-anchor = "bottom-centre"
+anchor = "share:0.85714287-share:0.45070422"
 offset = [
-    -17.5,
-    -30.0,
+    0.0,
+    0.0,
 ]
 size = [
     45.0,
@@ -3344,10 +3344,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "top-left"
+anchor = "share:0.3030303-left"
 offset = [
     -4.0,
-    40.0,
+    0.0,
 ]
 size = [
     180.0,
@@ -3372,10 +3372,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopUp0003"
 role = "Decoration"
-anchor = "top-left"
+anchor = "share:0.3030303-left"
 offset = [
     -4.0,
-    40.0,
+    0.0,
 ]
 size = [
     180.0,
@@ -3386,10 +3386,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopUp0004"
 role = "Decoration"
-anchor = "top-left"
+anchor = "share:0.3030303-left"
 offset = [
     -4.0,
-    40.0,
+    0.0,
 ]
 size = [
     180.0,
@@ -3400,10 +3400,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenCollectionTopUp0005"
 role = "Decoration"
-anchor = "top-left"
+anchor = "share:0.3030303-left"
 offset = [
     -4.0,
-    40.0,
+    0.0,
 ]
 size = [
     180.0,
@@ -3421,10 +3421,10 @@ visible = false
 [[screens.layers]]
 key = "MenContinueBt0001:KamaM+OyuN+pPlane1"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.3018868-right"
 offset = [
     0.0,
-    48.0,
+    0.0,
 ]
 size = [
     210.0,
@@ -3435,10 +3435,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "PtcCmnMenuKamaMizu"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.3018868-right"
 offset = [
     0.0,
-    48.0,
+    0.0,
 ]
 size = [
     210.0,
@@ -3449,10 +3449,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueBt0001:kama_heart+heart_base+lostheart_base"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.3018868-right"
 offset = [
     0.0,
-    48.0,
+    0.0,
 ]
 size = [
     210.0,
@@ -3463,10 +3463,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueBt0001:base+exe+honki+honkido+Left+Right"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.3018868-share:0.96842104"
 offset = [
-    -6.0,
-    48.0,
+    0.0,
+    0.0,
 ]
 size = [
     210.0,
@@ -3477,10 +3477,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueBt0004"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.87058824-right"
 offset = [
     0.0,
-    -22.0,
+    0.0,
 ]
 size = [
     199.0,
@@ -3491,10 +3491,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "top-left"
+anchor = "share:0.30952382-left"
 offset = [
     -29.0,
-    26.0,
+    0.0,
 ]
 size = [
     260.0,
@@ -3533,10 +3533,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueUp0001"
 role = "Information"
-anchor = "top-left"
+anchor = "share:0.30952382-left"
 offset = [
     -29.0,
-    26.0,
+    0.0,
 ]
 size = [
     260.0,
@@ -3550,10 +3550,10 @@ screen = "Birthday Entry"
 [[screens.layers]]
 key = "MenSelnameBt0003"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.2868217-share:0.72334296"
 offset = [
-    -96.0,
-    37.0,
+    0.0,
+    0.0,
 ]
 size = [
     53.0,
@@ -3564,10 +3564,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelnameBt0003#2"
 role = "Control"
-anchor = "top-right"
+anchor = "share:0.2868217-share:0.9132948"
 offset = [
-    -30.0,
-    37.0,
+    0.0,
+    0.0,
 ]
 size = [
     54.0,
@@ -3578,10 +3578,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelnameBt0003#3"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.7351598-share:0.7227414"
 offset = [
-    -89.0,
-    -58.0,
+    0.0,
+    0.0,
 ]
 size = [
     79.0,
@@ -3592,10 +3592,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenSelnameBt0003#4"
 role = "Control"
-anchor = "bottom-right"
+anchor = "share:0.7351598-share:0.9844237"
 offset = [
-    -5.0,
-    -58.0,
+    0.0,
+    0.0,
 ]
 size = [
     79.0,

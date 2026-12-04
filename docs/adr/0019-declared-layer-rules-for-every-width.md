@@ -15,7 +15,7 @@ We decided on one model for every Screen (decided with Patrick, 4 December 2026)
 
 ## Status
 
-Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role, Anchor, offset, size, Scale Mode) and are saved by name, the committed layout converted with every edit the same box at 400 wide, and a box as wide (or tall) as the screen spanning it, where `seat_override` put it at every width; the Role is shown, not yet used (`docs/agents/screen-transform.md`, Committed layout).
+Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role, Anchor, offset, size, Scale Mode) and are saved by name, the committed layout converted with every edit where `seat_override` put it at every width (a box as wide or tall as the screen spans it, one on or past an edge keeps that edge, and any other keeps its **share** of the room between the edges); the Role is shown, not yet used (`docs/agents/screen-transform.md`, Committed layout).
 
 ## Considered options
 
@@ -27,6 +27,6 @@ Accepted, 4 December 2026. Built so far: Scripted Menus' Layers have rules (Role
 ## Consequences
 
 - Migration goes one Screen at a time, as in ADR 0005. A Screen's Rust layout is deleted only when its rules pass the all-widths check and its `kiutrace` scenario.
-- Existing layouts load with the Anchor that `seat_override` implies today, so nothing moves on the first day.
+- Existing layouts load with the Anchor that `seat_override` implies today, so nothing moves on the first day. A box `seat_override` kept between the edges gets a Share anchor, its exact fraction of the room: Share exists so converted layouts don't move, and each Screen is tidied to Left, Centre, Right or Span with Preview Width as it is migrated.
 - 4:3 ([issue #106](https://github.com/patricksmill/UprisingHack/issues/106)) needs the top width's lower clamp (`lib.rs`, 400) to reach 320 before Preview Width offers it.
 - `docs/agents/screen-transform.md`'s Editor and Committed layout sections are rewritten as each piece lands.

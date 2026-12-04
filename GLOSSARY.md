@@ -101,7 +101,7 @@ What a Layer is for, set in the layout editor: Background, Board, Control, Infor
 _Avoid_: Type, kind, category
 
 **Anchor**:
-The point of the window (or of its Board, for a Control in one) that a Layer is placed from: left, centre, right or span by top, middle, bottom or span, plus an offset in pixels. On a span axis the Layer's box runs the window's length, its edges following the window's as it widens; any Role may span. Every Layer declares one; the port never guesses it from where the Layer sits.
+The point of the window (or of its Board, for a Control in one) that a Layer is placed from: left, centre, right, a share or span by top, middle, bottom, a share or span, plus an offset in pixels. A share is a fraction of the room left beside the Layer (0 the left or top edge, ½ the middle, 1 the right or bottom edge), shown as "Share 37%"; converted layouts use it so nothing moves, until each Screen is tidied with Preview Width. On a span axis the Layer's box runs the window's length, its edges following the window's as it widens; any Role may span. Every Layer declares one; the port never guesses it from where the Layer sits.
 _Avoid_: Pin, origin, alignment
 
 **Scale Mode**:

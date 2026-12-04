@@ -3905,7 +3905,7 @@ impl App {
         // each layer's Role and Anchor, and the saved keys the port lacks
         let edited = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref());
         self.menus.editor_layer_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
-            .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.name())).collect());
+            .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
         self.menus.editor_missing = self.menus.editor_screen.map_or(Vec::new(), |screen| layout_file::missing_keys(&self.layout_missing, screen));
         let editor_enabled = self.options.menu_editor;
         let (editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen) = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref())
@@ -4526,10 +4526,9 @@ mod tests {
     }
 
     /// the committed layout, saved by name, is the index-keyed one it was
-    /// converted from: the same box at 400 wide for every edit, the same
-    /// hidden layers, orders, links, folders and names. Prints every Layer
-    /// that moves more than 2 px at 16:9 (427) or 21:9 (560) from where
-    /// `seat_override` put it.
+    /// converted from: the same box at 400 wide for every edit and where
+    /// `seat_override` put it at 16:9 (427), 21:9 (560) and 32:9 (853), the
+    /// same hidden layers, orders, links, folders and names.
     #[test]
     fn the_committed_layout_is_the_index_keyed_one_by_name() {
         let old: SavedLayout = toml::from_str(include_str!("testdata/menu-layout-index-keyed.toml")).expect("the old layout parses");
@@ -4545,12 +4544,12 @@ mod tests {
             let &(.., rule) = scripted.overrides.iter().find(|&&(screen, part, _)| (screen, part) == (layer.screen, layer.part))
                 .unwrap_or_else(|| panic!("Screen {} layer {} lost its edit", layer.screen, layer.part));
             assert!(close(rule.resolve(400.0), layer.to), "Screen {} layer {}: {:?} is not {:?} at 400", layer.screen, layer.part, rule.resolve(400.0), layer.to);
-            for width in [240.0 * 16.0 / 9.0, 560.0] {
+            for width in [240.0 * 16.0 / 9.0, 560.0, 853.0] {
                 let (now, was) = (rule.resolve(width), zakuro_core::aim_mouse::seat_override(layer.to, width));
                 let most = now.iter().zip(was).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
-                if most > 2.0 {
-                    let screen = zakuro_core::aim_mouse::scripted_screen_name(layer.screen).unwrap_or("?");
-                    let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, layer.part).unwrap_or_default();
+                let screen = zakuro_core::aim_mouse::scripted_screen_name(layer.screen).unwrap_or("?");
+                let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, layer.part).unwrap_or_default();
+                if most > 0.05 {
                     moved.push(format!("{screen} | {key} | {:.0} | {} {} | {} | was x {:.1} w {:.1} → now x {:.1} w {:.1} (Δ {most:.1})",
                         width, rule.role.name(), rule.anchor.name(), rule.scale.name(), was[0], was[2], now[0], now[2]));
                 }
@@ -4574,8 +4573,9 @@ mod tests {
         assert_eq!(scripted.folders.len(), old.folders.len());
         for name in &old.names { assert!(scripted.names.contains(name), "{name:?}"); }
         assert_eq!(scripted.names.len(), old.names.len());
-        println!("Layers more than 2 px from seat_override's place ({}):", moved.len());
-        for line in moved { println!("{line}"); }
+        assert!(moved.is_empty(), "Layers away from seat_override's place:
+{}", moved.join("
+"));
     }
 
     /// writes `kiu/menu-layout.toml` by name from the index-keyed one in
