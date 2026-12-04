@@ -3109,7 +3109,9 @@ impl Hardware {
             replaced.used = batch;
             return Some((replaced.image.view, replaced.smallest(size)));
         }
-        if self.crowded() || batch < self.replacing_from {
+        // a picture made on the spot is wanted now, the texture may be drawn only this once
+        let now = material.generated_on_the_spot();
+        if (self.crowded() && !now) || batch < self.replacing_from {
             return None;
         }
         // read meanwhile, uploaded in a batch w/ room for it
@@ -3126,7 +3128,7 @@ impl Hardware {
             return None;
         }
         let (spent, uploaded) = self.replacing;
-        if spent >= REPLACING_TIME || uploaded >= REPLACING_BYTES || self.replaced_bytes + bytes > self.replaced_budget {
+        if (!now && (spent >= REPLACING_TIME || uploaded >= REPLACING_BYTES)) || self.replaced_bytes + bytes > self.replaced_budget {
             return None;
         }
         let start = std::time::Instant::now();

@@ -153,6 +153,9 @@ impl Material {
     }
 
     /// Makes an RGBA picture on demand and releases its pixels after upload.
+    /// It is made when first asked for, on the spot: what it replaces may be
+    /// drawn just once, into a buffer the title keeps showing (a line of text
+    /// in a glyph sheet), and a picture still on its way then never shows.
     pub fn generated(hash: u64, width: u32, height: u32, pixels: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> Arc<Material> {
         Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Unloaded), made: false,
             generate: Some(Box::new(move || mipmapped(width, height, pixels()))), })
@@ -163,10 +166,21 @@ impl Material {
         self.hash
     }
 
+    /// is its picture made on the spot, so it goes on the GPU the first time it's drawn, see generated
+    pub fn generated_on_the_spot(&self) -> bool {
+        self.generate.is_some()
+    }
+
     /// the picture once it's been read, otherwise none, starting to read it unless that's under way or failed b4
+    /// (a generated one is made right here instead, see generated)
     /// one wider or taller than kept gets halved down to it, the GPU draws no finer
     pub fn picture(self: &Arc<Self>, kept: u32) -> Option<Arc<Picture>> {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let (Some(generate), State::Unloaded | State::Reading { .. }) = (&self.generate, &*state) {
+            let picture = Arc::new(generate());
+            *state = State::Read(picture.clone());
+            return Some(picture);
+        }
         match &mut *state {
             State::Read(picture) => Some(picture.clone()),
             State::Unloaded => {
@@ -1059,6 +1073,30 @@ mod tests {
         material.read(4096);
         assert!(matches!(*material.state.lock().unwrap(), State::Broken));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// a glyph sheet can be drawn just once, into a buffer the title keeps
+    /// showing, so a generated picture is there the first time it's asked for,
+    /// and again at once after the GPU took it and let it go
+    #[test]
+    fn a_generated_picture_is_there_the_first_time_it_is_asked_for() {
+        let made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = made.clone();
+        let material = Material::generated(7, 2, 2, move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vec![9; 2 * 2 * 4]
+        });
+        assert!(material.generated_on_the_spot());
+        let picture = material.picture(4096).expect("the picture at the first ask");
+        assert_eq!((picture.width, picture.height, picture.texels[0]), (2, 2, 9));
+        assert!(material.picture(4096).is_some());
+        assert_eq!(made.load(std::sync::atomic::Ordering::Relaxed), 1, "made once while kept");
+        material.release();
+        assert!(material.picture(4096).is_some(), "made again at once after it was let go");
+        // let go of meanwhile, as an idle wait does between two lines of text
+        *material.state.lock().unwrap() = State::Reading { wanted: false };
+        assert!(material.picture(4096).is_some());
+        assert_eq!(made.load(std::sync::atomic::Ordering::Relaxed), 3);
     }
 
     #[test]
