@@ -18,6 +18,7 @@ usage:
   kiu_menu.py add-row <romfs dir | rom.cci> <mod dir> [--menu 190]
       [--source guide] [--name pcrow] [--model MenOptionControlBt0010]
       [--texture MenOptionPcRow000000000000] [--hint Opt_ctl__015]
+      [--toward lead --by 0.5]
       copies a Row: its model under a new name drawing a copy of the
       source's label atlas, its node paths, and its body, hint and place
       in the cursor graph after the source, then writes
@@ -471,12 +472,32 @@ def rename(value, old, new):
     return value
 
 
-def add_row(menu, source, name, model, texture, help_label):
+def model_of(entries, body):
+    entry = next(e for e in entries if body_name(e) == body)
+    return next(f["name0"].split("__")[0] for p in entry["params_"] if "funcs_" in p
+                for calls in p["funcs_"].values() for f in calls if "name0" in f)
+
+
+def moved(blob, other, by):
+    """blob with each float that differs from other's moved by `by` times
+    the difference: two Rows of one Screen are the same model but for where
+    they stand (bone translations and animation keys), so a Row can be put
+    a fraction or a multiple of the way to another"""
+    assert len(blob) == len(other), "the Rows' models differ in size"
+    out = bytearray(blob)
+    for o in range(0, len(blob) - 3, 4):
+        a = struct.unpack_from("<f", blob, o)[0]; b = struct.unpack_from("<f", other, o)[0]
+        if a != b and abs(a) < 1000 and abs(b) < 1000 and (a == 0 or abs(a) > 1e-6) and (b == 0 or abs(b) > 1e-6):
+            struct.pack_into("<f", out, o, a + by * (b - a))
+    return bytes(out)
+
+
+def add_row(menu, source, name, model, texture, help_label, toward=None, by=0.0):
     head, root = pslb_read(menu["json"]["00.json"])
     entries = root["menuParams_"]
     src = next(e for e in entries if body_name(e) == source)
-    old_model = next(f["name0"].split("__")[0] for p in src["params_"] if "funcs_" in p
-                     for calls in p["funcs_"].values() for f in calls if "name0" in f)
+    old_model = model_of(entries, source)
+    toward_model = model_of(entries, toward) if toward else None
     assert len(old_model) == len(model), f"{model} must be as long as {old_model}"
     entry = rename(copy.deepcopy(src), old_model, model)
     for p in entry["params_"]:
@@ -513,6 +534,10 @@ def add_row(menu, source, name, model, texture, help_label):
     texs = textures_read(menu["bind"]["00.bcres"])
     atlas = next(t for t in texs if t[0].encode() + b"\0" in blob and t[0].endswith("_Lang00000"))
     assert len(texture) == len(atlas[0]), f"{texture} must be as long as {atlas[0]}"
+    if toward_model:
+        other = next(v for v in menu["mdl"].values() if toward_model.encode() + b"\0" in v)
+        # compare like with like: the other Row under the source's names
+        blob = moved(blob, other.replace(toward_model.encode(), old_model.encode()), by)
     clone = blob.replace(old_model.encode(), model.encode()).replace(atlas[0].encode() + b"\0", texture.encode() + b"\0")
     used = {int(k.split(".")[0]) for k in menu["mdl"]}
     menu["mdl"][f"{max(used) + 1:02d}.bcres"] = clone
@@ -539,6 +564,8 @@ def main():
     a.add_argument("--model", default="MenOptionControlBt0010")
     a.add_argument("--texture", default="MenOptionPcRow000000000000")
     a.add_argument("--hint", dest="help_label", default=None)
+    a.add_argument("--toward", help="another Row (body name) to place the copy relative to")
+    a.add_argument("--by", type=float, default=0.0, help="0 stays on the source, 1 lands on --toward, 2 one step past it")
     args = ap.parse_args()
     romfs = RomFS(args.rom)
     if args.cmd == "check":
@@ -546,7 +573,7 @@ def main():
     path = f"us/menu/{args.menu}.zrc"
     menu = menu_read(romfs.read(path))
     texture = args.texture.ljust(26, "0")
-    old_model, mdl_name = add_row(menu, args.source, args.name, args.model, texture, args.help_label)
+    old_model, mdl_name = add_row(menu, args.source, args.name, args.model, texture, args.help_label, args.toward, args.by)
     out = os.path.join(args.mod, "romfs", path)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "wb") as f:
