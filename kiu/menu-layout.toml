@@ -1445,7 +1445,1243 @@ size = [
 scale = "Fit"
 
 [[screens]]
+screen = "Armory — Powers"
+
+[[screens.layers]]
+key = "MenEquipBt0204"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    146.0,
+    24.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0212"
+role = "Control"
+anchor = "top-left"
+offset = [
+    146.0,
+    0.0,
+]
+size = [
+    174.0,
+    24.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0203"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    24.0,
+]
+size = [
+    148.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0211"
+role = "Control"
+anchor = "top-left"
+offset = [
+    146.0,
+    24.0,
+]
+size = [
+    174.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0205"
+role = "Control"
+anchor = "top-left"
+offset = [
+    60.0,
+    192.0,
+]
+size = [
+    260.0,
+    48.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt9999"
+role = "Control"
+anchor = "bottom-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    36.0,
+    30.000002,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    192.0,
+    171.0,
+]
+
+[[screens.layers]]
+key = "details-card"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0200"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0202"
+role = "Board"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0210:NN_U0000"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0210:ML_B0000"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0210:Wbase"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens]]
+screen = "Armory — Weapons"
+
+[[screens.layers]]
+key = "MenEquipBt0123"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    146.0,
+    22.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0121"
+role = "Control"
+anchor = "top-left"
+offset = [
+    146.0,
+    0.0,
+]
+size = [
+    174.0,
+    22.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0120"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    22.0,
+]
+size = [
+    320.0,
+    130.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0122"
+role = "Control"
+anchor = "top-left"
+offset = [
+    100.0,
+    190.0,
+]
+size = [
+    220.0,
+    50.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenEquipBt9999"
+role = "Control"
+anchor = "bottom-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    36.0,
+    30.000002,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    192.0,
+    171.0,
+]
+
+[[screens.layers]]
+key = "details-card"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0100"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0121:NN_U0005+NN_U0007"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0121:NN_U0000"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0121:NN_U0003+pPlane1"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens]]
 screen = "Armory — Categories"
+
+[[screens.layers]]
+key = "MenEquipBt0102"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    132.0,
+    40.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0103"
+role = "Control"
+anchor = "top-left"
+offset = [
+    128.0,
+    0.0,
+]
+size = [
+    126.0,
+    40.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0104"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    36.0,
+]
+size = [
+    132.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0105"
+role = "Control"
+anchor = "top-left"
+offset = [
+    128.0,
+    36.0,
+]
+size = [
+    126.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0106"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    70.0,
+]
+size = [
+    132.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0107"
+role = "Control"
+anchor = "top-left"
+offset = [
+    128.0,
+    70.0,
+]
+size = [
+    126.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0108"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    104.0,
+]
+size = [
+    132.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0109"
+role = "Control"
+anchor = "top-left"
+offset = [
+    128.0,
+    104.0,
+]
+size = [
+    126.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0110"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    138.0,
+]
+size = [
+    132.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt0111"
+role = "Control"
+anchor = "top-left"
+offset = [
+    128.0,
+    138.0,
+]
+size = [
+    126.0,
+    38.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    254.0,
+    208.99998,
+]
+
+[[screens.layers]]
+key = "MenEquipBt9999"
+role = "Control"
+anchor = "bottom-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    36.0,
+    30.000002,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    152.40001,
+    125.399994,
+]
+
+[[screens.layers]]
+key = "details-card"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0100"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0101:NN_U0000"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
 
 [[screens.navigation]]
 from = "MenEquipBt0103"

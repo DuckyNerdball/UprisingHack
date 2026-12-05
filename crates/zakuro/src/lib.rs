@@ -4693,7 +4693,18 @@ mod tests {
             let part = keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer");
             assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_band_and_words gives");
         }
-        assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len());
+        // and the Armory's, placed by arrange_armory before it, too
+        let mut armory = 0;
+        for name in ["Armory — Powers", "Armory — Weapons", "Armory — Categories"] {
+            let screen = zakuro_core::aim_mouse::scripted_screen_named(name).expect("an Armory Screen");
+            let keys = zakuro_core::aim_mouse::scripted_layer_keys(screen);
+            for (key, rule) in zakuro_core::aim_mouse::armory_rules(screen) {
+                let part = keys.iter().position(|kept| *kept == key).expect("an Armory Layer");
+                assert!(scripted.overrides.contains(&(screen, part, rule)), "{name}'s {key} has the rule armory_rules gives");
+                armory += 1;
+            }
+        }
+        assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len() + armory);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.clone()));
         let mut orders = scripted.orders.clone();

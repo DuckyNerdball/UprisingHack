@@ -90,7 +90,7 @@ impl SavedLayerEntry {
     }
 
     /// a rule's fields, all of them.
-    fn set_rule(&mut self, rule: LayerRule) {
+    pub(crate) fn set_rule(&mut self, rule: LayerRule) {
         self.set_geometry(Some((Some(rule.role), rule.anchor, rule.offset, rule.size, Some(rule.scale), rule.room)));
     }
 
