@@ -314,7 +314,8 @@ fn converted(at: f32, size: f32, extent: f32) -> Align {
 /// their share of the axis, as `seat_override` kept a box as wide as the
 /// screen.
 fn place(align: Align, offset: f32, size: f32, extent: f32, design: f32, k: f32) -> [f32; 2] {
-    if align == Align::Span { return [offset * extent / design, size * extent / design]; }
+    // as shares of the design, so a box as long as it is as long as the axis exactly
+    if align == Align::Span { return [offset / design * extent, size / design * extent]; }
     let length = size * k;
     [base(align, extent, length) + offset * k, length]
 }
