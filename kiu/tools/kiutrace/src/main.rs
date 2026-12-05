@@ -520,20 +520,14 @@ fn main() {
                     aim_mouse.top_screen_touch(frames, 0.0, 0.0, false);
                 }
             }
-            "cauldronrule" | "cauldronvisible" => {
+            // the same as `layervisible cauldron <key> <0|1>`
+            "cauldronvisible" => {
                 use zakuro_core::aim_mouse::CauldronRole;
                 let role = words.get(1).and_then(|name| CauldronRole::from_name(name))
-                    .unwrap_or_else(|| panic!("{} requires a Cauldron role: top, panel, bar, dial, back, moveout, rest, ring or hint", words[0]));
+                    .unwrap_or_else(|| panic!("cauldronvisible requires a Cauldron Layer: top, panel, bar, dial, back, moveout, rest, ring, hint or hearts"));
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 let mut rules = mouse.cauldron_rules();
-                let rule = rules.rule_mut(role);
-                if words[0] == "cauldronvisible" {
-                    rule.visible = num(2) != 0;
-                } else {
-                    rule.to = [float(2), float(3), float(4), float(5)];
-                    rule.from = [float(6), float(7), float(8), float(9)];
-                    (rule.anchor, rule.anchor_y) = (float(10), float(11));
-                }
+                rules.rule_mut(role).visible = num(2) != 0;
                 mouse.set_cauldron_rules(rules);
             }
             "hover" | "unhover" => {
@@ -1457,6 +1451,7 @@ fn ruled_screen(word: &str) -> String {
         "loading" => "Midstage Loading".to_owned(),
         "dialog" => "Retreat Dialog".to_owned(),
         "pause" => "Pause".to_owned(),
+        "cauldron" => "Fiend's Cauldron".to_owned(),
         _ => word.replace('_', " "),
     }
 }

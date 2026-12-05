@@ -15,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver};
 use egui::{Align, Color32, Layout, RichText, Vec2};
 use winit::keyboard::KeyCode;
 use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, ScaleMode, Vertical};
-use zakuro_core::aim_mouse::{CauldronRules, NavigationDirection};
+use zakuro_core::aim_mouse::NavigationDirection;
 use zakuro_core::services::keyboard::Request;
 
 use crate::library::{Game, Library, ICON_SIZE};
@@ -23,15 +23,6 @@ use crate::recompile::{Job, Stage, Wanted};
 use crate::settings::{
     game_key, CameraSource, Filter, FrameRate, GameSettings, Language, MicrophoneSource, Orientation, Presentation, Renderer, Screens, Settings, TopShape,
 };
-
-/// the rules of the Screen the layout editor edits, which pick its window.
-/// A Screen whose Layers have rules (a Scripted Menu, Pause, the Retreat
-/// Dialog, the Midstage Loading) has none and is edited in the Menu editor
-/// window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum EditorRules {
-    Cauldron(CauldronRules),
-}
 
 /// a game's Mods as its Mod List shows them
 #[derive(Debug, Clone)]
@@ -142,8 +133,6 @@ pub enum Action {
     ReloadCheats,
     /// show the cheats folder (no judgment)
     CheatsFolder,
-    /// the Fiend's Cauldron's rules, edited.
-    CauldronRules(CauldronRules),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -756,7 +745,6 @@ impl Menus {
         jobs: &[Job],
         waiting: usize,
         saved: Option<&str>,
-        rules: Option<EditorRules>,
         editor_layers: Vec<(String, [f32; 4])>,
         editor_visibility: Vec<bool>,
         navigation_controls: Vec<(usize, [Option<usize>; 4])>,
@@ -883,7 +871,7 @@ impl Menus {
                 actions.push(Action::Resume);
             }
         }
-        self.layout_editor(&ctx, rules, editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, &mut actions);
+        self.layout_editor(&ctx, editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, &mut actions);
         actions
     }
 
@@ -893,7 +881,6 @@ impl Menus {
     fn layout_editor(
         &mut self,
         ctx: &egui::Context,
-        rules: Option<EditorRules>,
         layers: Vec<(String, [f32; 4])>,
         visibility: Vec<bool>,
         navigation_controls: Vec<(usize, [Option<usize>; 4])>,
@@ -1149,11 +1136,6 @@ impl Menus {
             // Layer back to where it was dropped (inside its Board, or by what
             // the Layer draws)
             if let Some((index, rule, to)) = dropped { actions.extend([Action::EditorLayerRule(index, Some(rule)), Action::EditorLayer(index, to)]); }
-        }
-        if let Some(EditorRules::Cauldron(cauldron)) = rules {
-            let list = self.cauldron_editor(ctx, cauldron, &layers, &visibility, actions);
-            self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
-            return NavigationEditorResponse::default();
         }
         let mut list = LayerListResponse::default();
         {
@@ -1562,49 +1544,6 @@ impl Menus {
         if self.editor_renaming.is_some_and(|folder| folder >= self.editor_folders.iter().filter(|folder| folder.screen == screen).count()) {
             self.editor_renaming = None;
         }
-    }
-
-    /// the Retreat Dialog's window: its dimming and its panel (box, buttons
-    /// and words) as rules, then saved, reset or exported as Rust and a
-    /// change request.
-    /// the Fiend's Cauldron's window: its eight parts listed with Visible
-    /// checkboxes, moved and resized on the canvas, then saved, reset or
-    /// exported as Rust and a change request.
-    fn cauldron_editor(&mut self, ctx: &egui::Context, rules: CauldronRules, layers: &[(String, [f32; 4])], visibility: &[bool], actions: &mut Vec<Action>) -> LayerListResponse {
-        let mut window_open = true;
-        let (mut save, mut reset) = (false, false);
-        let mut message = None;
-        let mut list = LayerListResponse::default();
-        let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
-        egui::Window::new("Menu editor — Fiend's Cauldron").id(egui::Id::new("menu_editor_cauldron")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
-                self.preview_widths(ui);
-            ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Edits apply live.").weak());
-            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                // the Cauldron is not a Scripted Menu, so it keeps no folders
-                list = self.editor_layer_list(ui, layers, visibility, &mut Vec::new(), actions);
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Save layout").on_hover_text("Write the Fiend's Cauldron rules, the moved and hidden layers and navigation links to menu-layout.toml.").clicked() {
-                    save = true;
-                }
-                if ui.button("Reset").clicked() {
-                    reset = true;
-                }
-                if ui.button("Export Rust + change request").clicked() {
-                    let text = format!("// Fiend's Cauldron layout rules\n{}\n// Change request\n{}\n", rules.rust_fragment(), rules.change_request());
-                    message = Some(match std::fs::write("menu-layout-export.txt", text) {
-                        Ok(()) => "Wrote menu-layout-export.txt".to_owned(),
-                        Err(error) => format!("Could not write menu-layout-export.txt: {error}"),
-                    });
-                }
-            });
-        });
-        if !window_open { self.editor_open = false; }
-        if reset { actions.push(Action::CauldronRules(CauldronRules::default())); }
-        if save { actions.push(Action::SaveLayout); }
-        if let Some(message) = message { self.message = Some(message); }
-        list
     }
 
     /// the cheats window over a game, when open, its cheats by name, if each is on, and their notes
@@ -2841,7 +2780,6 @@ mod tests {
         visibility: Vec<bool>,
         canvas: [f32; 4],
         screen: egui::Rect,
-        rules: Option<EditorRules>,
         controls: Vec<(usize, [Option<usize>; 4])>,
         drawn: NavigationEditorResponse,
         time: f64,
@@ -2879,7 +2817,6 @@ mod tests {
                 visibility,
                 canvas,
                 screen,
-                rules: None,
                 controls: Vec::new(),
                 drawn: NavigationEditorResponse::default(),
                 time: 0.0,
@@ -2905,12 +2842,11 @@ mod tests {
             let layers = self.layers.clone();
             let visibility = self.visibility.clone();
             let canvas = self.canvas;
-            let rules = self.rules;
             let controls = self.controls.clone();
             let mut drawn = NavigationEditorResponse::default();
             self.ctx
                 .run_ui(input, |ui| {
-                    drawn = menus.layout_editor(ui.ctx(), rules, layers.clone(), visibility.clone(), controls.clone(), [true; 4], 1.0, Some(canvas), true, &mut actions);
+                    drawn = menus.layout_editor(ui.ctx(), layers.clone(), visibility.clone(), controls.clone(), [true; 4], 1.0, Some(canvas), true, &mut actions);
                 })
                 .drop_without_applying_deltas();
             self.drawn = drawn;
@@ -3005,12 +2941,11 @@ mod tests {
         mouse.cauldron_on_top = true;
         mouse.show_screen(Screen::FiendsCauldron, 10);
         let mut editor = Editor::on(mouse.editor_layers(), [1000.0, 0.0, 400.0, 240.0], egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1600.0, 600.0)));
-        editor.rules = Some(EditorRules::Cauldron(mouse.cauldron_rules()));
         // the hidden ring covers the picture: as in the app, it is not hit
         editor.visibility = mouse.editor_layer_visibility();
         editor.frame(Vec::new());
         editor.frame(Vec::new());
-        assert!(editor.ctx.memory(|memory| memory.area_rect(egui::Id::new("menu_editor_cauldron"))).is_some());
+        assert!(editor.ctx.memory(|memory| memory.area_rect(egui::Id::new("menu_editor"))).is_some(), "the Cauldron is edited in the one Menu editor window");
         let before = editor.layers[0].1;
         let start = editor.point(before[0] + 20.0, before[1] + 20.0);
         // Alt: no smart guide catches it, so it moves by the pointer's distance
@@ -3028,7 +2963,7 @@ mod tests {
         assert!(!mouse.cauldron_rules().rule(CauldronRole::Back).visible);
         mouse.show_screen(Screen::Pause, 11);
         assert!(mouse.editor_layers().is_empty(), "Pause must not expose stale Cauldron layers");
-        println!("Cauldron window opened; live picture moved by (25, 10); Back hidden; Pause has no stale layers");
+        println!("Menu editor window opened on the Cauldron; live picture moved by (25, 10); Back hidden; Pause has no stale layers");
     }
 
     /// a press picks the layer under it, moving and resizing it by the
@@ -3273,7 +3208,7 @@ mod tests {
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.game(ui, "Game", None, None, false, false, &[], 0, None, None, layers.clone(), vec![true], Vec::new(), [true; 4], 1.0, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
+                menus.game(ui, "Game", None, None, false, false, &[], 0, None, layers.clone(), vec![true], Vec::new(), [true; 4], 1.0, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
             })
             .drop_without_applying_deltas();
         }

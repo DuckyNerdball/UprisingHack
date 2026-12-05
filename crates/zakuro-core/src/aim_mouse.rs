@@ -21,7 +21,7 @@ pub use menu_top::{current_menu, current_scripted_screen, scripted_layout_fallba
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, LayerRule, Role, RuledLayers, ScaleMode};
-pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, LegacyPauseRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
+pub use screen_transform::{CauldronRole, CauldronRules, LegacyCauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, LegacyPauseRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
 use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 
 /// Kid Icarus: Uprising, the USA cartridge.
@@ -2248,6 +2248,8 @@ impl AimMouse {
             Some(Ruled::Dialog)
         } else if self.editing_pause() {
             Some(Ruled::Pause)
+        } else if self.editing_cauldron() {
+            Some(Ruled::Cauldron)
         } else {
             None
         }
@@ -2264,6 +2266,7 @@ impl AimMouse {
             Ruled::Loading => LoadingRules::SCREEN,
             Ruled::Dialog => DialogRules::SCREEN,
             Ruled::Pause => PauseRules::SCREEN,
+            Ruled::Cauldron => CauldronRules::SCREEN,
         }
     }
 
@@ -2289,6 +2292,39 @@ impl AimMouse {
             Ruled::Loading => LoadingRules::LAYERS,
             Ruled::Dialog => DialogRules::LAYERS,
             Ruled::Pause => PauseRules::LAYERS,
+            Ruled::Cauldron => CauldronRules::LAYERS,
+        }
+    }
+
+    /// Check all widths over a Rust-placed Screen's Layers.
+    pub(crate) fn check_ruled(&self, which: Ruled) -> Vec<layout_check::Problem> {
+        use layout_check::check_rules;
+        match which {
+            Ruled::Loading => check_rules(&self.loading_rules()),
+            Ruled::Dialog => check_rules(&self.dialog_rules()),
+            Ruled::Pause => check_rules(&self.pause_rules()),
+            Ruled::Cauldron => check_rules(&self.cauldron_rules()),
+        }
+    }
+
+    /// the window a Rust-placed Screen's rules are laid out for.
+    fn ruled_design(which: Ruled) -> [f32; 2] {
+        match which {
+            Ruled::Loading => LoadingRules::DESIGN,
+            Ruled::Dialog => DialogRules::DESIGN,
+            Ruled::Pause => PauseRules::DESIGN,
+            Ruled::Cauldron => CauldronRules::DESIGN,
+        }
+    }
+
+    /// every Layer's box on a top screen `width` wide, as drawn now: the
+    /// Cauldron's panel and dial on the bar at the pot's value.
+    fn ruled_placed(&self, which: Ruled, width: f32) -> Vec<[f32; 4]> {
+        match which {
+            Ruled::Loading => self.loading_rules().placed(width),
+            Ruled::Dialog => self.dialog_rules().placed(width),
+            Ruled::Pause => self.pause_rules().placed(width),
+            Ruled::Cauldron => self.cauldron_rules().placed_at(width, self.transform.cauldron_seat().1.unwrap_or(0.0)),
         }
     }
 
@@ -2298,6 +2334,7 @@ impl AimMouse {
             Ruled::Loading => self.loading_rules().rules(),
             Ruled::Dialog => self.dialog_rules().rules(),
             Ruled::Pause => self.pause_rules().rules(),
+            Ruled::Cauldron => self.cauldron_rules().rules(),
         }
     }
 
@@ -2307,6 +2344,7 @@ impl AimMouse {
             Ruled::Loading => { let mut rules = self.loading_rules(); rules.set_rule(index, rule); self.set_loading_rules(rules); }
             Ruled::Dialog => { let mut rules = self.dialog_rules(); rules.set_rule(index, rule); self.set_dialog_rules(rules); }
             Ruled::Pause => { let mut rules = self.pause_rules(); rules.set_rule(index, rule); self.set_pause_rules(rules); }
+            Ruled::Cauldron => { let mut rules = self.cauldron_rules(); rules.set_rule(index, rule); self.set_cauldron_rules(rules); }
         }
     }
 
@@ -2322,7 +2360,7 @@ impl AimMouse {
                     None => RuledDrawn::Absent,
                 }
             }
-            Ruled::Loading | Ruled::Dialog => RuledDrawn::Whole,
+            Ruled::Loading | Ruled::Dialog | Ruled::Cauldron => RuledDrawn::Whole,
         }
     }
 
@@ -2341,19 +2379,18 @@ impl AimMouse {
     /// page now drawn leaves out lies off the canvas, so it covers nothing
     /// there.
     pub(crate) fn ruled_editor_layers(&self, which: Ruled) -> Vec<(String, [f32; 4])> {
-        let width = 400.0 * self.widen;
-        Self::ruled_layers(which).iter().zip(self.ruled_rules(which)).enumerate().map(|(index, (&(_, label), rule))| {
+        let placed = self.ruled_placed(which, 400.0 * self.widen);
+        Self::ruled_layers(which).iter().zip(placed).enumerate().map(|(index, (&(_, label), to))| {
             let absent = if self.ruled_drawn(which, index) == RuledDrawn::Absent { " (not on this page)" } else { "" };
-            (format!("{label} #{index}{absent}"), self.ruled_shown(which, index, rule.resolve(width)))
+            (format!("{label} #{index}{absent}"), self.ruled_shown(which, index, to))
         }).collect()
     }
 
     /// where a Rust-placed Screen's Layer `index` shows what it draws at
     /// each of `widths`, for the onion skin.
     pub(crate) fn ruled_at_widths(&self, which: Ruled, index: usize, widths: &[f32]) -> Vec<(f32, [f32; 4])> {
-        let Some(rule) = self.ruled_rules(which).get(index).copied() else { return Vec::new() };
-        if self.ruled_drawn(which, index) == RuledDrawn::Absent { return Vec::new(); }
-        widths.iter().map(|&width| (width, self.ruled_shown(which, index, rule.resolve(width)))).collect()
+        if index >= Self::ruled_layers(which).len() || self.ruled_drawn(which, index) == RuledDrawn::Absent { return Vec::new(); }
+        widths.iter().map(|&width| (width, self.ruled_shown(which, index, self.ruled_placed(which, width)[index]))).collect()
     }
 
     /// moves one of a Rust-placed Screen's Layers so what it draws lies at
@@ -2366,12 +2403,20 @@ impl AimMouse {
             RuledDrawn::Part(from, part) if part[2] > 0.0 && part[3] > 0.0 => Placement { from: part, to }.to_box(from),
             _ => return,
         };
-        self.set_ruled_rule(which, index, rule.moved_to(placed, 400.0 * self.widen));
+        let mut moved = rule.moved_to_in(placed, [0.0, 0.0, 400.0 * self.widen, layer_rule::DESIGN_HEIGHT], Self::ruled_design(which));
+        if which == Ruled::Cauldron && CauldronRole::ALL.get(index).is_some_and(|&role| role.rides_the_bar()) {
+            // the Driver keeps the panel and the dial on the bar across
+            (moved.anchor.h, moved.offset[0]) = (rule.anchor.h, rule.offset[0]);
+        }
+        self.set_ruled_rule(which, index, moved);
     }
 
     pub(crate) fn set_ruled_editor_visible(&mut self, which: Ruled, index: usize, visible: bool) {
         let Some(rule) = self.ruled_rules(which).get(index).copied() else { return };
         self.set_ruled_rule(which, index, LayerRule { visible, ..rule });
+        if which == Ruled::Cauldron {
+            (self.touched_part, self.hovered_part, self.cursor_wanted) = (None, None, None);
+        }
     }
 
     /// caps a Screen at 60, the title's own frames only, or returns it to
@@ -2451,45 +2496,6 @@ impl AimMouse {
     /// Pause nor the Cauldron was drawn on the top screen since one was.
     fn editing_scripted(&self) -> bool {
         !matches!(self.editor_screen(), Some(Screen::Pause | Screen::RetreatDialog | Screen::FiendsCauldron | Screen::MidstageLoading))
-    }
-
-    /// the Cauldron's rules while the layout editor edits them.
-    pub fn editor_cauldron_rules(&self) -> Option<CauldronRules> {
-        self.editing_cauldron().then(|| self.cauldron_rules())
-    }
-
-    /// the Cauldron's parts as editor layers, by CauldronRole, hidden ones
-    /// too, at the pot's value, in pixels as shown.
-    fn cauldron_editor_layers(&self) -> Vec<(String, [f32; 4])> {
-        let value = self.transform.cauldron_seat().1.unwrap_or(0.0);
-        let names = ["Top picture", "Panel", "Bar", "Dial", "Back", "Move Out", "Rest", "Ring", "Hint"];
-        let boxes = self.cauldron_rules().boxes(self.widen, value);
-        names.iter().zip(boxes).enumerate().map(|(index, (name, place))| {
-            let [x, y, width, height] = place.to;
-            (format!("{name} #{index}"), [x * self.widen, y, width * self.widen, height])
-        }).collect()
-    }
-
-    fn cauldron_editor_visibility(&self) -> Vec<bool> {
-        let rules = self.cauldron_rules();
-        CauldronRole::ALL.iter().map(|&role| rules.rule(role).visible).collect()
-    }
-
-    /// moves one of the Cauldron's parts to `to`, in pixels as shown.
-    fn set_cauldron_editor_layer(&mut self, index: usize, to: [f32; 4]) {
-        let Some(&role) = CauldronRole::ALL.get(index) else { return };
-        let mut rules = self.cauldron_rules();
-        let [x, y, width, height] = to;
-        rules.set_box(role, self.widen, [x / self.widen, y, width / self.widen, height]);
-        self.set_cauldron_rules(rules);
-    }
-
-    fn set_cauldron_editor_visible(&mut self, index: usize, visible: bool) {
-        let Some(&role) = CauldronRole::ALL.get(index) else { return };
-        let mut rules = self.cauldron_rules();
-        rules.rule_mut(role).visible = visible;
-        self.set_cauldron_rules(rules);
-        (self.touched_part, self.hovered_part, self.cursor_wanted) = (None, None, None);
     }
 
     /// whether the Fiend's Cauldron is shown on the top screen, frame as
@@ -5261,6 +5267,7 @@ pub(crate) enum Ruled {
     Loading,
     Dialog,
     Pause,
+    Cauldron,
 }
 
 /// what of a Rust-placed Screen's Layer is drawn: all of its source box,
@@ -5273,7 +5280,7 @@ enum RuledDrawn {
 }
 
 impl Ruled {
-    const ALL: [Ruled; 3] = [Ruled::Loading, Ruled::Dialog, Ruled::Pause];
+    const ALL: [Ruled; 4] = [Ruled::Loading, Ruled::Dialog, Ruled::Pause, Ruled::Cauldron];
 
     fn named(name: &str) -> Option<Ruled> {
         Ruled::ALL.into_iter().find(|&which| AimMouse::ruled_name(which) == name)

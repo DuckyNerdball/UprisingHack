@@ -2391,7 +2391,6 @@ impl AimMouse {
     /// the Cauldron's parts, the Loading's, Pause's or the active Scripted
     /// Menu's.
     pub fn editor_layers(&self) -> Vec<(String, [f32; 4])> {
-        if self.editing_cauldron() { return self.cauldron_editor_layers(); }
         if let Some(which) = self.editing_ruled() { return self.ruled_editor_layers(which); }
         if !self.editing_scripted() { return Vec::new(); }
         self.menu_top.parts.iter().enumerate().map(|(index, part)| {
@@ -2424,7 +2423,7 @@ impl AimMouse {
     /// the Scripted Menu the editor's layers belong to, by registry index;
     /// none for the Cauldron, Pause and the Retreat Dialog.
     pub fn editor_scripted_index(&self) -> Option<usize> {
-        if self.editing_cauldron() || !self.editing_scripted() { return None; }
+        if !self.editing_scripted() { return None; }
         self.edited_screen()
     }
 
@@ -2451,7 +2450,7 @@ impl AimMouse {
     /// first drag keeps). Empty for the Cauldron, the Loading and Pause.
     pub fn editor_layer_rules(&self) -> Vec<(Role, Anchor)> {
         if let Some(which) = self.editing_ruled() { return self.ruled_rules(which).iter().map(|rule| (rule.role, rule.anchor)).collect(); }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         let width = 400.0 * self.widen;
         let defaults = layout(screen, width).1;
@@ -2472,7 +2471,7 @@ impl AimMouse {
     /// Loading and Pause; none for a Dialog.
     pub fn editor_edited_rules(&self) -> Vec<Option<LayerRule>> {
         if let Some(which) = self.editing_ruled() { return self.ruled_rules(which).into_iter().map(Some).collect(); }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         (0..self.menu_top.parts.len()).map(|index| {
             let (screen, index) = self.menu_top.saved_as(screen, index)?;
@@ -2505,7 +2504,7 @@ impl AimMouse {
             if let Some(rule) = rule { self.set_ruled_rule(which, index, rule); }
             return;
         }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return; }
+        if !self.editing_scripted() { return; }
         let Some(screen) = self.edited_screen() else { return };
         let Some((screen, at)) = self.menu_top.saved_as(screen, index) else { return };
         let width = 400.0 * self.widen;
@@ -2532,7 +2531,7 @@ impl AimMouse {
 
     /// each layer's Board by the same indices as `editor_layers`.
     pub fn editor_layer_parents(&self) -> Vec<Option<usize>> {
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         let boards = boards_of(screen, &self.menu_top.parents);
         (0..self.menu_top.parts.len()).map(|index| boards.iter().find(|&&(child, _)| child == index).map(|&(_, board)| board)).collect()
@@ -2551,7 +2550,7 @@ impl AimMouse {
     /// where it is now: its rule is written again inside the Board's box
     /// (or the window's), its Anchor kept. A Board cannot go in a Board.
     pub fn set_editor_layer_parent(&mut self, index: usize, board: Option<usize>) {
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return; }
+        if !self.editing_scripted() { return; }
         let Some(screen) = self.edited_screen() else { return };
         let Some((screen, at)) = self.menu_top.saved_as(screen, index) else { return };
         if board == Some(at) || board.is_some_and(|board| self.menu_top.parents.iter().any(|&(kept, child, _)| (kept, child) == (screen, board))) { return; }
@@ -2577,8 +2576,8 @@ impl AimMouse {
     /// Check all widths for the edited Scripted Menu, with its edits now;
     /// none for the Cauldron, the Loading and Pause.
     pub fn editor_check_widths(&self) -> Option<Vec<super::layout_check::Problem>> {
-        if let Some(which) = self.editing_ruled() { return Some(super::layout_check::check_rules(&Self::ruled_layers(which).iter().map(|&(key, _)| key).collect::<Vec<_>>(), &self.ruled_rules(which))); }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return None; }
+        if let Some(which) = self.editing_ruled() { return Some(self.check_ruled(which)); }
+        if !self.editing_scripted() { return None; }
         let screen = self.edited_screen()?;
         Some(check_scripted_screen(screen, &self.menu_top.overrides, &self.menu_top.hidden, &self.menu_top.parents))
     }
@@ -2590,7 +2589,7 @@ impl AimMouse {
         if let Some(which) = self.editing_ruled() {
             return self.ruled_at_widths(which, index, widths);
         }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         widths.iter().filter_map(|&width| {
             let layers = scripted_layers_at(screen, width, &self.menu_top.overrides, &self.menu_top.hidden, &self.menu_top.parents);
@@ -2602,14 +2601,13 @@ impl AimMouse {
     /// `editor_layers`; the Dialog has none.
     pub fn editor_layer_keys(&self) -> Vec<Option<String>> {
         if let Some(which) = self.editing_ruled() { return Self::ruled_layers(which).iter().map(|&(key, _)| Some(key.to_owned())).collect(); }
-        if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
         (0..self.menu_top.parts.len()).map(|index| self.menu_top.saved_as(screen, index).and_then(|(screen, index)| scripted_layer_key(screen, index))).collect()
     }
 
     /// Visibility follows the same stable indices as `editor_layers`.
     pub fn editor_layer_visibility(&self) -> Vec<bool> {
-        if self.editing_cauldron() { return self.cauldron_editor_visibility(); }
         if let Some(which) = self.editing_ruled() { return self.ruled_rules(which).iter().map(|rule| rule.visible).collect(); }
         if !self.editing_scripted() { return Vec::new(); }
         self.menu_top.parts.iter().map(|part| part.visible).collect()
@@ -2635,7 +2633,7 @@ impl AimMouse {
     /// `editor_layers`; empty where it has no order (the Cauldron, the
     /// Loading, Pause).
     pub fn editor_layer_order(&self) -> Vec<usize> {
-        if self.editing_cauldron() || self.editing_loading() || !self.editing_scripted() { return Vec::new(); }
+        if !self.editing_scripted() { return Vec::new(); }
         if self.menu_top.layer_order.len() != self.menu_top.parts.len() { return Vec::new(); }
         self.menu_top.layer_order.iter().rev().copied().collect()
     }
@@ -2651,7 +2649,7 @@ impl AimMouse {
     /// arrange the edited Screen's layers, front to back by `editor_layers`
     /// index; an empty order goes back to the game's own.
     pub fn set_editor_layer_order(&mut self, front_to_back: Vec<usize>) {
-        if self.editing_cauldron() || self.editing_loading() || !self.editing_scripted() { return; }
+        if !self.editing_scripted() { return; }
         let Some(screen) = self.edited_screen() else { return };
         self.menu_top.orders.retain(|&(kept, _)| kept != screen);
         if !front_to_back.is_empty() {
@@ -2667,7 +2665,6 @@ impl AimMouse {
     }
 
     pub fn set_editor_layer_visible(&mut self, index: usize, visible: bool) {
-        if self.editing_cauldron() { return self.set_cauldron_editor_visible(index, visible); }
         if let Some(which) = self.editing_ruled() { return self.set_ruled_editor_visible(which, index, visible); }
         if !self.editing_scripted() { return; }
         let Some(screen) = self.edited_screen() else { return };
@@ -2683,7 +2680,6 @@ impl AimMouse {
     /// move one layer of the edited Screen, keeping the edit for the next
     /// frame.
     pub fn set_editor_layer(&mut self, index: usize, to: [f32; 4]) {
-        if self.editing_cauldron() { return self.set_cauldron_editor_layer(index, to); }
         if let Some(which) = self.editing_ruled() { return self.set_ruled_editor_layer(which, index, to); }
         if !self.editing_scripted() { return; }
         let screen = self.edited_screen();

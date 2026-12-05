@@ -163,9 +163,9 @@ pub fn check(mut at: impl FnMut(f32) -> Vec<CheckedLayer>) -> Vec<Problem> {
 
 /// Check all widths for a Rust-placed Screen (ADR 0019, step 5): its
 /// Layers, keyed by `keys`, where `rules` place them at every width.
-pub fn check_rules(keys: &[&str], rules: &[LayerRule]) -> Vec<Problem> {
-    check(|width| rules.iter().zip(keys).enumerate()
-        .map(|(index, (&rule, &key))| CheckedLayer::new(index, key.to_owned(), rule.role, rule.resolve(width), rule.visible, Some(rule), width))
+pub fn check_rules<T: super::layer_rule::RuledLayers>(rules: &T) -> Vec<Problem> {
+    check(|width| rules.rules().into_iter().zip(T::LAYERS).zip(rules.placed(width)).enumerate()
+        .map(|(index, ((rule, &(key, _)), to))| CheckedLayer::new(index, key.to_owned(), rule.role, to, rule.visible, Some(rule), width))
         .collect())
 }
 

@@ -64,6 +64,7 @@ Controls | Overlap: MenOptionControlBt0002, MenOptionControlBt0008 at 320–853 
 Controls | Overlap: MenOptionControlBt0004, MenOptionControlBt0008 at 400–853 wide
 Controls | Overlap: MenOptionControlBt0006, MenOptionControlBt0007 at 320–853 wide
 Controls | Overlap: MenOptionControlBt0006, MenOptionControlBt0008 at 320–853 wide
+Fiend's Cauldron | Overlap: moveout, rest at 362–853 wide
 File Select | Off-screen: NN_U0007 at 320–853 wide
 I'm Finished! | Off-screen: MenContinueUp0001 at 320–853 wide
 I'm Finished! | Off-screen: details-card at 320–853 wide

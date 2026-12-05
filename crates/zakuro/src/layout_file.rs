@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
-    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, DialogRules, LayerRule,
+    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
     LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, RuledLayers, ScaleMode,
 };
 
@@ -402,7 +402,7 @@ pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> 
 
 /// the Rust-placed Screens kept by name beside the Scripted Menus, each
 /// Layer a whole rule (ADR 0019, step 5).
-pub const RULED_SCREENS: [&str; 3] = [PauseRules::SCREEN, LoadingRules::SCREEN, DialogRules::SCREEN];
+pub const RULED_SCREENS: [&str; 4] = [PauseRules::SCREEN, LoadingRules::SCREEN, DialogRules::SCREEN, CauldronRules::SCREEN];
 
 /// a Rust-placed Screen's Layers as a whole layout entry, every Layer's
 /// rule by key.

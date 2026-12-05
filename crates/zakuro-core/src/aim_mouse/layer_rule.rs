@@ -368,8 +368,14 @@ impl LayerRule {
     /// laid out on a top screen `400 × widen` wide as shown, then squeezed
     /// back across into the top screen's 400.
     pub fn squeezed(self, widen: f32) -> [f32; 4] {
+        self.squeezed_in(widen, [DESIGN_WIDTH, DESIGN_HEIGHT])
+    }
+
+    /// `squeezed` for a Screen laid out for a window `design` large (the
+    /// Fiend's Cauldron's 427 across) rather than 400×240.
+    pub fn squeezed_in(self, widen: f32, design: [f32; 2]) -> [f32; 4] {
         let widen = if widen.is_finite() && widen > 0.0 { widen } else { 1.0 };
-        let [x, y, w, h] = self.resolve(DESIGN_WIDTH * widen);
+        let [x, y, w, h] = self.resolve_in([0.0, 0.0, DESIGN_WIDTH * widen, DESIGN_HEIGHT], design);
         [x / widen, y, w / widen, h]
     }
 }
@@ -380,6 +386,11 @@ pub fn horizontal_at(share: f32) -> Horizontal {
     if share == 0.0 { Horizontal::Left } else if share == 0.5 { Horizontal::Centre } else if share == 1.0 { Horizontal::Right } else { Horizontal::Share(share) }
 }
 
+/// the Anchor down for a share of the room, as `horizontal_at`.
+pub fn vertical_at(share: f32) -> Vertical {
+    if share == 0.0 { Vertical::Top } else if share == 0.5 { Vertical::Middle } else if share == 1.0 { Vertical::Bottom } else { Vertical::Share(share) }
+}
+
 /// A Screen the port places in Rust rather than through a Scripted Menu's
 /// layout (ADR 0019, step 5): its Layers by key, each with a rule, kept
 /// under its name in `menu-layout.toml` like a Scripted Menu's.
@@ -388,11 +399,20 @@ pub trait RuledLayers: Default {
     const SCREEN: &'static str;
     /// each Layer's key in the layout file and label in the editor, by index.
     const LAYERS: &'static [(&'static str, &'static str)];
+    /// the window its rules are laid out for: 400×240, unless the Screen
+    /// was made for another (the Fiend's Cauldron for 16:9's 427).
+    const DESIGN: [f32; 2] = [DESIGN_WIDTH, DESIGN_HEIGHT];
     fn rule(&self, index: usize) -> LayerRule;
     fn set_rule(&mut self, index: usize, rule: LayerRule);
 
     fn rules(&self) -> Vec<LayerRule> {
         (0..Self::LAYERS.len()).map(|index| self.rule(index)).collect()
+    }
+
+    /// every Layer's box on a top screen `width` wide, hidden ones too: its
+    /// rule's, unless a Driver moves it (`CauldronRules`).
+    fn placed(&self, width: f32) -> Vec<[f32; 4]> {
+        self.rules().into_iter().map(|rule| rule.resolve_in([0.0, 0.0, width, DESIGN_HEIGHT], Self::DESIGN)).collect()
     }
 }
 
