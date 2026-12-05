@@ -160,14 +160,11 @@ pub struct Presentation {
     /// how many times wider the top screen's 3D view is, 1 as the game
     /// has it.
     pub field_of_view: f32,
-    /// the line of what the characters say during a chapter, under their
-    /// portraits; off hides it on either screen, the voices go on.
-    pub subtitles: bool,
 }
 
 impl Default for Presentation {
     fn default() -> Self {
-        Presentation { hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0, subtitles: true }
+        Presentation { hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0 }
     }
 }
 
@@ -421,6 +418,21 @@ mod tests {
         for (saved, given) in [(1.0, 0.8), (0.0, 0.3)] {
             assert_eq!(Movement { walk_lean: saved, ..Movement::default() }.walk_lean(), given);
         }
+    }
+
+    /// a settings file from when Subtitles was a PC Preference still loads,
+    /// its other Presentation choices kept: the game's own option decides now.
+    #[test]
+    fn the_old_subtitles_preference_is_ignored() {
+        let text = "[pc.presentation]
+hud_scale = 0.9
+portrait_scale = 0.5
+land_camera_distance = 1.25
+field_of_view = 1.0
+subtitles = false
+";
+        let settings = Settings::parse(text).unwrap();
+        assert_eq!(settings.pc.presentation, Presentation { hud_scale: 0.9, ..Presentation::default() });
     }
 
     /// a settings file from before the PC Preferences keeps its choices,

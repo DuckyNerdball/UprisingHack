@@ -876,6 +876,11 @@ its head sentinel; +0x10 is node color, not a leaf marker.
     +0x60, into parts at +0x18 (0x2C each) of what +0x30 keeps of kind
     0x00D70E54 (the map 0x00326D74 walks: a sorted tree at +0x1A8/+0x1AC);
     0x002E5608(object, part, direction) outlines one. A 0x002E5448.
+    A keeps the choice in the save flags at `[0x00D636C4] + 0x16278 + 0x170`:
+    bit 0x400 Upper, 0x800 Lower, both clear Off (seen 4 December: 0x62011014
+    Off, 0x62011414 Upper, 0x62011814 Lower). A chapter takes the value when it
+    starts; changing the flag mid-chapter does not move the line, and Pause in
+    battle has no Subtitles row.
   - The hub's choice box (SpotPass's No/Yes) 0x00CF8270, 0x002A4070: one
     part (BtDialog), each button an element fnt_02, fnt_03 (index 0, 1 at
     +0x44); keys set the index then 0x0028F8EC and 0x002DC68C light it;

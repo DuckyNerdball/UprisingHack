@@ -1754,8 +1754,6 @@ impl Menus {
         let shown = &mut settings.pc.presentation;
         ui.add(egui::Slider::new(&mut shown.hud_scale, Presentation::HUD.0..=Presentation::HUD.1).text("HUD and reticle size"));
         ui.add(egui::Slider::new(&mut shown.portrait_scale, Presentation::PORTRAIT.0..=Presentation::PORTRAIT.1).text("Portrait size"));
-        ui.checkbox(&mut shown.subtitles, "Subtitles")
-            .on_hover_text("The line of what Pit, Palutena and the rest say during a chapter. Off hides it on both screens; the voices still play.");
         ui.add(
             egui::Slider::new(&mut shown.land_camera_distance, Presentation::LAND_CAMERA.0..=Presentation::LAND_CAMERA.1)
                 .text("Land Battle camera distance")
