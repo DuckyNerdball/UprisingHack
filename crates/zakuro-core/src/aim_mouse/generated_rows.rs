@@ -5,13 +5,14 @@
 //! - Setup (0x0024235C) walks the menu's bodies, the body's descriptor in
 //!   r4 (+0x18 its hash) and the body in `[r9]`, at `BODY_FOUND`: the copy's
 //!   body is kept from there.
-//! - Left (0x002E1328), Right (0x002E1820) and touch (0x002E14DC) each
-//!   compare a Row's hash against the four and return on any other, at
-//!   `LEFT_MISSED`, `RIGHT_MISSED` and `TOUCH_MISSED`: there the copy is set
-//!   instead, Left On, Right Off, a touch to the other value, and the redraw
-//!   is called to come back where the handler goes on after its own. Left
-//!   and Right act on the selected Row (`object+0x44`), a touch on the
-//!   touched one (r7), which the native path hands to the toggle
+//! - Left (0x002E1328), Right (0x002E1820), A (0x003186E8) and touch
+//!   (0x002E14DC) each compare a Row's hash against the four and return on
+//!   any other, at `LEFT_MISSED`, `RIGHT_MISSED`, `A_MISSED` and
+//!   `TOUCH_MISSED`: there the copy is set instead, Left On, Right Off, A
+//!   and a touch to the other value, and the redraw is called to come back
+//!   where the handler goes on after its own. Left, Right and A act on the
+//!   selected Row (`object+0x44`), a touch on the touched one (r7), which
+//!   the native path hands to the toggle
 //!   0x00318C74; that toggle sets a Row by the On or Off button the touch
 //!   hit (0x003190A4), and a copy has neither, so the touch flips it.
 //! - Redraw (0x00318DD0(object, outlined record)) shows each Row's On/Off
@@ -24,11 +25,16 @@ pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
 pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
 pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;
 pub(super) const TOUCH_MISSED: u32 = 0x002E_16C4;
+pub(super) const A_MISSED: u32 = 0x0031_8748;
 pub(super) const REDRAWN: u32 = 0x0031_9068;
 /// where each handler goes on after its redraw (Left, Right) or toggle (touch)
 const LEFT_REDRAWN: u32 = 0x002E_1490;
 const RIGHT_REDRAWN: u32 = 0x002E_1984;
 const TOUCH_TOGGLED: u32 = 0x002E_16D4;
+/// A's, which plays the sound and sets `object+0x108` from the Row's byte
+/// in r5 (1 On): 0 if it is On, else 1
+const A_REDRAWN: u32 = 0x0031_8774;
+const ROWS_DIRECTION: u32 = 0x108;
 const REDRAW: u32 = 0x0031_8DD0;
 const SHOW_NODE: u32 = 0x0030_296C;
 /// the selected Row's name record in the Controls object
@@ -86,19 +92,19 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             mouse.generated_bodies.retain(|&(known, _)| known != hash);
             mouse.generated_bodies.push((hash, body));
         }
-        LEFT_MISSED | RIGHT_MISSED | TOUCH_MISSED => press(system, pc),
+        LEFT_MISSED | RIGHT_MISSED | A_MISSED | TOUCH_MISSED => press(system, pc),
         REDRAWN => redrawn(system),
         _ => {}
     }
 }
 
 /// what a press at `pc` sets a generated Row showing `on` to: Left On,
-/// Right Off, a touch the other value; None when it stays as it is
+/// Right Off, A and a touch the other value; None when it stays as it is
 fn pressed(pc: u32, on: bool) -> Option<bool> {
     let to = match pc {
         LEFT_MISSED => true,
         RIGHT_MISSED => false,
-        TOUCH_MISSED => !on,
+        A_MISSED | TOUCH_MISSED => !on,
         _ => return None,
     };
     (to != on).then_some(to)
@@ -112,6 +118,7 @@ fn press(system: &mut System, pc: u32) {
     let (record, back) = match pc {
         LEFT_MISSED => (object + SELECTED, LEFT_REDRAWN),
         RIGHT_MISSED => (object + SELECTED, RIGHT_REDRAWN),
+        A_MISSED => (object + SELECTED, A_REDRAWN),
         _ => (system.cpu.regs[7], TOUCH_TOGGLED),
     };
     let Some(row) = generated(read_word(system, record)) else { return };
@@ -119,6 +126,12 @@ fn press(system: &mut System, pc: u32) {
     let Some(to) = value(&mouse.row_settings, row.body).and_then(|on| pressed(pc, on)) else { return };
     set_value(&mut mouse.row_settings, row.body, to);
     mouse.row_settings_changed = true;
+    if pc == A_MISSED {
+        // A goes on reading the Row's byte through r5, which the copy has
+        // none of: `object+0x108` holds the value until A overwrites it
+        system.memory.write_bytes(object + ROWS_DIRECTION, &u32::from(to).to_le_bytes());
+        system.cpu.regs[5] = object + ROWS_DIRECTION;
+    }
     let back = region::game(system, back);
     let function = region::game(system, REDRAW);
     let cpu = &mut system.cpu;
@@ -181,13 +194,15 @@ mod tests {
     }
 
     #[test]
-    fn left_sets_on_right_off_and_a_touch_flips() {
+    fn left_sets_on_right_off_and_a_or_a_touch_flips() {
         assert_eq!(pressed(LEFT_MISSED, false), Some(true));
         assert_eq!(pressed(LEFT_MISSED, true), None);
         assert_eq!(pressed(RIGHT_MISSED, true), Some(false));
         assert_eq!(pressed(RIGHT_MISSED, false), None);
         assert_eq!(pressed(TOUCH_MISSED, true), Some(false));
         assert_eq!(pressed(TOUCH_MISSED, false), Some(true));
+        assert_eq!(pressed(A_MISSED, true), Some(false));
+        assert_eq!(pressed(A_MISSED, false), Some(true));
         assert_eq!(pressed(REDRAWN, false), None);
     }
 }
