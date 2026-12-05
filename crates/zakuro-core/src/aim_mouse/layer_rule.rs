@@ -104,8 +104,8 @@ impl TryFrom<String> for Anchor {
     }
 }
 
-/// How a Layer's size follows the window. Stretch, Cover and Tile are for
-/// Backgrounds only (`LayerRule::new` makes them Fit elsewhere).
+/// How a Layer's size follows the window (or its Room). Stretch, Cover and
+/// Tile are for Backgrounds only (`LayerRule::new` makes them Fit elsewhere).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub enum ScaleMode {
@@ -114,6 +114,12 @@ pub enum ScaleMode {
     /// shrinks evenly when there is no room (narrower than the design),
     /// keeping its shape; offsets shrink with it.
     Fit,
+    /// as Fit, but shrinks for the height too: by the less of how far the
+    /// room shrank across and down, never past its own size.
+    FitBoth,
+    /// grows and shrinks evenly with the room across, without limit,
+    /// keeping its shape; offsets with it. Any Role may grow.
+    Grow,
     /// across the window out of shape: the design box scaled by width/400.
     Stretch,
     /// grows evenly to fill the window, cropping the overflow.
@@ -124,10 +130,16 @@ pub enum ScaleMode {
 }
 
 impl ScaleMode {
+    /// every Scale Mode, as the editor offers them.
+    pub const ALL: [ScaleMode; 8] = [ScaleMode::Fixed, ScaleMode::Fit, ScaleMode::FitBoth, ScaleMode::Grow, ScaleMode::Stretch, ScaleMode::Cover,
+        ScaleMode::Tile { mirror: false }, ScaleMode::Tile { mirror: true }];
+
     pub fn name(self) -> &'static str {
         match self {
             ScaleMode::Fixed => "Fixed",
             ScaleMode::Fit => "Fit",
+            ScaleMode::FitBoth => "Fit both",
+            ScaleMode::Grow => "Grow",
             ScaleMode::Stretch => "Stretch",
             ScaleMode::Cover => "Cover",
             ScaleMode::Tile { mirror: false } => "Tile",
@@ -151,12 +163,90 @@ impl TryFrom<String> for ScaleMode {
         Ok(match text.as_str() {
             "Fixed" => ScaleMode::Fixed,
             "Fit" => ScaleMode::Fit,
+            "Fit both" => ScaleMode::FitBoth,
+            "Grow" => ScaleMode::Grow,
             "Stretch" => ScaleMode::Stretch,
             "Cover" => ScaleMode::Cover,
             "Tile" => ScaleMode::Tile { mirror: false },
             "Tile mirrored" => ScaleMode::Tile { mirror: true },
             _ => return Err(format!("{text:?} is not a Scale Mode")),
         })
+    }
+}
+
+/// one edge of a Layer's Room: at a share of the window's (or Board's)
+/// length plus pixels, so 0 and 6 is 6 pixels in from the left (top) edge,
+/// 0.5 and -6 is 6 pixels short of the middle, 1 and -6 is 6 pixels in
+/// from the right (bottom) edge. Written `[share, pixels]`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "[f32; 2]", into = "[f32; 2]")]
+pub struct Edge {
+    pub share: f32,
+    pub px: f32,
+}
+
+impl Edge {
+    pub const START: Edge = Edge { share: 0.0, px: 0.0 };
+    pub const END: Edge = Edge { share: 1.0, px: 0.0 };
+
+    /// where it is on an axis starting at `start`, `extent` long.
+    pub fn at(self, start: f32, extent: f32) -> f32 {
+        start + self.share * extent + self.px
+    }
+
+    /// as the editor shows it: "6 px", "50% − 6 px", "100% − 6 px".
+    pub fn label(self) -> String {
+        match (self.share, self.px) {
+            (share, px) if share == 0.0 => format!("{px} px"),
+            (share, px) if px == 0.0 => format!("{:.0}%", share * 100.0),
+            (share, px) => format!("{:.0}% {} {} px", share * 100.0, if px < 0.0 { "−" } else { "+" }, px.abs()),
+        }
+    }
+}
+
+impl From<[f32; 2]> for Edge {
+    fn from([share, px]: [f32; 2]) -> Edge { Edge { share, px } }
+}
+
+impl From<Edge> for [f32; 2] {
+    fn from(edge: Edge) -> [f32; 2] { [edge.share, edge.px] }
+}
+
+/// The part of the window (or of its Board) a Layer is placed in, instead
+/// of the whole of it: each edge a share of the window plus pixels
+/// (`Edge`). The Layer's Anchor, offset and Span are the Room's, and Fit,
+/// Fit both and Grow scale it by how the Room compares to `size`, the
+/// Room's size where the Layer is drawn at its own size. A Span inside a
+/// Room with pixel edges keeps fixed-pixel margins to the window's edges.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Room {
+    pub left: Edge,
+    pub top: Edge,
+    pub right: Edge,
+    pub bottom: Edge,
+    pub size: [f32; 2],
+}
+
+impl Room {
+    /// the whole of a window (or Board) `design` large.
+    pub fn whole(design: [f32; 2]) -> Room {
+        Room { left: Edge::START, top: Edge::START, right: Edge::END, bottom: Edge::END, size: design }
+    }
+
+    /// the Room's box inside `within`.
+    pub fn place(self, within: [f32; 4]) -> [f32; 4] {
+        let [x, y, w, h] = within;
+        let (left, top) = (self.left.at(x, w), self.top.at(y, h));
+        [left, top, self.right.at(x, w) - left, self.bottom.at(y, h) - top]
+    }
+
+    /// pixel margins of `margin` from each edge of a window `design` large.
+    pub fn inset(margin: f32, design: [f32; 2]) -> Room {
+        Room {
+            left: Edge { share: 0.0, px: margin }, top: Edge { share: 0.0, px: margin },
+            right: Edge { share: 1.0, px: -margin }, bottom: Edge { share: 1.0, px: -margin },
+            size: [design[0] - margin * 2.0, design[1] - margin * 2.0],
+        }
     }
 }
 
@@ -172,6 +262,8 @@ pub struct LayerRule {
     pub size: [f32; 2],
     pub scale: ScaleMode,
     pub visible: bool,
+    /// the part of the window it is placed in; none, the whole window.
+    pub room: Option<Room>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -255,18 +347,36 @@ impl LayerRule {
     /// a rule, with a Scale Mode only Backgrounds take made Fit elsewhere.
     pub fn new(role: Role, anchor: Anchor, offset: [f32; 2], size: [f32; 2], scale: ScaleMode, visible: bool) -> LayerRule {
         let scale = if scale.background_only() && role != Role::Background { ScaleMode::Fit } else { scale };
-        LayerRule { role, anchor, offset, size, scale, visible }
+        LayerRule { role, anchor, offset, size, scale, visible, room: None }
     }
 
-    /// how much the size (and the offset) is scaled in a box `extent` wide
-    /// that was `design` wide: Fit shrinks without room, Cover grows to
-    /// fill, Fixed, Stretch (across only, by its span) and Tile keep it.
-    fn factor(self, extent: f32, design: f32) -> f32 {
-        let ratio = extent / design.max(f32::EPSILON);
+    /// the same rule placed in `room`.
+    pub fn in_room(self, room: Room) -> LayerRule {
+        LayerRule { room: Some(room), ..self }
+    }
+
+    /// how much the size (and the offset) is scaled in a box `extent`
+    /// large that was `design` large: Fit shrinks without room across, Fit
+    /// both across or down, Grow follows it across both ways, Cover grows
+    /// to fill, Fixed, Stretch (across only, by its span) and Tile keep it.
+    fn factor(self, extent: [f32; 2], design: [f32; 2]) -> f32 {
+        let across = extent[0] / design[0].max(f32::EPSILON);
+        let down = extent[1] / design[1].max(f32::EPSILON);
         match self.scale {
             ScaleMode::Fixed | ScaleMode::Stretch | ScaleMode::Tile { .. } => 1.0,
-            ScaleMode::Fit => ratio.min(1.0),
-            ScaleMode::Cover => ratio.max(1.0),
+            ScaleMode::Fit => across.min(1.0),
+            ScaleMode::FitBoth => across.min(down).min(1.0),
+            ScaleMode::Grow => across,
+            ScaleMode::Cover => across.max(1.0),
+        }
+    }
+
+    /// the box it is placed in and that box's size at the design: its
+    /// Room's, or `within` itself.
+    fn space(self, within: [f32; 4], design: [f32; 2]) -> ([f32; 4], [f32; 2]) {
+        match self.room {
+            Some(room) => (room.place(within), room.size),
+            None => (within, design),
         }
     }
 
@@ -290,7 +400,8 @@ impl LayerRule {
     /// was `design` large at the design: the Anchor, offset and share are
     /// its, and Fit and Cover follow how far it grew or shrank across.
     pub fn resolve_in(self, within: [f32; 4], design: [f32; 2]) -> [f32; 4] {
-        let k = self.factor(within[2], design[0]);
+        let (within, design) = self.space(within, design);
+        let k = self.factor([within[2], within[3]], design);
         let [x, w] = place(self.across(), self.offset[0], self.size[0], within[2], design[0], k);
         let [y, h] = place(self.anchor.v.into(), self.offset[1], self.size[1], within[3], design[1], k);
         [within[0] + x, within[1] + y, w, h]
@@ -332,7 +443,8 @@ impl LayerRule {
 
     /// `moved_to` inside a Board's box `within`, `design` large at the design.
     pub fn moved_to_in(self, shown: [f32; 4], within: [f32; 4], design: [f32; 2]) -> LayerRule {
-        let k = self.factor(within[2], design[0]);
+        let (within, design) = self.space(within, design);
+        let k = self.factor([within[2], within[3]], design);
         let (across, [ox, w]) = unplace(self.across(), shown[0] - within[0], shown[2], within[2], design[0], k);
         let (down, [oy, h]) = unplace(self.anchor.v.into(), shown[1] - within[1], shown[3], within[3], design[1], k);
         let anchor = Anchor {
@@ -592,11 +704,84 @@ mod tests {
         for anchor in ["top-left", "middle-centre", "bottom-right", "top-span", "span-span", "share:0.25-left", "top-share:0.37512"] {
             assert_eq!(String::from(Anchor::try_from(anchor.to_owned()).unwrap()), anchor);
         }
-        for mode in ["Fixed", "Fit", "Stretch", "Cover", "Tile", "Tile mirrored"] {
+        for mode in ["Fixed", "Fit", "Fit both", "Grow", "Stretch", "Cover", "Tile", "Tile mirrored"] {
             assert_eq!(String::from(ScaleMode::try_from(mode.to_owned()).unwrap()), mode);
         }
         assert!(Anchor::try_from("left".to_owned()).is_err());
         assert!(Anchor::try_from("top-share:x".to_owned()).is_err());
         assert_eq!(Anchor { h: Horizontal::Share(0.372), v: Vertical::Top }.label(), "Share 37% / Top");
+        assert!(ScaleMode::ALL.iter().all(|&mode| ScaleMode::try_from(mode.name().to_owned()) == Ok(mode)));
+        assert_eq!(Edge { share: 0.5, px: -6.0 }.label(), "50% − 6 px");
+        assert_eq!(Edge { share: 0.0, px: 6.0 }.label(), "6 px");
+        assert_eq!(Edge::END.label(), "100%");
+    }
+
+    fn left_half() -> Room {
+        Room { left: Edge { share: 0.0, px: 6.0 }, top: Edge { share: 0.0, px: 6.0 }, right: Edge { share: 0.5, px: -6.0 }, bottom: Edge { share: 1.0, px: -6.0 }, size: [254.0, 228.0] }
+    }
+
+    /// a Span in a Room with pixel edges keeps the same margins to the
+    /// window's edges at every width, rather than a share of them.
+    #[test]
+    fn a_span_in_a_room_keeps_pixel_margins() {
+        let rule = LayerRule::new(Role::Board, Anchor { h: Horizontal::Span, v: Vertical::Top }, [0.0, 4.0], [388.0, 30.0], ScaleMode::Fixed, true)
+            .in_room(Room::inset(6.0, [400.0, 240.0]));
+        for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
+            assert!(close(rule.resolve(width), [6.0, 10.0, width - 12.0, 30.0]), "{width}: {:?}", rule.resolve(width));
+        }
+        // a Span without a Room keeps its share
+        let share = LayerRule::new(Role::Board, Anchor { h: Horizontal::Span, v: Vertical::Top }, [6.0, 0.0], [388.0, 30.0], ScaleMode::Fixed, true);
+        assert!(close(share.resolve(800.0), [12.0, 0.0, 776.0, 30.0]));
+        // the Room's edges as a share and pixels: the left half, 6 pixels in
+        assert_eq!(left_half().place([0.0, 0.0, 560.0, 240.0]), [6.0, 6.0, 268.0, 228.0]);
+    }
+
+    /// Fit both shrinks for the height as well as the width, never past
+    /// its own size; plain Fit for the width alone.
+    #[test]
+    fn fit_both_shrinks_for_the_height_too() {
+        let rule = |scale| LayerRule::new(Role::Control, Anchor::TOP_LEFT, [10.0, 20.0], [100.0, 50.0], scale, true).in_room(Room { size: [254.0, 285.0], ..left_half() });
+        // 400 wide: the Room is 188 across, short of 254
+        let k = 188.0 / 254.0;
+        assert!(close(rule(ScaleMode::FitBoth).resolve(400.0), [6.0 + 10.0 * k, 6.0 + 20.0 * k, 100.0 * k, 50.0 * k]));
+        // 853 wide: room enough across, but 228 tall of 285
+        let k = 228.0 / 285.0;
+        assert!(close(rule(ScaleMode::FitBoth).resolve(853.0), [6.0 + 10.0 * k, 6.0 + 20.0 * k, 100.0 * k, 50.0 * k]));
+        assert!(close(rule(ScaleMode::Fit).resolve(853.0), [16.0, 26.0, 100.0, 50.0]), "Fit looks across only");
+        // never past its own size
+        let tall = LayerRule { room: Some(Room { size: [100.0, 100.0], ..left_half() }), ..rule(ScaleMode::FitBoth) };
+        assert_eq!(tall.resolve(853.0)[2], 100.0);
+    }
+
+    /// Grow follows its Room across without limit, keeping its shape, for
+    /// any Role.
+    #[test]
+    fn grow_follows_the_room_without_limit() {
+        let right_half = Room { left: Edge { share: 0.5, px: 6.0 }, top: Edge { share: 0.0, px: 6.0 }, right: Edge { share: 1.0, px: -6.0 }, bottom: Edge::END, size: [400.0, 234.0] };
+        let card = LayerRule::new(Role::Information, Anchor::TOP_LEFT, [0.0; 2], [400.0, 210.0], ScaleMode::Grow, true).in_room(right_half);
+        assert_eq!(card.scale, ScaleMode::Grow);
+        for width in [320.0, 400.0, 560.0, 853.0] {
+            let half = width * 0.5 - 12.0;
+            assert!(close(card.resolve(width), [width * 0.5 + 6.0, 6.0, half, 210.0 * half / 400.0]), "{width}: {:?}", card.resolve(width));
+        }
+        // past its own size
+        assert!(card.resolve(853.0)[2] > 400.0);
+    }
+
+    /// a drag in a Room comes back to where it was dropped, whatever the
+    /// Scale Mode.
+    #[test]
+    fn a_rule_in_a_room_resolves_to_where_it_was_put() {
+        for scale in [ScaleMode::Fixed, ScaleMode::Fit, ScaleMode::FitBoth, ScaleMode::Grow] {
+            for h in [Horizontal::Left, Horizontal::Centre, Horizontal::Right, Horizontal::Share(0.3), Horizontal::Span] {
+                let rule = LayerRule::new(Role::Control, Anchor { h, v: Vertical::Bottom }, [3.0, -4.0], [100.0, 60.0], scale, true).in_room(left_half());
+                for width in [320.0, 400.0, 560.0, 853.0] {
+                    let to = [37.0, 51.0, 120.0, 70.0];
+                    let moved = rule.moved_to(to, width);
+                    assert_eq!(moved.room, rule.room);
+                    assert!(close(moved.resolve(width), to), "{scale:?} {h:?} at {width}: {:?}", moved.resolve(width));
+                }
+            }
+        }
     }
 }

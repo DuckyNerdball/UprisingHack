@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
     scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
-    LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, RuledLayers, ScaleMode,
+    LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, Room, RuledLayers, ScaleMode,
 };
 
 use crate::menus::{EditorFolder, EditorName};
@@ -60,6 +60,9 @@ pub struct SavedLayerEntry {
     pub size: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScaleMode>,
+    /// the part of the window it is placed in (ADR 0019); none, all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<Room>,
     /// in the data folder's file, `true` takes the port's rule away: the
     /// layer follows the port's layout again (an edit undone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,19 +74,24 @@ pub struct SavedLayerEntry {
 }
 
 /// the rule fields of an entry, all or none.
-type Geometry = (Option<Role>, Anchor, [f32; 2], [f32; 2], Option<ScaleMode>);
+type Geometry = (Option<Role>, Anchor, [f32; 2], [f32; 2], Option<ScaleMode>, Option<Room>);
 
 impl SavedLayerEntry {
     fn geometry(&self) -> Option<Geometry> {
-        Some((self.role, self.anchor?, self.offset?, self.size?, self.scale))
+        Some((self.role, self.anchor?, self.offset?, self.size?, self.scale, self.room))
     }
 
     fn set_geometry(&mut self, geometry: Option<Geometry>) {
-        let (role, anchor, offset, size, scale) = match geometry {
-            Some((role, anchor, offset, size, scale)) => (role, Some(anchor), Some(offset), Some(size), scale),
-            None => (None, None, None, None, None),
+        let (role, anchor, offset, size, scale, room) = match geometry {
+            Some((role, anchor, offset, size, scale, room)) => (role, Some(anchor), Some(offset), Some(size), scale, room),
+            None => (None, None, None, None, None, None),
         };
-        (self.role, self.anchor, self.offset, self.size, self.scale) = (role, anchor, offset, size, scale);
+        (self.role, self.anchor, self.offset, self.size, self.scale, self.room) = (role, anchor, offset, size, scale, room);
+    }
+
+    /// a rule's fields, all of them.
+    fn set_rule(&mut self, rule: LayerRule) {
+        self.set_geometry(Some((Some(rule.role), rule.anchor, rule.offset, rule.size, Some(rule.scale), rule.room)));
     }
 
     fn is_empty(&self) -> bool {
@@ -92,8 +100,9 @@ impl SavedLayerEntry {
 
     /// its rule, with the Role the port gives the layer when it names none.
     fn rule(&self, role: Role) -> Option<LayerRule> {
-        let (saved_role, anchor, offset, size, scale) = self.geometry()?;
-        Some(LayerRule::new(saved_role.unwrap_or(role), anchor, offset, size, scale.unwrap_or(ScaleMode::Fit), self.visible.unwrap_or(true)))
+        let (saved_role, anchor, offset, size, scale, room) = self.geometry()?;
+        let rule = LayerRule::new(saved_role.unwrap_or(role), anchor, offset, size, scale.unwrap_or(ScaleMode::Fit), self.visible.unwrap_or(true));
+        Some(LayerRule { room, ..rule })
     }
 }
 
@@ -233,7 +242,7 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
     }
     for &(screen, part, rule) in &scripted.overrides {
         if let Some(entry) = entry(&mut entries, screen, part) {
-            entry.set_geometry(Some((Some(rule.role), rule.anchor, rule.offset, rule.size, Some(rule.scale))));
+            entry.set_rule(rule);
         }
     }
     for &(screen, part) in &scripted.hidden {
@@ -415,6 +424,7 @@ pub fn ruled_saved<T: RuledLayers>(rules: &T) -> SavedScreen {
         offset: Some(rule.offset),
         size: Some(rule.size),
         scale: Some(rule.scale),
+        room: rule.room,
         ..SavedLayerEntry::default()
     }).collect();
     SavedScreen { screen: T::SCREEN.to_owned(), layers, ..SavedScreen::default() }
@@ -513,6 +523,28 @@ mod tests {
         let (merged, _) = to_runtime(&overlay(&later, &edits));
         assert!(merged.overrides.iter().any(|&(at, part, _)| (at, part) == (screen, 2)), "the port's new move is kept");
         assert!(merged.overrides.iter().any(|&(at, part, rule)| (at, part) == (screen, 0) && rule.offset == edited.overrides[0].2.offset));
+    }
+
+    /// a rule in a Room, with Fit both or Grow, is written and read back
+    /// whole, and an edit to its Room alone is kept over the port's.
+    #[test]
+    fn a_rule_in_a_room_is_saved_whole() {
+        use zakuro_core::aim_mouse::{Edge, Room};
+        let room = Room { left: Edge { share: 0.5, px: 6.0 }, top: Edge { share: 0.0, px: 6.0 }, right: Edge { share: 1.0, px: -6.0 }, bottom: Edge::END, size: [400.0, 234.0] };
+        for scale in [ScaleMode::FitBoth, ScaleMode::Grow] {
+            let mut scripted = sample();
+            scripted.overrides[0].2 = LayerRule { scale, ..scripted.overrides[0].2 }.in_room(room);
+            let saved = from_runtime(&scripted, &[]);
+            let text = toml::to_string_pretty(&Wrapper { screens: saved.clone() }).expect("a layout writes");
+            assert!(text.contains("[screens.layers.room]") && text.contains(scale.name()), "{text}");
+            let read: Wrapper = toml::from_str(&text).expect("a layout reads");
+            assert_eq!(to_runtime(&read.screens).0, scripted);
+            // the Room moved alone is an edit
+            let mut edited = scripted.clone();
+            edited.overrides[0].2.room = Some(Room { right: Edge { share: 1.0, px: -20.0 }, ..room });
+            let edits = diff(&from_runtime(&edited, &[]), &saved);
+            assert_eq!(to_runtime(&overlay(&saved, &edits)).0.overrides, edited.overrides);
+        }
     }
 
     /// an edit undone back to the port's layout is saved as such, and the

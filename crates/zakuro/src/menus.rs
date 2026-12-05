@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use egui::{Align, Color32, Layout, RichText, Vec2};
 use winit::keyboard::KeyCode;
-use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, ScaleMode, Vertical};
+use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, Room, ScaleMode, Vertical, DESIGN_HEIGHT, DESIGN_WIDTH};
 use zakuro_core::aim_mouse::NavigationDirection;
 use zakuro_core::services::keyboard::Request;
 
@@ -1260,16 +1260,23 @@ impl Menus {
                 egui::ComboBox::from_id_salt("inspector role").selected_text(next.role.name()).show_ui(ui, |ui| {
                     for role in Role::ALL {
                         if ui.selectable_label(next.role == role, role.name()).clicked() {
-                            next = LayerRule::new(role, next.anchor, next.offset, next.size, next.scale, next.visible);
+                            next = LayerRule { room: next.room, ..LayerRule::new(role, next.anchor, next.offset, next.size, next.scale, next.visible) };
                             began = true;
                         }
                     }
                 });
                 ui.label("Scale");
                 egui::ComboBox::from_id_salt("inspector scale").selected_text(next.scale.name()).show_ui(ui, |ui| {
-                    for scale in [ScaleMode::Fixed, ScaleMode::Fit, ScaleMode::Stretch, ScaleMode::Cover, ScaleMode::Tile { mirror: false }, ScaleMode::Tile { mirror: true }] {
+                    for scale in ScaleMode::ALL {
                         let allowed = !scale.background_only() || next.role == Role::Background;
                         let label = ui.add_enabled(allowed, egui::Button::selectable(next.scale == scale, scale.name()))
+                            .on_hover_text(match scale {
+                                ScaleMode::Fixed => "Its own size at every width.",
+                                ScaleMode::Fit => "Shrinks evenly when its Room is narrower than at the design.",
+                                ScaleMode::FitBoth => "Shrinks evenly when its Room is narrower or shorter than at the design, never past its own size.",
+                                ScaleMode::Grow => "Grows and shrinks evenly with its Room across, without limit.",
+                                _ => "",
+                            })
                             .on_disabled_hover_text("Stretch, Cover and Tile are for Backgrounds.");
                         if label.clicked() { next.scale = scale; began = true; }
                     }
@@ -1341,6 +1348,33 @@ impl Menus {
                 for value in &mut next.size { let field = ui.add(egui::DragValue::new(value).speed(0.25).range(1.0..=2000.0)); began |= starts_edit(&field); }
                 ui.end_row();
             });
+            // the Room: the part of the window (or Board) it is placed in
+            ui.horizontal(|ui| {
+                let mut in_room = next.room.is_some();
+                if ui.checkbox(&mut in_room, "In a Room").on_hover_text("Placed in part of the window instead of all of it: each edge a share of the window plus pixels. A Span in a Room keeps pixel margins; Fit, Fit both and Grow follow the Room.").changed() {
+                    next.room = in_room.then(|| Room::whole([DESIGN_WIDTH, DESIGN_HEIGHT]));
+                    keep_box = true;
+                    began = true;
+                }
+            });
+            if let Some(mut room) = next.room {
+                egui::Grid::new("inspector room").num_columns(3).show(ui, |ui| {
+                    for (name, edge) in [("Left", &mut room.left), ("Top", &mut room.top), ("Right", &mut room.right), ("Bottom", &mut room.bottom)] {
+                        ui.label(name);
+                        let mut percent = edge.share * 100.0;
+                        let field = ui.add(egui::DragValue::new(&mut percent).speed(0.5).suffix("%")).on_hover_text("A share of the window's length.");
+                        began |= starts_edit(&field);
+                        if field.changed() { edge.share = percent / 100.0; }
+                        let field = ui.add(egui::DragValue::new(&mut edge.px).speed(0.25).suffix(" px")).on_hover_text("Pixels from there.");
+                        began |= starts_edit(&field);
+                        ui.end_row();
+                    }
+                    ui.label("Own size in").on_hover_text("The Room's size where the Layer is drawn at its own size; Fit, Fit both and Grow compare the Room with it.");
+                    for value in &mut room.size { let field = ui.add(egui::DragValue::new(value).speed(0.25).range(1.0..=4000.0)); began |= starts_edit(&field); }
+                    ui.end_row();
+                });
+                next.room = Some(room);
+            }
             // a Control sits in a Board: its rule is then inside the Board's box
             if next.role != Role::Board {
                 let boards: Vec<usize> = self.editor_effective.iter().enumerate()

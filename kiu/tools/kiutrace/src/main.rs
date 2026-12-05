@@ -666,9 +666,12 @@ fn main() {
                 let rule = mouse.ruled_rule_named("Pause", key).expect("pausevisible requires a Pause rule name");
                 mouse.set_ruled_rule_named("Pause", key, zakuro_core::aim_mouse::LayerRule { visible: num(2) != 0, ..rule });
             }
-            "layerrule" | "layervisible" => {
+            "layerrule" | "layervisible" | "layerroom" => {
                 // layerrule <screen> <key> <anchor> <x> <y> <width> <height> [scale] [role]
                 // layervisible <screen> <key> <0|1>
+                // layerroom <screen> <key> <left share> <px> <top share> <px> <right share> <px> <bottom share> <px> <width> <height>
+                // layerroom <screen> <key> none
+                // (a Scale Mode's spaces as _: Fit_both)
                 // a Layer by key (ADR 0019, step 5), of a Rust-placed Screen
                 // (pause, loading, dialog, cauldron) or a Scripted Menu, by
                 // its GLOSSARY.md name with _ for spaces
@@ -691,11 +694,16 @@ fn main() {
                 };
                 let rule = if words[0] == "layervisible" {
                     zakuro_core::aim_mouse::LayerRule { visible: num(3) != 0, ..rule }
+                } else if words[0] == "layerroom" {
+                    use zakuro_core::aim_mouse::{Edge, Room};
+                    let edge = |at: usize| Edge { share: float(at), px: float(at + 1) };
+                    let room = (words[3] != "none").then(|| Room { left: edge(3), top: edge(5), right: edge(7), bottom: edge(9), size: [float(11), float(12)] });
+                    zakuro_core::aim_mouse::LayerRule { room, ..rule }
                 } else {
                     let anchor: zakuro_core::aim_mouse::Anchor = words[3].to_owned().try_into().expect("an anchor such as top-left");
                     let scale = words.get(8).map_or(rule.scale, |scale| scale.replace('_', " ").try_into().expect("a Scale Mode"));
                     let role = words.get(9).map_or(rule.role, |name| Role::ALL.into_iter().find(|role| role.name() == *name).expect("a Role"));
-                    zakuro_core::aim_mouse::LayerRule::new(role, anchor, [float(4), float(5)], [float(6), float(7)], scale, rule.visible)
+                    zakuro_core::aim_mouse::LayerRule { room: rule.room, ..zakuro_core::aim_mouse::LayerRule::new(role, anchor, [float(4), float(5)], [float(6), float(7)], scale, rule.visible) }
                 };
                 match scripted {
                     Some((at, part)) => {
