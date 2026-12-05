@@ -3876,10 +3876,24 @@ impl App {
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
         let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
+        let controls_scrollbar = self.game.as_ref().and_then(|game| {
+            let mouse = game.system.aim_mouse.as_ref()?;
+            Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
+        });
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
+            if let (Some([x, y, w, h]), Some(([track, thumb], widen))) = (canvas, controls_scrollbar) {
+                let pixels = ui.ctx().pixels_per_point();
+                let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
+                    egui::pos2((x + left * w / (400.0 * widen)) / pixels, (y + top * h / 240.0) / pixels),
+                    egui::vec2(width * w / (400.0 * widen) / pixels, height * h / 240.0 / pixels),
+                );
+                let rail = rect(track).shrink2(egui::vec2(3.0 * w / (400.0 * widen) / pixels, 0.0));
+                ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
+                ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
+            }
             match &game {
                 Some((name, fps, recompiled, rules)) => {
                     actions.extend(menus.game(

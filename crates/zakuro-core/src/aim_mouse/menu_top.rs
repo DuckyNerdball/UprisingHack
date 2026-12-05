@@ -36,6 +36,7 @@ pub(super) struct MenuTop {
     /// Fuse Weapons' phase (`FUSE_PHASE`).
     fuse_phase: u32,
     controls_more: bool,
+    controls_list: ControlsList,
     physics: Option<PhysicsCall>,
     drag_target: Option<(u32, [f32; 2])>,
     parts: Vec<Part>,
@@ -200,6 +201,10 @@ impl MenuTop {
     }
 
     fn available(&self, part: &Part) -> bool {
+        self.on_page(part) && !part.model.is_some_and(|model| self.controls_list.offscreen(model))
+    }
+
+    fn on_page(&self, part: &Part) -> bool {
         if self.idol_revealing && matches!(part.idol, Some(IdolGroup::Launcher | IdolGroup::Fountain)) {
             return false;
         }
@@ -647,6 +652,7 @@ pub(super) fn name_hash(name: &str) -> u32 {
 /// A Row the port adds to a Scripted Menu, copied from one of its own
 /// (`zakuro_fs::menu::RowCopy`): drawn and placed as its own part, on its
 /// source's page, after its source.
+#[derive(Clone)]
 pub(super) struct GeneratedRow {
     pub screen: usize,
     pub model: &'static str,
@@ -668,48 +674,99 @@ fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
     GENERATED_ROWS.iter().find(|row| row.model == model)
 }
 
-/// Gives each generated Row the scene has a slot after its source among
-/// the Rows of that page, shrinking the page's Rows to fit the room they
-/// had. A generated Row the scene lacks (the menu was not patched) is
-/// hidden, and the page keeps its native layout.
-fn stack_generated(index: usize, parts: &mut [Part], present: impl Fn(&str) -> bool) {
-    let rows: Vec<&GeneratedRow> = GENERATED_ROWS.iter().filter(|row| row.screen == index).collect();
-    if rows.is_empty() { return; }
-    for part in parts.iter_mut() {
-        if part.model.is_some_and(|model| rows.iter().any(|row| row.model == model && !present(model))) { part.visible = false; }
+const MORE_CONTROLS_ROWS: [&str; 4] = [
+    "MenOptionControlBt0004", "MenOptionControlBt0008", "MenOptionControlBt0007", "MenOptionControlBt0003",
+];
+
+#[derive(Default)]
+struct ControlsList {
+    rows: Vec<&'static str>,
+    track: Option<[f32; 4]>,
+    offset: usize,
+    shown: usize,
+    outlined: Option<u32>,
+    wheel: f32,
+    grabbed: Option<f32>,
+}
+
+impl ControlsList {
+    fn last(&self) -> usize {
+        self.rows.len().saturating_sub(MORE_CONTROLS_ROWS.len())
     }
-    let shown: Vec<&GeneratedRow> = rows.into_iter().filter(|row| present(row.model)).collect();
-    // each page: the Rows that share a source's page, as one column
-    let page = |model: &str| -> Option<&'static str> {
-        let model = generated_row(model).map_or(model, |row| row.source);
-        match (index, model) {
-            (5, "MenOptionControlBt0004" | "MenOptionControlBt0008" | "MenOptionControlBt0007" | "MenOptionControlBt0003") => Some("more"),
-            (5, "MenOptionControlBt0001" | "MenOptionControlBt0002" | "MenOptionControlBt0006") => Some("controls"),
-            _ => None,
+
+    fn offscreen(&self, model: &str) -> bool {
+        self.rows.iter().position(|&row| row == model)
+            .is_some_and(|row| !(self.shown..self.shown + MORE_CONTROLS_ROWS.len()).contains(&row))
+    }
+
+    fn scrollbar(&self) -> Option<[[f32; 4]; 2]> {
+        let track = self.track?;
+        let height = track[3] * MORE_CONTROLS_ROWS.len() as f32 / self.rows.len() as f32;
+        let travel = track[3] - height;
+        let thumb = [track[0], track[1] + travel * self.shown as f32 / self.last() as f32, track[2], height];
+        Some([track, thumb])
+    }
+
+    fn drag(&mut self, y: f32, began: bool, track: [f32; 4], thumb: [f32; 4]) {
+        if began {
+            self.grabbed = Some(if (thumb[1]..thumb[1] + thumb[3]).contains(&y) { y - thumb[1] } else { thumb[3] * 0.5 });
         }
-    };
-    let pages: Vec<&'static str> = shown.iter().filter_map(|row| page(row.source)).collect();
-    for name in pages {
-        let mut column: Vec<usize> = (0..parts.len()).filter(|&at| !parts[at].top
-            && parts[at].model.is_some_and(|model| generated_row(model).is_none() && page(model) == Some(name))).collect();
-        if column.is_empty() { continue; }
-        column.sort_by(|&a, &b| parts[a].place.to[1].total_cmp(&parts[b].place.to[1]));
-        let start = parts[column[0]].place.to[1];
-        let end = column.iter().map(|&at| parts[at].place.to[1] + parts[at].place.to[3]).fold(start, f32::max);
-        for row in shown.iter().filter(|row| page(row.model) == Some(name)) {
-            let Some(after) = column.iter().position(|&at| parts[at].model == Some(row.source)) else { continue };
-            let Some(at) = parts.iter().position(|part| part.model == Some(row.model)) else { continue };
-            parts[at].place.to = parts[column[after]].place.to;
-            column.insert(after + 1, at);
+        if let Some(grab) = self.grabbed {
+            let fraction = ((y - track[1] - grab) / (track[3] - thumb[3])).clamp(0.0, 1.0);
+            self.offset = (fraction * self.last() as f32).round() as usize;
         }
-        let total: f32 = column.iter().map(|&at| parts[at].place.to[3]).sum();
-        let fit = ((end - start) / total).min(1.0);
-        let mut y = start;
-        for at in column {
-            let to = &mut parts[at].place.to;
-            let middle = to[0] + to[2] * 0.5;
-            *to = [middle - to[2] * fit * 0.5, y, to[2] * fit, to[3] * fit];
-            y += to[3];
+    }
+
+    fn scroll(&mut self, delta: f32) {
+        self.wheel = (self.wheel + delta).clamp(-(self.last() as f32), self.last() as f32);
+        let steps = self.wheel.trunc();
+        self.wheel -= steps;
+        self.offset = self.offset.saturating_add_signed(steps as isize).min(self.last());
+    }
+
+    /// The four native slots form the window. Each visible Row keeps its
+    /// own source box, so the replay and hit test move together.
+    fn place(&mut self, parts: &mut [Part], generated: &[GeneratedRow], present: impl Fn(&str) -> bool, outlined: u32) {
+        let native = MORE_CONTROLS_ROWS.map(|model| {
+            parts.iter().position(|part| part.model == Some(model)).expect("More Controls slot")
+        });
+        let slots = native.map(|at| parts[at].place.to);
+        for part in parts.iter_mut() {
+            if part.model.is_some_and(|model| generated.iter().any(|row| row.model == model) && !present(model)) {
+                part.visible = false;
+            }
+        }
+        let mut rows = Vec::new();
+        for (model, at) in MORE_CONTROLS_ROWS.into_iter().zip(native) {
+            rows.push(at);
+            for row in generated.iter().filter(|row| row.screen == 5 && row.source == model && present(row.model)) {
+                rows.extend(parts.iter().position(|part| part.model == Some(row.model)));
+            }
+        }
+        self.rows = rows.iter().filter_map(|&at| parts[at].model).collect();
+        let last = self.last();
+        self.offset = self.offset.min(last);
+        if self.outlined != Some(outlined) {
+            self.outlined = Some(outlined);
+            if self.grabbed.is_none() {
+                if let Some(row) = self.rows.iter().position(|model| button_hash(model) == Some(outlined)) {
+                    let first = row.saturating_sub(slots.len() - 1);
+                    self.offset = self.offset.clamp(first, row).min(last);
+                }
+            }
+        }
+        self.shown = self.offset;
+        if last == 0 {
+            self.track = None;
+            return;
+        }
+        let right = slots.iter().map(|&[x, _, w, _]| x + w).fold(f32::NEG_INFINITY, f32::max);
+        let top = slots.iter().map(|slot| slot[1]).fold(f32::INFINITY, f32::min);
+        let bottom = slots.iter().map(|&[_, y, _, h]| y + h).fold(f32::NEG_INFINITY, f32::max);
+        self.track = Some([right + 4.0, top, 12.0, bottom - top]);
+        for (&at, slot) in rows[self.shown..].iter().zip(slots) {
+            let place = &mut parts[at].place;
+            place.to = fitted(place.from, slot).to;
         }
     }
 }
@@ -1973,11 +2030,17 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
     let hash = read_word(system, record + 0xc);
     let Some(mouse) = system.aim_mouse.as_ref().filter(|mouse| mouse.menus_on_top) else { return };
     let Some((screen, ..)) = mouse.menu_screen else { return };
+    let available = |part: &Part| if screen == 5 {
+        // Selecting a linked Row can bring it into the window.
+        part.visible && mouse.menu_top.on_page(part)
+    } else {
+        mouse.menu_top.enabled(part)
+    };
     let Some(from) = mouse.menu_top.parts.iter().position(|part|
-        mouse.menu_top.enabled(part) && !part.top && part.model.and_then(button_hash) == Some(hash)) else { return };
+        available(part) && !part.top && part.model.and_then(button_hash) == Some(hash)) else { return };
     let Some(link) = mouse.navigation_links.iter().find(|link|
         link.screen == screen && link.from == from && link.direction == direction) else { return };
-    let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| mouse.menu_top.enabled(part))
+    let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| available(part))
         .and_then(|part| part.model).and_then(button_hash) else { return };
     // The graph is a bounded circular list; each node owns its current name
     // at +0xc and its next/previous pointers at +4/+8.
@@ -2020,9 +2083,30 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
 impl AimMouse {
     pub(super) fn menu_age(&self) -> u64 { 3 + if self.menus_on_top { self.menu_top.duration } else { 0 } }
 
-    pub fn menus_top_dragging(&self) -> bool { self.menu_top.grab.is_some() || self.idol_view.dragging() || self.idol_view.panning() }
+    pub fn menus_top_dragging(&self) -> bool { self.menu_top.grab.is_some() || self.menu_top.controls_list.grabbed.is_some() || self.idol_view.dragging() || self.idol_view.panning() }
+
+    pub(super) fn cancel_controls_scroll(&mut self) {
+        self.menu_top.controls_list.grabbed = None;
+    }
+
+    pub(super) fn scroll_controls(&mut self, frame: u64, delta: f32) -> bool {
+        let list = &self.menu_top.controls_list;
+        if !self.menus_on_top_shown(frame) || self.menu_top.blocked || self.menu_top.dialog.is_some()
+            || list.track.is_none() || self.menu_top.pointer.is_none() || !delta.is_finite() || delta == 0.0 {
+            return false;
+        }
+        self.menu_top.controls_list.scroll(delta);
+        true
+    }
+
+    /// The rail and thumb, in the same top-screen coordinates as pointer input.
+    pub fn controls_scrollbar(&self, frame: u64) -> Option<[[f32; 4]; 2]> {
+        if !self.menus_on_top_shown(frame) || self.menu_top.dialog.is_some() { return None; }
+        self.menu_top.controls_list.scrollbar()
+    }
 
     pub fn clear_menus_top_pointer(&mut self) {
+        self.cancel_controls_scroll();
         self.menu_top.pointer = None;
         self.menu_top.candidates.clear();
         self.menu_top.hit_frame = None;
@@ -2048,12 +2132,34 @@ impl AimMouse {
     /// Frontend top-screen pixels (400 across), converted to native touch.
     pub fn menus_top_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
         let began = !std::mem::replace(&mut self.idol_view.held, pressed) && pressed;
-        if !self.menus_on_top_shown(frame) || self.menu_top.blocked { self.menu_top.grab = None; self.idol_view.cancel(); return None; }
+        if !self.menus_on_top_shown(frame) || self.menu_top.blocked {
+            self.menu_top.grab = None;
+            self.cancel_controls_scroll();
+            self.idol_view.cancel();
+            return None;
+        }
         let point = [x * self.widen, y];
         // An Orbit owns its drag until release, wherever the pointer goes.
         if self.idol_view.dragging() {
             if pressed { self.idol_view.drag(point); return None; }
             self.idol_view.release(self.idol_orbit_gain);
+        }
+        if let Some([track, thumb]) = self.controls_scrollbar(frame) {
+            let grabbed = self.menu_top.controls_list.grabbed.is_some();
+            let over = inside(point, track);
+            if grabbed || over {
+                if pressed && (began || grabbed) {
+                    self.menu_top.controls_list.drag(y, began, track, thumb);
+                } else if !pressed {
+                    self.cancel_controls_scroll();
+                }
+                self.menu_top.pointer = Some(point);
+                self.menu_top.grab = None;
+                self.menu_top.candidates.clear();
+                self.menu_looked = None;
+                self.menu_part = None;
+                return None;
+            }
         }
         if !pressed { self.menu_top.grab = None; }
         if self.menu_top.pointer != Some(point) {
@@ -2079,7 +2185,8 @@ impl AimMouse {
                 };
                 if part.dialog && !hit { return None; }
                 let isolated = addressable && !cropped && on_screen && (!file || part.file_book().is_some());
-                if !hit && !isolated { return None; }
+                if !hit && (!isolated || self.menu_top.controls_list.track.is_some()
+                    && part.model.is_some_and(|model| self.menu_top.controls_list.rows.contains(&model))) { return None; }
                 let native = mapped(point, part.place.to, part.place.from);
                 if file && !hit && !inside([native.0, native.1], [0.0, 0.0, 320.0, 240.0]) { return None; }
                 Some((index, native))
@@ -2390,6 +2497,13 @@ impl AimMouse {
             to[2] *= IDOL_COUNTERS_WIDTH / part.place.from[2];
         }
         let kept = unseat_override(to, 400.0 * self.widen);
+        let list = &self.menu_top.controls_list;
+        let index = list.track.and_then(|_| {
+            let model = self.menu_top.parts.get(index)?.model?;
+            let row = list.rows.iter().position(|&row| row == model)?;
+            let slot = MORE_CONTROLS_ROWS.get(row.checked_sub(list.shown)?)?;
+            self.menu_top.parts.iter().position(|part| part.model == Some(slot))
+        }).unwrap_or(index);
         let Some((screen, index)) = self.menu_top.saved_as(screen, index) else { return };
         match self.menu_top.overrides.iter_mut().find(|(kept, part, _)| *kept == screen && *part == index) {
             Some(entry) => entry.2 = kept,
@@ -2443,7 +2557,7 @@ pub(super) fn refresh_hover(mouse: &mut AimMouse, frame: u64) {
     if std::mem::take(&mut mouse.menu_top.retrying_hit) { return; }
     // An Orbit holds the button down; this re-query would read as a release.
     if mouse.menu_top.hit_frame == Some(frame) || !mouse.mouse_mode || mouse.menu_top.grab.is_some()
-        || mouse.idol_view.dragging() || mouse.idol_view.panning() || mouse.menu_click || !mouse.menus_on_top_shown(frame) { return; }
+        || mouse.menu_top.controls_list.grabbed.is_some() || mouse.idol_view.dragging() || mouse.idol_view.panning() || mouse.menu_click || !mouse.menus_on_top_shown(frame) { return; }
     mouse.menu_top.hit_frame = Some(frame);
     if let Some(point) = mouse.menu_top.pointer {
         mouse.menu_top.pointer = None;
@@ -2628,16 +2742,12 @@ pub(super) fn begin(system: &mut System) -> bool {
         mouse.menu_part = None;
         mouse.menu_top.pointer = None;
         mouse.menu_top.candidates.clear();
+        mouse.menu_top.controls_list = ControlsList::default();
         mouse.menu_top.chapter_scroll = 0.0;
         mouse.menu_top.chapter_target = 0.0;
         mouse.menu_top.chapter_outlined = None;
     }
     let (mut native, mut parts) = layout(index, 400.0 * mouse.widen);
-    if GENERATED_ROWS.iter().any(|row| row.screen == index) {
-        let names = bottom_model_names(system, bottom);
-        stack_generated(index, &mut parts, |model| names.iter().any(|name| name == model));
-    }
-    let mouse = system.aim_mouse.as_mut().unwrap();
     for &(screen, part, to) in &mouse.menu_top.overrides {
         if screen == index {
             if let Some(part) = parts.get_mut(part) {
@@ -2649,6 +2759,27 @@ pub(super) fn begin(system: &mut System) -> bool {
         if screen == index {
             if let Some(part) = parts.get_mut(part) { part.visible = false; }
         }
+    }
+    let previous_offset = mouse.menu_top.controls_list.shown;
+    if controls_more {
+        let names = bottom_model_names(system, bottom);
+        let outlined = read_word(system, object + BUTTONS_OUTLINED);
+        let present = |model: &str| names.iter().any(|name| name == model);
+        system.aim_mouse.as_mut().unwrap().menu_top.controls_list.place(&mut parts, GENERATED_ROWS, present, outlined);
+    }
+    let mouse = system.aim_mouse.as_mut().unwrap();
+    if !controls_more {
+        mouse.menu_top.controls_list = ControlsList::default();
+    }
+    if previous_offset != mouse.menu_top.controls_list.shown {
+        mouse.menu_part = None;
+        mouse.menu_looked = None;
+        mouse.menu_click = false;
+        mouse.menu_press = None;
+        mouse.menu_top.grab = None;
+        mouse.menu_top.candidates.clear();
+        mouse.menu_top.retrying_hit = false;
+        mouse.menu_top.hit_frame = None;
     }
     // The revealed idol's name bar draws with the counters but runs past
     // their 160-pixel source; widen the box at the same scale meanwhile.
@@ -3673,35 +3804,59 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_row_gets_its_own_slot_after_its_source() {
+    fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
+        let extra = "MenOptionControlBt0011";
+        let mut generated = GENERATED_ROWS.to_vec();
+        generated.push(GeneratedRow { screen: 5, model: extra, body: "extra", source: MORE_CONTROLS_ROWS[0] });
+        let mut before = before;
+        let copy = before.iter().find(|part| part.model == Some(GENERATED_ROWS[0].model)).unwrap().clone();
+        let mut extra_part = copy.clone();
+        extra_part.model = Some(extra);
+        before.push(extra_part);
+        let mut list = ControlsList::default();
         let mut parts = before.clone();
-        stack_generated(5, &mut parts, |_| true);
-        let place = |parts: &[Part], model: &str| parts.iter().find(|part| part.model == Some(model)).unwrap().place.to;
-        let more = ["MenOptionControlBt0004", "MenOptionControlBt0010", "MenOptionControlBt0008", "MenOptionControlBt0007", "MenOptionControlBt0003"];
-        let mut boxes: Vec<[f32; 4]> = more.iter().map(|model| place(&parts, model)).collect();
-        boxes.sort_by(|a, b| a[1].total_cmp(&b[1]));
-        let guide = place(&parts, "MenOptionControlBt0004");
-        let copy = place(&parts, "MenOptionControlBt0010");
-        assert!((copy[1] - (guide[1] + guide[3])).abs() < 0.01, "{copy:?} under {guide:?}");
-        for pair in boxes.windows(2) { assert!(pair[0][1] + pair[0][3] <= pair[1][1] + 0.01, "{pair:?}"); }
-        // the page keeps its room: from the first native Row to Try It!
-        let first = place(&before, "MenOptionControlBt0004")[1];
-        let last = place(&before, "MenOptionControlBt0003");
-        assert!((boxes[0][1] - first).abs() < 0.01);
-        assert!(boxes[4][1] + boxes[4][3] <= last[1] + last[3] + 0.01);
-        // the copy keeps its own native box, apart from Guide Arrow's
-        let native = parts.iter().find(|part| part.model == Some("MenOptionControlBt0010")).unwrap().place.from;
-        assert!(native[1] >= 240.0, "{native:?}");
-        // Controls' own page is untouched
-        assert_eq!(place(&parts, "MenOptionControlBt0001"), place(&before, "MenOptionControlBt0001"));
+        let guide = button_hash(MORE_CONTROLS_ROWS[0]).unwrap();
+        list.place(&mut parts, &generated, |_| true, guide);
+        assert_eq!(list.rows, [MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model, extra,
+            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3]]);
+        let visible = |list: &ControlsList| list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect::<Vec<_>>();
+        assert_eq!(visible(&list), list.rows[..4]);
+        let [track, thumb] = list.scrollbar().unwrap();
+        assert_eq!(thumb[1], track[1]);
+
+        list.scroll(0.5);
+        assert_eq!(list.offset, 0);
+        list.scroll(0.5);
+        parts.clone_from(&before);
+        list.place(&mut parts, &generated, |_| true, guide);
+        assert_eq!(visible(&list), list.rows[1..5]);
+
+        let auto = button_hash(MORE_CONTROLS_ROWS[3]).unwrap();
+        parts.clone_from(&before);
+        list.place(&mut parts, &generated, |_| true, auto);
+        assert_eq!(visible(&list), list.rows[2..]);
+        let [track, thumb] = list.scrollbar().unwrap();
+        assert!((thumb[1] + thumb[3] - track[1] - track[3]).abs() < 0.01);
+
+        list.drag(thumb[1] + 2.0, true, track, thumb);
+        list.drag(track[1] - 30.0, false, track, thumb);
+        list.grabbed = None;
+        parts.clone_from(&before);
+        list.place(&mut parts, &generated, |_| true, auto);
+        assert_eq!(visible(&list), list.rows[..4]);
+        let try_it = |parts: &[Part]| parts.iter().find(|part| part.model == Some("MenOptionControlBt0005")).unwrap().place.to;
+        assert_eq!(try_it(&parts), try_it(&before));
+        assert!(copy.place.from[1] >= 240.0);
     }
 
     #[test]
     fn an_unpatched_menu_keeps_its_layout_and_hides_the_row() {
         let (_, before) = layout(5, 400.0);
         let mut parts = before.clone();
-        stack_generated(5, &mut parts, |model| model != "MenOptionControlBt0010");
+        let mut list = ControlsList::default();
+        list.place(&mut parts, GENERATED_ROWS, |_| false, 0);
+        assert!(list.scrollbar().is_none());
         for (a, b) in parts.iter().zip(&before) {
             assert_eq!(a.place.to, b.place.to);
             assert_eq!(a.visible, b.model != Some("MenOptionControlBt0010"));
