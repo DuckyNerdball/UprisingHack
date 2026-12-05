@@ -2192,6 +2192,17 @@ impl AimMouse {
 
     pub fn hovered_menu_part(&self) -> Option<u32> { self.menu_part.map(|part| part.hash) }
 
+    /// The body hash of the generated Row under the pointer, if any. A
+    /// Row with a button hash is a candidate wherever the pointer is, for
+    /// the game's hit test to settle; a copy is settled here, by its part.
+    pub(super) fn hovered_generated_row(&self) -> Option<u32> {
+        let point = self.menu_top.pointer?;
+        let &(index, _) = self.menu_top.candidates.get(self.menu_top.candidate)?;
+        let part = self.menu_top.parts.get(index).filter(|part| part.hit(point))?;
+        let row = generated_row(part.model?)?;
+        Some(name_hash(row.body))
+    }
+
     /// The chapter of the Chapter Select Row under the pointer, if any.
     pub(super) fn hovered_chapter_row(&self) -> Option<u32> {
         let &(index, _) = self.menu_top.candidates.get(self.menu_top.candidate)?;

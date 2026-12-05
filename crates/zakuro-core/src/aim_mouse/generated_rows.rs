@@ -4,7 +4,11 @@
 //!
 //! - Setup (0x0024235C) walks the menu's bodies, the body's descriptor in
 //!   r4 (+0x18 its hash) and the body in `[r9]`, at `BODY_FOUND`: the copy's
-//!   body is kept from there.
+//!   body is kept from there, with its name record (descriptor+0x18).
+//! - The mouse: the game's hit test knows the bottom screen alone, where a
+//!   copy has no place of its own, so a pointer over the copy drawn on top
+//!   finds it by `hovered`, without the hit test; the Controls outline then
+//!   selects it as keys do, and a click uses it through A.
 //! - Left (0x002E1328), Right (0x002E1820), A (0x003186E8) and touch
 //!   (0x002E14DC) each compare a Row's hash against the four and return on
 //!   any other, at `LEFT_MISSED`, `RIGHT_MISSED`, `A_MISSED` and
@@ -70,6 +74,14 @@ fn nodes(on: bool, outlined: bool) -> [(u32, bool); 4] {
     [(MN_R_ON, !(outlined && on)), (MN_R_OFF, !(outlined && !on)), (MN_G_ON, !on), (MN_G_OFF, on)]
 }
 
+/// the generated Row the pointer is over on the top screen, as the game's
+/// hit test would give it: its hash and name record
+pub(super) fn hovered(mouse: &AimMouse) -> Option<Found> {
+    let hash = mouse.hovered_generated_row()?;
+    let &(_, _, record) = mouse.generated_bodies.iter().find(|&&(known, ..)| known == hash)?;
+    Some(Found { hash, name: record, element: 0, part: 0 })
+}
+
 /// what the CPU held at `REDRAWN`, and the next node to set
 pub(super) struct RowCall {
     regs: [u32; 16],
@@ -88,9 +100,10 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             let hash = read_word(system, system.cpu.regs[4] + 0x18);
             if generated(hash).is_none() { return; }
             let body = read_word(system, system.cpu.regs[9]);
+            let record = system.cpu.regs[4] + DESCRIPTOR_NAME;
             let Some(mouse) = system.aim_mouse.as_mut() else { return };
-            mouse.generated_bodies.retain(|&(known, _)| known != hash);
-            mouse.generated_bodies.push((hash, body));
+            mouse.generated_bodies.retain(|&(known, ..)| known != hash);
+            mouse.generated_bodies.push((hash, body, record));
         }
         LEFT_MISSED | RIGHT_MISSED | A_MISSED | TOUCH_MISSED => press(system, pc),
         REDRAWN => redrawn(system),
@@ -157,7 +170,7 @@ fn redrawn(system: &mut System) {
     let (object, record) = (system.cpu.regs[4], system.cpu.regs[10]);
     let outlined = read_word(system, record);
     let mouse = system.aim_mouse.as_ref().unwrap();
-    let calls: Vec<(u32, u32, bool)> = mouse.generated_bodies.iter().filter_map(|&(hash, body)| {
+    let calls: Vec<(u32, u32, bool)> = mouse.generated_bodies.iter().filter_map(|&(hash, body, _)| {
         let on = value(&mouse.row_settings, generated(hash)?.body)?;
         Some(nodes(on, outlined == hash).map(|(name, shown)| (body, name, shown)))
     }).flatten().collect();

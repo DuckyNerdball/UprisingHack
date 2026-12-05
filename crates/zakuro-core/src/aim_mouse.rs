@@ -1802,7 +1802,7 @@ pub struct AimMouse {
     /// whether the game changed `row_settings` since the frontend took them
     row_settings_changed: bool,
     /// each generated Row's body in the shown menu, by its hash
-    generated_bodies: Vec<(u32, u32)>,
+    generated_bodies: Vec<(u32, u32, u32)>,
     row_call: Option<generated_rows::RowCall>,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
@@ -3954,6 +3954,15 @@ fn outline_menu(system: &mut System, pc: u32) {
         let found = Found { hash: CHAPTER_LIST, name: chapter - 1, element: 0, part: 0 };
         aim_mouse.menu_part = Some(found);
         let calls = outline_chapter(system, object, found).unwrap_or_default();
+        system.aim_mouse.as_mut().unwrap().menu_calls = calls;
+        next_menu_call(system, index, object, at);
+        return;
+    }
+    // a generated Row has no place of its own on the bottom screen, where
+    // the hit test looks: the Row the pointer is over on top is it
+    if let Some(found) = generated_rows::hovered(aim_mouse).filter(|_| screen.id == screen_transform::Screen::Controls) {
+        aim_mouse.menu_part = Some(found);
+        let calls = outline_controls(system, object, found).unwrap_or_default();
         system.aim_mouse.as_mut().unwrap().menu_calls = calls;
         next_menu_call(system, index, object, at);
         return;
