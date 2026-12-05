@@ -2368,6 +2368,17 @@ impl AimMouse {
         ((left..right).contains(&x) && (top..bottom).contains(&y)).then_some(QUIT_TOUCH)
     }
 
+    /// whether a Screen the port draws on the top screen by its own
+    /// replays is shown (a Scripted Menu, the pause menu and its dialogs,
+    /// the Fiend's Cauldron, the Midstage Loading), frame as for
+    /// pause_menu_shown. Its replays draw into the left eye only, so Stereo
+    /// 3D keeps it flat (single_view::active).
+    pub fn placed_screen_shown(&self, frame: u64) -> bool {
+        (self.menus_on_top && self.active_screen(frame).is_some())
+            || (self.pause_on_top && (self.pause_menu_shown(frame) || self.loading_shown(frame)))
+            || self.cauldron_on_top_shown(frame)
+    }
+
     /// whether the Fiend's Cauldron is shown, frame as for pause_menu_shown.
     pub fn cauldron_shown(&self, frame: u64) -> bool {
         self.transform.cauldron_shown(frame)

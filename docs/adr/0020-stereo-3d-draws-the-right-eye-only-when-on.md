@@ -27,4 +27,6 @@ Accepted, 4 December 2026. Replaces One view's "the 3D settings are hidden and a
 - Every skip is a USA address that needs its rows in `kiu/analysis/eur-hooks.md` and `jpn-hooks.md`, and regenerated region tables, or the recompiled code is dropped.
 - Scenes the census did not trace (on-rails ground, cutscenes, Vs., the map, the Idol Toss, title and credits) may switch to the right eye elsewhere; the debug log finds them.
 - Acceptance for Single View: no switch to the right eye in any traced state, top captures byte-identical to today, and the headless kiutrace benchmark below today's 7.41 s.
+- A placed Screen counts as shown for 3 frames after it was last drawn, so the first frame or two after one opens can still show both eyes, and the last two or three after it closes stay flat.
+- In side by side and top and bottom the pointer over either eye's half maps to that eye's screens, but the Settings Window and other overlays are drawn once over the whole window, not once per eye.
 - High Refresh Mode interpolates both eyes while 3D is on, so 3D costs about twice the GPU work, as it should, and nothing extra while off.

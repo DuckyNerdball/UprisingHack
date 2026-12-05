@@ -72,10 +72,14 @@ pub(super) const RIGHT_EYE_PASSES: [RightEyePass; 8] = [
     RightEyePass { switched: 0x007EE610, resume: 0x007EE7A4, last_turn: None },
 ];
 
-/// whether the game builds only the left eye: the hooks are on and the 3D
-/// is off (the slider down, depth 0 included). Stereo 3D draws both.
+/// whether the game builds only the left eye: the hooks are on and either
+/// the 3D is off (the slider down, depth 0 included) or a Screen the port
+/// places on the top screen is shown. Those replay into the left eye only,
+/// so they stay flat in Stereo 3D for now (ADR 0020): the presenter shows
+/// the left eye's picture to both eyes. Stereo 3D draws both otherwise.
 pub fn active(system: &System) -> bool {
-    system.aim_mouse.is_some() && system.config.slider_3d <= 0.0
+    let Some(aim_mouse) = &system.aim_mouse else { return false };
+    system.config.slider_3d <= 0.0 || aim_mouse.placed_screen_shown(system.frames)
 }
 
 /// at EYE_SWITCH's entry: a switch to the right eye from a Right Eye Pass
@@ -205,6 +209,26 @@ mod tests {
         system.config.slider_3d = 0.0;
         apply(&mut system, EYE_SWITCH);
         assert_eq!(system.cpu.regs[15], 0x0099F4F0, "the setting switches at runtime");
+    }
+
+    /// Screens the port places on the top screen replay into the left eye
+    /// only, so they stay flat in Stereo 3D: Single View stays on while one
+    /// is shown, and the right eye is drawn again a few frames after.
+    #[test]
+    fn placed_screens_stay_flat_in_stereo_3d() {
+        let mut system = at_switch(0x0099F4C4, RIGHT);
+        system.config.slider_3d = 0.5;
+        system.frames = 100;
+        let aim_mouse = system.aim_mouse.as_mut().unwrap();
+        aim_mouse.pause_on_top = true;
+        aim_mouse.transform.mark_drawn(100, 0);
+        assert!(active(&system), "the pause menu is shown");
+        apply(&mut system, EYE_SWITCH);
+        assert_eq!(system.cpu.regs[15], 0x0099F4F0);
+        system.frames = 110;
+        system.cpu.regs[15] = EYE_SWITCH;
+        apply(&mut system, EYE_SWITCH);
+        assert_eq!(system.cpu.regs[15], EYE_SWITCH, "back in the battle, both eyes");
     }
 
     #[test]
