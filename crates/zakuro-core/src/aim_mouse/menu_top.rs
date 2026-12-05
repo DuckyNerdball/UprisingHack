@@ -3,6 +3,7 @@
 
 use super::*;
 use super::screen_transform::LayoutKind;
+use super::layer_rule::{Horizontal, Vertical};
 
 pub(super) const SCISSOR: u32 = 0x009164A8;
 pub(super) const SCISSOR_DONE: u32 = 0x00916580;
@@ -1176,14 +1177,40 @@ const CHAPTER_TITLE_SCALE: f32 = 0.8;
 /// The grey card's overhang past the picture and records.
 const CHAPTER_CARD_MARGIN: f32 = 4.0;
 
-/// Chapter Select's top layers at `width`: the band across the window, the
-/// words on its middle, the picture under them from the List's left edge,
-/// and the records level with the picture's middle, ending at the List's
-/// right edge. Picture and records share one scale, at most 1:1, that
-/// keeps them apart and the picture above the List.
-fn chapter_top(width: f32) -> [(usize, Placement); 6] {
+/// The rules the port's layout gives Chapter Select's band and words (ADR
+/// 0019, step 5), by key: the band across the window, its top and height
+/// kept; the name and the "Chapter N" label shrunk with the window up to
+/// CHAPTER_TITLE_SCALE, centred on their words' anchors across, the label
+/// over the name, down at the share of the room that keeps each anchor at
+/// its height at 400 and lifts it as they shrink. `kiu/menu-layout.toml`
+/// holds them; `the_committed_layout_is_the_index_keyed_one_by_name`
+/// checks they are these.
+pub fn chapter_band_and_words() -> [(&'static str, LayerRule); 3] {
+    let words = |from: [f32; 4], anchor: [f32; 2], y: f32| {
+        let size = [from[2] * CHAPTER_TITLE_SCALE, from[3] * CHAPTER_TITLE_SCALE];
+        let share = y / 240.0;
+        let anchor_y = (anchor[1] - from[1]) * CHAPTER_TITLE_SCALE;
+        let offset = [CHAPTER_TITLE_SCALE * (from[0] - anchor[0]) + size[0] * 0.5, size[1] * share - anchor_y];
+        LayerRule::new(Role::Information, Anchor { h: Horizontal::Centre, v: Vertical::Share(share) }, offset, size, ScaleMode::Fit, true)
+    };
     let at = |index: usize| CHAPTER_LAYERS[index].2;
-    let (title, picture, stats, band, board, label) = (at(CHAPTER_TITLE), at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BAND), at(CHAPTER_BOARD), at(CHAPTER_LABEL));
+    [
+        ("title", words(at(CHAPTER_TITLE), CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
+        ("band", LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [0.0, CHAPTER_BAND_TO[0]], [400.0, CHAPTER_BAND_TO[1]], ScaleMode::Fixed, true)),
+        ("label", words(at(CHAPTER_LABEL), CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
+    ]
+}
+
+/// Chapter Select's List Driver at `width`: the picture under the band from
+/// the List's left edge, and the records level with the picture's middle,
+/// ending at the List's right edge, sharing one scale, at most 1:1, that
+/// keeps them apart and the picture above the List; the grey card behind
+/// them. They follow how many Rows of the scrolling Row strip fit, which
+/// no rule can say. The band and the words have rules
+/// (`chapter_band_and_words`).
+fn chapter_top(width: f32) -> [(usize, Placement); 3] {
+    let at = |index: usize| CHAPTER_LAYERS[index].2;
+    let (picture, stats, board) = (at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BOARD));
     let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
     let fit = chapter_slots(width, 0, 0.0).1 as f32;
     let (left, right) = (CHAPTER_ROW_GAP, fit * (size[0] + CHAPTER_ROW_GAP));
@@ -1196,11 +1223,6 @@ fn chapter_top(width: f32) -> [(usize, Placement); 6] {
     let picture_to = [left - (CHAPTER_ART[0] - picture[0]) * scale, band_bottom + (picture[1] - CHAPTER_ART[1]) * scale + 2.0, picture[2] * scale, picture[3] * scale];
     let middle = picture_to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture[1]) * scale;
     let stats_to = [right - stats[2] * scale, middle - (CHAPTER_RECORDS_MIDDLE - stats[1]) * scale, stats[2] * scale, stats[3] * scale];
-    // The words shrink with the window up to CHAPTER_TITLE_SCALE, the
-    // label over the name, both anchored on the window's middle.
-    let fit_title = (width / 400.0).min(1.0) * CHAPTER_TITLE_SCALE;
-    let words = |from: [f32; 4], anchor: [f32; 2], y: f32| Placement { from, to: [
-        width * 0.5 - (anchor[0] - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title] };
     // The card runs from the window's left edge to just past the records,
     // and from just above the picture to just below it and the records. The
     // 3DS board is part of the paper stretched behind everything, so the
@@ -1211,11 +1233,8 @@ fn chapter_top(width: f32) -> [(usize, Placement); 6] {
     let card_right = (right + CHAPTER_CARD_MARGIN).max((board[0] + board[2]) * width / 400.0 + CHAPTER_CARD_MARGIN).min(width);
     let board_to = [0.0, card_top, card_right, card_bottom - card_top];
     [
-        (CHAPTER_TITLE, words(title, CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
-        (CHAPTER_LABEL, words(label, CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
         (CHAPTER_PICTURE, Placement { from: picture, to: picture_to }),
         (CHAPTER_STATS, Placement { from: stats, to: stats_to }),
-        (CHAPTER_BAND, Placement { from: band, to: [0.0, CHAPTER_BAND_TO[0], width, CHAPTER_BAND_TO[1]] }),
         (CHAPTER_BOARD, Placement { from: board, to: board_to }),
     ]
 }
@@ -4282,12 +4301,43 @@ mod tests {
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
     }
 
+    /// the band's and the words' rules place them where `chapter_top` did
+    /// before ADR 0019's step 5, at every width from 4:3 to 32:9.
+    #[test]
+    fn chapter_band_and_words_rules_place_them_as_before() {
+        let ruled = chapter_band_and_words();
+        let rule = |key: &str| ruled.iter().find(|&&(kept, _)| kept == key).unwrap().1;
+        for width in (320..=853).map(|width| width as f32) {
+            // as chapter_top placed them
+            let fit_title = (width / 400.0).min(1.0) * CHAPTER_TITLE_SCALE;
+            let words = |from: [f32; 4], anchor: [f32; 2], y: f32| [
+                width * 0.5 - (anchor[0] - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title];
+            let at = |index: usize| CHAPTER_LAYERS[index].2;
+            for (key, want) in [
+                ("title", words(at(CHAPTER_TITLE), CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
+                ("label", words(at(CHAPTER_LABEL), CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
+                ("band", [0.0, CHAPTER_BAND_TO[0], width, CHAPTER_BAND_TO[1]]),
+            ] {
+                let got = rule(key).resolve(width);
+                assert!(want.iter().zip(got).all(|(a, b)| (a - b).abs() < 1e-3), "{key} at {width}: {want:?} {got:?}");
+            }
+        }
+    }
+
     #[test]
     fn chapter_top_lines_the_picture_and_records_up_with_the_list() {
         // 5:3, 16:9, 21:9 and a 3:1 window like a single-screen widescreen one
         for width in [400.0, 426.6667, 560.0, 700.0] {
             let places = chapter_top(width);
-            let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1;
+            // the band and the words by their rules
+            let ruled = chapter_band_and_words();
+            let rule = |key: &str| ruled.iter().find(|&&(kept, _)| kept == key).unwrap().1;
+            let place = |index: usize| match index {
+                CHAPTER_TITLE => Placement { from: CHAPTER_LAYERS[index].2, to: rule("title").resolve(width) },
+                CHAPTER_LABEL => Placement { from: CHAPTER_LAYERS[index].2, to: rule("label").resolve(width) },
+                CHAPTER_BAND => Placement { from: CHAPTER_LAYERS[index].2, to: rule("band").resolve(width) },
+                _ => places.iter().find(|&&(at, _)| at == index).unwrap().1,
+            };
             let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
             let (slots, fit) = chapter_slots(width, 26, 0.0);
             let list = [slots[0].1[0], slots[fit - 1].1[0] + size[0], CHAPTER_ROW_BOTTOM - size[1]];

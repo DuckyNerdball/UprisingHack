@@ -219,6 +219,48 @@ scale = "Fit"
 screen = "Chapter Select"
 
 [[screens.layers]]
+key = "title"
+role = "Information"
+anchor = "share:0.22916667-centre"
+offset = [
+    0.00079345703,
+    -11.694133,
+]
+size = [
+    186.52,
+    40.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "band"
+role = "Decoration"
+anchor = "top-span"
+offset = [
+    0.0,
+    18.0,
+]
+size = [
+    400.0,
+    50.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "label"
+role = "Information"
+anchor = "share:0.12916666-centre"
+offset = [
+    -0.005596161,
+    -14.925335,
+]
+size = [
+    77.44,
+    40.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "back"
 role = "Control"
 anchor = "share:0.9814473-share:0.0134539325"

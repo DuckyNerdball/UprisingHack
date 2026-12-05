@@ -667,22 +667,45 @@ fn main() {
                 mouse.set_ruled_rule_named("Pause", key, zakuro_core::aim_mouse::LayerRule { visible: num(2) != 0, ..rule });
             }
             "layerrule" | "layervisible" => {
-                // layerrule <screen> <key> <anchor> <x> <y> <width> <height> [scale]
+                // layerrule <screen> <key> <anchor> <x> <y> <width> <height> [scale] [role]
                 // layervisible <screen> <key> <0|1>
-                // a Rust-placed Screen's Layer by key (ADR 0019, step 5):
-                // loading, dialog, or its GLOSSARY.md name with _ for spaces
+                // a Layer by key (ADR 0019, step 5), of a Rust-placed Screen
+                // (pause, loading, dialog, cauldron) or a Scripted Menu, by
+                // its GLOSSARY.md name with _ for spaces
+                use zakuro_core::aim_mouse::{scripted_layer_keys, scripted_layer_roles, scripted_screen_named, Role};
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 let screen = ruled_screen(words.get(1).copied().expect("a Screen"));
                 let key = words.get(2).copied().expect("a Layer key");
-                let rule = mouse.ruled_rule_named(&screen, key).unwrap_or_else(|| panic!("{screen} has no Layer {key:?}"));
+                // a Scripted Menu's: its rule, else where the port puts it
+                let scripted = mouse.ruled_rule_named(&screen, key).is_none().then(|| scripted_screen_named(&screen)).flatten().map(|at| {
+                    let part = scripted_layer_keys(at).iter().position(|kept| kept == key).unwrap_or_else(|| panic!("{screen} has no Layer {key:?}"));
+                    (at, part)
+                });
+                let rule = match scripted {
+                    Some((at, part)) => mouse.editor_overrides().into_iter().find(|&(kept, index, _)| (kept, index) == (at, part)).map(|(.., rule)| rule)
+                        .unwrap_or_else(|| {
+                            let role = scripted_layer_roles(at).get(part).copied().unwrap_or(Role::Control);
+                            zakuro_core::aim_mouse::LayerRule::new(role, zakuro_core::aim_mouse::Anchor::TOP_LEFT, [0.0; 2], [1.0; 2], zakuro_core::aim_mouse::ScaleMode::Fit, true)
+                        }),
+                    None => mouse.ruled_rule_named(&screen, key).unwrap_or_else(|| panic!("{screen} has no Layer {key:?}")),
+                };
                 let rule = if words[0] == "layervisible" {
                     zakuro_core::aim_mouse::LayerRule { visible: num(3) != 0, ..rule }
                 } else {
                     let anchor: zakuro_core::aim_mouse::Anchor = words[3].to_owned().try_into().expect("an anchor such as top-left");
                     let scale = words.get(8).map_or(rule.scale, |scale| scale.replace('_', " ").try_into().expect("a Scale Mode"));
-                    zakuro_core::aim_mouse::LayerRule::new(rule.role, anchor, [float(4), float(5)], [float(6), float(7)], scale, rule.visible)
+                    let role = words.get(9).map_or(rule.role, |name| Role::ALL.into_iter().find(|role| role.name() == *name).expect("a Role"));
+                    zakuro_core::aim_mouse::LayerRule::new(role, anchor, [float(4), float(5)], [float(6), float(7)], scale, rule.visible)
                 };
-                mouse.set_ruled_rule_named(&screen, key, rule);
+                match scripted {
+                    Some((at, part)) => {
+                        let mut overrides = mouse.editor_overrides();
+                        overrides.retain(|&(kept, index, _)| (kept, index) != (at, part));
+                        overrides.push((at, part, rule));
+                        mouse.set_editor_overrides(overrides);
+                    }
+                    None => { mouse.set_ruled_rule_named(&screen, key, rule); }
+                }
             }
             "dialogvisible" => {
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
