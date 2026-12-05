@@ -79,6 +79,8 @@
 //!                                 each frame, or release it (a short press clicks, a hold or move touches)
 //!   wheel <rows> [columns]        scroll the hovered menu; positive down/right (columns is Shift+wheel)
 //!   shown                         print what Zakuro's hooks see shown: a battle, the pause menu, the Fiend's Cauldron
+//!   syncrows [0|1]                as the frontend does each frame for the generated Rows: with a value, give
+//!                                 Show FPS it; without, print whether the game changed it since the last look and the value
 //!   pctoggles <0|1> x4            give the PC page its four On/Off Rows' host values, from the top;
 //!                                 shown prints whether the page is up and what the player changed
 //!   expectpc <page> <opened> [r1 r2 r3 r4]  assert whether the PC page is up, whether its More asked for the
@@ -567,6 +569,16 @@ fn main() {
                 let frames = system.frames;
                 println!("battle {} pause {} cauldron {} menus {} part {:08X?}", aim_mouse.in_battle(frames), aim_mouse.pause_menu_shown(frames), aim_mouse.cauldron_shown(frames), aim_mouse.menus_on_top_shown(frames), aim_mouse.hovered_menu_part());
                 println!("active {:?}", aim_mouse.active_screen(frames));
+            }
+            "syncrows" => {
+                let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
+                match words.get(1) {
+                    Some(value) => aim_mouse.row_settings.show_fps = *value != "0",
+                    None => {
+                        let changed = aim_mouse.take_changed_row_settings();
+                        println!("rows changed {} show_fps {}", changed.is_some(), aim_mouse.row_settings.show_fps);
+                    }
+                }
             }
             "parts" => {
                 let owner = read32(&mut system, num(1) + 0x30);
