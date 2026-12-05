@@ -41,7 +41,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Main Menu | ✅ | ✅ | ✅ | ? | StreetPass/Together/AR out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
-| Controls | ✅ | ✅ | ✅ | ? | More Controls shows four Rows at a time when it overflows. The Outline follows pad and keyboard navigation. The wheel and scrollbar move the List, with Try It! below it. |
+| Controls | ✅ | ✅ | ✅ | ? | More Controls includes Show FPS and shows four Rows at a time when it overflows. The Outline follows pad and keyboard navigation. The wheel and scrollbar move the List, with Try It! below it. |
 | Reticle/Camera | ☐ | ✅ | ✅ | ☐ | No layers. |
 | Subtitles | ☐ | ✅ | ✅ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | |

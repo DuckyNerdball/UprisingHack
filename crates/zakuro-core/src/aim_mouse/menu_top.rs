@@ -2028,20 +2028,32 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
     };
     let record = system.cpu.regs[0];
     let hash = read_word(system, record + 0xc);
-    let Some(mouse) = system.aim_mouse.as_ref().filter(|mouse| mouse.menus_on_top) else { return };
-    let Some((screen, ..)) = mouse.menu_screen else { return };
-    let available = |part: &Part| if screen == 5 {
-        // Selecting a linked Row can bring it into the window.
-        part.visible && mouse.menu_top.on_page(part)
+    let Some(mouse) = system.aim_mouse.as_ref() else { return };
+    let target = if mouse.menus_on_top {
+        let Some((screen, ..)) = mouse.menu_screen else { return };
+        let available = |part: &Part| if screen == 5 {
+            // Selecting a linked Row can bring it into the window.
+            part.visible && mouse.menu_top.on_page(part)
+        } else {
+            mouse.menu_top.enabled(part)
+        };
+        let Some(from) = mouse.menu_top.parts.iter().position(|part|
+            available(part) && !part.top && part.model.and_then(button_hash) == Some(hash)) else { return };
+        let Some(link) = mouse.navigation_links.iter().find(|link|
+            link.screen == screen && link.from == from && link.direction == direction) else { return };
+        let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| available(part))
+            .and_then(|part| part.model).and_then(button_hash) else { return };
+        target
     } else {
-        mouse.menu_top.enabled(part)
+        // The generated Row is parked below the native bottom screen.
+        let neighbor = match pc {
+            0x00293848 => "guide",
+            0x002938CC => "lead",
+            _ => return,
+        };
+        if read_word(system, record + slot.unwrap()) != name_hash(GENERATED_ROWS[0].body) { return; }
+        name_hash(neighbor)
     };
-    let Some(from) = mouse.menu_top.parts.iter().position(|part|
-        available(part) && !part.top && part.model.and_then(button_hash) == Some(hash)) else { return };
-    let Some(link) = mouse.navigation_links.iter().find(|link|
-        link.screen == screen && link.from == from && link.direction == direction) else { return };
-    let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| available(part))
-        .and_then(|part| part.model).and_then(button_hash) else { return };
     // The graph is a bounded circular list; each node owns its current name
     // at +0xc and its next/previous pointers at +4/+8.
     let mut at = record;

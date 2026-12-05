@@ -58,6 +58,12 @@ impl std::fmt::Debug for Layered {
     }
 }
 
+/// An in-memory edit to stock files, below any changes made by Mods.
+pub struct StockEdit<'a> {
+    pub paths: &'a [&'a str],
+    pub apply: fn(&[u8]) -> Result<Vec<u8>, FsError>,
+}
+
 impl Layered {
     /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
     pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
@@ -67,6 +73,10 @@ impl Layered {
     /// romfs w/ the mods in dirs over it, the lowest first: a higher mod's file wins,
     /// then every mod's patches go on top lowest first, and a stub takes a file from the mods under it
     pub fn stack(romfs: &RomFs, image: &[u8], dirs: &[&Path]) -> Result<Option<Layered>, FsError> {
+        Self::stack_with_edit(romfs, image, dirs, None)
+    }
+
+    pub fn stack_with_edit(romfs: &RomFs, image: &[u8], dirs: &[&Path], edit: Option<&StockEdit<'_>>) -> Result<Option<Layered>, FsError> {
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
@@ -80,6 +90,22 @@ impl Layered {
             let patches = dir.join("romfs_ext");
             if patches.is_dir() {
                 tree.patch(&patches, content, rank, (romfs, image), &mut changes)?;
+            }
+        }
+        if let Some(edit) = edit {
+            for &path in edit.paths {
+                let Some((dir, name)) = path.rsplit_once('/') else { continue };
+                let at = dir.split('/').try_fold(content, |at, name| tree.find_dir(at, name));
+                let Some(leaf) = at.and_then(|at| tree.find_file(at, name)) else { continue };
+                if tree.leaves[leaf].modded.is_some() { continue; }
+                match tree.data(leaf, (romfs, image)).and_then(|data| (edit.apply)(&data)) {
+                    Ok(bytes) => {
+                        tree.leaves[leaf].size = bytes.len() as u64;
+                        tree.leaves[leaf].modded = Some(Source::Memory(bytes));
+                        changes.patched += 1;
+                    }
+                    Err(error) => log::warn!("stock RomFS edit of {path}: {error}"),
+                }
             }
         }
         if !changes.any() {
@@ -449,6 +475,24 @@ mod tests {
         let entry = romfs.lookup(path).ok()?;
         let start = romfs.file_data_offset(&entry) as usize;
         Some(image[start..start + entry.data_size as usize].to_vec())
+    }
+
+    #[test]
+    fn a_stock_edit_works_without_mods_and_respects_mod_replacements_and_stubs() {
+        let path = "us/menu/190.zrc";
+        let image = game(&[(path, b"stock")]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let edit = StockEdit { paths: &[path], apply: |data| Ok([data, b" with Show FPS"].concat()) };
+        let apply = |dirs| Layered::stack_with_edit(&romfs, &image, dirs, Some(&edit)).unwrap().unwrap();
+        assert_eq!(file(&whole(&apply(&[]), &image), path).as_deref(), Some(b"stock with Show FPS".as_slice()));
+
+        let mods = folder("stock-edit");
+        let dirs: [&Path; 1] = [&mods];
+        put(&mods, "romfs/us/menu/190.zrc", b"modded");
+        assert_eq!(file(&whole(&apply(&dirs), &image), path).as_deref(), Some(b"modded".as_slice()));
+        put(&mods, "romfs_ext/us/menu/190.zrc.stub", b"");
+        assert_eq!(file(&whole(&apply(&dirs), &image), path), None);
+        std::fs::remove_dir_all(mods).unwrap();
     }
 
     #[test]

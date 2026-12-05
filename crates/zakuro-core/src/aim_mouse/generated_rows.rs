@@ -25,6 +25,41 @@
 //!   way, one call each, coming back to `REDRAWN` between them.
 use super::*;
 
+pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = zakuro_fs::layered::StockEdit {
+    paths: &[
+        "us/menu/190.zrc", "us_es/menu/190.zrc", "us_fr/menu/190.zrc",
+        "eu/menu/190.zrc", "eu_de/menu/190.zrc", "eu_es/menu/190.zrc", "eu_fr/menu/190.zrc", "eu_it/menu/190.zrc",
+        "jp/menu/190.zrc",
+    ],
+    apply: add_show_fps,
+};
+
+fn add_show_fps(bytes: &[u8]) -> Result<Vec<u8>, zakuro_fs::FsError> {
+    use zakuro_fs::menu::{self, Menu, RowCopy};
+
+    let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
+    let mut menu = Menu::read(bytes)?;
+    let (_, textures) = menu::textures_read(menu.file("bind", "00.bcres").ok_or_else(invalid)?)?;
+    let mut atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
+        && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, 32768))
+        .ok_or_else(invalid)?.pixels;
+    // The Guide Arrow label is the left 19 tiles of four rows of 8×8 L4
+    // tiles. The On/Off art to its right belongs to the localized archive.
+    const LABEL_TILES: usize = 19 * 32;
+    const ROW_TILES: usize = 32 * 32;
+    let label = include_bytes!("../../../../kiu/branding/show-fps.a4");
+    for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
+        let start = (16 + row) * ROW_TILES;
+        atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
+    }
+    let generated = &menu_top::GENERATED_ROWS[0];
+    menu.add_row(&RowCopy {
+        source: "guide", name: generated.body, model: generated.model,
+        texture: "MenOptionPcRow000000000000", hint: None, toward: Some(("lead", 5.0)), atlas: Some(atlas),
+    })?;
+    Ok(menu.zrc())
+}
+
 pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
 pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
 pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;

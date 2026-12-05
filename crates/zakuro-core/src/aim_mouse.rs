@@ -11,6 +11,7 @@ mod idol_view;
 mod command_lists;
 mod menu_top;
 mod generated_rows;
+pub(crate) use generated_rows::MORE_CONTROLS_EDIT;
 pub use generated_rows::RowSettings;
 mod screen_transform;
 mod script_fades;
