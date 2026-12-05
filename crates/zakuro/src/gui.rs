@@ -127,7 +127,7 @@ fn texture(id: TextureId) -> u64 {
 
 /// egui's own fonts, then extra ones to fall back on for what they lack
 /// game names come in Japanese, Korean and Chinese, egui's fonts have none of those chars and drew them as boxes (tofu)
-fn fonts(extra: Vec<Vec<u8>>) -> egui::FontDefinitions {
+pub(crate) fn fonts(extra: Vec<Vec<u8>>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     for (i, font) in extra.into_iter().enumerate() {
         let name = format!("system {i}");
@@ -140,7 +140,7 @@ fn fonts(extra: Vec<Vec<u8>>) -> egui::FontDefinitions {
 }
 
 /// the system's fonts for Japanese, Korean and Chinese, the first one there of each kind that has the kind's chars
-fn system_fonts() -> Vec<Vec<u8>> {
+pub(crate) fn system_fonts() -> Vec<Vec<u8>> {
     font_candidates()
         .into_iter()
         .filter_map(|(character, paths)| first_drawing(character, paths.iter().filter_map(|path| std::fs::read(path).ok())))

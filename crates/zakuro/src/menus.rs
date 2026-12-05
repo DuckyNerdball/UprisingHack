@@ -228,6 +228,30 @@ struct LayerListResponse {
     redo: bool,
 }
 
+/// the layout editor's panel as the canvas left it this frame, for the
+/// popped-out window to show.
+struct PendingPanel {
+    layers: Vec<(String, [f32; 4])>,
+    visibility: Vec<bool>,
+    navigation_controls: Vec<(usize, [Option<usize>; 4])>,
+    navigation_directions: [bool; 4],
+    folders: Vec<EditorFolder>,
+    before: EditorSnapshot,
+    edited: bool,
+    undo: bool,
+    redo: bool,
+}
+
+/// what the panel did this frame.
+#[derive(Default)]
+struct PanelResponse {
+    list: LayerListResponse,
+    navigation: NavigationEditorResponse,
+    edited: bool,
+    save: bool,
+    export: bool,
+}
+
 /// what the frame rate over the game reads: the game's own frames a second,
 /// or, in High Refresh Mode, the host's pictures and the game's frames
 /// apart so dropped pictures and dropped frames can be told apart.
@@ -303,6 +327,12 @@ pub struct Menus {
     pub width_problems: Option<Vec<zakuro_core::aim_mouse::layout_check::Problem>>,
     /// whether the selected layer's outlines at the other named widths show.
     pub onion_skin: bool,
+    /// the layout editor's panel is in a window of its own, beside the game's.
+    pub editor_popped: bool,
+    /// the panel's part of this frame, waiting for that window's pass.
+    editor_pending: Option<PendingPanel>,
+    /// arrow keys pressed in that window, nudging the selection next frame.
+    editor_nudge: Option<[f32; 2]>,
     /// the selected layer's boxes at the named widths, for the onion skin.
     pub editor_onion: Vec<(f32, [f32; 4])>,
     /// each Scripted Menu layer's own rule (none: not edited), and the rule
@@ -896,6 +926,7 @@ impl Menus {
             // closing the editor shows the window's own width again
             self.preview_width = None;
             self.width_problems = None;
+            self.editor_pending = None;
             return NavigationEditorResponse::default();
         }
         // an index and a box belong to the layer list they were picked from
@@ -973,6 +1004,8 @@ impl Menus {
             // a drag or nudge began: one edit to undo
             let mut started = false;
             let adding = ctx.input(|input| input.modifiers.command || input.modifiers.shift);
+            // arrows pressed in the popped-out window, already stepped
+            let window_nudge = self.editor_nudge.take();
             // below the windows, so their lists and buttons keep the pointer
             egui::Area::new(egui::Id::new("layout canvas")).order(egui::Order::Background).fixed_pos(area.min).show(ctx, |ui| {
                 let (canvas, response) = ui.allocate_exact_size(area.size(), egui::Sense::click_and_drag());
@@ -1118,6 +1151,7 @@ impl Menus {
                         let by = [pressed(egui::Key::ArrowRight) - pressed(egui::Key::ArrowLeft), pressed(egui::Key::ArrowDown) - pressed(egui::Key::ArrowUp)];
                         (by, if input.modifiers.shift { 10.0 } else { 1.0 })
                     });
+                    let (by, step) = match window_nudge { Some(by) if by != [0.0, 0.0] => (by, 1.0), _ => (by, step) };
                     if by != [0.0, 0.0] {
                         let start: Vec<_> = group.iter().filter(|&&index| shown(index)).map(|&index| (index, layers[index].1)).collect();
                         moved = dragged(&start, [by[0] * step, by[1] * step], false);
@@ -1137,65 +1171,136 @@ impl Menus {
             // the Layer draws)
             if let Some((index, rule, to)) = dropped { actions.extend([Action::EditorLayerRule(index, Some(rule)), Action::EditorLayer(index, to)]); }
         }
-        let mut list = LayerListResponse::default();
-        {
-            let mut window_open = true;
-            let mut save = false;
-            let mut export = false;
-            let mut navigation = NavigationEditorResponse::default();
-            #[cfg(test)]
-            let mut open_texture = None;
-            let room = (ctx.content_rect().height() - 150.0).clamp(120.0, 420.0);
-            let mut tools_edited = false;
-            egui::Window::new("Menu editor").id(egui::Id::new("menu_editor")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
-                self.preview_widths(ui);
-                ui.label(if layers.is_empty() { "Open a Scripted Menu or the Pause menu to edit its layout." } else { "Select a layer on the canvas to move or resize it." });
-                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                    if !layers.is_empty() {
-                        tools_edited |= self.inspector(ui, &layers, actions);
-                        tools_edited |= self.arrange(ui, &layers, &visibility, actions);
-                    }
-                    list = self.editor_layer_list(ui, &layers, &visibility, &mut folders, actions);
-                    navigation = navigation_editor(ui, &layers, &navigation_controls, navigation_directions, self.editor_layer, actions);
-                    if !layers.is_empty() { self.width_check(ui, actions); }
-                });
-                if !layers.is_empty() {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Save layout").on_hover_text("Write the moved and hidden layers, folders and navigation links to menu-layout.toml.").clicked() {
-                            save = true;
-                        }
-                        if ui.button("Export layers").clicked() {
-                            export = true;
-                        }
-                        let texture = ui.add_enabled(self.editor_layer.is_some(), egui::Button::new("Open texture"))
-                            .on_hover_text("Write the selected layer's textures into the texture pack folder at 4x and open them. Exporting over one shows it in the game straight away.")
-                            .on_disabled_hover_text("Select a layer to open its textures.");
-                        if texture.clicked() {
-                            if let Some(index) = self.editor_layer { actions.push(Action::EditorOpenTexture(index)); }
-                        }
-                        #[cfg(test)]
-                        { open_texture = Some(texture); }
-                    });
-                }
-            });
-            if !window_open { self.editor_open = false; }
-            #[cfg(test)]
-            {
-                navigation.visibility = std::mem::take(&mut list.boxes);
-                navigation.new_folder = list.new_folder.take();
-                navigation.open_texture = open_texture;
-            }
-            if export {
-                self.message = Some(match export_layers(&layers, &visibility) {
-                    Ok(()) => "Wrote editor-layers-export.txt".to_owned(),
-                    Err(error) => format!("Could not write editor-layers-export.txt: {error}"),
-                });
-            }
-            self.editor_history(before, folders, edited || list.edited || tools_edited, undo || list.undo, redo || list.redo, actions);
-            if save { actions.push(Action::SaveLayout); }
-            navigation
+        if self.editor_popped {
+            // the panel's own window shows it, after this pass
+            self.editor_pending = Some(PendingPanel { layers, visibility, navigation_controls, navigation_directions, folders, before, edited, undo, redo });
+            return NavigationEditorResponse::default();
         }
+        self.editor_pending = None;
+        let mut window_open = true;
+        let room = (ctx.content_rect().height() - 150.0).clamp(120.0, 420.0);
+        let mut panel = PanelResponse::default();
+        egui::Window::new("Menu editor").id(egui::Id::new("menu_editor")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
+            panel = self.editor_panel(ui, &layers, &visibility, &navigation_controls, navigation_directions, &mut folders, room, actions);
+        });
+        if !window_open { self.editor_open = false; }
+        self.finish_panel(panel, &layers, &visibility, before, folders, edited, undo, redo, actions)
+    }
+
+    /// the popped-out editor window's pass: the panel the canvas left this
+    /// frame, with the window's own shortcuts.
+    pub fn editor_window(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(PendingPanel { layers, visibility, navigation_controls, navigation_directions, mut folders, before, edited, mut undo, mut redo }) = self.editor_pending.take() else {
+            ui.label("Open a Scripted Menu or the Pause menu to edit its layout.");
+            if ui.button("Dock").on_hover_text("Put the editor back over the game.").clicked() { self.editor_popped = false; }
+            return actions;
+        };
+        let ctx = ui.ctx().clone();
+        if !ctx.text_edit_focused() {
+            ctx.input_mut(|input| {
+                let shortcut = |modifiers, key| egui::KeyboardShortcut::new(modifiers, key);
+                let again = input.consume_shortcut(&shortcut(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))
+                    || input.consume_shortcut(&shortcut(egui::Modifiers::COMMAND, egui::Key::Y));
+                redo |= again;
+                undo |= !again && input.consume_shortcut(&shortcut(egui::Modifiers::COMMAND, egui::Key::Z));
+                // the arrow keys nudge the selection here too, Shift by ten
+                let pressed = |key| input.key_pressed(key) as i32 as f32;
+                let by = [pressed(egui::Key::ArrowRight) - pressed(egui::Key::ArrowLeft), pressed(egui::Key::ArrowDown) - pressed(egui::Key::ArrowUp)];
+                let step = if input.modifiers.shift { 10.0 } else { 1.0 };
+                if by != [0.0, 0.0] { self.editor_nudge = Some([by[0] * step, by[1] * step]); }
+            });
+        }
+        let room = (ui.available_height() - 60.0).max(120.0);
+        let panel = self.editor_panel(ui, &layers, &visibility, &navigation_controls, navigation_directions, &mut folders, room, &mut actions);
+        self.finish_panel(panel, &layers, &visibility, before, folders, edited, undo, redo, &mut actions);
+        actions
+    }
+
+    /// the panel's controls: Preview Width, the inspector, the layer list,
+    /// navigation, Check all widths and the buttons along its foot.
+    #[allow(clippy::too_many_arguments)]
+    fn editor_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        layers: &[(String, [f32; 4])],
+        visibility: &[bool],
+        navigation_controls: &[(usize, [Option<usize>; 4])],
+        navigation_directions: [bool; 4],
+        folders: &mut Vec<EditorFolder>,
+        room: f32,
+        actions: &mut Vec<Action>,
+    ) -> PanelResponse {
+        let mut panel = PanelResponse::default();
+        self.preview_widths(ui);
+        ui.label(if layers.is_empty() { "Open a Scripted Menu or the Pause menu to edit its layout." } else { "Select a layer on the canvas to move or resize it." });
+        egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+            if !layers.is_empty() {
+                panel.edited |= self.inspector(ui, layers, actions);
+                panel.edited |= self.arrange(ui, layers, visibility, actions);
+            }
+            panel.list = self.editor_layer_list(ui, layers, visibility, folders, actions);
+            panel.navigation = navigation_editor(ui, layers, navigation_controls, navigation_directions, self.editor_layer, actions);
+            if !layers.is_empty() { self.width_check(ui, actions); }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if !layers.is_empty() {
+                if ui.button("Save layout").on_hover_text("Write the moved and hidden layers, folders and navigation links to menu-layout.toml.").clicked() {
+                    panel.save = true;
+                }
+                if ui.button("Export layers").clicked() {
+                    panel.export = true;
+                }
+                let texture = ui.add_enabled(self.editor_layer.is_some(), egui::Button::new("Open texture"))
+                    .on_hover_text("Write the selected layer's textures into the texture pack folder at 4x and open them. Exporting over one shows it in the game straight away.")
+                    .on_disabled_hover_text("Select a layer to open its textures.");
+                if texture.clicked() {
+                    if let Some(index) = self.editor_layer { actions.push(Action::EditorOpenTexture(index)); }
+                }
+                #[cfg(test)]
+                { panel.navigation.open_texture = Some(texture); }
+            }
+            let (label, hover) = if self.editor_popped {
+                ("Dock", "Put the editor back over the game.")
+            } else {
+                ("Pop out", "Move the editor into a window of its own, which can sit beside the game or on another screen.")
+            };
+            if ui.button(label).on_hover_text(hover).clicked() { self.editor_popped = !self.editor_popped; }
+        });
+        panel
+    }
+
+    /// after the panel: export, the undo history and Save layout.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_panel(
+        &mut self,
+        panel: PanelResponse,
+        layers: &[(String, [f32; 4])],
+        visibility: &[bool],
+        before: EditorSnapshot,
+        folders: Vec<EditorFolder>,
+        edited: bool,
+        undo: bool,
+        redo: bool,
+        actions: &mut Vec<Action>,
+    ) -> NavigationEditorResponse {
+        #[cfg(test)]
+        let mut panel = panel;
+        #[cfg(test)]
+        {
+            panel.navigation.visibility = std::mem::take(&mut panel.list.boxes);
+            panel.navigation.new_folder = panel.list.new_folder.take();
+        }
+        if panel.export {
+            self.message = Some(match export_layers(layers, visibility) {
+                Ok(()) => "Wrote editor-layers-export.txt".to_owned(),
+                Err(error) => format!("Could not write editor-layers-export.txt: {error}"),
+            });
+        }
+        self.editor_history(before, folders, edited || panel.list.edited || panel.edited, undo || panel.list.undo, redo || panel.list.redo, actions);
+        if panel.save { actions.push(Action::SaveLayout); }
+        panel.navigation
     }
 
     /// Preview Width: the named top widths and the window's own, and the
@@ -3118,6 +3223,33 @@ mod tests {
         editor.modifiers = egui::Modifiers::SHIFT;
         let actions = editor.frame(vec![key(egui::Key::ArrowUp, egui::Modifiers::SHIFT)]);
         assert_eq!(editor_move(&actions), Some((0, [31.0, 0.0, 80.0, 40.0])), "{actions:?}");
+    }
+
+    /// popped out, the canvas stays over the game while the panel runs in
+    /// its own window: its arrow keys nudge the selection, and Dock brings
+    /// the panel back.
+    #[test]
+    fn a_popped_out_editor_keeps_the_canvas_and_its_keys_nudge() {
+        let mut editor = Editor::new(vec![layer("book #0", [10.0, 10.0, 80.0, 40.0])], [500.0, 0.0, 400.0, 240.0]);
+        editor.menus.editor_popped = true;
+        editor.menus.editor_layer = Some(0);
+        editor.menus.editor_group = vec![0];
+        editor.frame(Vec::new());
+        assert!(editor.menus.editor_pending.is_some(), "the panel waits for its own window");
+        // the editor window's pass, with an arrow key pressed there
+        let panel = egui::Context::default();
+        let key = egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::default() };
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 640.0))), events: vec![key], ..Default::default() };
+        let menus = &mut editor.menus;
+        panel.run_ui(input, |ui| { menus.editor_window(ui); }).drop_without_applying_deltas();
+        assert!(editor.menus.editor_pending.is_none(), "the window took the panel");
+        let actions = editor.frame(Vec::new());
+        assert_eq!(editor_move(&actions), Some((0, [11.0, 10.0, 80.0, 40.0])), "{actions:?}");
+        // Dock: the panel is over the game again
+        editor.menus.editor_popped = false;
+        editor.frame(Vec::new());
+        editor.frame(Vec::new());
+        assert!(editor.menus.editor_pending.is_none(), "docked, the panel is drawn over the game");
     }
 
     /// dragging one layer of a linked folder drags the whole folder.

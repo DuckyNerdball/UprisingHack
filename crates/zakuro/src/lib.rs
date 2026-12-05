@@ -7,6 +7,7 @@ mod bindings;
 mod camera;
 mod cli;
 mod gamepad;
+mod editor_window;
 mod gui;
 mod gyro;
 mod input;
@@ -21,6 +22,7 @@ mod present;
 mod recompile;
 mod report;
 mod settings;
+mod soft_raster;
 mod compiler;
 
 use std::path::{Path, PathBuf};
@@ -571,6 +573,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         adopting_dump: false,
         moving: None,
         gui: None,
+        editor_window: None,
+        editor_place: editor_window::EditorPlace::default(),
         backend: None,
         window: None,
         audio: None,
@@ -962,6 +966,10 @@ struct App {
     /// the Move Data Window's copy, on a thread of its own
     moving: Option<std::thread::JoinHandle<Result<(), move_data::Failure>>>,
     gui: Option<Gui>,
+    /// the layout editor's panel popped out into a window of its own, and
+    /// where it was last this run.
+    editor_window: Option<editor_window::EditorWindow>,
+    editor_place: editor_window::EditorPlace,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
     // which on Wayland does a protocol round trip against the window's wl_surface
@@ -1350,7 +1358,18 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // the popped-out layout editor's own window: its events are its panel's, and F2 closes the editor from it too
+        if let Some(editor) = self.editor_window.as_mut().filter(|editor| editor.id() == id) {
+            if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+                if key.state == ElementState::Pressed && !key.repeat && key.physical_key == PhysicalKey::Code(KeyCode::F2) {
+                    self.menus.editor_open = false;
+                    return;
+                }
+            }
+            editor.event(&event);
+            return;
+        }
         // Tab is fast forward while a game runs, not a key for moving the UI's focus around
         let (tab, repeat) = match &event {
             WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
@@ -4011,6 +4030,27 @@ impl App {
             menus.message(ui.ctx());
             if let Some(icon) = idol_icon { ui.ctx().set_cursor_icon(icon); }
         });
+        // the editor's panel in a window of its own, opened as it pops out
+        // and closed as it docks, the editor closes or the game ends
+        let popped = editor_open && menus.editor_popped && game.is_some();
+        if popped && self.editor_window.is_none() {
+            match editor_window::EditorWindow::open(event_loop, self.editor_place, &gui.ctx) {
+                Ok(opened) => self.editor_window = Some(opened),
+                Err(error) => {
+                    log::warn!("{error}");
+                    menus.editor_popped = false;
+                }
+            }
+        }
+        if let Some(opened) = &mut self.editor_window {
+            if opened.closing { menus.editor_popped = false; }
+            if popped && !opened.closing {
+                opened.frame(&gui.ctx, |ui| actions.extend(menus.editor_window(ui)));
+            } else {
+                self.editor_place = opened.place();
+                self.editor_window = None;
+            }
+        }
         self.library.changed = false;
         for action in actions {
             self.act(action, event_loop);
