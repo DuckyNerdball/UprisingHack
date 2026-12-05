@@ -666,13 +666,11 @@ fn main() {
                 mouse.set_editor_layer_visible(index, num(2) != 0);
             }
             "pausevisible" => {
+                // a Pause part by its rule's name: span, center, left, ... label
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
-                let mut rules = mouse.pause_rules();
-                let role = zakuro_core::aim_mouse::QuadRole::ALL.into_iter().find(|role| Some(role.name()) == words.get(1).copied())
-                    .expect("pausevisible requires a Pause rule name");
-                let rule = rules.rule_mut(role);
-                rule.visible = num(2) != 0;
-                mouse.set_pause_rules(rules);
+                let key = words.get(1).copied().expect("pausevisible requires a Pause rule name");
+                let rule = mouse.ruled_rule_named("Pause", key).expect("pausevisible requires a Pause rule name");
+                mouse.set_ruled_rule_named("Pause", key, zakuro_core::aim_mouse::LayerRule { visible: num(2) != 0, ..rule });
             }
             "layerrule" | "layervisible" => {
                 // layerrule <screen> <key> <anchor> <x> <y> <width> <height> [scale]
@@ -1453,11 +1451,12 @@ mod tests {
 }
 
 /// a Rust-placed Screen as a script names it: its GLOSSARY.md name with _
-/// for spaces, or loading or dialog.
+/// for spaces, or loading, dialog or pause.
 fn ruled_screen(word: &str) -> String {
     match word {
         "loading" => "Midstage Loading".to_owned(),
         "dialog" => "Retreat Dialog".to_owned(),
+        "pause" => "Pause".to_owned(),
         _ => word.replace('_', " "),
     }
 }

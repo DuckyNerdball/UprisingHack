@@ -15,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver};
 use egui::{Align, Color32, Layout, RichText, Vec2};
 use winit::keyboard::KeyCode;
 use zakuro_core::aim_mouse::layer_rule::{Anchor, Horizontal, LayerRule, Role, ScaleMode, Vertical};
-use zakuro_core::aim_mouse::{CauldronRules, NavigationDirection, PauseRules};
+use zakuro_core::aim_mouse::{CauldronRules, NavigationDirection};
 use zakuro_core::services::keyboard::Request;
 
 use crate::library::{Game, Library, ICON_SIZE};
@@ -25,11 +25,11 @@ use crate::settings::{
 };
 
 /// the rules of the Screen the layout editor edits, which pick its window.
-/// A Screen whose Layers have rules (a Scripted Menu, the Retreat Dialog,
-/// the Midstage Loading) has none and is edited in the Menu editor window.
+/// A Screen whose Layers have rules (a Scripted Menu, Pause, the Retreat
+/// Dialog, the Midstage Loading) has none and is edited in the Menu editor
+/// window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EditorRules {
-    Pause(PauseRules),
     Cauldron(CauldronRules),
 }
 
@@ -142,8 +142,6 @@ pub enum Action {
     ReloadCheats,
     /// show the cheats folder (no judgment)
     CheatsFolder,
-    /// the pause layout rules as the editor left them.
-    PauseRules(PauseRules),
     /// the Fiend's Cauldron's rules, edited.
     CauldronRules(CauldronRules),
     /// a Scripted Menu layer moved by the editor.
@@ -979,7 +977,7 @@ impl Menus {
             let effective = self.editor_effective.clone();
             let margin = self.safe_margin();
             let mut guides_now = std::mem::take(&mut self.editor_guides);
-            let mut dropped: Option<(usize, LayerRule)> = None;
+            let mut dropped: Option<(usize, LayerRule, [f32; 4])> = None;
             let mut selected = self.editor_layer;
             let mut group = std::mem::take(&mut self.editor_group);
             let mut resizing = self.editor_resizing;
@@ -1117,8 +1115,7 @@ impl Menus {
                     // that Anchor on that axis, where it was dropped
                     if let Some(rule) = selected.and_then(|index| Some((index, effective.get(index).copied().flatten()?))).and_then(|(index, rule)| {
                         let to = moved.iter().find(|&&(moved, _)| moved == index).map_or(layers[index].1, |&(_, to)| to);
-                        let anchored = anchor_from_guides(rule, &guides_now)?;
-                        Some((index, anchored.moved_to(to, 400.0 * widen)))
+                        Some((index, anchor_from_guides(rule, &guides_now)?, to))
                     }) {
                         dropped = Some(rule);
                     }
@@ -1148,19 +1145,18 @@ impl Menus {
             self.editor_drag = drag;
             self.editor_guides = guides_now;
             actions.extend(moved.into_iter().map(|(index, to)| Action::EditorLayer(index, to)));
-            if let Some((index, rule)) = dropped { actions.push(Action::EditorLayerRule(index, Some(rule))); }
+            // the new Anchor, then the box again under it: the Screen moves its
+            // Layer back to where it was dropped (inside its Board, or by what
+            // the Layer draws)
+            if let Some((index, rule, to)) = dropped { actions.extend([Action::EditorLayerRule(index, Some(rule)), Action::EditorLayer(index, to)]); }
         }
-        let rules = match rules {
-            Some(EditorRules::Cauldron(cauldron)) => {
-                let list = self.cauldron_editor(ctx, cauldron, &layers, &visibility, actions);
-                self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
-                return NavigationEditorResponse::default();
-            }
-            Some(EditorRules::Pause(pause)) => Some(pause),
-            None => None,
-        };
+        if let Some(EditorRules::Cauldron(cauldron)) = rules {
+            let list = self.cauldron_editor(ctx, cauldron, &layers, &visibility, actions);
+            self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
+            return NavigationEditorResponse::default();
+        }
         let mut list = LayerListResponse::default();
-        let Some(mut rules) = rules else {
+        {
             let mut window_open = true;
             let mut save = false;
             let mut export = false;
@@ -1216,72 +1212,8 @@ impl Menus {
             }
             self.editor_history(before, folders, edited || list.edited || tools_edited, undo || list.undo, redo || list.redo, actions);
             if save { actions.push(Action::SaveLayout); }
-            return navigation;
-        };
-        let mut window_open = true;
-        let mut changed = false;
-        let mut save = false;
-        let mut message = None;
-        let mut navigation = NavigationEditorResponse::default();
-        #[cfg(test)]
-        let mut open_texture = None;
-        let room = (ctx.content_rect().height() - 170.0).clamp(120.0, 420.0);
-        egui::Window::new("Menu editor — Pause").id(egui::Id::new("menu_editor_pause")).open(&mut window_open).default_width(420.0).show(ctx, |ui| {
-                self.preview_widths(ui);
-            ui.label(RichText::new("Drag a part on the canvas to move it; its corner handle resizes it. Parts the page now shown leaves out wait off the canvas. Edits apply live.").weak());
-            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                // a Scripted Menu's layers keep their folders here too;
-                // Pause is not one, so its own parts keep none
-                let mut none = Vec::new();
-                let kept = if self.editor_screen.is_some() { &mut folders } else { &mut none };
-                list = self.editor_layer_list(ui, &layers, &visibility, kept, actions);
-                navigation = navigation_editor(ui, &layers, &navigation_controls, navigation_directions, self.editor_layer, actions);
-                if !layers.is_empty() && ui.button("Export layers").clicked() {
-                    message = Some(match export_layers(&layers, &visibility) {
-                        Ok(()) => "Wrote editor-layers-export.txt".to_owned(),
-                        Err(error) => format!("Could not write editor-layers-export.txt: {error}"),
-                    });
-                }
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Save layout").on_hover_text("Write the pause rules, the moved and hidden layers, folders and navigation links to menu-layout.toml.").clicked() {
-                    save = true;
-                }
-                if ui.button("Reset").clicked() {
-                    rules = PauseRules::default();
-                    changed = true;
-                }
-                // Scripted Menu layers show in this window too; Pause's own parts have no texture to open
-                let texture = ui.add_enabled(self.editor_layer.is_some() && self.editor_screen.is_some(), egui::Button::new("Open texture"))
-                    .on_hover_text("Write the selected layer's textures into the texture pack folder at 4x and open them. Exporting over one shows it in the game straight away.")
-                    .on_disabled_hover_text("Select a Scripted Menu layer to open its textures.");
-                if texture.clicked() {
-                    if let Some(index) = self.editor_layer { actions.push(Action::EditorOpenTexture(index)); }
-                }
-                #[cfg(test)]
-                { open_texture = Some(texture); }
-                if ui.button("Export Rust + change request").clicked() {
-                    let text = format!("// Pause layout rules\n{}\n// Change request\n{}\n", rules.rust_fragment(), rules.change_request());
-                    message = Some(match std::fs::write("menu-layout-export.txt", text) {
-                        Ok(()) => "Wrote menu-layout-export.txt".to_owned(),
-                        Err(error) => format!("Could not write menu-layout-export.txt: {error}"),
-                    });
-                }
-            });
-        });
-        if !window_open { self.editor_open = false; }
-        #[cfg(test)]
-        {
-            navigation.visibility = std::mem::take(&mut list.boxes);
-            navigation.new_folder = list.new_folder.take();
-            navigation.open_texture = open_texture;
+            navigation
         }
-        self.editor_history(before, folders, edited || list.edited, undo || list.undo, redo || list.redo, actions);
-        if changed { actions.push(Action::PauseRules(rules)); }
-        if save { actions.push(Action::SaveLayout); }
-        if let Some(message) = message { self.message = Some(message); }
-        navigation
     }
 
     /// Preview Width: the named top widths and the window's own, and the
@@ -1653,7 +1585,7 @@ impl Menus {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button("Save layout").on_hover_text("Write the Fiend's Cauldron and Pause rules, the moved and hidden layers and navigation links to menu-layout.toml.").clicked() {
+                if ui.button("Save layout").on_hover_text("Write the Fiend's Cauldron rules, the moved and hidden layers and navigation links to menu-layout.toml.").clicked() {
                     save = true;
                 }
                 if ui.button("Reset").clicked() {
@@ -3251,8 +3183,6 @@ mod tests {
         editor.menus.editor_screen = Some(26);
         // the game lists its stacking, as it does for every Scripted Menu
         editor.menus.editor_order = vec![1, 0];
-        // and Pause's rules, so the Scripted Menu's layers list in its window
-        editor.rules = Some(EditorRules::Pause(PauseRules::default()));
         editor.click(editor.point(30.0, 20.0));
         editor.frame(Vec::new());
         let button = editor.drawn.new_folder.clone().expect("the New folder button");
@@ -3375,13 +3305,13 @@ mod tests {
         let layers: Vec<_> = (0..60)
             .map(|index| layer(&format!("part #{index}"), [4.0 * index as f32 % 400.0, 8.0 * index as f32 % 240.0, 14.0, 8.0]))
             .collect();
-        for pause in [None, Some(PauseRules::default())] {
+        for scripted in [None, Some(0)] {
             let mut editor = Editor::on(layers.clone(), [0.0, 0.0, 400.0, 240.0], screen);
-            editor.rules = pause.map(EditorRules::Pause);
+            editor.menus.editor_screen = scripted;
             for _ in 0..3 {
                 editor.frame(Vec::new());
             }
-            let (title, id) = if pause.is_some() { ("Menu editor — Pause", "menu_editor_pause") } else { ("Menu editor", "menu_editor") };
+            let (title, id) = ("Menu editor", "menu_editor");
             let window = editor.ctx.memory(|memory| memory.area_rect(egui::Id::new(id))).expect(title);
             println!("{title:?} on an 800x360 screen: {window:?}");
             assert!(screen.contains_rect(window), "{title:?} {window:?} does not fit {screen:?}");
@@ -3488,24 +3418,6 @@ mod tests {
         let actions = editor.click(button.rect.center());
         assert!(!actions.iter().any(|action| matches!(action, Action::EditorOpenTexture(_))), "{actions:?}");
         editor.menus.editor_layer = Some(1);
-        editor.frame(Vec::new());
-        let button = editor.drawn.open_texture.clone().expect("the Open texture button");
-        assert!(button.enabled());
-        let actions = editor.click(button.rect.center());
-        assert!(actions.contains(&Action::EditorOpenTexture(1)), "{actions:?}");
-    }
-
-    /// a running game's Scripted Menu shows in the window with Pause's rules,
-    /// where Open texture waits for a Scripted Menu layer
-    #[test]
-    fn open_texture_shows_in_the_window_a_running_game_uses() {
-        let mut editor = Editor::new(vec![layer("MenTopBt0001", [10.0, 10.0, 80.0, 60.0]), layer("MenTopBt0003", [200.0, 150.0, 40.0, 30.0])], [100.0, 100.0, 400.0, 240.0]);
-        editor.rules = Some(EditorRules::Pause(PauseRules::default()));
-        editor.menus.editor_layer = Some(1);
-        editor.frame(Vec::new());
-        let button = editor.drawn.open_texture.clone().expect("the Open texture button");
-        assert!(!button.enabled(), "Pause's own parts have no texture to open");
-        editor.menus.editor_screen = Some(0);
         editor.frame(Vec::new());
         let button = editor.drawn.open_texture.clone().expect("the Open texture button");
         assert!(button.enabled());

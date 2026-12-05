@@ -2393,7 +2393,6 @@ impl AimMouse {
     pub fn editor_layers(&self) -> Vec<(String, [f32; 4])> {
         if self.editing_cauldron() { return self.cauldron_editor_layers(); }
         if let Some(which) = self.editing_ruled() { return self.ruled_editor_layers(which); }
-        if self.editing_pause() { return self.pause_editor_layers(); }
         if !self.editing_scripted() { return Vec::new(); }
         self.menu_top.parts.iter().enumerate().map(|(index, part)| {
             let name = if self.menu_top.file_select() {
@@ -2589,8 +2588,7 @@ impl AimMouse {
     /// out (a Dialog, a Row).
     pub fn editor_layer_at_widths(&self, index: usize, widths: &[f32]) -> Vec<(f32, [f32; 4])> {
         if let Some(which) = self.editing_ruled() {
-            let Some(rule) = self.ruled_rules(which).get(index).copied() else { return Vec::new() };
-            return widths.iter().map(|&width| (width, rule.resolve(width))).collect();
+            return self.ruled_at_widths(which, index, widths);
         }
         if self.editing_cauldron() || self.editing_loading() || self.editing_pause() || !self.editing_scripted() { return Vec::new(); }
         let Some(screen) = self.edited_screen() else { return Vec::new() };
@@ -2613,7 +2611,6 @@ impl AimMouse {
     pub fn editor_layer_visibility(&self) -> Vec<bool> {
         if self.editing_cauldron() { return self.cauldron_editor_visibility(); }
         if let Some(which) = self.editing_ruled() { return self.ruled_rules(which).iter().map(|rule| rule.visible).collect(); }
-        if self.editing_pause() { return self.pause_editor_visibility(); }
         if !self.editing_scripted() { return Vec::new(); }
         self.menu_top.parts.iter().map(|part| part.visible).collect()
     }
@@ -2672,7 +2669,6 @@ impl AimMouse {
     pub fn set_editor_layer_visible(&mut self, index: usize, visible: bool) {
         if self.editing_cauldron() { return self.set_cauldron_editor_visible(index, visible); }
         if let Some(which) = self.editing_ruled() { return self.set_ruled_editor_visible(which, index, visible); }
-        if self.editing_pause() { return self.set_pause_editor_visible(index, visible); }
         if !self.editing_scripted() { return; }
         let Some(screen) = self.edited_screen() else { return };
         let Some(part) = self.menu_top.parts.get_mut(index) else { return };
@@ -2689,7 +2685,6 @@ impl AimMouse {
     pub fn set_editor_layer(&mut self, index: usize, to: [f32; 4]) {
         if self.editing_cauldron() { return self.set_cauldron_editor_layer(index, to); }
         if let Some(which) = self.editing_ruled() { return self.set_ruled_editor_layer(which, index, to); }
-        if self.editing_pause() { return self.set_pause_editor_layer(index, to); }
         if !self.editing_scripted() { return; }
         let screen = self.edited_screen();
         // A texture layer rides on the layer drawing its texture: moving

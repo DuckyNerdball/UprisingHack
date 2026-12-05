@@ -1,291 +1,3 @@
-[pause.span]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    240.0,
-]
-to = [
-    0.0,
-    0.0,
-    400.0,
-    240.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Stretch"
-visible = true
-
-[pause.center]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    240.0,
-]
-to = [
-    40.0,
-    0.0,
-    320.0,
-    240.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.left]
-from = [
-    0.0,
-    55.0,
-    148.0,
-    56.0,
-]
-to = [
-    0.0,
-    55.0,
-    119.222206,
-    45.11111,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.right]
-from = [
-    172.0,
-    55.0,
-    148.0,
-    56.0,
-]
-to = [
-    276.83832,
-    55.0,
-    123.92064,
-    46.88889,
-]
-anchor = 1.0
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.corner]
-from = [
-    193.0,
-    204.0,
-    127.0,
-    36.0,
-]
-to = [
-    310.336,
-    213.77777,
-    89.624626,
-    25.405405,
-]
-anchor = 1.0
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.band]
-from = [
-    0.0,
-    0.0,
-    320.0,
-    240.0,
-]
-to = [
-    0.0,
-    0.0,
-    400.0,
-    240.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Stretch"
-visible = true
-
-[pause.options]
-from = [
-    26.0,
-    119.0,
-    268.0,
-    30.0,
-]
-to = [
-    66.0,
-    119.0,
-    268.0,
-    30.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.loot]
-from = [
-    3.0,
-    157.0,
-    71.0,
-    36.0,
-]
-to = [
-    -5.125014,
-    199.22223,
-    71.00001,
-    36.0,
-]
-anchor = 2.2112677
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.row1]
-from = [
-    26.0,
-    47.0,
-    268.0,
-    30.0,
-]
-to = [
-    66.0,
-    47.0,
-    268.0,
-    30.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.row2]
-from = [
-    26.0,
-    74.0,
-    268.0,
-    30.0,
-]
-to = [
-    66.0,
-    74.0,
-    268.0,
-    30.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.row3]
-from = [
-    26.0,
-    101.0,
-    268.0,
-    30.0,
-]
-to = [
-    66.0,
-    101.0,
-    268.0,
-    30.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.row4]
-from = [
-    26.0,
-    128.0,
-    268.0,
-    30.0,
-]
-to = [
-    66.0,
-    128.0,
-    268.0,
-    30.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.back]
-from = [
-    2.0,
-    197.0,
-    47.0,
-    41.0,
-]
-to = [
-    42.0,
-    197.0,
-    47.0,
-    41.0,
-]
-anchor = 3.3617022
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.hint_bar]
-from = [
-    0.0,
-    186.0,
-    400.0,
-    54.0,
-]
-to = [
-    0.0,
-    186.0,
-    400.0,
-    54.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Fixed"
-visible = true
-
-[pause.hint]
-from = [
-    90.0,
-    205.0,
-    220.0,
-    16.0,
-]
-to = [
-    90.0,
-    205.0,
-    220.0,
-    16.0,
-]
-anchor = 0.5
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
-[pause.label]
-from = [
-    0.0,
-    5.0,
-    172.0,
-    34.0,
-]
-to = [
-    0.0,
-    5.0,
-    172.0,
-    34.0,
-]
-anchor = 0.0
-anchor_y = 0.0
-scale = "Narrow"
-visible = true
-
 [[cauldron]]
 from = [
     36.0,
@@ -3494,6 +3206,233 @@ size = [
     21.0,
 ]
 scale = "Fit"
+
+[[screens]]
+screen = "Pause"
+
+[[screens.layers]]
+key = "span"
+role = "Background"
+anchor = "top-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "center"
+role = "Board"
+anchor = "top-centre"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "left"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    55.0,
+]
+size = [
+    119.222206,
+    45.11111,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "right"
+role = "Control"
+anchor = "top-share:1.0018975"
+offset = [
+    0.23513374,
+    55.0,
+]
+size = [
+    123.92064,
+    46.88889,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "corner"
+role = "Control"
+anchor = "top-share:0.9999016"
+offset = [
+    -0.008819714,
+    213.77777,
+]
+size = [
+    89.624626,
+    25.405405,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "band"
+role = "Background"
+anchor = "top-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "options"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    119.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "loot"
+role = "Information"
+anchor = "top-share:0.37968755"
+offset = [
+    -130.0422,
+    199.22223,
+]
+size = [
+    71.00001,
+    36.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row1"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    47.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row2"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    74.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row3"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    101.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row4"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    128.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "back"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    -134.5,
+    197.0,
+]
+size = [
+    47.0,
+    41.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "hint_bar"
+role = "Board"
+anchor = "top-span"
+offset = [
+    0.0,
+    186.0,
+]
+size = [
+    400.0,
+    54.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "hint"
+role = "Hint"
+anchor = "top-centre"
+offset = [
+    0.0,
+    205.0,
+]
+size = [
+    220.0,
+    16.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "label"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    5.0,
+]
+size = [
+    172.0,
+    34.0,
+]
+scale = "Fixed"
 
 [[screens]]
 screen = "Retreat Dialog"

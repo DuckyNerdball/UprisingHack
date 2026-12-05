@@ -21,7 +21,7 @@ pub use menu_top::{current_menu, current_scripted_screen, scripted_layout_fallba
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, LayerRule, Role, RuledLayers, ScaleMode};
-pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
+pub use screen_transform::{CauldronRole, CauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, LegacyPauseRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
 use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 
 /// Kid Icarus: Uprising, the USA cartridge.
@@ -2205,50 +2205,6 @@ impl AimMouse {
         self.pause_on_top && self.editor_screen() == Some(Screen::Pause)
     }
 
-    /// Pause's parts as editor layers, by QuadRole, hidden ones too, in
-    /// pixels as shown. A part the page now drawn leaves out lies off the
-    /// canvas, so it covers nothing there.
-    pub(crate) fn pause_editor_layers(&self) -> Vec<(String, [f32; 4])> {
-        let rules = self.pause_rules();
-        QuadRole::ALL.iter().enumerate().map(|(index, &role)| {
-            match self.pause_part_box(role) {
-                Some(part) => {
-                    let [x, y, width, height] = rules.rule(role).placement(self.widen).to_box(part);
-                    (format!("{} #{index}", role.label()), [x * self.widen, y, width * self.widen, height])
-                }
-                None => (format!("{} #{index} (not on this page)", role.label()), [-10000.0, -10000.0, 1.0, 1.0]),
-            }
-        }).collect()
-    }
-
-    pub(crate) fn pause_editor_visibility(&self) -> Vec<bool> {
-        let rules = self.pause_rules();
-        QuadRole::ALL.iter().map(|&role| rules.rule(role).visible).collect()
-    }
-
-    /// moves one of Pause's parts so what it draws now lies at `to`, in
-    /// pixels as shown.
-    pub(crate) fn set_pause_editor_layer(&mut self, index: usize, to: [f32; 4]) {
-        let Some(&role) = QuadRole::ALL.get(index) else { return };
-        let Some(part) = self.pause_part_box(role) else { return };
-        let mut rules = self.pause_rules();
-        let rule = rules.rule_mut(role);
-        let place = rule.placement(self.widen);
-        let shown = place.to_box(part);
-        let [x, y, width, height] = to;
-        if !(width > 0.0 && height > 0.0 && shown[2] > 0.0 && shown[3] > 0.0) { return; }
-        let moved = Placement { from: shown, to: [x / self.widen, y, width / self.widen, height] };
-        rule.to = rule.target_for(self.widen, moved.to_box(place.to));
-        self.set_pause_rules(rules);
-    }
-
-    pub(crate) fn set_pause_editor_visible(&mut self, index: usize, visible: bool) {
-        let Some(&role) = QuadRole::ALL.get(index) else { return };
-        let mut rules = self.pause_rules();
-        rules.rule_mut(role).visible = visible;
-        self.set_pause_rules(rules);
-    }
-
     pub fn dialog_rules(&self) -> DialogRules {
         self.transform.dialog_rules()
     }
@@ -2286,7 +2242,15 @@ impl AimMouse {
     /// the Rust-placed Screen whose Layer rules the layout editor edits
     /// in the Menu editor window (ADR 0019, step 5), if it edits one.
     pub(crate) fn editing_ruled(&self) -> Option<Ruled> {
-        if self.editing_loading() { Some(Ruled::Loading) } else if self.editing_dialog() { Some(Ruled::Dialog) } else { None }
+        if self.editing_loading() {
+            Some(Ruled::Loading)
+        } else if self.editing_dialog() {
+            Some(Ruled::Dialog)
+        } else if self.editing_pause() {
+            Some(Ruled::Pause)
+        } else {
+            None
+        }
     }
 
     /// the name of the Rust-placed Screen the layout editor edits as
@@ -2299,6 +2263,7 @@ impl AimMouse {
         match which {
             Ruled::Loading => LoadingRules::SCREEN,
             Ruled::Dialog => DialogRules::SCREEN,
+            Ruled::Pause => PauseRules::SCREEN,
         }
     }
 
@@ -2323,6 +2288,7 @@ impl AimMouse {
         match which {
             Ruled::Loading => LoadingRules::LAYERS,
             Ruled::Dialog => DialogRules::LAYERS,
+            Ruled::Pause => PauseRules::LAYERS,
         }
     }
 
@@ -2331,6 +2297,7 @@ impl AimMouse {
         match which {
             Ruled::Loading => self.loading_rules().rules(),
             Ruled::Dialog => self.dialog_rules().rules(),
+            Ruled::Pause => self.pause_rules().rules(),
         }
     }
 
@@ -2339,23 +2306,67 @@ impl AimMouse {
         match which {
             Ruled::Loading => { let mut rules = self.loading_rules(); rules.set_rule(index, rule); self.set_loading_rules(rules); }
             Ruled::Dialog => { let mut rules = self.dialog_rules(); rules.set_rule(index, rule); self.set_dialog_rules(rules); }
+            Ruled::Pause => { let mut rules = self.pause_rules(); rules.set_rule(index, rule); self.set_pause_rules(rules); }
         }
     }
 
-    /// a Rust-placed Screen's Layers as editor layers: label and box, in
-    /// pixels as shown, hidden ones too.
-    pub(crate) fn ruled_editor_layers(&self, which: Ruled) -> Vec<(String, [f32; 4])> {
-        let width = 400.0 * self.widen;
-        Self::ruled_layers(which).iter().zip(self.ruled_rules(which)).enumerate()
-            .map(|(index, (&(_, label), rule))| (format!("{label} #{index}"), rule.resolve(width))).collect()
+    /// what of a Rust-placed Screen's Layer is drawn, in the box the game
+    /// draws it from: Pause's parts by what the page now shown drew of
+    /// them (none for a part it leaves out); the others whole.
+    fn ruled_drawn(&self, which: Ruled, index: usize) -> RuledDrawn {
+        match which {
+            Ruled::Pause => {
+                let Some(&role) = QuadRole::ALL.get(index) else { return RuledDrawn::Absent };
+                match self.pause_part_box(role) {
+                    Some(part) => RuledDrawn::Part(role.from(), part),
+                    None => RuledDrawn::Absent,
+                }
+            }
+            Ruled::Loading | Ruled::Dialog => RuledDrawn::Whole,
+        }
     }
 
-    /// moves one of a Rust-placed Screen's Layers to `to`, in pixels as
-    /// shown, its Anchor and Scale Mode kept.
+    /// where a Rust-placed Screen's Layer `index` shows what it draws, its
+    /// rule placing it at `to`.
+    fn ruled_shown(&self, which: Ruled, index: usize, to: [f32; 4]) -> [f32; 4] {
+        match self.ruled_drawn(which, index) {
+            RuledDrawn::Whole => to,
+            RuledDrawn::Part(from, part) => Placement { from, to }.to_box(part),
+            RuledDrawn::Absent => [-10000.0, -10000.0, 1.0, 1.0],
+        }
+    }
+
+    /// a Rust-placed Screen's Layers as editor layers: label and the box of
+    /// what each draws, in pixels as shown, hidden ones too. A part the
+    /// page now drawn leaves out lies off the canvas, so it covers nothing
+    /// there.
+    pub(crate) fn ruled_editor_layers(&self, which: Ruled) -> Vec<(String, [f32; 4])> {
+        let width = 400.0 * self.widen;
+        Self::ruled_layers(which).iter().zip(self.ruled_rules(which)).enumerate().map(|(index, (&(_, label), rule))| {
+            let absent = if self.ruled_drawn(which, index) == RuledDrawn::Absent { " (not on this page)" } else { "" };
+            (format!("{label} #{index}{absent}"), self.ruled_shown(which, index, rule.resolve(width)))
+        }).collect()
+    }
+
+    /// where a Rust-placed Screen's Layer `index` shows what it draws at
+    /// each of `widths`, for the onion skin.
+    pub(crate) fn ruled_at_widths(&self, which: Ruled, index: usize, widths: &[f32]) -> Vec<(f32, [f32; 4])> {
+        let Some(rule) = self.ruled_rules(which).get(index).copied() else { return Vec::new() };
+        if self.ruled_drawn(which, index) == RuledDrawn::Absent { return Vec::new(); }
+        widths.iter().map(|&width| (width, self.ruled_shown(which, index, rule.resolve(width)))).collect()
+    }
+
+    /// moves one of a Rust-placed Screen's Layers so what it draws lies at
+    /// `to`, in pixels as shown, its Anchor and Scale Mode kept.
     pub(crate) fn set_ruled_editor_layer(&mut self, which: Ruled, index: usize, to: [f32; 4]) {
         let Some(rule) = self.ruled_rules(which).get(index).copied() else { return };
         if !(to[2] > 0.0 && to[3] > 0.0) { return; }
-        self.set_ruled_rule(which, index, rule.moved_to(to, 400.0 * self.widen));
+        let placed = match self.ruled_drawn(which, index) {
+            RuledDrawn::Whole => to,
+            RuledDrawn::Part(from, part) if part[2] > 0.0 && part[3] > 0.0 => Placement { from: part, to }.to_box(from),
+            _ => return,
+        };
+        self.set_ruled_rule(which, index, rule.moved_to(placed, 400.0 * self.widen));
     }
 
     pub(crate) fn set_ruled_editor_visible(&mut self, which: Ruled, index: usize, visible: bool) {
@@ -5249,10 +5260,20 @@ fn shrink_reticle(system: &mut System) {
 pub(crate) enum Ruled {
     Loading,
     Dialog,
+    Pause,
+}
+
+/// what of a Rust-placed Screen's Layer is drawn: all of its source box,
+/// a part of it (the source box, then the part), or nothing now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RuledDrawn {
+    Whole,
+    Part([f32; 4], [f32; 4]),
+    Absent,
 }
 
 impl Ruled {
-    const ALL: [Ruled; 2] = [Ruled::Loading, Ruled::Dialog];
+    const ALL: [Ruled; 3] = [Ruled::Loading, Ruled::Dialog, Ruled::Pause];
 
     fn named(name: &str) -> Option<Ruled> {
         Ruled::ALL.into_iter().find(|&which| AimMouse::ruled_name(which) == name)
@@ -5837,8 +5858,8 @@ mod tests {
         assert_eq!(aim_mouse.pause_menu_touch(11, 135.0, 170.0), None, "outside the moved panel");
 
         let mut pause = aim_mouse.pause_rules();
-        pause.center.to[0] = 0.0;
-        pause.center.visible = false;
+        pause.rule_mut(QuadRole::Center).offset[0] = 0.0;
+        pause.rule_mut(QuadRole::Center).visible = false;
         aim_mouse.set_pause_rules(pause);
         assert_eq!(aim_mouse.pause_menu_touch(11, 147.5, 105.0), Some((95.0, 170.0)), "Pause's rules leave the dialog alone");
 
@@ -5898,9 +5919,9 @@ mod tests {
         transform.mark_drawn(10, 0);
         let mut aim_mouse = AimMouse { transform, edges_drawn: Some(10), ..AimMouse::default() };
         let mut rules = aim_mouse.pause_rules();
-        rules.left.visible = false;
-        rules.right.visible = false;
-        rules.corner.visible = false;
+        rules.rule_mut(QuadRole::LeftButton).visible = false;
+        rules.rule_mut(QuadRole::RightButton).visible = false;
+        rules.rule_mut(QuadRole::Corner).visible = false;
         aim_mouse.set_pause_rules(rules);
         // Resume, Retreat and Remove Display are drawn nowhere, so a touch
         // where they show touches nothing, while Options' page keeps its own.
@@ -5910,9 +5931,9 @@ mod tests {
         assert_eq!(aim_mouse.pause_menu_touch(11, 200.0, 134.0), Some((160.0, 134.0)));
 
         let mut rules = aim_mouse.pause_rules();
-        rules.left.visible = true;
-        rules.right.visible = true;
-        rules.corner.visible = true;
+        rules.rule_mut(QuadRole::LeftButton).visible = true;
+        rules.rule_mut(QuadRole::RightButton).visible = true;
+        rules.rule_mut(QuadRole::Corner).visible = true;
         aim_mouse.set_pause_rules(rules);
         assert_eq!(aim_mouse.pause_menu_touch(11, 60.0, 83.0), Some((60.0, 83.0)));
         assert_eq!(aim_mouse.pause_menu_touch(11, 330.0, 83.0), Some((250.0, 83.0)));
@@ -5920,14 +5941,14 @@ mod tests {
 
         // hiding one edge Control leaves the other one touchable.
         let mut rules = aim_mouse.pause_rules();
-        rules.left.visible = false;
+        rules.rule_mut(QuadRole::LeftButton).visible = false;
         aim_mouse.set_pause_rules(rules);
         assert_eq!(aim_mouse.pause_menu_touch(11, 60.0, 83.0), None);
         assert_eq!(aim_mouse.pause_menu_touch(11, 330.0, 83.0), Some((250.0, 83.0)));
 
         // and a hidden middle takes the page's touches away.
         let mut rules = aim_mouse.pause_rules();
-        rules.center.visible = false;
+        rules.rule_mut(QuadRole::Center).visible = false;
         aim_mouse.set_pause_rules(rules);
         assert_eq!(aim_mouse.pause_menu_touch(11, 200.0, 134.0), None);
     }
