@@ -2602,6 +2602,21 @@ impl App {
     }
 
     /// Switch the live arrangement and input together when the game changes Screens.
+    /// the settings the game's generated menu Rows show: a Row the player
+    /// toggled is saved, and otherwise the Rows show what the settings say
+    fn sync_row_settings(&mut self) {
+        let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
+        match mouse.take_changed_row_settings() {
+            Some(rows) => {
+                if self.settings.show_fps != rows.show_fps {
+                    self.settings.show_fps = rows.show_fps;
+                    self.save_settings();
+                }
+            }
+            None => mouse.row_settings.show_fps = self.settings.show_fps,
+        }
+    }
+
     fn sync_scripted_layout(&mut self) {
         let Some(game) = &mut self.game else { return };
         let fallback = zakuro_core::aim_mouse::scripted_layout_fallback(&mut game.system);
@@ -3583,7 +3598,10 @@ impl App {
             audio.push(&sound);
         }
         match outcome {
-            FrameOutcome::Completed => self.sync_scripted_layout(),
+            FrameOutcome::Completed => {
+                self.sync_scripted_layout();
+                self.sync_row_settings();
+            }
             FrameOutcome::Exited => {
                 log::info!("the title exited");
                 self.back_to_library();
