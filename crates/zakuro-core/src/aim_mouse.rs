@@ -65,7 +65,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 163] = [
+pub const PLACES: [u32; 165] = [
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -175,7 +175,8 @@ pub const PLACES: [u32; 163] = [
     0x002B75E4, 0x002B7638, 0x002B7688, 0x002B76E0,
     0x001C66CC,
     variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
-    generated_rows::BODY_FOUND, generated_rows::TOGGLE, generated_rows::REDRAWN,
+    generated_rows::BODY_FOUND, generated_rows::REDRAWN,
+    generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED,
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it

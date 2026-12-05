@@ -207,14 +207,20 @@ mod tests {
         }
     }
 
-    // a generated Row's stops, the calls it makes and the node names it
-    // passes (eur-hooks.md and jpn-hooks.md, generated_rows.rs): the stops
-    // alone would leave a copied Row calling the USA code's functions or
-    // naming its strings in another build
+    // a generated Row's stops, where it returns to, the calls it makes and
+    // the node names it passes (eur-hooks.md and jpn-hooks.md,
+    // generated_rows.rs): the stops alone would leave a copied Row calling
+    // the USA code's functions or naming its strings in another build
     #[test]
     fn a_generated_rows_addresses_are_in_each_build() {
         for (usa, eur, jpn) in [
             (0x0024_28F8, 0x0024_28FC, 0x0024_2848),
+            (0x002E_1460, 0x002E_14F8, 0x002E_1364),
+            (0x002E_1490, 0x002E_1528, 0x002E_1394),
+            (0x002E_16C4, 0x002E_175C, 0x002E_15C8),
+            (0x002E_16D4, 0x002E_176C, 0x002E_15D8),
+            (0x002E_1958, 0x002E_19F0, 0x002E_185C),
+            (0x002E_1984, 0x002E_1A1C, 0x002E_1888),
             (0x0030_296C, 0x0030_2A04, 0x0030_2870),
             (0x0031_8C74, 0x0031_8D0C, 0x0031_8B78),
             (0x0031_8DD0, 0x0031_8E68, 0x0031_8CD4),

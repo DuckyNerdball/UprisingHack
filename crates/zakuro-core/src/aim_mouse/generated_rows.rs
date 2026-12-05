@@ -5,9 +5,15 @@
 //! - Setup (0x0024235C) walks the menu's bodies, the body's descriptor in
 //!   r4 (+0x18 its hash) and the body in `[r9]`, at `BODY_FOUND`: the copy's
 //!   body is kept from there.
-//! - Toggle (`TOGGLE`, 0x00318C74(object, name record)) sets a Row by
-//!   `object+0x108`: 0 On, 1 Off, else unchanged. For the copy it sets the
-//!   port's value and goes on to the redraw.
+//! - Left (0x002E1328), Right (0x002E1820) and touch (0x002E14DC) each
+//!   compare a Row's hash against the four and return on any other, at
+//!   `LEFT_MISSED`, `RIGHT_MISSED` and `TOUCH_MISSED`: there the copy is set
+//!   instead, Left On, Right Off, a touch to the other value, and the redraw
+//!   is called to come back where the handler goes on after its own. Left
+//!   and Right act on the selected Row (`object+0x44`), a touch on the
+//!   touched one (r7), which the native path hands to the toggle
+//!   0x00318C74; that toggle sets a Row by the On or Off button the touch
+//!   hit (0x003190A4), and a copy has neither, so the touch flips it.
 //! - Redraw (0x00318DD0(object, outlined record)) shows each Row's On/Off
 //!   nodes through 0x0030296C(object+0x34, body, node name, shown); at
 //!   `REDRAWN`, before it outlines, the copy's four nodes are set the same
@@ -15,11 +21,18 @@
 use super::*;
 
 pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
-pub(super) const TOGGLE: u32 = 0x0031_8C74;
+pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
+pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;
+pub(super) const TOUCH_MISSED: u32 = 0x002E_16C4;
 pub(super) const REDRAWN: u32 = 0x0031_9068;
+/// where each handler goes on after its redraw (Left, Right) or toggle (touch)
+const LEFT_REDRAWN: u32 = 0x002E_1490;
+const RIGHT_REDRAWN: u32 = 0x002E_1984;
+const TOUCH_TOGGLED: u32 = 0x002E_16D4;
 const REDRAW: u32 = 0x0031_8DD0;
 const SHOW_NODE: u32 = 0x0030_296C;
-const ROWS_DIRECTION: u32 = 0x108;
+/// the selected Row's name record in the Controls object
+const SELECTED: u32 = 0x44;
 /// the node names the redraw passes, in the game's code
 const MN_G_ON: u32 = 0x0031_907C;
 const MN_G_OFF: u32 = 0x0031_9084;
@@ -73,25 +86,47 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             mouse.generated_bodies.retain(|&(known, _)| known != hash);
             mouse.generated_bodies.push((hash, body));
         }
-        TOGGLE => {
-            let (object, record) = (system.cpu.regs[0], system.cpu.regs[1]);
-            let Some(row) = generated(read_word(system, record)) else { return };
-            let on = match read_word(system, object + ROWS_DIRECTION) { 0 => true, 1 => false, _ => return redraw(system) };
-            let Some(mouse) = system.aim_mouse.as_mut() else { return };
-            if value(&mouse.row_settings, row.body) != Some(on) {
-                set_value(&mut mouse.row_settings, row.body, on);
-                mouse.row_settings_changed = true;
-            }
-            redraw(system);
-        }
+        LEFT_MISSED | RIGHT_MISSED | TOUCH_MISSED => press(system, pc),
         REDRAWN => redrawn(system),
         _ => {}
     }
 }
 
-/// goes on to the redraw, which returns where the toggle would have
-fn redraw(system: &mut System) {
-    system.cpu.regs[15] = region::game(system, REDRAW);
+/// what a press at `pc` sets a generated Row showing `on` to: Left On,
+/// Right Off, a touch the other value; None when it stays as it is
+fn pressed(pc: u32, on: bool) -> Option<bool> {
+    let to = match pc {
+        LEFT_MISSED => true,
+        RIGHT_MISSED => false,
+        TOUCH_MISSED => !on,
+        _ => return None,
+    };
+    (to != on).then_some(to)
+}
+
+/// at a handler's fall-through: a generated Row takes the press and the
+/// redraw runs, returning where the handler goes on after its own; any
+/// other Row, or one the press leaves as it is, falls through as before
+fn press(system: &mut System, pc: u32) {
+    let object = system.cpu.regs[4];
+    let (record, back) = match pc {
+        LEFT_MISSED => (object + SELECTED, LEFT_REDRAWN),
+        RIGHT_MISSED => (object + SELECTED, RIGHT_REDRAWN),
+        _ => (system.cpu.regs[7], TOUCH_TOGGLED),
+    };
+    let Some(row) = generated(read_word(system, record)) else { return };
+    let Some(mouse) = system.aim_mouse.as_mut() else { return };
+    let Some(to) = value(&mouse.row_settings, row.body).and_then(|on| pressed(pc, on)) else { return };
+    set_value(&mut mouse.row_settings, row.body, to);
+    mouse.row_settings_changed = true;
+    let back = region::game(system, back);
+    let function = region::game(system, REDRAW);
+    let cpu = &mut system.cpu;
+    cpu.regs[0] = object;
+    cpu.regs[1] = record;
+    cpu.regs[14] = back;
+    cpu.regs[15] = function;
+    cpu.cpsr.thumb = false;
 }
 
 fn redrawn(system: &mut System) {
@@ -143,5 +178,16 @@ mod tests {
         let mut settings = RowSettings::default();
         set_value(&mut settings, "pcrow", true);
         assert_eq!(value(&settings, "pcrow"), Some(true));
+    }
+
+    #[test]
+    fn left_sets_on_right_off_and_a_touch_flips() {
+        assert_eq!(pressed(LEFT_MISSED, false), Some(true));
+        assert_eq!(pressed(LEFT_MISSED, true), None);
+        assert_eq!(pressed(RIGHT_MISSED, true), Some(false));
+        assert_eq!(pressed(RIGHT_MISSED, false), None);
+        assert_eq!(pressed(TOUCH_MISSED, true), Some(false));
+        assert_eq!(pressed(TOUCH_MISSED, false), Some(true));
+        assert_eq!(pressed(REDRAWN, false), None);
     }
 }
