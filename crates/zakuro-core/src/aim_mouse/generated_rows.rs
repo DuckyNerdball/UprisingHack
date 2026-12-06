@@ -34,17 +34,21 @@ pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = za
     apply: add_show_fps,
 };
 
+mod darkshade;
 mod lettering;
 
+/// the generated Rows in each More Controls archive: Show FPS, then
+/// Darkshade's Motion Control
 fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
     use zakuro_fs::menu::{self, Menu, RowCopy};
 
     let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
     let mut menu = Menu::read(bytes)?;
     let (_, textures) = menu::textures_read(menu.file("bind", "00.bcres").ok_or_else(invalid)?)?;
-    let mut atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
+    let stock_atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
         && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, 32768))
         .ok_or_else(invalid)?.pixels;
+    let mut atlas = stock_atlas.clone();
     // The Guide Arrow label is the left 19 tiles of four rows of 8×8 L4
     // tiles. The On/Off art to its right belongs to the localized archive.
     const LABEL_TILES: usize = 19 * 32;
@@ -61,6 +65,20 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
         source: "guide", name: generated.body, model: generated.model,
         texture: "MenOptionPcRow000000000000", hint: None, toward: Some(("lead", 5.0)), atlas: Some(atlas),
     })?;
+    // Motion Control: Darkshade's whole Row in Autofire's band of the
+    // atlas (his y 96, the four tile rows from 12), as his importer puts
+    // it; copied from Autofire and parked two Rows below it, off the
+    // bottom screen
+    if let Some(row) = darkshade::row(path, darkshade::MOTION_CONTROL) {
+        const BAND: usize = 32 * 32;
+        let mut atlas = stock_atlas;
+        atlas[12 * BAND..12 * BAND + row.len()].copy_from_slice(&row);
+        let generated = &menu_top::GENERATED_ROWS[1];
+        menu.add_row(&RowCopy {
+            source: generated.source_body, name: generated.body, model: generated.model,
+            texture: "MenOptionKiuMotion00000000", hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
+        })?;
+    }
     Ok(menu.zrc())
 }
 
@@ -98,18 +116,25 @@ const MN_R_OFF: u32 = 0x0031_9098;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowSettings {
     pub show_fps: bool,
+    /// Motion Control: On while the gyro aims at all (`pc.aim.gyro` not Off)
+    pub motion_control: bool,
 }
 
 /// a generated Row's value in the port's settings, by its body's name
 fn value(settings: &RowSettings, body: &str) -> Option<bool> {
     match body {
         "pcrow" => Some(settings.show_fps),
+        "motion" => Some(settings.motion_control),
         _ => None,
     }
 }
 
 fn set_value(settings: &mut RowSettings, body: &str, on: bool) {
-    if body == "pcrow" { settings.show_fps = on; }
+    match body {
+        "pcrow" => settings.show_fps = on,
+        "motion" => settings.motion_control = on,
+        _ => {}
+    }
 }
 
 /// the four nodes' shown flags, as the redraw sets a native Row's: the

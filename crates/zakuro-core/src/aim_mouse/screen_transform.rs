@@ -571,6 +571,9 @@ const CONTROLS: &[(&str, [f32; 4])] = &[
     // generated (menu_top::GENERATED_ROWS): natively Guide Arrow's box,
     // parked 240 below the screen
     ("MenOptionControlBt0010", [0.0, 240.0, 320.0, 58.0]),
+    // and Darkshade's Motion Control: natively Autofire's box, two Rows
+    // (96) below, under the screen's bottom edge
+    ("MenOptionControlBt0011", [0.0, 250.0, 320.0, 46.0]),
 ];
 const RETICLE_CAMERA: &[(&str, [f32; 4])] = &[
     ("MenOptionCtlTpenBt0001", [0.0, 24.0, 166.0, 160.0]),

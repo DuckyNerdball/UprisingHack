@@ -28,7 +28,11 @@ ab_glyph = "0.2"
 serde_json = "1"
 # a game's mods.toml, its Load Order
 toml = "1.1.6"
+# Darkshade's More Controls sheets (aim_mouse/generated_rows/darkshade.rs)
+png = "0.18.1"
 
 [dev-dependencies]
 env_logger = "0.11"
+# checks his sheets are as he shipped them
+sha2 = "0.10.9"
 zakuro-fs = { workspace = true, features = ["testing"] }

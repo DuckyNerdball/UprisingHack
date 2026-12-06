@@ -2716,12 +2716,25 @@ impl App {
         let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
         match mouse.take_changed_row_settings() {
             Some(rows) => {
+                let mut changed = false;
                 if self.settings.show_fps != rows.show_fps {
                     self.settings.show_fps = rows.show_fps;
-                    self.save_settings();
+                    changed = true;
                 }
+                // Motion Control On aims with the gyro always; Off turns
+                // it off; Hold to aim shows On and stays until turned Off
+                let aim = &mut self.settings.pc.aim;
+                use crate::preferences::GyroMode;
+                if (aim.gyro != GyroMode::Off) != rows.motion_control {
+                    aim.gyro = if rows.motion_control { GyroMode::Always } else { GyroMode::Off };
+                    changed = true;
+                }
+                if changed { self.save_settings(); }
             }
-            None => mouse.row_settings.show_fps = self.settings.show_fps,
+            None => {
+                mouse.row_settings.show_fps = self.settings.show_fps;
+                mouse.row_settings.motion_control = self.settings.pc.aim.gyro != crate::preferences::GyroMode::Off;
+            }
         }
     }
 

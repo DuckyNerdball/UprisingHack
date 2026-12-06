@@ -79,8 +79,9 @@
 //!                                 each frame, or release it (a short press clicks, a hold or move touches)
 //!   wheel <rows> [columns]        scroll the hovered menu; positive down/right (columns is Shift+wheel)
 //!   shown                         print what Zakuro's hooks see shown: a battle, the pause menu, the Fiend's Cauldron
-//!   syncrows [0|1]                as the frontend does each frame for the generated Rows: with a value, give
-//!                                 Show FPS it; without, print whether the game changed it since the last look and the value
+//!   syncrows [0|1 [0|1]]          as the frontend does each frame for the generated Rows: with values, give
+//!                                 Show FPS and Motion Control them; without, print whether the game changed them
+//!                                 since the last look, their values and the bodies found
 //!   pctoggles <0|1> x4            give the PC page its four On/Off Rows' host values, from the top;
 //!                                 shown prints whether the page is up and what the player changed
 //!   expectpc <page> <opened> [r1 r2 r3 r4]  assert whether the PC page is up, whether its More asked for the
@@ -570,10 +571,16 @@ fn main() {
             "syncrows" => {
                 let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 match words.get(1) {
-                    Some(value) => aim_mouse.row_settings.show_fps = *value != "0",
+                    Some(value) => {
+                        aim_mouse.row_settings.show_fps = *value != "0";
+                        if let Some(motion) = words.get(2) {
+                            aim_mouse.row_settings.motion_control = *motion != "0";
+                        }
+                    }
                     None => {
                         let changed = aim_mouse.take_changed_row_settings();
-                        println!("rows changed {} show_fps {}", changed.is_some(), aim_mouse.row_settings.show_fps);
+                        println!("rows changed {} show_fps {} motion_control {}", changed.is_some(),
+                            aim_mouse.row_settings.show_fps, aim_mouse.row_settings.motion_control);
                         for (hash, body, record) in aim_mouse.generated_row_bodies() {
                             println!("  row {hash:08X} body {body:08X} record {record:08X}");
                         }

@@ -668,14 +668,23 @@ pub(super) struct GeneratedRow {
     pub body: &'static str,
     /// the model of the Row it is copied from, under which it sits natively
     pub source: &'static str,
+    /// that Row's body, and the body natively below it, which pad Up and
+    /// Down reach from the copy on the bottom screen
+    pub source_body: &'static str,
+    pub below_body: &'static str,
 }
 
 /// The generated Rows. Each is also in its Screen's group table, after
 /// the native parts, with its native box: parked below the screen (moved
 /// five Rows down, `kiu_menu.py add-row --toward lead --by 5`), so that
-/// the game's hit test finds it apart from its source.
+/// the game's hit test finds it apart from its source. Motion Control is
+/// Darkshade's (his KIU v355 handoff, used with his permission), after
+/// Autofire as in his order, with his art (`generated_rows::darkshade`).
 pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0010", body: "pcrow", source: "MenOptionControlBt0004" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0010", body: "pcrow", source: "MenOptionControlBt0004",
+        source_body: "guide", below_body: "lead" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0011", body: "motion", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
 ];
 
 fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
@@ -2445,14 +2454,15 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
             .and_then(|part| part.model).and_then(button_hash) else { return };
         target
     } else {
-        // The generated Row is parked below the native bottom screen.
-        let neighbor = match pc {
-            0x00293848 => "guide",
-            0x002938CC => "lead",
+        // The generated Rows are parked below the native bottom screen, so
+        // Up and Down step over a copy to its source or the Row below it.
+        let next = read_word(system, record + slot.unwrap());
+        let Some(row) = GENERATED_ROWS.iter().find(|row| name_hash(row.body) == next) else { return };
+        match pc {
+            0x00293848 => name_hash(row.source_body),
+            0x002938CC => name_hash(row.below_body),
             _ => return,
-        };
-        if read_word(system, record + slot.unwrap()) != name_hash(GENERATED_ROWS[0].body) { return; }
-        name_hash(neighbor)
+        }
     };
     // The graph is a bounded circular list; each node owns its current name
     // at +0xc and its next/previous pointers at +4/+8.
@@ -4413,14 +4423,37 @@ mod tests {
             assert_eq!(name_hash(name), hash, "{name}");
         }
         assert_eq!(button_hash("MenOptionControlBt0010"), Some(name_hash("pcrow")));
+        assert_eq!(button_hash("MenOptionControlBt0011"), Some(name_hash("motion")));
+        for (name, hash) in [("auto", 0x4A0F_894B), ("test", 0x49B8_FADA)] {
+            assert_eq!(name_hash(name), hash, "{name}");
+        }
+    }
+
+    #[test]
+    fn motion_control_follows_autofire_in_the_list() {
+        let (_, before) = layout(5, 400.0);
+        let mut parts = before.clone();
+        let mut list = ControlsList::default();
+        list.place(&mut parts, GENERATED_ROWS, |_| true, button_hash(MORE_CONTROLS_ROWS[3]).unwrap());
+        assert_eq!(list.rows, [MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model,
+            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3], GENERATED_ROWS[1].model]);
+        // Autofire selected: the window ends at it, Motion Control below
+        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
+        assert_eq!(visible, list.rows[1..5]);
+        let motion = button_hash(GENERATED_ROWS[1].model).unwrap();
+        parts.clone_from(&before);
+        list.place(&mut parts, GENERATED_ROWS, |_| true, motion);
+        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
+        assert_eq!(visible, list.rows[2..]);
     }
 
     #[test]
     fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
-        let extra = "MenOptionControlBt0011";
-        let mut generated = GENERATED_ROWS.to_vec();
-        generated.push(GeneratedRow { screen: 5, model: extra, body: "extra", source: MORE_CONTROLS_ROWS[0] });
+        let extra = "MenOptionControlBt0012";
+        let mut generated = GENERATED_ROWS[..1].to_vec();
+        generated.push(GeneratedRow { screen: 5, model: extra, body: "extra", source: MORE_CONTROLS_ROWS[0],
+            source_body: "guide", below_body: "lead" });
         let mut before = before;
         let copy = before.iter().find(|part| part.model == Some(GENERATED_ROWS[0].model)).unwrap().clone();
         let mut extra_part = copy.clone();
@@ -4492,7 +4525,7 @@ mod tests {
         assert!(list.scrollbar().is_none());
         for (a, b) in parts.iter().zip(&before) {
             assert_eq!(a.place.to, b.place.to);
-            assert_eq!(a.visible, b.model != Some("MenOptionControlBt0010"));
+            assert_eq!(a.visible, !matches!(b.model, Some("MenOptionControlBt0010" | "MenOptionControlBt0011")));
         }
     }
 

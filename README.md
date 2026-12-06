@@ -162,7 +162,7 @@ Port-specific code lives in `kiu/` and `crates/zakuro-core/src/aim_mouse/`. See 
 ## Credits
 
 - [fearkov](https://github.com/fearkov), for [Zakuro](https://github.com/fearkov/zakuro) and [3dsrecomp](https://github.com/fearkov/3dsrecomp).
-- Darkshade, for the C-Stick & Gyro Patch, whose hooks helped map the projection, HUD, reticle and aim code, and for his KIU v355 PC-recomp handoff, whose More Controls scrolling (`options_scroll_v308.c`) the port's scrolling More Controls list follows. His code and art are used with his permission; his art is used unmodified.
+- Darkshade, for the C-Stick & Gyro Patch, whose hooks helped map the projection, HUD, reticle and aim code, and for his KIU v355 PC-recomp handoff, whose More Controls scrolling (`options_scroll_v308.c`) the port's scrolling More Controls list follows, and for the More Controls art of its Motion Control Row in every language ([kiu/assets/darkshade](kiu/assets/darkshade/README.md)). His code and art are used with his permission; his art is used unmodified.
 
 ## License
 
