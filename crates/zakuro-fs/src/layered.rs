@@ -61,7 +61,8 @@ impl std::fmt::Debug for Layered {
 /// An in-memory edit to stock files, below any changes made by Mods.
 pub struct StockEdit<'a> {
     pub paths: &'a [&'a str],
-    pub apply: fn(&[u8]) -> Result<Vec<u8>, FsError>,
+    /// (the path, its stock bytes, a reader of other stock files by path)
+    pub apply: fn(&str, &[u8], &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, FsError>,
 }
 
 impl Layered {
@@ -98,7 +99,15 @@ impl Layered {
                 let at = dir.split('/').try_fold(content, |at, name| tree.find_dir(at, name));
                 let Some(leaf) = at.and_then(|at| tree.find_file(at, name)) else { continue };
                 if tree.leaves[leaf].modded.is_some() { continue; }
-                match tree.data(leaf, (romfs, image)).and_then(|data| (edit.apply)(&data)) {
+                let stock = |other: &str| -> Option<Vec<u8>> {
+                    let (dir, name) = other.rsplit_once('/')?;
+                    let at = dir.split('/').try_fold(content, |at, name| tree.find_dir(at, name))?;
+                    let leaf = tree.find_file(at, name)?;
+                    if tree.leaves[leaf].modded.is_some() { return None; }
+                    tree.data(leaf, (romfs, image)).ok()
+                };
+                let edited = tree.data(leaf, (romfs, image)).and_then(|data| (edit.apply)(path, &data, &stock));
+                match edited {
                     Ok(bytes) => {
                         tree.leaves[leaf].size = bytes.len() as u64;
                         tree.leaves[leaf].modded = Some(Source::Memory(bytes));
@@ -482,7 +491,7 @@ mod tests {
         let path = "us/menu/190.zrc";
         let image = game(&[(path, b"stock")]);
         let romfs = RomFs::parse_level3(&image, 0).unwrap();
-        let edit = StockEdit { paths: &[path], apply: |data| Ok([data, b" with Show FPS"].concat()) };
+        let edit = StockEdit { paths: &[path], apply: |_, data, _| Ok([data, b" with Show FPS"].concat()) };
         let apply = |dirs| Layered::stack_with_edit(&romfs, &image, dirs, Some(&edit)).unwrap().unwrap();
         assert_eq!(file(&whole(&apply(&[]), &image), path).as_deref(), Some(b"stock with Show FPS".as_slice()));
 

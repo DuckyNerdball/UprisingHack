@@ -34,7 +34,9 @@ pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = za
     apply: add_show_fps,
 };
 
-fn add_show_fps(bytes: &[u8]) -> Result<Vec<u8>, zakuro_fs::FsError> {
+mod lettering;
+
+fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
     use zakuro_fs::menu::{self, Menu, RowCopy};
 
     let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
@@ -47,7 +49,9 @@ fn add_show_fps(bytes: &[u8]) -> Result<Vec<u8>, zakuro_fs::FsError> {
     // tiles. The On/Off art to its right belongs to the localized archive.
     const LABEL_TILES: usize = 19 * 32;
     const ROW_TILES: usize = 32 * 32;
-    let label = include_bytes!("../../../../kiu/branding/show-fps.a4");
+    // the game's own lettering where the dump has it, else the plain label
+    let lettered = lettering::show_fps(path, bytes, stock);
+    let label = lettered.as_deref().unwrap_or(include_bytes!("../../../../kiu/branding/show-fps.a4"));
     for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
         let start = (16 + row) * ROW_TILES;
         atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
