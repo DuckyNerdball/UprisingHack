@@ -41,7 +41,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Main Menu | ✅ | ✅ | ✅ | ? | Page title and Silhouette follow the Cursor across the main Controls. StreetPass, Together and AR destinations are out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
-| Controls | ✅ | ✅ | ✅ | ? | More Controls includes Show FPS, and Darkshade's Motion Control (the gyro, his art) after Autofire, and shows four Rows at a time when it overflows. The Outline follows pad and keyboard navigation. The wheel and scrollbar move the List, with Try It! below it. |
+| Controls | ✅ | ✅ | ✅ | ? | More Controls includes Show FPS, and Darkshade's Rows after Autofire with his art: Motion Control (the gyro), then Autosave, Health, Score, Battery and View Display (the battle HUD, also in the PC settings), and shows four Rows at a time when it overflows. Room for them comes from Darkshade's menu memory repair, ported. The Outline follows pad and keyboard navigation. The wheel and scrollbar move the List, with Try It! below it. |
 | Reticle/Camera | ☐ | ✅ | ✅ | ☐ | No layers. |
 | Subtitles | ☐ | ✅ | ✅ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | |

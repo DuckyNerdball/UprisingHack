@@ -117,6 +117,85 @@ pub fn lz11_decompress(d: &[u8]) -> Result<Vec<u8>, FsError> {
     Ok(out)
 }
 
+/// LZ11 with back references, as the game's own archives are: the game
+/// loads a menu archive whole before it decompresses it, so a stored one
+/// costs its memory twice over (More Controls with Darkshade's Rows no
+/// longer loads stored)
+pub fn lz11_compress(d: &[u8]) -> Vec<u8> {
+    const WINDOW: usize = 0x1000;
+    const LONGEST: usize = 0x10110;
+    const TRIES: usize = 128;
+    let mut out = Vec::with_capacity(d.len() / 2 + 16);
+    out.push(0x11);
+    if (1..0x100_0000).contains(&d.len()) {
+        out.extend_from_slice(&(d.len() as u32).to_le_bytes()[..3]);
+    } else {
+        out.extend_from_slice(&[0, 0, 0]);
+        out.extend_from_slice(&(d.len() as u32).to_le_bytes());
+    }
+    // the last position each 3-byte prefix was seen, and each position's
+    // earlier one with the same prefix
+    let mut head = vec![usize::MAX; 1 << 16];
+    let mut prev = vec![usize::MAX; d.len()];
+    let key = |at: usize| ((d[at] as usize) << 8 ^ (d[at + 1] as usize) << 4 ^ d[at + 2] as usize) & 0xFFFF;
+    let insert = |at: usize, head: &mut Vec<usize>, prev: &mut Vec<usize>| {
+        if at + 3 <= d.len() {
+            let k = key(at);
+            prev[at] = head[k];
+            head[k] = at;
+        }
+    };
+    let mut at = 0;
+    while at < d.len() {
+        let flags_at = out.len();
+        out.push(0);
+        for bit in 0..8 {
+            if at >= d.len() {
+                break;
+            }
+            let (mut best, mut disp) = (0, 0);
+            if at + 3 <= d.len() {
+                let mut candidate = head[key(at)];
+                let mut tries = 0;
+                while candidate != usize::MAX && at - candidate <= WINDOW && tries < TRIES {
+                    let most = (d.len() - at).min(LONGEST);
+                    let length = (0..most).take_while(|&i| d[candidate + i] == d[at + i]).count();
+                    if length > best {
+                        (best, disp) = (length, at - candidate);
+                        if length == most {
+                            break;
+                        }
+                    }
+                    candidate = prev[candidate];
+                    tries += 1;
+                }
+            }
+            if best < 3 {
+                out.push(d[at]);
+                insert(at, &mut head, &mut prev);
+                at += 1;
+                continue;
+            }
+            out[flags_at] |= 0x80 >> bit;
+            let d1 = disp - 1;
+            if best <= 0x10 {
+                out.extend_from_slice(&[(((best - 1) << 4) | (d1 >> 8)) as u8, d1 as u8]);
+            } else if best <= 0x110 {
+                let l = best - 0x11;
+                out.extend_from_slice(&[(l >> 4) as u8, (((l & 0xF) << 4) | (d1 >> 8)) as u8, d1 as u8]);
+            } else {
+                let l = best - 0x111;
+                out.extend_from_slice(&[(0x10 | (l >> 12)) as u8, (l >> 4) as u8, (((l & 0xF) << 4) | (d1 >> 8)) as u8, d1 as u8]);
+            }
+            for i in 0..best {
+                insert(at + i, &mut head, &mut prev);
+            }
+            at += best;
+        }
+    }
+    out
+}
+
 /// LZ11 with no back references: valid and what the game reads, only larger
 pub fn lz11_store(d: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(d.len() + d.len() / 8 + 8);
@@ -785,7 +864,7 @@ impl Menu {
 
     /// an LZ11 `.zrc` the game reads
     pub fn zrc(&self) -> Vec<u8> {
-        lz11_store(&self.darc())
+        lz11_compress(&self.darc())
     }
 
     pub fn files(&self, part: &str) -> Option<&Files> {
@@ -1129,7 +1208,16 @@ mod tests {
                 .collect::<Vec<_>>(),
         ] {
             assert_eq!(lz11_decompress(&lz11_store(&data)).unwrap(), data);
+            assert_eq!(lz11_decompress(&lz11_compress(&data)).unwrap(), data);
         }
+        // runs of every length class, and references at the window's edge
+        let mut data: Vec<u8> = (0..70_000u32).map(|i| (i / 3 % 7) as u8).collect();
+        data.extend((0..9000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        data.extend(std::iter::repeat(9).take(0x10200));
+        data.extend_from_within(70_000..74_200);
+        let packed = lz11_compress(&data);
+        assert!(packed.len() < data.len() / 4, "{}", packed.len());
+        assert_eq!(lz11_decompress(&packed).unwrap(), data);
         // a back reference: "ab" then 4 more from 2 back
         assert_eq!(
             lz11_decompress(&[0x11, 6, 0, 0, 0x20, b'a', b'b', 0x30, 0x01]).unwrap(),

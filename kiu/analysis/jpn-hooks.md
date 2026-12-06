@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **516**, the same 516 as for the European build.
-- Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **18**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **497**: text 429 (412 at 17/17, 17 below with every miss explained), rodata 53, data 4, bss 11. By use: 402 in code, 13 only in tests, 82 only in comments.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **536**, the same 536 as for the European build.
+- Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **21**, under [Not addresses](#not-addresses).
+- Mapped with confidence: **514**: text 443 (424 at 17/17, 19 below with every miss explained), rodata 54, data 5, bss 12. By use: 418 in code, 13 only in tests, 83 only in comments.
 - Unresolved: **1** (text 1), under [Unresolved](#unresolved).
 - The `regions` branch (c833e55) gives EU and JP addresses for 76 USA addresses in its FINDINGS.md; under [Cross-check](#cross-check) they agree with these maps for 76.
 - `PINNED` in `crates/zakuro/src/recompile.rs` pins the C Overrides to the USA code's hash, so the Japanese code gets generated functions in their place, as the European code does. The overrides' own addresses are in the text table.
@@ -27,6 +27,9 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00A18440 | 0x00A1852C | 17/17 | in | code | QUIT_SITE | `crates/zakuro-core/src/aim_mouse.rs:1382` (+1) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0x001018E8 | 0x001018C4 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/command_lists.rs:4` |
+| 0x001054A8 | 0x00105484 | 17/17 | in | code | MENU_BACKING | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:31` |
+| 0x0010558C | 0x00105568 | 17/17 | in | code | SHADER_BACKING | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:33` |
+| 0x0010A474 | 0x0010A450 | 17/17 | in | code | RESET_SIZE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:35` |
 | 0x0012BC68 | 0x0012BC44 | 16/17, misses explained | in | code | SET_VIEWPORT | `crates/zakuro-core/src/aim_mouse.rs:1087` (+1) |
 | 0x00167410 | 0x00167420 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:933` |
 | 0x0016756C | 0x0016757C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:931` |
@@ -251,8 +254,10 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00425F00 | 0x00425DF8 | 17/17 | in | code |  | `kiu/overrides/memory.c:19` (+1) |
 | 0x00425F74 | 0x00425E6C | 17/17 | in | code |  | `kiu/overrides/string.c:64` (+1) |
 | 0x00448770 | 0x00448668 | 17/17 | in | code |  | `kiu/overrides/string.c:106` (+1) |
+| 0x00463634 | 0x0046352C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:21` |
 | 0x004641E0 | 0x004640D8 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:49` |
 | 0x00464210 | 0x00464108 | 17/17 | in | code | FADED_IN | `crates/zakuro-core/src/aim_mouse/script_fades.rs:53` |
+| 0x00474774 | 0x0047466C | 17/17 | in | code | ALLOCATE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:36` |
 | 0x0048A794 | 0x0048A68C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:79` |
 | 0x0048A7E4 | 0x0048A6DC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:48` |
 | 0x0048A7EC | 0x0048A6E4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:49` |
@@ -298,6 +303,10 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00722DAC | 0x00722C18 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1215` |
 | 0x00722DB8 | 0x00722C24 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1216` |
 | 0x00724AE0 | 0x0072494C | 16/17, misses explained | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1226` |
+| 0x00724BE4 | 0x00724A50 | 17/17 | in | code | AUTOSAVE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:26` |
+| 0x00724C5C | 0x00724AC8 | 17/17 | in | code | AUTOSAVE_SKIPPED | `crates/zakuro-core/src/aim_mouse/hud_display.rs:27` |
+| 0x00724DD8 | 0x00724C44 | 17/17 | in | code | BATTERY | `crates/zakuro-core/src/aim_mouse/hud_display.rs:24` |
+| 0x00724E8C | 0x00724CF8 | 17/17 | in | code | BATTERY_END | `crates/zakuro-core/src/aim_mouse/hud_display.rs:25` |
 | 0x007255AC | 0x00725418 | 16/17, misses explained | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1202` (+1) |
 | 0x00725784 | 0x007255F0 | 17/17 | in | code | LOADING_PASS | `crates/zakuro-core/src/aim_mouse.rs:1228` |
 | 0x00725818 | 0x00725684 | 17/17 | in | code | TIP_BAR_FLUSHED | `crates/zakuro-core/src/aim_mouse.rs:1229` |
@@ -362,14 +371,19 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0092F408 | 0x0092F26C | 11/17, misses explained | in | code | SPRITE_FLUSH | `crates/zakuro-core/src/aim_mouse.rs:1145` |
 | 0x009E2BB4 | 0x009E2A18 | 17/17 | in | code | DRAW_PORTRAITS | `crates/zakuro-core/src/aim_mouse.rs:1288` |
 | 0x009E9A14 | 0x009E9824 | 17/17 | in | code | DRAW_MESSAGE_LINE | `crates/zakuro-core/src/aim_mouse.rs:1276` |
+| 0x009E9B94 | 0x009E99A4 | 17/17 | in | code | SCORE_TEXT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
 | 0x009EA06C | 0x009E9E7C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1336` |
 | 0x009EAC80 | 0x009EAA90 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1339` (+2) |
+| 0x009F0038 | 0x009EF8D4 | 17/17 | in | code | SCORE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:21` |
+| 0x009F2328 | 0x009F2108 | 9/17, misses explained | gap | code | VIEW_PROMPT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:23` |
 | 0x009F2F90 | 0x009F2CF8 | 17/17 | in | code | SCORE_FLUSH_CALLER, TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:1280` (+1) |
+| 0x009F438C | 0x009F40F4 | 17/17 | in | code | HEALTH | `crates/zakuro-core/src/aim_mouse/hud_display.rs:18` |
 | 0x009F45FC | 0x009F4364 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4722` |
 | 0x009F4800 | 0x009F4568 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4722` |
 | 0x009F4BD4 | 0x009F493C | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4722` |
 | 0x009F52C8 | 0x009F5030 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4722` |
 | 0x009F557C | 0x009F52E4 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4722` |
+| 0x009F60F8 | 0x009F5E60 | 13/17, misses explained | in | code | TOGETHER_HEALTH | `crates/zakuro-core/src/aim_mouse/hud_display.rs:20` |
 | 0x00A01A1C | 0x00A017B8 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1193` |
 | 0x00A01A4C | 0x00A017E8 | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1260` |
 | 0x00A01DA0 | 0x00A01B3C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1500` |
@@ -465,6 +479,8 @@ The text rows below 17, and why each miss is no difference:
 - 0x007255AC (16/17): -8 equal words (3A088889) that decode as a branch.
 - 0x009164A8 (16/17): -1 pointer into text 00916EB0 -> 00916D28 (17/17).
 - 0x0092F408 (11/17): function entry (push E92D0070): the 6 misses are in the function before it, which differs; from the entry on the words match for 458.
+- 0x009F2328 (9/17): function entry, the Change View prompt's draw, which the Japanese build compiles apart (push E92D4070 against E92D41F0, and 6 of its first 8 words differ); the 8 words before it, its literal pool, match. It is the target of the same tail call in both, the `b` at 0x009F2FAC (17/17), 0x009F2D14 here, which gives 0x009F2108. The hook only returns at its entry.
+- 0x009F60F8 (13/17): +3 to +6 pc-relative loads (`ldr`, three `vldr`) of the same literals (3E2AAAAB, 40C00000, 437F0000, 43C80000) from a pool one word further on, the Japanese function being longer (0x924 bytes to its next push, against 0x884).
 - 0x00A01FC8 (11/17): +3 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +4 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +5 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +6 pointer into text 00A020BC -> 00A01E58 (17/17); +7 pointer into text 00A020BC -> 00A01E58 (17/17); +8 pointer into text 00A020D4 -> 00A01E70 (17/17).
 - 0x00A05C70 (16/17): +6 equal words (3B808081) that decode as a branch.
 - 0x00A0CC04 (16/17): +8 pointer into text 00A0CC98 -> 00A0CA04 (17/17).
@@ -529,12 +545,14 @@ The text rows below 17, and why each miss is no difference:
 | 0x00D14A8C | 0x00D1496C | 17/17, literal 2/2 | -0x120 | code | PARTICLE_MODEL | `crates/zakuro-core/src/aim_mouse.rs:1080` |
 | 0x00D14AF4 | 0x00D149D4 | 17/17, literal 2/2 | -0x120 | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:771` (+3) |
 | 0x00D1510C | 0x00D14FEC | 17/17, literal 2/2 | -0x120 | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:776` (+4) |
+| 0x00D163A8 | 0x00D16288 | 17/17, literal 4/4 | -0x120 | code | POLICY_VTABLE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:43` |
 | 0x00D20080 | 0x00D1FF60 | 17/17, literal 1/1 | -0x120 | code | PERSPECTIVE_LENS | `crates/zakuro-core/src/aim_mouse.rs:1155` |
 
 ## Data and bss
 
 | USA | JPN | Evidence | Segment | Use | Name | First reference |
 | --- | --- | --- | --- | --- | --- | --- |
+| 0x00D486E8 | 0x00D486E8 | literal 1/1 | data | code | BLOCK_SIZES | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:38` |
 | 0x00D63620 | 0x00D635B8 | literal 42/42 | data | code | FADES | `crates/zakuro-core/src/aim_mouse/script_fades.rs:44` |
 | 0x00D636B4 | 0x00D6364C | literal 636/636 | data | code | CONTROLS_MEMORY | `crates/zakuro-core/src/aim_mouse.rs:805` (+1) |
 | 0x00D636C4 | 0x00D6365C | literal 460/460 | data | code | SAVE | `crates/zakuro-core/src/aim_mouse.rs:1506` (+2) |
@@ -549,6 +567,7 @@ The text rows below 17, and why each miss is no difference:
 | 0x00D7681D | 0x00D767B5 | 0x00D7681C +0x1, which is literal-paired (2/2) | bss | test |  | `crates/zakuro-core/src/aim_mouse.rs:5751` |
 | 0x00DBC4F8 | 0x00DBC490 | literal 41/41 | bss | code | GX_STATE | `crates/zakuro-core/src/aim_mouse/command_lists.rs:22` |
 | 0x00E6F98C | 0x00E6F98C | 0x00E6F928 +0x64, which is literal-paired (1/1) | bss | code | MENU_SLOT | `crates/zakuro-core/src/aim_mouse/menu_top.rs:3196` |
+| 0x00EFD508 | 0x00EFD508 | literal 1/1, at 0x00225BF4, the USA literal's (0x00225C28) place by shift (15/17) | bss | code | RESOURCES | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:41` |
 | 0x00F2E918 | 0x00F2E918 | literal 1/1 | bss | test |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:280` (+1) |
 
 ## Not addresses
@@ -560,8 +579,11 @@ The text rows below 17, and why each miss is no difference:
 | --- | --- | --- |
 | 0x00100000 | PANEL_OFF: a flag bit of the power panel (and the text base, in a comment) | `crates/zakuro-core/src/aim_mouse.rs:1489` (+4) |
 | 0x00123456 | a made-up return address in a test | `crates/zakuro-core/src/aim_mouse.rs:5148` (+1) |
+| 0x00180000 | LARGEST: the largest allocation the menu quota rule borrows for, a size | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:61` |
+| 0x001AF000 | GAME_BACKING: the size of the game's menuResource backing | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:46` |
 | 0x0029B000 | a test maps this page for 0x0029BCAC; it is that address's page | `crates/zakuro-core/src/aim_mouse.rs:5140` |
 | 0x002A0EEA | the name hash of MenOptionSoundBt0004 | `crates/zakuro-core/src/aim_mouse/menu_top.rs:619` |
+| 0x002C0000 | BACKING: the size of the port's menuResource backing | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:49` |
 | 0x00400000 | scalar.c: the quiet bit of a NaN | `kiu/overrides/scalar.c:53` |
 | 0x00464000 | a test maps this page for 0x00464210; it is that address's page | `crates/zakuro-core/src/aim_mouse/script_fades.rs:159` |
 | 0x0048A000 | a test maps this page for 0x0048A7E4; it is that address's page | `crates/zakuro-core/src/aim_mouse/variable_step.rs:242` |

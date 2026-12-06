@@ -685,6 +685,17 @@ pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
         source_body: "guide", below_body: "lead" },
     GeneratedRow { screen: 5, model: "MenOptionControlBt0011", body: "motion", source: "MenOptionControlBt0003",
         source_body: "auto", below_body: "test" },
+    // and his battle HUD display toggles (`hud_display`), in his order
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0012", body: "autosave", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0013", body: "health", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0014", body: "score", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0015", body: "battery", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0016", body: "view", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
 ];
 
 fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
@@ -4430,13 +4441,17 @@ mod tests {
     }
 
     #[test]
-    fn motion_control_follows_autofire_in_the_list() {
+    fn darkshades_rows_follow_autofire_in_his_order() {
         let (_, before) = layout(5, 400.0);
         let mut parts = before.clone();
         let mut list = ControlsList::default();
         list.place(&mut parts, GENERATED_ROWS, |_| true, button_hash(MORE_CONTROLS_ROWS[3]).unwrap());
-        assert_eq!(list.rows, [MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model,
-            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3], GENERATED_ROWS[1].model]);
+        let mut expected = vec![MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model,
+            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3]];
+        expected.extend(GENERATED_ROWS[1..].iter().map(|row| row.model));
+        assert_eq!(list.rows, expected);
+        let bodies: Vec<_> = GENERATED_ROWS[1..].iter().map(|row| row.body).collect();
+        assert_eq!(bodies, ["motion", "autosave", "health", "score", "battery", "view"]);
         // Autofire selected: the window ends at it, Motion Control below
         let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
         assert_eq!(visible, list.rows[1..5]);
@@ -4444,13 +4459,19 @@ mod tests {
         parts.clone_from(&before);
         list.place(&mut parts, GENERATED_ROWS, |_| true, motion);
         let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
-        assert_eq!(visible, list.rows[2..]);
+        assert_eq!(visible, list.rows[2..6]);
+        // View Display, the last, ends the window
+        let view = button_hash(GENERATED_ROWS[6].model).unwrap();
+        parts.clone_from(&before);
+        list.place(&mut parts, GENERATED_ROWS, |_| true, view);
+        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
+        assert_eq!(visible, list.rows[list.rows.len() - 4..]);
     }
 
     #[test]
     fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
-        let extra = "MenOptionControlBt0012";
+        let extra = "MenOptionControlBt0099";
         let mut generated = GENERATED_ROWS[..1].to_vec();
         generated.push(GeneratedRow { screen: 5, model: extra, body: "extra", source: MORE_CONTROLS_ROWS[0],
             source_body: "guide", below_body: "lead" });
@@ -4525,7 +4546,7 @@ mod tests {
         assert!(list.scrollbar().is_none());
         for (a, b) in parts.iter().zip(&before) {
             assert_eq!(a.place.to, b.place.to);
-            assert_eq!(a.visible, !matches!(b.model, Some("MenOptionControlBt0010" | "MenOptionControlBt0011")));
+            assert_eq!(a.visible, !b.model.is_some_and(|model| GENERATED_ROWS.iter().any(|row| row.model == model)));
         }
     }
 

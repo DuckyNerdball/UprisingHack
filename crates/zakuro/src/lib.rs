@@ -2729,11 +2729,28 @@ impl App {
                     aim.gyro = if rows.motion_control { GyroMode::Always } else { GyroMode::Off };
                     changed = true;
                 }
+                let shown = &mut self.settings.pc.presentation;
+                for (setting, row) in [
+                    (&mut shown.show_health, rows.health), (&mut shown.show_score, rows.score),
+                    (&mut shown.show_battery, rows.battery), (&mut shown.show_view, rows.view),
+                    (&mut shown.show_autosave, rows.autosave),
+                ] {
+                    if *setting != row {
+                        *setting = row;
+                        changed = true;
+                    }
+                }
                 if changed { self.save_settings(); }
             }
             None => {
                 mouse.row_settings.show_fps = self.settings.show_fps;
                 mouse.row_settings.motion_control = self.settings.pc.aim.gyro != crate::preferences::GyroMode::Off;
+                let shown = &self.settings.pc.presentation;
+                mouse.row_settings.health = shown.show_health;
+                mouse.row_settings.score = shown.show_score;
+                mouse.row_settings.battery = shown.show_battery;
+                mouse.row_settings.view = shown.show_view;
+                mouse.row_settings.autosave = shown.show_autosave;
             }
         }
     }

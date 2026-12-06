@@ -574,6 +574,12 @@ const CONTROLS: &[(&str, [f32; 4])] = &[
     // and Darkshade's Motion Control: natively Autofire's box, two Rows
     // (96) below, under the screen's bottom edge
     ("MenOptionControlBt0011", [0.0, 250.0, 320.0, 46.0]),
+    // and his display toggles, parked as it is
+    ("MenOptionControlBt0012", [0.0, 250.0, 320.0, 46.0]),
+    ("MenOptionControlBt0013", [0.0, 250.0, 320.0, 46.0]),
+    ("MenOptionControlBt0014", [0.0, 250.0, 320.0, 46.0]),
+    ("MenOptionControlBt0015", [0.0, 250.0, 320.0, 46.0]),
+    ("MenOptionControlBt0016", [0.0, 250.0, 320.0, 46.0]),
 ];
 const RETICLE_CAMERA: &[(&str, [f32; 4])] = &[
     ("MenOptionCtlTpenBt0001", [0.0, 24.0, 166.0, 160.0]),

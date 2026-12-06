@@ -13,6 +13,8 @@ pub mod layout_check;
 mod command_lists;
 mod menu_top;
 mod generated_rows;
+mod hud_display;
+mod menu_memory;
 pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
 mod screen_transform;
@@ -71,7 +73,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 166] = [
+pub const PLACES: [u32; 177] = [
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -183,6 +185,9 @@ pub const PLACES: [u32; 166] = [
     variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
     generated_rows::BODY_FOUND, generated_rows::REDRAWN,
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
+    hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
+    hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6],
+    menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3],
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -2701,6 +2706,8 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
+    hud_display::apply(system, pc);
+    menu_memory::apply(system, pc);
     match pc {
         SOLO_CAMERA => {
             let object = system.cpu.regs[0];
@@ -5172,8 +5179,10 @@ fn top_hud(system: &System, caller: u32) -> bool {
 /// own middle when they are by none, like a marker on an enemy.
 fn shrink_hud(system: &mut System) {
     // The console status pass flushes the battery sprite separately from
-    // the scene's menu models. Remove it before any widescreen transform.
-    if region::usa(system, system.cpu.regs[14]) == 0x00725828 {
+    // the scene's menu models. Remove it before any widescreen transform,
+    // unless Battery Display shows it (`hud_display`).
+    let battery = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.row_settings.battery);
+    if !battery && region::usa(system, system.cpu.regs[14]) == 0x00725828 {
         if let Some((at, quads)) = flushed_quads(system) {
             let kept: Vec<u8> = quads.chunks_exact(0x60).filter(|quad| {
                 !(0..4).all(|corner| {

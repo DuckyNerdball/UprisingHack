@@ -239,6 +239,50 @@ mod tests {
         }
     }
 
+    // the battle HUD's display gates (hud_display.rs): its stops and the
+    // two places a hidden battery or autosave indicator goes on at
+    #[test]
+    fn the_hud_display_gates_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x009F_438C, 0x009F_4610, 0x009F_40F4),
+            (0x009F_60F8, 0x009F_637C, 0x009F_5E60),
+            (0x009F_0038, 0x009F_02BC, 0x009E_F8D4),
+            (0x009E_9B94, 0x009E_9D2C, 0x009E_99A4),
+            (0x009F_2328, 0x009F_25AC, 0x009F_2108),
+            (0x0072_4DD8, 0x0072_4F70, 0x0072_4C44),
+            (0x0072_4E8C, 0x0072_5024, 0x0072_4CF8),
+            (0x0072_4BE4, 0x0072_4D7C, 0x0072_4A50),
+            (0x0072_4C5C, 0x0072_4DF4, 0x0072_4AC8),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
+    /// Darkshade's menu memory repair, ported (`menu_memory`): the startup's
+    /// sizes, the reset descriptor, the allocator, the block size table,
+    /// the resource manager and the menu policies' vtable
+    #[test]
+    fn the_menu_memory_places_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x0010_54A8, 0x0010_54C4, 0x0010_5484),
+            (0x0010_558C, 0x0010_55A8, 0x0010_5568),
+            (0x0010_A474, 0x0010_A490, 0x0010_A450),
+            (0x0010_A478, 0x0010_A494, 0x0010_A454),
+            (0x0047_4774, 0x0047_480C, 0x0047_466C),
+            (0x00D4_86E8, 0x00D4_86E8, 0x00D4_86E8),
+            (0x00EF_D508, 0x00EF_D508, 0x00EF_D508),
+            (0x00D1_63A8, 0x00D1_6448, 0x00D1_6288),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
     #[test]
     fn the_ranges_are_sorted_and_apart() {
         for ranges in [eur::USA_TO_EUR, eur::EUR_TO_USA, jpn::USA_TO_JPN, jpn::JPN_TO_USA] {

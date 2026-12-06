@@ -16,8 +16,14 @@
 /// his sheets' lines, by his stable setting ids (`reference/settings.json`
 /// `main_order`)
 const ROWS: [u8; 22] = [0, 18, 19, 7, 15, 14, 16, 1, 2, 3, 4, 5, 6, 31, 8, 29, 30, 17, 9, 10, 11, 12];
-/// his stable id for Motion Control
+/// his stable ids for the Rows the port has: Motion Control, then the
+/// battle HUD's display toggles
 pub(super) const MOTION_CONTROL: u8 = 4;
+pub(super) const HEALTH_DISPLAY: u8 = 9;
+pub(super) const SCORE_DISPLAY: u8 = 10;
+pub(super) const BATTERY_DISPLAY: u8 = 11;
+pub(super) const VIEW_DISPLAY: u8 = 12;
+pub(super) const AUTOSAVE_DISPLAY: u8 = 17;
 
 const WIDTH: usize = 256;
 const LINE: usize = 32;
@@ -102,12 +108,14 @@ mod tests {
     }
 
     #[test]
-    fn every_locale_has_his_motion_control_row() {
+    fn every_locale_has_his_rows() {
         for path in ["us", "us_es", "us_fr", "eu", "eu_de", "eu_es", "eu_fr", "eu_it", "jp"] {
-            let row = row(&format!("{path}/menu/190.zrc"), MOTION_CONTROL).expect(path);
-            assert_eq!(row.len(), 4096);
-            // the title and both buttons are inked
-            assert!(row.iter().filter(|&&byte| byte != 0).count() > 500, "{path}");
+            for id in [MOTION_CONTROL, HEALTH_DISPLAY, SCORE_DISPLAY, BATTERY_DISPLAY, VIEW_DISPLAY, AUTOSAVE_DISPLAY] {
+                let row = row(&format!("{path}/menu/190.zrc"), id).expect(path);
+                assert_eq!(row.len(), 4096);
+                // the title and both buttons are inked
+                assert!(row.iter().filter(|&&byte| byte != 0).count() > 500, "{path} {id}");
+            }
         }
         assert!(row("xx/menu/190.zrc", MOTION_CONTROL).is_none());
     }

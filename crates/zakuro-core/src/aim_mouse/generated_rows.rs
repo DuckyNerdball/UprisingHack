@@ -38,7 +38,7 @@ mod darkshade;
 mod lettering;
 
 /// the generated Rows in each More Controls archive: Show FPS, then
-/// Darkshade's Motion Control
+/// Darkshade's Motion Control and display toggles
 fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
     use zakuro_fs::menu::{self, Menu, RowCopy};
 
@@ -65,22 +65,34 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
         source: "guide", name: generated.body, model: generated.model,
         texture: "MenOptionPcRow000000000000", hint: None, toward: Some(("lead", 5.0)), atlas: Some(atlas),
     })?;
-    // Motion Control: Darkshade's whole Row in Autofire's band of the
-    // atlas (his y 96, the four tile rows from 12), as his importer puts
-    // it; copied from Autofire and parked two Rows below it, off the
-    // bottom screen
-    if let Some(row) = darkshade::row(path, darkshade::MOTION_CONTROL) {
+    // Darkshade's Rows: each his whole Row in Autofire's band of its own
+    // copy of the atlas (his y 96, the four tile rows from 12), as his
+    // importer puts it; copied from Autofire and parked two Rows below it,
+    // off the bottom screen
+    for (body, id, texture) in DARKSHADE_ROWS {
+        let Some(row) = darkshade::row(path, id) else { continue };
         const BAND: usize = 32 * 32;
-        let mut atlas = stock_atlas;
+        let mut atlas = stock_atlas.clone();
         atlas[12 * BAND..12 * BAND + row.len()].copy_from_slice(&row);
-        let generated = &menu_top::GENERATED_ROWS[1];
+        let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
         menu.add_row(&RowCopy {
             source: generated.source_body, name: generated.body, model: generated.model,
-            texture: "MenOptionKiuMotion00000000", hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
+            texture, hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
         })?;
     }
     Ok(menu.zrc())
 }
+
+/// the generated Rows drawn with Darkshade's art: their body, his stable
+/// id and the atlas copy's texture name (26 characters, as the stock's)
+const DARKSHADE_ROWS: [(&str, u8, &str); 6] = [
+    ("motion", darkshade::MOTION_CONTROL, "MenOptionKiuMotion00000000"),
+    ("autosave", darkshade::AUTOSAVE_DISPLAY, "MenOptionKiuAutosave000000"),
+    ("health", darkshade::HEALTH_DISPLAY, "MenOptionKiuHealth00000000"),
+    ("score", darkshade::SCORE_DISPLAY, "MenOptionKiuScore000000000"),
+    ("battery", darkshade::BATTERY_DISPLAY, "MenOptionKiuBattery0000000"),
+    ("view", darkshade::VIEW_DISPLAY, "MenOptionKiuView0000000000"),
+];
 
 pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
 /// the literal in setup's walk holding where the menu's body list is kept,
@@ -113,28 +125,64 @@ const MN_R_OFF: u32 = 0x0031_9098;
 
 /// the port's settings a generated Row shows, and whether the game changed
 /// them since the frontend last looked
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowSettings {
     pub show_fps: bool,
     /// Motion Control: On while the gyro aims at all (`pc.aim.gyro` not Off)
     pub motion_control: bool,
+    /// the battle HUD's display toggles (`hud_display`), each true while
+    /// the element is drawn
+    pub health: bool,
+    pub score: bool,
+    pub battery: bool,
+    pub view: bool,
+    pub autosave: bool,
 }
 
-/// a generated Row's value in the port's settings, by its body's name
-fn value(settings: &RowSettings, body: &str) -> Option<bool> {
-    match body {
-        "pcrow" => Some(settings.show_fps),
-        "motion" => Some(settings.motion_control),
-        _ => None,
+impl Default for RowSettings {
+    /// as the port draws the HUD without settings: all of it but the
+    /// console's battery, which it has always hidden
+    fn default() -> Self {
+        RowSettings { show_fps: false, motion_control: false, health: true, score: true, battery: false, view: true, autosave: true }
     }
+}
+
+impl RowSettings {
+    /// a generated Row's value, by its body's name
+    pub fn value(&self, body: &str) -> Option<bool> {
+        Some(match body {
+            "pcrow" => self.show_fps,
+            "motion" => self.motion_control,
+            "health" => self.health,
+            "score" => self.score,
+            "battery" => self.battery,
+            "view" => self.view,
+            "autosave" => self.autosave,
+            _ => return None,
+        })
+    }
+
+    pub fn set_value(&mut self, body: &str, on: bool) {
+        let value = match body {
+            "pcrow" => &mut self.show_fps,
+            "motion" => &mut self.motion_control,
+            "health" => &mut self.health,
+            "score" => &mut self.score,
+            "battery" => &mut self.battery,
+            "view" => &mut self.view,
+            "autosave" => &mut self.autosave,
+            _ => return,
+        };
+        *value = on;
+    }
+}
+
+fn value(settings: &RowSettings, body: &str) -> Option<bool> {
+    settings.value(body)
 }
 
 fn set_value(settings: &mut RowSettings, body: &str, on: bool) {
-    match body {
-        "pcrow" => settings.show_fps = on,
-        "motion" => settings.motion_control = on,
-        _ => {}
-    }
+    settings.set_value(body, on)
 }
 
 /// the four nodes' shown flags, as the redraw sets a native Row's: the

@@ -33,7 +33,7 @@
 //!   checkcode                    recheck the library after loading a state or patching code
 //!   dump <addr> <len> <name>      write len bytes of memory at addr as out/<name>.bin
 //!   watch <addr> <len>            add a range to the trace
-//!   trace <frames>                run instruction by instruction, printing each write to a watched range
+//!   trace <frames>                run instruction by instruction, printing each write to a watched range (the first 3 at each pc, KIUTRACE_WATCH_LIMIT=<n> for more)
 //!   audio <frames> <name>         run, writing what the DSP played as out/<name>.wav
 //!   refresh <hz>                  vblank hz times a guest second, as ZAKURO_REFRESH_HZ does; a load keeps it
 //!   variable <0|1>                High Refresh Mode by a variable step: one update a present, moving by the time since the last
@@ -82,6 +82,7 @@
 //!   syncrows [0|1 [0|1]]          as the frontend does each frame for the generated Rows: with values, give
 //!                                 Show FPS and Motion Control them; without, print whether the game changed them
 //!                                 since the last look, their values and the bodies found
+//!   row <body> <0|1>              set a generated Row's setting by its body (`row health 0`), as the frontend does
 //!   pctoggles <0|1> x4            give the PC page its four On/Off Rows' host values, from the top;
 //!                                 shown prints whether the page is up and what the player changed
 //!   expectpc <page> <opened> [r1 r2 r3 r4]  assert whether the PC page is up, whether its More asked for the
@@ -568,6 +569,13 @@ fn main() {
                     println!("  More Controls scrollbar: track {track:?}, thumb {thumb:?}");
                 }
             }
+            // a generated Row's setting by its body: `row health 0`
+            "row" => {
+                let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
+                if let (Some(body), Some(on)) = (words.get(1), words.get(2)) {
+                    aim_mouse.row_settings.set_value(body, *on != "0");
+                }
+            }
             "syncrows" => {
                 let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 match words.get(1) {
@@ -579,8 +587,7 @@ fn main() {
                     }
                     None => {
                         let changed = aim_mouse.take_changed_row_settings();
-                        println!("rows changed {} show_fps {} motion_control {}", changed.is_some(),
-                            aim_mouse.row_settings.show_fps, aim_mouse.row_settings.motion_control);
+                        println!("rows changed {} {:?}", changed.is_some(), aim_mouse.row_settings);
                         for (hash, body, record) in aim_mouse.generated_row_bodies() {
                             println!("  row {hash:08X} body {body:08X} record {record:08X}");
                         }
@@ -1120,6 +1127,8 @@ fn trace_frame(system: &mut System, input: InputState, watches: &[(u32, u32)], f
     let mut before: Vec<Vec<u8>> = watches.iter().map(|&(a, n)| read(system, a, n)).collect();
     let deadline = system.cpu.cycles + system.cycles_per_frame();
     let mut seen: HashMap<(u32, u32), u32> = HashMap::new();
+    // how many writes each pc prints (KIUTRACE_WATCH_LIMIT, 3 by default)
+    let watch_limit: u32 = std::env::var("KIUTRACE_WATCH_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     while system.cpu.cycles < deadline {
         let pc = system.cpu.regs[15];
         let lr = system.cpu.regs[14];
@@ -1135,7 +1144,7 @@ fn trace_frame(system: &mut System, input: InputState, watches: &[(u32, u32)], f
             if now != before[i] {
                 let count = seen.entry((pc, address)).or_insert(0);
                 *count += 1;
-                if *count <= 3 {
+                if *count <= watch_limit {
                     let changed: Vec<String> = (0..len as usize / 4)
                         .filter(|&w| now[w * 4..w * 4 + 4] != before[i][w * 4..w * 4 + 4])
                         .map(|w| {
