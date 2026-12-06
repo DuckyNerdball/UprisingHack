@@ -1809,6 +1809,7 @@ impl App {
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
             aim_mouse.field_of_view = self.settings.pc.presentation.field_of_view();
+            aim_mouse.set_battle_display(self.settings.pc.presentation.battle_display);
             system.aim_mouse = Some(aim_mouse);
             if let Some(mouse) = system.aim_mouse.as_mut() {
                 mouse.set_editor_overrides(self.layout_overrides.clone());
@@ -2601,6 +2602,7 @@ impl App {
                 mouse.portrait_scale = shown.portrait_scale;
                 mouse.land_camera_distance = shown.land_camera_distance();
                 mouse.field_of_view = shown.field_of_view();
+                mouse.set_battle_display(shown.battle_display);
                 // Dual Screen Mode switched at once: what the top screen was showing goes back below, or comes up
                 if set_screen_mode(mouse, self.settings.dual_screen || self.scripted_layout_fallback) {
                     mouse.clear_menus_top_pointer();
@@ -2735,6 +2737,15 @@ impl App {
                 mouse.row_settings.show_fps = self.settings.show_fps;
                 mouse.row_settings.motion_control = self.settings.pc.aim.gyro != crate::preferences::GyroMode::Off;
             }
+        }
+    }
+
+    fn sync_battle_display(&mut self) {
+        let Some(mouse) = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()) else { return };
+        let display = mouse.battle_display();
+        if self.settings.pc.presentation.battle_display != display {
+            self.settings.pc.presentation.battle_display = display;
+            self.save_settings();
         }
     }
 
@@ -3751,6 +3762,7 @@ impl App {
             FrameOutcome::Completed => {
                 self.sync_scripted_layout();
                 self.sync_row_settings();
+                self.sync_battle_display();
             }
             FrameOutcome::Exited => {
                 log::info!("the title exited");
@@ -4335,10 +4347,9 @@ fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> 
 fn interpret_aim_stops(system: &mut zakuro_core::System) -> bool {
     let build = system.build;
     let Some(library) = &mut system.recompiled else { return false };
-    let unplaced: Vec<String> = zakuro_core::aim_mouse::PLACES
-        .iter()
-        .filter(|&&address| library.interpret_at(build.game(address)) == 0)
-        .map(|&address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
+    let unplaced: Vec<String> = zakuro_core::aim_mouse::hook_addresses(build)
+        .filter(|&address| library.interpret_at(build.game(address)) == 0)
+        .map(|address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
         .collect();
     if unplaced.is_empty() {
         return true;

@@ -154,7 +154,7 @@ fn main() {
     });
     // A comparison with the unhooked library must use a script with no hooks.
     if let Some(library) = system.recompiled.as_mut().filter(|_| std::env::var_os("KIUTRACE_NO_HOOKS").is_none()) {
-        for address in zakuro_core::aim_mouse::PLACES {
+        for address in zakuro_core::aim_mouse::hook_addresses(system.build) {
             println!("interpreting at 0x{address:08X}: {} functions", library.interpret_at(system.build.game(address)));
         }
     }

@@ -553,6 +553,21 @@ tracing what changed.
   screen or file select. Paused, it still runs.
 
 
+## Solo Pause → More Controls viewport
+
+Darkshade's v355 handoff extends the in-battle List. The port uses the
+USA game's pause object, with page 1 at `+0x678`, Cursor at `+0x67C`, and
+row count at `+0x680`. The List draws at `0x00A03078` and calls the native
+Row renderer from `0x00A031A0`. The touch path at `0x00A0621C` receives
+bottom-screen x in r9 and y in r8. Back has its own hit test before the
+List, so it stays fixed when the List scrolls.
+
+The added Rows use the native On/Off renderer and submit the English
+titles to the native font queue. The queue call at `0x00513A78` copies
+the temporary UTF-16 when its first stack argument is 1. The titles
+occupy gaps between the native atlas bands at y=22 and y=66. The
+first native band contains the Options label at x=401, y=1.
+
 ## Menu input (pause screen, Options, dialogs)
 
 Found on state 5 with call logging and disassembly (PLAN phase 4c).

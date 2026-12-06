@@ -150,6 +150,7 @@ impl Default for Aim {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Presentation {
+    pub battle_display: zakuro_core::aim_mouse::BattleDisplay,
     /// the HUD and reticle, 1 as the game draws them.
     pub hud_scale: f32,
     /// the portraits on the top screen, 0 for none.
@@ -164,7 +165,7 @@ pub struct Presentation {
 
 impl Default for Presentation {
     fn default() -> Self {
-        Presentation { hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0 }
+        Presentation { battle_display: Default::default(), hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0 }
     }
 }
 

@@ -12,6 +12,8 @@ pub mod layer_rule;
 pub mod layout_check;
 mod command_lists;
 mod menu_top;
+mod pause_settings;
+pub use pause_settings::BattleDisplay;
 mod generated_rows;
 pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
@@ -64,6 +66,12 @@ pub fn kid_icarus(program_id: u64) -> bool {
 /// camera: never shown, so the GPU drops them. the bottom screen draws
 /// into the same VRAM at its own size, 240 by 320, which is kept.
 pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1800_0000, dimensions: 0x011F_F100 };
+
+/// The shared interpreter stops, plus the Pause settings stops on USA code.
+pub fn hook_addresses(build: region::Build) -> impl Iterator<Item = u32> {
+    let pause = pause_settings::PLACES.iter().copied().filter(move |_| build == region::Build::Usa);
+    PLACES.into_iter().chain(pause)
+}
 
 /// the places below, which the interpreter has to run for it to stop at
 /// them: every function whose code takes one in runs in it, the rest of the
@@ -1746,6 +1754,7 @@ pub struct AimMouse {
     /// whether the pause screen drawing now is its first page, with Resume
     /// and Retreat, rather than an Options page: its dimming says which.
     pause_first_page: bool,
+    pause_settings: pause_settings::PauseSettings,
     /// the frame the top screen's battle UI was last drawn in, which it is
     /// in every frame of a battle and in no menu's.
     battle_drawn: Option<u64>,
@@ -1917,6 +1926,7 @@ impl Default for AimMouse {
             edges_drawn: None,
             pause_drawn: [None; PAUSE_PARTS],
             pause_first_page: true,
+            pause_settings: pause_settings::PauseSettings::default(),
             battle_drawn: None,
             cauldron_on_top: false,
             cauldron_backdrop: None,
@@ -2094,6 +2104,12 @@ impl AimMouse {
     /// Wheel amounts in rows/columns, positive down/right. Never touch
     /// or activate an item, and never carry a wheel gesture into a battle.
     pub fn scroll_menu(&mut self, frame: u64, delta: [f32; 2]) -> bool {
+        if !self.captured && !self.menu_button_down && self.pause_settings.scrollable(frame) {
+            let point = self.pointer.and_then(|(x, y)| self.pause_menu_touch(frame, x, y));
+            if self.pause_settings.scroll(point, delta[1]) {
+                return true;
+            }
+        }
         let Some((index, object, seen)) = self.menu_screen else { return false };
         if delta[1].is_finite() && delta[1] != 0.0 && !self.captured && self.idol_view_wheel(frame, delta[1]) { return true; }
         if index == 5 && !self.captured && !self.menu_button_down && self.menu_hover && self.scroll_controls(frame, delta[1]) {
@@ -2698,6 +2714,9 @@ impl AimMouse {
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
+    if system.build == region::Build::Usa && pause_settings::apply(system, pc) {
+        return;
+    }
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
@@ -2740,7 +2759,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
         }
         SPRITE_FLUSH => {
-            if region::usa(system, system.cpu.regs[14]) == SCORE_FLUSH_CALLER {
+            let caller = region::usa(system, system.cpu.regs[14]);
+            if caller == pause_settings::BAND_FLUSH {
+                pause_settings::draw_scrollbar(system);
+            }
+            if caller == SCORE_FLUSH_CALLER {
                 let context = system.cpu.regs[0];
                 if let Some(aim_mouse) = &mut system.aim_mouse {
                     aim_mouse.context = Some(context);
@@ -2766,6 +2789,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         PAUSE_KEY => pause_key(system),
         PAUSE_TOUCH => {
+            if system.cpu.regs[8] == 0 {
+                if let Some(mouse) = system.aim_mouse.as_mut() {
+                    mouse.pause_settings.release_scrollbar();
+                }
+            }
             keep_circle_pad_choice(system);
             hover_pause(system);
         }
@@ -2776,7 +2804,12 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                 system.cpu.regs[1] = 0;
             }
         }
-        PAUSE_INPUT_DONE => hovered_pause(system),
+        PAUSE_INPUT_DONE => {
+            hovered_pause(system);
+            // The early exits reach here without putting the Pause object in r9.
+            let pause = system.cpu.regs[4] + 0x243C;
+            pause_settings::update(system, pause);
+        }
         PAUSE_TOUCHES | OPTIONS_TOUCHES | PAUSE_OPTION_FOUND | OPTIONS_OPTION_FOUND => {
             if let Some(hovering) = system.aim_mouse.as_mut().and_then(|aim_mouse| aim_mouse.hovering.as_mut()) {
                 hovering.looked = true;
@@ -3204,6 +3237,7 @@ fn special_command(system: &mut System, panel: u32) -> bool {
 /// the mouse moves over it.
 fn pause_key(system: &mut System) {
     let pause = system.cpu.regs[9];
+    pause_settings::update(system, pause);
     let key = system.cpu.regs[5] as i32;
     let cursor = read_word(system, pause + PAUSE_CURSOR) as i32;
     let frame = system.frames;
@@ -5027,16 +5061,20 @@ fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
             QuadRole::Corner
         } else if buttons {
             if by_right { QuadRole::RightButton } else { QuadRole::LeftButton }
+        } else if caller == pause_settings::BAND_FLUSH && left >= pause_settings::SCROLLBAR_LEFT {
+            QuadRole::Scrollbar
         } else if caller == PAUSE_BACK {
             QuadRole::Back
         } else if PAUSE_LOOT.contains(&caller) {
             QuadRole::Loot
+        } else if let Some(slot) = aim_mouse.pause_settings.drawing_slot {
+            QuadRole::ROWS[slot]
         } else if PAUSE_ROW.contains(&caller) {
             if first_page {
                 QuadRole::OptionsButton
             } else {
                 let row = ((top + bottom) * 0.5 - OPTIONS_ROWS_TOP) / ROW_STEP;
-                QuadRole::ROWS[(row.max(0.0) as usize).min(QuadRole::ROWS.len() - 1)]
+                QuadRole::ROWS[(row.max(0.0) as usize).min(3)]
             }
         } else {
             QuadRole::Center
