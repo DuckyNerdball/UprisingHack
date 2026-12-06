@@ -65,6 +65,11 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
 }
 
 pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
+/// the literal in setup's walk holding where the menu's body list is kept,
+/// and the one the walk's key function returns, the key it finds each
+/// body's descriptor by
+const BODY_LIST: u32 = 0x0024_270C;
+const DESCRIPTOR_KEY: u32 = 0x0027_5CA0;
 pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
 pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;
 pub(super) const TOUCH_MISSED: u32 = 0x002E_16C4;
@@ -148,6 +153,62 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         REDRAWN => redrawn(system),
         _ => {}
     }
+}
+
+/// After a saved state loads, the copies' bodies are found again as setup
+/// found them: a state is the console's memory alone, so what BODY_FOUND
+/// kept belongs to the session before it. The walk is setup's own, which
+/// leads to `BODY_FOUND`: the list's first entry at
+/// `list+4`, each entry's body at `+0`, the next at `+4`, until an entry's
+/// word equals the list's own; each body's descriptor is the one its map
+/// (header `body+0x1A8`, root `+0x1AC`; a node's left `+8`, right `+0xC`,
+/// flag `+0x10`, 0 on nil, key `+0x14`) holds under the key, at `[[node]+0x1C]`.
+pub(crate) fn find_after_load(system: &mut System) {
+    if system.aim_mouse.is_none() { return; }
+    let mut found: Vec<(u32, u32, u32)> = Vec::new();
+    let list = read_fixed(system, BODY_LIST);
+    let list = if list == 0 { 0 } else { read_word(system, list) };
+    if list != 0 {
+        let key = read_fixed(system, DESCRIPTOR_KEY);
+        let end = read_word(system, list);
+        let mut entry = read_word(system, list + 4);
+        // a list torn mid-write ends the walk instead of looping on
+        for _ in 0..4096 {
+            if entry == 0 { break; }
+            let body = read_word(system, entry);
+            if body == end { break; }
+            if let Some(descriptor) = descriptor(system, body, key) {
+                let hash = read_word(system, descriptor + DESCRIPTOR_NAME);
+                if generated(hash).is_some() && !found.iter().any(|&(known, ..)| known == hash) {
+                    found.push((hash, body, descriptor + DESCRIPTOR_NAME));
+                }
+            }
+            entry = read_word(system, entry + 4);
+        }
+    }
+    system.aim_mouse.as_mut().unwrap().generated_bodies = found;
+}
+
+/// a body's descriptor under `key`, as setup's lower bound finds it
+fn descriptor(system: &mut System, body: u32, key: u32) -> Option<u32> {
+    if body == 0 { return None; }
+    let header = body + 0x1A8;
+    let mut node = read_word(system, body + 0x1AC);
+    let mut bound = header;
+    for _ in 0..64 {
+        // the flag is 0 on the nil node that ends a branch
+        if node == 0 || read_word(system, node + 0x10) & 0xFF == 0 { break; }
+        if read_word(system, node + 0x14) < key {
+            node = read_word(system, node + 0xC);
+        } else {
+            bound = node;
+            node = read_word(system, node + 8);
+        }
+    }
+    if bound == header || read_word(system, bound + 0x14) > key { return None; }
+    let value = read_word(system, bound);
+    if value == 0 { return None; }
+    Some(read_word(system, value + 0x1C)).filter(|&descriptor| descriptor != 0)
 }
 
 /// what a press at `pc` sets a generated Row showing `on` to: Left On,

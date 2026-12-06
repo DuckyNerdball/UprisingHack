@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **514**, the same 514 as for the European build.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **516**, the same 516 as for the European build.
 - Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **18**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **495**: text 427 (411 at 17/17, 16 below with every miss explained), rodata 53, data 4, bss 11. By use: 400 in code, 13 only in tests, 82 only in comments.
+- Mapped with confidence: **497**: text 429 (412 at 17/17, 17 below with every miss explained), rodata 53, data 4, bss 11. By use: 402 in code, 13 only in tests, 82 only in comments.
 - Unresolved: **1** (text 1), under [Unresolved](#unresolved).
 - The `regions` branch (c833e55) gives EU and JP addresses for 76 USA addresses in its FINDINGS.md; under [Cross-check](#cross-check) they agree with these maps for 76.
 - `PINNED` in `crates/zakuro/src/recompile.rs` pins the C Overrides to the USA code's hash, so the Japanese code gets generated functions in their place, as the European code does. The overrides' own addresses are in the text table.
@@ -94,6 +94,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00241368 | 0x002412B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:178` (+1) |
 | 0x0024235C | 0x002422AC | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:5` |
 | 0x00242360 | 0x002422B0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:3800` |
+| 0x0024270C | 0x0024265C | 17/17 | in | code | BODY_LIST | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:67` (+1) |
 | 0x002428F8 | 0x00242848 | 17/17 | in | code | BODY_FOUND | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:24` |
 | 0x00245624 | 0x00245574 | 17/17 | in | code | OFFERING_KEYS | `crates/zakuro-core/src/aim_mouse.rs:688` |
 | 0x002474B0 | 0x00247400 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:174` (+1) |
@@ -115,6 +116,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0026E114 | 0x0026E064 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:169` (+1) |
 | 0x0026E18C | 0x0026E0DC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:169` (+1) |
 | 0x0026E204 | 0x0026E154 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:169` (+1) |
+| 0x00275CA0 | 0x00275BF0 | 16/17, misses explained | in | code | DESCRIPTOR_KEY | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:68` (+1) |
 | 0x0027B100 | 0x0027B050 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:192` |
 | 0x0027BBA0 | 0x0027BAF0 | 17/17 | in | code | CAULDRON_CURSOR_KEYS_DONE | `crates/zakuro-core/src/aim_mouse.rs:193` (+1) |
 | 0x0027EED4 | 0x0027EE24 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:651` |
@@ -454,6 +456,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 The text rows below 17, and why each miss is no difference:
 
 - 0x0012BC68 (16/17): -1 pointer into text 00153AA4 -> 00153A80 (17/17).
+- 0x00275CA0 (16/17): -1 pointer into text 00141974 -> 00141950 (17/17).
 - 0x0029B26C (16/17): -2 pointer into text 002E4C1C -> 002E4B20 (17/17).
 - 0x002B435C (16/17): -2 pointer into text 002FB9A8 -> 002FB8AC (17/17).
 - 0x003506C4 (11/17): +3 jump-table entry 003506FC -> 003505F4, inside an anchored segment; +4 jump-table entry 00350704 -> 003505FC, inside an anchored segment; +5 jump-table entry 0035070C -> 00350604, inside an anchored segment; +6 pointer into text 00350714 -> 0035060C (17/17); +7 jump-table entry 003506F4 -> 003505EC, inside an anchored segment; +8 pointer into text 0035071C -> 00350614 (17/17).

@@ -13,7 +13,7 @@ pub mod layout_check;
 mod command_lists;
 mod menu_top;
 mod generated_rows;
-pub(crate) use generated_rows::MORE_CONTROLS_EDIT;
+pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
 mod screen_transform;
 mod script_fades;
@@ -2204,6 +2204,12 @@ impl AimMouse {
     /// `row_settings` from its own.
     pub fn take_changed_row_settings(&mut self) -> Option<RowSettings> {
         std::mem::take(&mut self.row_settings_changed).then_some(self.row_settings)
+    }
+
+    /// each generated Row's hash, body and name record, as setup or a
+    /// loaded state's walk found them
+    pub fn generated_row_bodies(&self) -> &[(u32, u32, u32)] {
+        &self.generated_bodies
     }
 
     /// keeps that a Pause part was drawn in `frame`, over `bounds`, with
