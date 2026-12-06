@@ -1,0 +1,256 @@
+//! What a generated Row (`menu_top::GENERATED_ROWS`) does: the game's
+//! Controls code knows its four On/Off Rows by inline hashes, so a copied
+//! Row toggles and shows a value of the port's instead.
+//!
+//! - Setup (0x0024235C) walks the menu's bodies, the body's descriptor in
+//!   r4 (+0x18 its hash) and the body in `[r9]`, at `BODY_FOUND`: the copy's
+//!   body is kept from there, with its name record (descriptor+0x18).
+//! - The mouse: the game's hit test knows the bottom screen alone, where a
+//!   copy has no place of its own, so a pointer over the copy drawn on top
+//!   finds it by `hovered`, without the hit test; the Controls outline then
+//!   selects it as keys do, and a click uses it through A.
+//! - Left (0x002E1328), Right (0x002E1820), A (0x003186E8) and touch
+//!   (0x002E14DC) each compare a Row's hash against the four and return on
+//!   any other, at `LEFT_MISSED`, `RIGHT_MISSED`, `A_MISSED` and
+//!   `TOUCH_MISSED`: there the copy is set instead, Left On, Right Off, A
+//!   and a touch to the other value, and the redraw is called to come back
+//!   where the handler goes on after its own. Left, Right and A act on the
+//!   selected Row (`object+0x44`), a touch on the touched one (r7), which
+//!   the native path hands to the toggle
+//!   0x00318C74; that toggle sets a Row by the On or Off button the touch
+//!   hit (0x003190A4), and a copy has neither, so the touch flips it.
+//! - Redraw (0x00318DD0(object, outlined record)) shows each Row's On/Off
+//!   nodes through 0x0030296C(object+0x34, body, node name, shown); at
+//!   `REDRAWN`, before it outlines, the copy's four nodes are set the same
+//!   way, one call each, coming back to `REDRAWN` between them.
+use super::*;
+
+pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = zakuro_fs::layered::StockEdit {
+    paths: &[
+        "us/menu/190.zrc", "us_es/menu/190.zrc", "us_fr/menu/190.zrc",
+        "eu/menu/190.zrc", "eu_de/menu/190.zrc", "eu_es/menu/190.zrc", "eu_fr/menu/190.zrc", "eu_it/menu/190.zrc",
+        "jp/menu/190.zrc",
+    ],
+    apply: add_show_fps,
+};
+
+fn add_show_fps(bytes: &[u8]) -> Result<Vec<u8>, zakuro_fs::FsError> {
+    use zakuro_fs::menu::{self, Menu, RowCopy};
+
+    let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
+    let mut menu = Menu::read(bytes)?;
+    let (_, textures) = menu::textures_read(menu.file("bind", "00.bcres").ok_or_else(invalid)?)?;
+    let mut atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
+        && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, 32768))
+        .ok_or_else(invalid)?.pixels;
+    // The Guide Arrow label is the left 19 tiles of four rows of 8×8 L4
+    // tiles. The On/Off art to its right belongs to the localized archive.
+    const LABEL_TILES: usize = 19 * 32;
+    const ROW_TILES: usize = 32 * 32;
+    let label = include_bytes!("../../../../kiu/branding/show-fps.a4");
+    for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
+        let start = (16 + row) * ROW_TILES;
+        atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
+    }
+    let generated = &menu_top::GENERATED_ROWS[0];
+    menu.add_row(&RowCopy {
+        source: "guide", name: generated.body, model: generated.model,
+        texture: "MenOptionPcRow000000000000", hint: None, toward: Some(("lead", 5.0)), atlas: Some(atlas),
+    })?;
+    Ok(menu.zrc())
+}
+
+pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
+pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
+pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;
+pub(super) const TOUCH_MISSED: u32 = 0x002E_16C4;
+pub(super) const A_MISSED: u32 = 0x0031_8748;
+pub(super) const REDRAWN: u32 = 0x0031_9068;
+/// where each handler goes on after its redraw (Left, Right) or toggle (touch)
+const LEFT_REDRAWN: u32 = 0x002E_1490;
+const RIGHT_REDRAWN: u32 = 0x002E_1984;
+const TOUCH_TOGGLED: u32 = 0x002E_16D4;
+/// A's, which plays the sound and sets `object+0x108` from the Row's byte
+/// in r5 (1 On): 0 if it is On, else 1
+const A_REDRAWN: u32 = 0x0031_8774;
+const ROWS_DIRECTION: u32 = 0x108;
+const REDRAW: u32 = 0x0031_8DD0;
+const SHOW_NODE: u32 = 0x0030_296C;
+/// the selected Row's name record in the Controls object
+const SELECTED: u32 = 0x44;
+/// the node names the redraw passes, in the game's code
+const MN_G_ON: u32 = 0x0031_907C;
+const MN_G_OFF: u32 = 0x0031_9084;
+const MN_R_ON: u32 = 0x0031_9090;
+const MN_R_OFF: u32 = 0x0031_9098;
+
+/// the port's settings a generated Row shows, and whether the game changed
+/// them since the frontend last looked
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowSettings {
+    pub show_fps: bool,
+}
+
+/// a generated Row's value in the port's settings, by its body's name
+fn value(settings: &RowSettings, body: &str) -> Option<bool> {
+    match body {
+        "pcrow" => Some(settings.show_fps),
+        _ => None,
+    }
+}
+
+fn set_value(settings: &mut RowSettings, body: &str, on: bool) {
+    if body == "pcrow" { settings.show_fps = on; }
+}
+
+/// the four nodes' shown flags, as the redraw sets a native Row's: the
+/// green pair shows the value, the red pair the outlined one
+fn nodes(on: bool, outlined: bool) -> [(u32, bool); 4] {
+    [(MN_R_ON, !(outlined && on)), (MN_R_OFF, !(outlined && !on)), (MN_G_ON, !on), (MN_G_OFF, on)]
+}
+
+/// the generated Row the pointer is over on the top screen, as the game's
+/// hit test would give it: its hash and name record
+pub(super) fn hovered(mouse: &AimMouse) -> Option<Found> {
+    let hash = mouse.hovered_generated_row()?;
+    let &(_, _, record) = mouse.generated_bodies.iter().find(|&&(known, ..)| known == hash)?;
+    Some(Found { hash, name: record, element: 0, part: 0 })
+}
+
+/// what the CPU held at `REDRAWN`, and the next node to set
+pub(super) struct RowCall {
+    regs: [u32; 16],
+    cpsr: zakuro_cpu::psr::Psr,
+    vfp: [u32; 32],
+    step: usize,
+}
+
+fn generated(hash: u32) -> Option<&'static menu_top::GeneratedRow> {
+    menu_top::GENERATED_ROWS.iter().find(|row| menu_top::name_hash(row.body) == hash)
+}
+
+pub(super) fn apply(system: &mut System, pc: u32) {
+    match pc {
+        BODY_FOUND => {
+            let hash = read_word(system, system.cpu.regs[4] + 0x18);
+            if generated(hash).is_none() { return; }
+            let body = read_word(system, system.cpu.regs[9]);
+            let record = system.cpu.regs[4] + DESCRIPTOR_NAME;
+            let Some(mouse) = system.aim_mouse.as_mut() else { return };
+            mouse.generated_bodies.retain(|&(known, ..)| known != hash);
+            mouse.generated_bodies.push((hash, body, record));
+        }
+        LEFT_MISSED | RIGHT_MISSED | A_MISSED | TOUCH_MISSED => press(system, pc),
+        REDRAWN => redrawn(system),
+        _ => {}
+    }
+}
+
+/// what a press at `pc` sets a generated Row showing `on` to: Left On,
+/// Right Off, A and a touch the other value; None when it stays as it is
+fn pressed(pc: u32, on: bool) -> Option<bool> {
+    let to = match pc {
+        LEFT_MISSED => true,
+        RIGHT_MISSED => false,
+        A_MISSED | TOUCH_MISSED => !on,
+        _ => return None,
+    };
+    (to != on).then_some(to)
+}
+
+/// at a handler's fall-through: a generated Row takes the press and the
+/// redraw runs, returning where the handler goes on after its own; any
+/// other Row, or one the press leaves as it is, falls through as before
+fn press(system: &mut System, pc: u32) {
+    let object = system.cpu.regs[4];
+    let (record, back) = match pc {
+        LEFT_MISSED => (object + SELECTED, LEFT_REDRAWN),
+        RIGHT_MISSED => (object + SELECTED, RIGHT_REDRAWN),
+        A_MISSED => (object + SELECTED, A_REDRAWN),
+        _ => (system.cpu.regs[7], TOUCH_TOGGLED),
+    };
+    let Some(row) = generated(read_word(system, record)) else { return };
+    let Some(mouse) = system.aim_mouse.as_mut() else { return };
+    let Some(to) = value(&mouse.row_settings, row.body).and_then(|on| pressed(pc, on)) else { return };
+    set_value(&mut mouse.row_settings, row.body, to);
+    mouse.row_settings_changed = true;
+    if pc == A_MISSED {
+        // A goes on reading the Row's byte through r5, which the copy has
+        // none of: `object+0x108` holds the value until A overwrites it
+        system.memory.write_bytes(object + ROWS_DIRECTION, &u32::from(to).to_le_bytes());
+        system.cpu.regs[5] = object + ROWS_DIRECTION;
+    }
+    let back = region::game(system, back);
+    let function = region::game(system, REDRAW);
+    let cpu = &mut system.cpu;
+    cpu.regs[0] = object;
+    cpu.regs[1] = record;
+    cpu.regs[14] = back;
+    cpu.regs[15] = function;
+    cpu.cpsr.thumb = false;
+}
+
+fn redrawn(system: &mut System) {
+    let Some(mouse) = system.aim_mouse.as_mut() else { return };
+    let step = match mouse.row_call.take() {
+        Some(back) => {
+            system.cpu.regs = back.regs;
+            system.cpu.cpsr = back.cpsr;
+            system.cpu.vfp.regs = back.vfp;
+            back.step
+        }
+        None => 0,
+    };
+    // r4 the object, r10 the outlined record
+    let (object, record) = (system.cpu.regs[4], system.cpu.regs[10]);
+    let outlined = read_word(system, record);
+    let mouse = system.aim_mouse.as_ref().unwrap();
+    let calls: Vec<(u32, u32, bool)> = mouse.generated_bodies.iter().filter_map(|&(hash, body, _)| {
+        let on = value(&mouse.row_settings, generated(hash)?.body)?;
+        Some(nodes(on, outlined == hash).map(|(name, shown)| (body, name, shown)))
+    }).flatten().collect();
+    let Some(&(body, name, shown)) = calls.get(step) else { return };
+    let back = region::game(system, REDRAWN);
+    let call = RowCall { regs: system.cpu.regs, cpsr: system.cpu.cpsr, vfp: system.cpu.vfp.regs, step: step + 1 };
+    let name = region::game(system, name);
+    let function = region::game(system, SHOW_NODE);
+    let cpu = &mut system.cpu;
+    cpu.regs[0] = object + 0x34;
+    cpu.regs[1] = body;
+    cpu.regs[2] = name;
+    cpu.regs[3] = u32::from(shown);
+    cpu.regs[14] = back;
+    cpu.regs[15] = function;
+    cpu.cpsr.thumb = false;
+    system.aim_mouse.as_mut().unwrap().row_call = Some(call);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_copy_shows_its_value_as_a_native_row_does() {
+        // On, not outlined: both red nodes, the green On hidden
+        assert_eq!(nodes(true, false), [(MN_R_ON, true), (MN_R_OFF, true), (MN_G_ON, false), (MN_G_OFF, true)]);
+        // Off and outlined: the red Off hidden
+        assert_eq!(nodes(false, true), [(MN_R_ON, true), (MN_R_OFF, false), (MN_G_ON, true), (MN_G_OFF, false)]);
+        assert!(generated(menu_top::name_hash("pcrow")).is_some());
+        let mut settings = RowSettings::default();
+        set_value(&mut settings, "pcrow", true);
+        assert_eq!(value(&settings, "pcrow"), Some(true));
+    }
+
+    #[test]
+    fn left_sets_on_right_off_and_a_or_a_touch_flips() {
+        assert_eq!(pressed(LEFT_MISSED, false), Some(true));
+        assert_eq!(pressed(LEFT_MISSED, true), None);
+        assert_eq!(pressed(RIGHT_MISSED, true), Some(false));
+        assert_eq!(pressed(RIGHT_MISSED, false), None);
+        assert_eq!(pressed(TOUCH_MISSED, true), Some(false));
+        assert_eq!(pressed(TOUCH_MISSED, false), Some(true));
+        assert_eq!(pressed(A_MISSED, true), Some(false));
+        assert_eq!(pressed(A_MISSED, false), Some(true));
+        assert_eq!(pressed(REDRAWN, false), None);
+    }
+}

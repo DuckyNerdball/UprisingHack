@@ -6,6 +6,7 @@ pub mod dlp;
 pub mod exefs;
 pub mod layered;
 pub mod lz77;
+pub mod menu;
 pub mod ncch;
 pub mod ncsd;
 pub mod patch;
@@ -77,6 +78,9 @@ pub enum FsError {
 
     #[error("path not found in RomFS: {0}")]
     PathNotFound(String),
+
+    #[error("malformed menu archive: {0}")]
+    BadMenu(&'static str),
 
     #[error("malformed patch: {0}")]
     BadPatch(&'static str),
@@ -309,10 +313,14 @@ impl Title {
 
     /// lays the mods in dirs over the RomFS, the lowest in the load order first, returns what they changed if they changed anything
     pub fn lay_mod_stack(&mut self, dirs: &[&Path]) -> Result<Option<layered::Changes>, FsError> {
+        self.lay_mod_stack_with_edit(dirs, None)
+    }
+
+    pub fn lay_mod_stack_with_edit(&mut self, dirs: &[&Path], edit: Option<&layered::StockEdit<'_>>) -> Result<Option<layered::Changes>, FsError> {
         let Some(romfs) = &self.romfs else {
             return Ok(None);
         };
-        let layered = layered::Layered::stack(romfs, self.image.data(), dirs)?;
+        let layered = layered::Layered::stack_with_edit(romfs, self.image.data(), dirs, edit)?;
         let changes = layered.as_ref().map(|layered| layered.changes);
         self.layered = layered.map(std::sync::Arc::new);
         Ok(changes)

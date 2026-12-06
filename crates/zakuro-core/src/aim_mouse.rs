@@ -12,6 +12,9 @@ pub mod layer_rule;
 pub mod layout_check;
 mod command_lists;
 mod menu_top;
+mod generated_rows;
+pub(crate) use generated_rows::MORE_CONTROLS_EDIT;
+pub use generated_rows::RowSettings;
 mod screen_transform;
 mod script_fades;
 pub mod region;
@@ -68,7 +71,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 160] = [
+pub const PLACES: [u32; 166] = [
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -178,6 +181,8 @@ pub const PLACES: [u32; 160] = [
     0x002B75E4, 0x002B7638, 0x002B7688, 0x002B76E0,
     0x001C66CC,
     variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
+    generated_rows::BODY_FOUND, generated_rows::REDRAWN,
+    generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -1798,6 +1803,13 @@ pub struct AimMouse {
     /// screen. while set, the game applies that scheme whatever the save
     /// says, and Step 1's face buttons card cannot be chosen.
     pub circle_pad_only: bool,
+    /// the port's settings the generated Rows show (`generated_rows`)
+    pub row_settings: RowSettings,
+    /// whether the game changed `row_settings` since the frontend took them
+    row_settings_changed: bool,
+    /// each generated Row's body in the shown menu, by its hash
+    generated_bodies: Vec<(u32, u32, u32)>,
+    row_call: Option<generated_rows::RowCall>,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1925,6 +1937,10 @@ impl Default for AimMouse {
             vehicle_requested: None,
             menu_hover: false,
             circle_pad_only: true,
+            row_settings: RowSettings::default(),
+            row_settings_changed: false,
+            generated_bodies: Vec::new(),
+            row_call: None,
             controls_call: None,
             menus_on_top: true,
             native_unfinished_menus: false,
@@ -2065,6 +2081,7 @@ impl AimMouse {
     pub fn cancel_menu_touch(&mut self) {
         self.menu_top.blocked |= self.menu_button_down;
         self.menu_top.grab = None;
+        self.cancel_controls_scroll();
         self.menu_button_down = false;
         self.pointer = None;
         self.menu_looked = None;
@@ -2079,6 +2096,9 @@ impl AimMouse {
     pub fn scroll_menu(&mut self, frame: u64, delta: [f32; 2]) -> bool {
         let Some((index, object, seen)) = self.menu_screen else { return false };
         if delta[1].is_finite() && delta[1] != 0.0 && !self.captured && self.idol_view_wheel(frame, delta[1]) { return true; }
+        if index == 5 && !self.captured && !self.menu_button_down && self.menu_hover && self.scroll_controls(frame, delta[1]) {
+            return true;
+        }
         // Chapter Select's row scrolls by itself, with no game call
         if index == 1 && frame <= seen + self.menu_age() && self.menu_hover && !self.captured
             && delta.iter().all(|value| value.is_finite()) {
@@ -2177,6 +2197,13 @@ impl AimMouse {
 
     pub fn set_pause_rules(&mut self, rules: PauseRules) {
         self.transform.set_pause_rules(rules);
+    }
+
+    /// the generated Rows' settings, when the game changed them since the
+    /// last call: the frontend saves them, and otherwise sets
+    /// `row_settings` from its own.
+    pub fn take_changed_row_settings(&mut self) -> Option<RowSettings> {
+        std::mem::take(&mut self.row_settings_changed).then_some(self.row_settings)
     }
 
     /// keeps that a Pause part was drawn in `frame`, over `bounds`, with
@@ -2667,6 +2694,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
+    generated_rows::apply(system, pc);
     match pc {
         SOLO_CAMERA => {
             let object = system.cpu.regs[0];
@@ -3997,6 +4025,15 @@ fn outline_menu(system: &mut System, pc: u32) {
         let found = Found { hash: CHAPTER_LIST, name: chapter - 1, element: 0, part: 0 };
         aim_mouse.menu_part = Some(found);
         let calls = outline_chapter(system, object, found).unwrap_or_default();
+        system.aim_mouse.as_mut().unwrap().menu_calls = calls;
+        next_menu_call(system, index, object, at);
+        return;
+    }
+    // a generated Row has no place of its own on the bottom screen, where
+    // the hit test looks: the Row the pointer is over on top is it
+    if let Some(found) = generated_rows::hovered(aim_mouse).filter(|_| screen.id == screen_transform::Screen::Controls) {
+        aim_mouse.menu_part = Some(found);
+        let calls = outline_controls(system, object, found).unwrap_or_default();
         system.aim_mouse.as_mut().unwrap().menu_calls = calls;
         next_menu_call(system, index, object, at);
         return;

@@ -2710,6 +2710,21 @@ impl App {
     }
 
     /// Switch the live arrangement and input together when the game changes Screens.
+    /// the settings the game's generated menu Rows show: a Row the player
+    /// toggled is saved, and otherwise the Rows show what the settings say
+    fn sync_row_settings(&mut self) {
+        let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
+        match mouse.take_changed_row_settings() {
+            Some(rows) => {
+                if self.settings.show_fps != rows.show_fps {
+                    self.settings.show_fps = rows.show_fps;
+                    self.save_settings();
+                }
+            }
+            None => mouse.row_settings.show_fps = self.settings.show_fps,
+        }
+    }
+
     fn sync_scripted_layout(&mut self) {
         let Some(game) = &mut self.game else { return };
         let fallback = zakuro_core::aim_mouse::scripted_layout_fallback(&mut game.system);
@@ -3720,7 +3735,10 @@ impl App {
             audio.push(&sound);
         }
         match outcome {
-            FrameOutcome::Completed => self.sync_scripted_layout(),
+            FrameOutcome::Completed => {
+                self.sync_scripted_layout();
+                self.sync_row_settings();
+            }
             FrameOutcome::Exited => {
                 log::info!("the title exited");
                 self.back_to_library();
@@ -4003,10 +4021,24 @@ impl App {
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
         let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
+        let controls_scrollbar = self.game.as_ref().and_then(|game| {
+            let mouse = game.system.aim_mouse.as_ref()?;
+            Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
+        });
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
+            if let (Some([x, y, w, h]), Some(([track, thumb], widen))) = (canvas, controls_scrollbar) {
+                let pixels = ui.ctx().pixels_per_point();
+                let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
+                    egui::pos2((x + left * w / (400.0 * widen)) / pixels, (y + top * h / 240.0) / pixels),
+                    egui::vec2(width * w / (400.0 * widen) / pixels, height * h / 240.0 / pixels),
+                );
+                let rail = rect(track).shrink2(egui::vec2(3.0 * w / (400.0 * widen) / pixels, 0.0));
+                ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
+                ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
+            }
             match &game {
                 Some((name, fps, recompiled)) => {
                     actions.extend(menus.game(

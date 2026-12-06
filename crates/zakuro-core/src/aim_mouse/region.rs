@@ -207,6 +207,38 @@ mod tests {
         }
     }
 
+    // a generated Row's stops, where it returns to, the calls it makes and
+    // the node names it passes (eur-hooks.md and jpn-hooks.md,
+    // generated_rows.rs): the stops alone would leave a copied Row calling
+    // the USA code's functions or naming its strings in another build
+    #[test]
+    fn a_generated_rows_addresses_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x0024_28F8, 0x0024_28FC, 0x0024_2848),
+            (0x002E_1460, 0x002E_14F8, 0x002E_1364),
+            (0x002E_1490, 0x002E_1528, 0x002E_1394),
+            (0x002E_16C4, 0x002E_175C, 0x002E_15C8),
+            (0x002E_16D4, 0x002E_176C, 0x002E_15D8),
+            (0x002E_1958, 0x002E_19F0, 0x002E_185C),
+            (0x002E_1984, 0x002E_1A1C, 0x002E_1888),
+            (0x0030_296C, 0x0030_2A04, 0x0030_2870),
+            (0x0031_8748, 0x0031_87E0, 0x0031_864C),
+            (0x0031_8774, 0x0031_880C, 0x0031_8678),
+            (0x0031_8C74, 0x0031_8D0C, 0x0031_8B78),
+            (0x0031_8DD0, 0x0031_8E68, 0x0031_8CD4),
+            (0x0031_9068, 0x0031_9100, 0x0031_8F6C),
+            (0x0031_907C, 0x0031_9114, 0x0031_8F80),
+            (0x0031_9084, 0x0031_911C, 0x0031_8F88),
+            (0x0031_9090, 0x0031_9128, 0x0031_8F94),
+            (0x0031_9098, 0x0031_9130, 0x0031_8F9C),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
     #[test]
     fn the_ranges_are_sorted_and_apart() {
         for ranges in [eur::USA_TO_EUR, eur::EUR_TO_USA, jpn::USA_TO_JPN, jpn::JPN_TO_USA] {
