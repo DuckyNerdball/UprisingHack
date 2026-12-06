@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **514**.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **516**.
 - Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **18**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **496**: text 428 (416 at 17/17, 12 below with every miss explained), rodata 53, data 4, bss 11. By use: 400 in code, 13 only in tests, 83 only in comments.
+- Mapped with confidence: **498**: text 430 (417 at 17/17, 13 below with every miss explained), rodata 53, data 4, bss 11. By use: 402 in code, 13 only in tests, 83 only in comments.
 - Unresolved: **0**.
 - `PINNED` in `crates/zakuro/src/recompile.rs` holds no addresses: it pins the C Overrides to the USA code's hash (0xD6E028C6175A2B07), so the European code gets generated functions in their place. The overrides' own addresses are in the text table.
 - The [European build table](FINDINGS.md#european-build-eur) in FINDINGS.md checks out: `region_map.py check` (then `eur_map.py`) verifies 54/54 rows.
@@ -94,6 +94,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00241368 | 0x0024136C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:176` (+1) |
 | 0x0024235C | 0x00242360 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:5` |
 | 0x00242360 | 0x00242364 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:3781` |
+| 0x0024270C | 0x00242710 | 17/17 | in | code | BODY_LIST | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:67` (+1) |
 | 0x002428F8 | 0x002428FC | 17/17 | in | code | BODY_FOUND | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:24` |
 | 0x00245624 | 0x00245628 | 17/17 | in | code | OFFERING_KEYS | `crates/zakuro-core/src/aim_mouse.rs:686` |
 | 0x002474B0 | 0x002474B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
@@ -115,6 +116,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x0026E114 | 0x0026E150 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
 | 0x0026E18C | 0x0026E1C8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
 | 0x0026E204 | 0x0026E240 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
+| 0x00275CA0 | 0x00275D20 | 16/17, misses explained | in | code | DESCRIPTOR_KEY | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:68` (+1) |
 | 0x0027B100 | 0x0027B180 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:190` |
 | 0x0027BBA0 | 0x0027BC20 | 17/17 | in | code | CAULDRON_CURSOR_KEYS_DONE | `crates/zakuro-core/src/aim_mouse.rs:191` (+1) |
 | 0x0027EED4 | 0x0027EF54 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:649` |
@@ -455,6 +457,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 The text rows below 17, and why each miss is no difference:
 
 - 0x0012BC68 (16/17): -1 pointer into text 00153AA4 -> 00153AC0 (17/17).
+- 0x00275CA0 (16/17): -1 pointer into text 00141974 -> 00141990 (17/17).
 - 0x0029B26C (16/17): -2 pointer into text 002E4C1C -> 002E4CB4 (17/17).
 - 0x002B435C (16/17): -2 pointer into text 002FB9A8 -> 002FBA40 (17/17).
 - 0x003506C4 (11/17): +3 jump-table entry 003506FC -> 00350794, inside an anchored segment; +4 jump-table entry 00350704 -> 0035079C, inside an anchored segment; +5 jump-table entry 0035070C -> 003507A4, inside an anchored segment; +6 pointer into text 00350714 -> 003507AC (17/17); +7 jump-table entry 003506F4 -> 0035078C, inside an anchored segment; +8 pointer into text 0035071C -> 003507B4 (17/17).

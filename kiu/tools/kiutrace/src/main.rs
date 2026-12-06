@@ -580,6 +580,9 @@ fn main() {
                     None => {
                         let changed = aim_mouse.take_changed_row_settings();
                         println!("rows changed {} show_fps {}", changed.is_some(), aim_mouse.row_settings.show_fps);
+                        for (hash, body, record) in aim_mouse.generated_row_bodies() {
+                            println!("  row {hash:08X} body {body:08X} record {record:08X}");
+                        }
                     }
                 }
             }

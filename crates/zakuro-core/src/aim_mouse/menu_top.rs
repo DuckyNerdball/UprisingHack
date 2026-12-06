@@ -678,6 +678,11 @@ const MORE_CONTROLS_ROWS: [&str; 4] = [
     "MenOptionControlBt0004", "MenOptionControlBt0008", "MenOptionControlBt0007", "MenOptionControlBt0003",
 ];
 
+/// More Controls as a scrolling list. Credit: Darkshade's KIU v355 PC-recomp
+/// handoff (`options_scroll_v308.c`, used with his permission) scrolls this
+/// page the same way: four Rows shown, the selection kept in view
+/// (`offset` follows it unless the bar is held), and a bar dragged or
+/// wheeled through the same steps.
 #[derive(Default)]
 struct ControlsList {
     rows: Vec<&'static str>,
