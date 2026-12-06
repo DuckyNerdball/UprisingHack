@@ -12,6 +12,20 @@
 //!   own size. The reset descriptor (`str ip, [r2, #4]` at `RESET_SIZE`)
 //!   gets the larger size. Its literal stays as it is, because
 //!   sInfoResource reads it too.
+//!
+//!   The larger backing does not come from the game's heap, and the heap
+//!   is laid out as the game has it. The heap has no room to spare, and at
+//!   a chapter's start the game releases the menus' backing (`RELEASE_FREE`)
+//!   and others, then resets resources into the holes (`RESET_CALL`), a
+//!   0x3E8000-byte stage among them: with the backing larger, or in
+//!   another place, that allocation fails and the battle draws black
+//!   under the HUD (Chapter 25, Hades). So the menus live in FCRAM outside
+//!   the game's 64 MiB (`outside_the_heap`), as `command_lists`' do, and
+//!   wherever the game allocates the backing (`BACKING_CALL`,
+//!   `RESET_CALL`) it allocates its native size as a stand-in, which the
+//!   resource's free (`SETUP_FREE`, `RELEASE_FREE`, `TEARDOWN_FREE`) gets
+//!   back in the menus' place. Save states keep the mapping, the block and
+//!   its note of the stand-in (`STAND_IN`).
 //! - The menu quota: the two menu policies (`MENU_POLICIES` in the
 //!   resource manager) take turns, each with a quota of 0xB3333, and their
 //!   parent account has no room for more. Controls with the Rows needs
@@ -26,9 +40,32 @@
 //! `allocation_scroll244`, whose rule `moved` follows. The port has no
 //! resident patch taking room, so its blocks are larger.
 use super::*;
+use crate::memory::{MemoryRegion, MemoryState, Permission};
 
 /// the startup's `add r7, r7, #0xAF000`, the menuResource backing's size
 pub(super) const MENU_BACKING: u32 = 0x0010_54A8;
+/// the startup's `bl` to `ALLOCATE` for the menuResource backing, `r7`
+/// bytes from the game's heap, and the instruction after it
+pub(super) const BACKING_CALL: u32 = 0x0010_54B8;
+pub(super) const BACKING_DONE: u32 = 0x0010_54BC;
+/// a reset's `bl` to `ALLOCATE` for resource `r7` / 5 of the manager in
+/// `r5`, its descriptor's (`r6` + 0x21C) size bytes, and the instruction
+/// after it
+pub(super) const RESET_CALL: u32 = 0x00A4_38E0;
+pub(super) const RESET_DONE: u32 = 0x00A4_38E4;
+const DESCRIPTOR_SIZE: u32 = 0x21C;
+/// a resource's setup (0x001093A0): `bl` to free its old backing, in `r0`
+pub(super) const SETUP_FREE: u32 = 0x0010_93E8;
+/// a resource's release (0x00914A40), which a chapter's start runs before
+/// the reset: `bl` to free its backing, in `r0`
+pub(super) const RELEASE_FREE: u32 = 0x0091_4A74;
+/// a resource's teardown (0x0012C6xx): `bl` to free its backing, in `r0`
+pub(super) const TEARDOWN_FREE: u32 = 0x0012_C6DC;
+/// in the manager, the first resource, as the startup has it; a resource's
+/// size there and where it keeps its backing
+const FIRST_RESOURCE: u32 = 0x14D8;
+const RESOURCE_SIZE: u32 = 0xA0;
+const RESOURCE_BACKING: u32 = 0x8C;
 /// the startup's `sub r7, r7, #0x51000`, shaderResource's size from it
 pub(super) const SHADER_BACKING: u32 = 0x0010_558C;
 /// `str ip, [r2, #4]`: the menuResource reset descriptor's size
@@ -50,6 +87,14 @@ const BACKING: u32 = 0x002C_0000;
 const BLOCK: u32 = BACKING / 2;
 const EXTRA: u32 = BACKING - GAME_BACKING;
 
+/// past the menus' block outside the heap, a page of notes: `MAGIC`, the
+/// stand-in the game's heap holds for the menus now, and the one a reset
+/// has just allocated while the setup still has the old to free
+const NOTES: u32 = BACKING;
+const MAGIC: u32 = 0x4D45_4E55;
+const STAND_IN: u32 = NOTES + 4;
+const NEXT_STAND_IN: u32 = NOTES + 8;
+
 /// a policy's parent account, quota and use, and the account's capacity
 /// and total
 const PARENT: u32 = 0x50;
@@ -61,7 +106,19 @@ const TOTAL: u32 = 8;
 const LARGEST: u32 = 0x18_0000;
 
 /// the places, for `PLACES`
-pub(super) const PLACES: [u32; 4] = [MENU_BACKING, SHADER_BACKING, RESET_SIZE, ALLOCATE];
+pub(super) const PLACES: [u32; 11] = [
+    MENU_BACKING,
+    BACKING_CALL,
+    BACKING_DONE,
+    SHADER_BACKING,
+    RESET_SIZE,
+    ALLOCATE,
+    RESET_CALL,
+    RESET_DONE,
+    SETUP_FREE,
+    RELEASE_FREE,
+    TEARDOWN_FREE,
+];
 
 pub(super) fn apply(system: &mut System, pc: u32) {
     match pc {
@@ -70,6 +127,53 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             if read_word(system, sizes) == GAME_BLOCK {
                 system.memory.write32_privileged(sizes, BLOCK);
                 system.cpu.regs[7] = system.cpu.regs[7].wrapping_add(EXTRA);
+            }
+        }
+        // the game allocates its native size as the stand-in
+        BACKING_CALL => {
+            let ours = system.cpu.regs[0] == BACKING && read_word(system, region::game(system, BLOCK_SIZES)) == BLOCK;
+            if ours && outside_the_heap(system).is_some() {
+                system.cpu.regs[0] = GAME_BACKING;
+            }
+        }
+        BACKING_DONE => {
+            if let Some(menus) = menus(system).filter(|_| system.cpu.regs[7] == BACKING && system.cpu.regs[0] != 0) {
+                let stand_in = system.cpu.regs[0];
+                write_word(system, menus + STAND_IN, stand_in);
+                system.cpu.regs[0] = menus;
+            }
+        }
+        RESET_CALL => {
+            if system.cpu.regs[0] == BACKING && menus(system).is_some() {
+                system.cpu.regs[0] = GAME_BACKING;
+            }
+        }
+        // the setup frees the old stand-in after, unless the resource had
+        // none: the released menus
+        RESET_DONE => {
+            let size = read_word(system, system.cpu.regs[6] + DESCRIPTOR_SIZE);
+            if let Some(menus) = menus(system).filter(|_| size == BACKING && system.cpu.regs[0] != 0) {
+                let resource = system.cpu.regs[5] + FIRST_RESOURCE + system.cpu.regs[7] * (RESOURCE_SIZE / 5);
+                let stand_in = system.cpu.regs[0];
+                let note = if read_word(system, resource + RESOURCE_BACKING) == menus { NEXT_STAND_IN } else { STAND_IN };
+                write_word(system, menus + note, stand_in);
+                system.cpu.regs[0] = menus;
+            }
+        }
+        // the game's heap frees the stand-in in the menus' place, and one
+        // a reset allocated becomes the menus' stand-in
+        SETUP_FREE | RELEASE_FREE | TEARDOWN_FREE => {
+            let freed = system.cpu.regs[0];
+            if let Some(menus) = menus(system).filter(|&menus| menus == freed) {
+                let stand_in = read_word(system, menus + STAND_IN);
+                let next = if pc == SETUP_FREE { read_word(system, menus + NEXT_STAND_IN) } else { 0 };
+                write_word(system, menus + STAND_IN, next);
+                write_word(system, menus + NEXT_STAND_IN, 0);
+                if stand_in != 0 {
+                    system.cpu.regs[0] = stand_in;
+                } else {
+                    system.cpu.regs[15] = region::game(system, pc + 4);
+                }
             }
         }
         SHADER_BACKING => {
@@ -90,6 +194,42 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         }
         _ => {}
     }
+}
+
+fn write_word(system: &mut System, at: u32, value: u32) {
+    system.memory.write_bytes(at, &value.to_le_bytes());
+}
+
+/// the start of the SYSTEM region in the linear heap window, past the
+/// game's 64 MiB: the startup's backing is the first block there
+fn system_start(system: &System) -> u32 {
+    system.kernel.linear_base + system.memory.phys.region_size(MemoryRegion::Application)
+}
+
+/// the menus' block and its notes in FCRAM outside the game's 64 MiB,
+/// through the linear heap window; None leaves the menus to the game's heap
+fn outside_the_heap(system: &mut System) -> Option<u32> {
+    let Some(block) = system.memory.phys.allocate(MemoryRegion::System, NOTES + 0x1000) else {
+        log::warn!("no room outside the game's memory for the menus; they take it from the game's heap");
+        return None;
+    };
+    let vaddr = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
+    if vaddr != system_start(system) {
+        log::warn!("the menus' block isn't first outside the game's memory; they take it from the game's heap");
+        return None;
+    }
+    system.memory.map(vaddr, block.addr, NOTES + 0x1000, Permission::RW, MemoryState::Continuous);
+    for (at, value) in [(NOTES, MAGIC), (STAND_IN, 0), (NEXT_STAND_IN, 0)] {
+        write_word(system, vaddr + at, value);
+    }
+    log::info!("the menus have {BACKING:#X} bytes at {vaddr:08X}, outside the game's heap");
+    Some(vaddr)
+}
+
+/// the menus' block outside the heap, when the startup put them there
+fn menus(system: &mut System) -> Option<u32> {
+    let menus = system_start(system);
+    (system.memory.is_readable(menus + NOTES, 4) && read_word(system, menus + NOTES) == MAGIC).then_some(menus)
 }
 
 /// a policy's quota and use
