@@ -682,6 +682,35 @@ fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
     GENERATED_ROWS.iter().find(|row| row.model == model)
 }
 
+/// More Controls' Rows sit 48 apart. A Row's box can be taller than its
+/// art (Guide Arrow's adds 10 of margin above) or cut short (Autofire's
+/// ends at Try It!); its art is the last 48 of it, from its top at most.
+const MORE_CONTROLS_PITCH: f32 = 48.0;
+
+fn row_art(box_: [f32; 4]) -> [f32; 4] {
+    let height = box_[3].min(MORE_CONTROLS_PITCH);
+    [box_[0], box_[1] + box_[3] - height, box_[2], height]
+}
+
+/// A Row shown in another Row's slot: its art at the slot Row's scale, top
+/// on the slot's art top, cropped to the shorter of the two; not fitted to
+/// the slot's box, which would shrink a taller Row such as Guide Arrow's
+/// copies.
+fn in_slot(from: [f32; 4], slot: Placement) -> Placement {
+    let (art, room) = (row_art(from), row_art(slot.from));
+    let scale = [slot.to[2] / slot.from[2], slot.to[3] / slot.from[3]];
+    let height = art[3].min(room[3]);
+    Placement {
+        from: [art[0], art[1], art[2], height],
+        to: [
+            slot.to[0] + (art[0] - slot.from[0]) * scale[0],
+            slot.to[1] + (room[1] - slot.from[1]) * scale[1],
+            art[2] * scale[0],
+            height * scale[1],
+        ],
+    }
+}
+
 const MORE_CONTROLS_ROWS: [&str; 4] = [
     "MenOptionControlBt0004", "MenOptionControlBt0008", "MenOptionControlBt0007", "MenOptionControlBt0003",
 ];
@@ -772,9 +801,9 @@ impl ControlsList {
         let top = slots.iter().map(|slot| slot[1]).fold(f32::INFINITY, f32::min);
         let bottom = slots.iter().map(|&[_, y, _, h]| y + h).fold(f32::NEG_INFINITY, f32::max);
         self.track = Some([right + 4.0, top, 12.0, bottom - top]);
-        for (&at, slot) in rows[self.shown..].iter().zip(slots) {
-            let place = &mut parts[at].place;
-            place.to = fitted(place.from, slot).to;
+        let natives = native.map(|at| parts[at].place);
+        for (&at, slot) in rows[self.shown..].iter().zip(natives) {
+            parts[at].place = in_slot(parts[at].place.from, slot);
         }
     }
 }
@@ -4426,6 +4455,27 @@ mod tests {
         let try_it = |parts: &[Part]| parts.iter().find(|part| part.model == Some("MenOptionControlBt0005")).unwrap().place.to;
         assert_eq!(try_it(&parts), try_it(&before));
         assert!(copy.place.from[1] >= 240.0);
+    }
+
+    #[test]
+    fn a_generated_row_is_drawn_as_large_as_the_row_whose_slot_it_takes() {
+        let (_, before) = layout(5, 400.0);
+        let mut parts = before.clone();
+        let mut list = ControlsList::default();
+        list.place(&mut parts, GENERATED_ROWS, |_| true, button_hash(MORE_CONTROLS_ROWS[0]).unwrap());
+        let find = |parts: &[Part], model: &str| parts.iter().find(|part| part.model == Some(model)).unwrap().place;
+        let copy = find(&parts, GENERATED_ROWS[0].model);
+        let slot = find(&before, MORE_CONTROLS_ROWS[1]);
+        let scale = slot.to[2] / slot.from[2];
+        assert!((copy.to[2] - slot.to[2]).abs() < 0.01);
+        assert!((copy.to[0] - slot.to[0]).abs() < 0.01);
+        assert!((copy.to[1] - slot.to[1]).abs() < 0.01);
+        assert!((copy.to[3] / copy.from[3] - scale).abs() < 0.001);
+        assert!((copy.to[2] / copy.from[2] - scale).abs() < 0.001);
+        // Guide Arrow, in its own slot, keeps its art where it was
+        let guide = find(&parts, MORE_CONTROLS_ROWS[0]);
+        let native = find(&before, MORE_CONTROLS_ROWS[0]);
+        assert_eq!(guide.map_point([guide.from[0], guide.from[1]]), native.map_point([guide.from[0], guide.from[1]]));
     }
 
     #[test]
