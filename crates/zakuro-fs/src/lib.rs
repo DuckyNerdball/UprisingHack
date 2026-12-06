@@ -7,6 +7,7 @@ pub mod exefs;
 pub mod layered;
 pub mod lz77;
 pub mod menu;
+pub mod msbt;
 pub mod ncch;
 pub mod ncsd;
 pub mod patch;
@@ -81,6 +82,9 @@ pub enum FsError {
 
     #[error("malformed menu archive: {0}")]
     BadMenu(&'static str),
+
+    #[error("malformed message file: {0}")]
+    BadMessages(&'static str),
 
     #[error("malformed patch: {0}")]
     BadPatch(&'static str),

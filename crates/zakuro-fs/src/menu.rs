@@ -324,6 +324,83 @@ pub fn darc_write(folder: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// `d` with the file at `path` (as `darc_read` names it) replaced by
+/// `data` in its place, the files after it moved by the difference (kept
+/// 0x80 aligned), so the archive grows by no more than the file does
+pub fn darc_replace(d: &[u8], path: &str, data: &[u8]) -> Result<Vec<u8>, FsError> {
+    if d.get(..4) != Some(b"darc") {
+        return Err(bad("not a darc"));
+    }
+    let table_at = u32_at(d, 0x10)? as usize;
+    let table = d.get(table_at..).ok_or(bad("darc table outside the file"))?;
+    let count = u32_at(table, 8)? as usize;
+    let names = count * 12;
+    let name = |o: usize| -> Result<String, FsError> {
+        let mut units = vec![];
+        let mut at = names + o;
+        loop {
+            let unit = u16_at(table, at)?;
+            if unit == 0 {
+                break;
+            }
+            units.push(unit);
+            at += 2;
+        }
+        Ok(String::from_utf16_lossy(&units))
+    };
+    let mut folders: Vec<String> = vec![];
+    let mut ends: Vec<usize> = vec![];
+    let mut found = None;
+    for i in 0..count {
+        let no = u32_at(table, i * 12)?;
+        let size = u32_at(table, i * 12 + 8)? as usize;
+        while ends.last().is_some_and(|&end| i >= end) {
+            ends.pop();
+            folders.pop();
+        }
+        if no >> 24 != 0 {
+            folders.push(name((no & 0xFF_FFFF) as usize)?);
+            ends.push(size);
+        } else {
+            let file = name(no as usize)?;
+            let mut full: Vec<&str> = folders.iter().map(String::as_str).filter(|p| !p.is_empty()).collect();
+            full.push(&file);
+            if full.join("/") == path {
+                found = Some(i);
+                break;
+            }
+        }
+    }
+    let found = found.ok_or(bad("no such file in the darc"))?;
+    let entry = table_at + found * 12;
+    let at = u32_at(d, entry + 4)? as usize;
+    let old_end = at + u32_at(d, entry + 8)? as usize;
+    // the files after it: every file entry whose data starts at or past its end
+    let files: Vec<usize> = (0..count)
+        .filter(|&i| i != found && u32_at(table, i * 12).is_ok_and(|no| no >> 24 == 0))
+        .filter(|&i| u32_at(table, i * 12 + 4).is_ok_and(|off| off as usize >= old_end))
+        .collect();
+    let offsets = files.iter().map(|&i| u32_at(table, i * 12 + 4).map(|o| o as usize)).collect::<Result<Vec<_>, _>>()?;
+    let next = offsets.into_iter().min().unwrap_or(d.len());
+    if next > d.len() || next % 0x80 != 0 && next != d.len() {
+        return Err(bad("a darc file outside the archive"));
+    }
+    let new_next = if next == d.len() { at + data.len() } else { (at + data.len()).next_multiple_of(0x80) };
+    let mut out = d[..at].to_vec();
+    out.extend_from_slice(data);
+    out.resize(new_next, 0);
+    out.extend_from_slice(&d[next..]);
+    let shift = |offset: u32| (offset as i64 + new_next as i64 - next as i64) as u32;
+    for i in files {
+        let offset = u32_at(table, i * 12 + 4)?;
+        put_u32(&mut out, table_at + i * 12 + 4, shift(offset));
+    }
+    put_u32(&mut out, entry + 8, data.len() as u32);
+    let size = out.len() as u32;
+    put_u32(&mut out, 0x0C, size);
+    Ok(out)
+}
+
 // --- PSLB ---
 
 /// a PSLB value; objects keep their keys in file order
@@ -1241,6 +1318,29 @@ mod tests {
                 .map(|(n, d)| (format!("mdl/{n}"), d.clone()))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_replaced_darc_file_reads_back_with_the_others_unmoved() {
+        let files = vec![
+            ("00.bin".to_owned(), vec![1; 100]),
+            ("03.bin".to_owned(), vec![2; 5]),
+            ("04.bin".to_owned(), vec![3; 7]),
+        ];
+        let blob = darc_write("resident", &files);
+        for size in [300, 3, 0x80] {
+            let replaced = darc_replace(&blob, "resident/03.bin", &vec![9; size]).unwrap();
+            let back = darc_read(&replaced).unwrap();
+            assert_eq!(back[0], files.iter().map(|(n, d)| (format!("resident/{n}"), d.clone())).next().unwrap());
+            assert_eq!(back[1], ("resident/03.bin".to_owned(), vec![9; size]));
+            assert_eq!(back[2], ("resident/04.bin".to_owned(), vec![3; 7]));
+            assert_eq!(u32_at(&replaced, 0x0C).unwrap() as usize, replaced.len());
+            // the archive grows by whole 0x80s, none while the file fits
+            // its old room (5 bytes, padded to 0x80)
+            let grown = replaced.len() as i64 - blob.len() as i64;
+            assert_eq!(grown, size.next_multiple_of(0x80) as i64 - 0x80, "{size}");
+        }
+        assert!(darc_replace(&blob, "resident/99.bin", &[]).is_err());
     }
 
     #[test]

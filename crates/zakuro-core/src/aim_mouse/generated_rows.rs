@@ -30,20 +30,33 @@ pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = za
         "us/menu/190.zrc", "us_es/menu/190.zrc", "us_fr/menu/190.zrc",
         "eu/menu/190.zrc", "eu_de/menu/190.zrc", "eu_es/menu/190.zrc", "eu_fr/menu/190.zrc", "eu_it/menu/190.zrc",
         "jp/menu/190.zrc",
+        // and each language's messages, for the Rows' hints (`hints`)
+        "us/0.arc", "us_es/0.arc", "us_fr/0.arc",
+        "eu/0.arc", "eu_de/0.arc", "eu_es/0.arc", "eu_fr/0.arc", "eu_it/0.arc",
+        "jp/0.arc",
     ],
-    apply: add_show_fps,
+    apply: edit,
 };
 
 mod darkshade;
+mod hints;
 mod lettering;
 
+fn edit(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
+    if path.ends_with("/0.arc") { hints::add(path, bytes) } else { add_rows(path, bytes, stock) }
+}
+
 /// the generated Rows in each More Controls archive: Show FPS, then
-/// Darkshade's Motion Control and display toggles
-fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
+/// Darkshade's Motion Control and display toggles, then the port's bottom
+/// screen toggles, each with its own hint where its language's messages
+/// take them (`hints`), else its source Row's
+fn add_rows(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
     use zakuro_fs::menu::{self, Menu, RowCopy};
 
     let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
     let mut menu = Menu::read(bytes)?;
+    let hinted = hints::ready(path, stock);
+    let hint = |body: &str| hinted.then(|| hints::label(body));
     let (_, textures) = menu::textures_read(menu.file("bind", "00.bcres").ok_or_else(invalid)?)?;
     let stock_atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
         && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, 32768))
@@ -63,7 +76,7 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
     let generated = &menu_top::GENERATED_ROWS[0];
     menu.add_row(&RowCopy {
         source: "guide", name: generated.body, model: generated.model,
-        texture: "MenOptionPcRow000000000000", hint: None, toward: Some(("lead", 5.0)), atlas: Some(atlas),
+        texture: "MenOptionPcRow000000000000", hint: hint(generated.body).as_deref(), toward: Some(("lead", 5.0)), atlas: Some(atlas),
     })?;
     // Darkshade's Rows: each his whole Row in Autofire's band of its own
     // copy of the atlas (his y 96, the four tile rows from 12), as his
@@ -77,7 +90,7 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
         let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
         menu.add_row(&RowCopy {
             source: generated.source_body, name: generated.body, model: generated.model,
-            texture, hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
+            texture, hint: hint(generated.body).as_deref(), toward: Some(("asis", -2.0)), atlas: Some(atlas),
         })?;
     }
     // the port's bottom screen toggles, copied as his are: each label in
@@ -95,7 +108,7 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
         let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
         menu.add_row(&RowCopy {
             source: generated.source_body, name: generated.body, model: generated.model,
-            texture, hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
+            texture, hint: hint(generated.body).as_deref(), toward: Some(("asis", -2.0)), atlas: Some(atlas),
         })?;
     }
     Ok(menu.zrc())
