@@ -170,6 +170,12 @@ pub struct Presentation {
     pub show_view: bool,
     /// the yellow autosave indicator, not the saving
     pub show_autosave: bool,
+    /// the bottom screen's battle UI, also on More Controls: the speakers'
+    /// portraits (wherever they are drawn), the Special Attack orb and the
+    /// Powers list
+    pub show_portraits: bool,
+    pub show_special_orb: bool,
+    pub show_powers: bool,
 }
 
 impl Default for Presentation {
@@ -177,6 +183,7 @@ impl Default for Presentation {
         Presentation {
             hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0,
             show_health: true, show_score: true, show_battery: false, show_view: true, show_autosave: true,
+            show_portraits: true, show_special_orb: true, show_powers: true,
         }
     }
 }

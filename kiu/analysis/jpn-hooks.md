@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **536**, the same 536 as for the European build.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **541**, the same 541 as for the European build.
 - Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **21**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **514**: text 443 (424 at 17/17, 19 below with every miss explained), rodata 54, data 5, bss 12. By use: 418 in code, 13 only in tests, 83 only in comments.
+- Mapped with confidence: **519**: text 448 (428 at 17/17, 20 below with every miss explained), rodata 54, data 5, bss 12. By use: 420 in code, 13 only in tests, 86 only in comments.
 - Unresolved: **1** (text 1), under [Unresolved](#unresolved).
 - The `regions` branch (c833e55) gives EU and JP addresses for 76 USA addresses in its FINDINGS.md; under [Cross-check](#cross-check) they agree with these maps for 76.
 - `PINNED` in `crates/zakuro/src/recompile.rs` pins the C Overrides to the USA code's hash, so the Japanese code gets generated functions in their place, as the European code does. The overrides' own addresses are in the text table.
@@ -410,17 +410,22 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00A0E290 | 0x00A0DFFC | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1260` |
 | 0x00A0E338 | 0x00A0E0A4 | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1260` |
 | 0x00A0F9E8 | 0x00A0F754 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1352` (+1) |
+| 0x00A100B0 | 0x00A0FE1C | 16/17, misses explained | in | code | POWERS | `crates/zakuro-core/src/aim_mouse/hud_display.rs:39` |
 | 0x00A129F0 | 0x00A12770 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1471` |
+| 0x00A13304 | 0x00A13084 | 17/17 | in | code | SPECIAL_ORB | `crates/zakuro-core/src/aim_mouse/hud_display.rs:37` |
 | 0x00A15D3C | 0x00A15E28 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:4432` |
 | 0x00A171B4 | 0x00A172A0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1488` |
 | 0x00A17A10 | 0x00A17AFC | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1472` (+2) |
 | 0x00A17F70 | 0x00A1805C | 16/17, misses explained | in | code | BOTTOM_BATTLE_UI | `crates/zakuro-core/src/aim_mouse.rs:1302` (+1) |
+| 0x00A17FF4 | 0x00A180E0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
+| 0x00A18060 | 0x00A1814C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
 | 0x00A18130 | 0x00A1821C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1356` |
 | 0x00A181CC | 0x00A182B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1348` |
 | 0x00A18204 | 0x00A182F0 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1354` |
 | 0x00A18224 | 0x00A18310 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1355` |
 | 0x00A18244 | 0x00A18330 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1353` |
 | 0x00A182C4 | 0x00A183B0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1295` |
+| 0x00A182E0 | 0x00A183CC | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:20` |
 | 0x00A18368 | 0x00A18454 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1357` |
 | 0x00A18400 | 0x00A184EC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1349` |
 | 0x00A18430 | 0x00A1851C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1350` |
@@ -484,6 +489,7 @@ The text rows below 17, and why each miss is no difference:
 - 0x00A01FC8 (11/17): +3 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +4 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +5 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +6 pointer into text 00A020BC -> 00A01E58 (17/17); +7 pointer into text 00A020BC -> 00A01E58 (17/17); +8 pointer into text 00A020D4 -> 00A01E70 (17/17).
 - 0x00A05C70 (16/17): +6 equal words (3B808081) that decode as a branch.
 - 0x00A0CC04 (16/17): +8 pointer into text 00A0CC98 -> 00A0CA04 (17/17).
+- 0x00A100B0 (16/17): -1 tail call 0092F408 -> 0092F26C, its place in this map; +7 a `vldr` of the same 1.0 (3F800000), from 00A10478 -> 00A101D4, its place in this map.
 - 0x00A150F4 (9/17): function entry (push E92D4070): the 8 misses are in the function before it, its literal pool and return, which differ; from the entry on the words match for 354.
 - 0x00A17F70 (16/17): -6 equal words (3B800000) that decode as a branch.
 - 0x00A390EC (16/17): -1 equal words (3B23D70A) that decode as a branch.

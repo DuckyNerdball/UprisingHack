@@ -2099,6 +2099,9 @@ impl Menus {
         ui.checkbox(&mut shown.show_battery, "Battery").on_hover_text("The console's battery indicator.");
         ui.checkbox(&mut shown.show_view, "Change View prompt");
         ui.checkbox(&mut shown.show_autosave, "Autosave").on_hover_text("The yellow autosave indicator. The game still saves.");
+        ui.checkbox(&mut shown.show_portraits, "Portraits").on_hover_text("The talking characters' portraits, on either screen. Their lines still show.");
+        ui.checkbox(&mut shown.show_special_orb, "Special Attack orb").on_hover_text("The blue orb that fills for a Special Attack. It still charges and fires.");
+        ui.checkbox(&mut shown.show_powers, "Powers list").on_hover_text("The list of Powers on the bottom screen. Only its drawing is hidden.");
         self.reset_button(ui, settings, Category::Presentation, "Default presentation");
     }
 

@@ -2733,7 +2733,8 @@ impl App {
                 for (setting, row) in [
                     (&mut shown.show_health, rows.health), (&mut shown.show_score, rows.score),
                     (&mut shown.show_battery, rows.battery), (&mut shown.show_view, rows.view),
-                    (&mut shown.show_autosave, rows.autosave),
+                    (&mut shown.show_autosave, rows.autosave), (&mut shown.show_portraits, rows.portraits),
+                    (&mut shown.show_special_orb, rows.special_orb), (&mut shown.show_powers, rows.powers),
                 ] {
                     if *setting != row {
                         *setting = row;
@@ -2751,6 +2752,9 @@ impl App {
                 mouse.row_settings.battery = shown.show_battery;
                 mouse.row_settings.view = shown.show_view;
                 mouse.row_settings.autosave = shown.show_autosave;
+                mouse.row_settings.portraits = shown.show_portraits;
+                mouse.row_settings.special_orb = shown.show_special_orb;
+                mouse.row_settings.powers = shown.show_powers;
             }
         }
     }

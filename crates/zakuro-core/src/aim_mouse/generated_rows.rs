@@ -54,7 +54,7 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
     const LABEL_TILES: usize = 19 * 32;
     const ROW_TILES: usize = 32 * 32;
     // the game's own lettering where the dump has it, else the plain label
-    let lettered = lettering::show_fps(path, bytes, stock);
+    let lettered = lettering::label(lettering::Word::ShowFps, path, bytes, stock);
     let label = lettered.as_deref().unwrap_or(include_bytes!("../../../../kiu/branding/show-fps.a4"));
     for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
         let start = (16 + row) * ROW_TILES;
@@ -80,8 +80,34 @@ fn add_show_fps(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>
             texture, hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
         })?;
     }
+    // the port's bottom screen toggles, copied as his are: each label in
+    // the game's own lettering over the left of Autofire's band (the On/Off
+    // art to its right stays the archive's), and only where the dump has
+    // the lettering, the port shipping none of it; the PC settings have
+    // them everywhere
+    for (body, word, texture) in LETTERED_ROWS {
+        let Some(label) = lettering::label(word, path, bytes, stock) else { continue };
+        let mut atlas = stock_atlas.clone();
+        for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
+            let start = (12 + row) * ROW_TILES;
+            atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
+        }
+        let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
+        menu.add_row(&RowCopy {
+            source: generated.source_body, name: generated.body, model: generated.model,
+            texture, hint: None, toward: Some(("asis", -2.0)), atlas: Some(atlas),
+        })?;
+    }
     Ok(menu.zrc())
 }
+
+/// the generated Rows labeled by `lettering`: their body, the label and
+/// the atlas copy's texture name (26 characters, as the stock's)
+const LETTERED_ROWS: [(&str, lettering::Word, &str); 3] = [
+    ("portraits", lettering::Word::Portraits, "MenOptionKiuPortraits00000"),
+    ("specialorb", lettering::Word::SpecialOrb, "MenOptionKiuSpecialOrb0000"),
+    ("powers", lettering::Word::Powers, "MenOptionKiuPowers00000000"),
+];
 
 /// the generated Rows drawn with Darkshade's art: their body, his stable
 /// id and the atlas copy's texture name (26 characters, as the stock's)
@@ -137,13 +163,21 @@ pub struct RowSettings {
     pub battery: bool,
     pub view: bool,
     pub autosave: bool,
+    /// the bottom screen's battle UI (`hud_display`), each true while drawn:
+    /// the speakers' portraits, the Special Attack orb and the Powers list
+    pub portraits: bool,
+    pub special_orb: bool,
+    pub powers: bool,
 }
 
 impl Default for RowSettings {
     /// as the port draws the HUD without settings: all of it but the
     /// console's battery, which it has always hidden
     fn default() -> Self {
-        RowSettings { show_fps: false, motion_control: false, health: true, score: true, battery: false, view: true, autosave: true }
+        RowSettings {
+            show_fps: false, motion_control: false, health: true, score: true, battery: false, view: true, autosave: true,
+            portraits: true, special_orb: true, powers: true,
+        }
     }
 }
 
@@ -158,6 +192,9 @@ impl RowSettings {
             "battery" => self.battery,
             "view" => self.view,
             "autosave" => self.autosave,
+            "portraits" => self.portraits,
+            "specialorb" => self.special_orb,
+            "powers" => self.powers,
             _ => return None,
         })
     }
@@ -171,6 +208,9 @@ impl RowSettings {
             "battery" => &mut self.battery,
             "view" => &mut self.view,
             "autosave" => &mut self.autosave,
+            "portraits" => &mut self.portraits,
+            "specialorb" => &mut self.special_orb,
+            "powers" => &mut self.powers,
             _ => return,
         };
         *value = on;

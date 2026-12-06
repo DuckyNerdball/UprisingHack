@@ -13,6 +13,14 @@
 //!   `beq` before it takes with no battery; the autosave indicator at
 //!   `AUTOSAVE`, a `tst r0, #1` and a `beq AUTOSAVE_SKIPPED` taken with no
 //!   save in progress, which hidden is taken anyway. Saving goes on.
+//!
+//! And three of the port's own, the bottom screen's battle UI, each gated
+//! the same way at its draw function's entry, so hidden it is gone from
+//! both layouts (the port's top-screen layout replays the same calls):
+//! the speakers' portraits (`DRAW_PORTRAITS`, from 0x00A182E0 and the
+//! port's top-screen portraits), the Special Attack orb (from 0x00A18430)
+//! and the Powers list (from 0x00A17FF4, 0x00A18060 and 0x00A18400).
+//! None of the three returns a value its callers read.
 use super::*;
 
 pub(super) const HEALTH: u32 = 0x009F_438C;
@@ -25,9 +33,15 @@ pub(super) const BATTERY: u32 = 0x0072_4DD8;
 const BATTERY_END: u32 = 0x0072_4E8C;
 pub(super) const AUTOSAVE: u32 = 0x0072_4BE4;
 const AUTOSAVE_SKIPPED: u32 = 0x0072_4C5C;
+/// the Special Attack orb: r0 the bottom UI, r1 the 2D context
+pub(super) const SPECIAL_ORB: u32 = 0x00A1_3304;
+/// the Powers list: r0 the bottom UI, r1 the 2D context
+pub(super) const POWERS: u32 = 0x00A1_00B0;
 
 /// the places, for `PLACES`
-pub(super) const PLACES: [u32; 7] = [HEALTH, TOGETHER_HEALTH, SCORE, SCORE_TEXT, VIEW_PROMPT, BATTERY, AUTOSAVE];
+pub(super) const PLACES: [u32; 10] = [
+    HEALTH, TOGETHER_HEALTH, SCORE, SCORE_TEXT, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS,
+];
 
 /// what a hidden element's place does instead: return from the draw, or
 /// go on at the address given
@@ -45,6 +59,9 @@ fn hidden(settings: &RowSettings, pc: u32) -> Option<Hidden> {
         VIEW_PROMPT => (settings.view, Hidden::Return),
         BATTERY => (settings.battery, Hidden::Skip(BATTERY_END)),
         AUTOSAVE => (settings.autosave, Hidden::Skip(AUTOSAVE_SKIPPED)),
+        DRAW_PORTRAITS => (settings.portraits, Hidden::Return),
+        SPECIAL_ORB => (settings.special_orb, Hidden::Return),
+        POWERS => (settings.powers, Hidden::Return),
         _ => return None,
     };
     (!shown).then_some(hidden)
@@ -81,5 +98,11 @@ mod tests {
         assert_eq!(hidden(&none, AUTOSAVE), Some(Hidden::Skip(AUTOSAVE_SKIPPED)));
         let health_only = RowSettings { health: false, ..shown };
         assert_eq!(PLACES.iter().filter(|&&pc| hidden(&health_only, pc).is_some()).count(), 3);
+        let bottom = RowSettings { portraits: false, special_orb: false, powers: false, ..shown };
+        for pc in [DRAW_PORTRAITS, SPECIAL_ORB, POWERS] {
+            assert_eq!(hidden(&bottom, pc), Some(Hidden::Return));
+            assert_eq!(hidden(&shown, pc), None);
+        }
+        assert_eq!(hidden(&RowSettings { special_orb: false, ..shown }, POWERS), None);
     }
 }

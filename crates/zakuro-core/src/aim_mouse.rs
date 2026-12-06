@@ -73,7 +73,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 177] = [
+pub const PLACES: [u32; 180] = [
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -186,7 +186,8 @@ pub const PLACES: [u32; 177] = [
     generated_rows::BODY_FOUND, generated_rows::REDRAWN,
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
-    hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6],
+    hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
+    hud_display::PLACES[8], hud_display::PLACES[9],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3],
 ];
 
@@ -4620,7 +4621,10 @@ fn context(system: &System) -> Option<u32> {
 
 /// starts drawing the portraits on the top screen, whether it did.
 fn start_portraits(system: &mut System) -> bool {
-    let scale = system.aim_mouse.as_ref().map_or(0.0, |aim_mouse| aim_mouse.portrait_scale);
+    // hidden (the Portraits Row), as on the bottom screen
+    let scale = system.aim_mouse.as_ref()
+        .filter(|aim_mouse| aim_mouse.row_settings.portraits)
+        .map_or(0.0, |aim_mouse| aim_mouse.portrait_scale);
     let Some(context) = context(system).filter(|_| scale > 0.0) else { return false };
     let mut pointer = [0u8; 4];
     system.memory.read_bytes(context + PORTRAITS, &mut pointer);

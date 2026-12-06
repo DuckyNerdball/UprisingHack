@@ -253,6 +253,10 @@ mod tests {
             (0x0072_4E8C, 0x0072_5024, 0x0072_4CF8),
             (0x0072_4BE4, 0x0072_4D7C, 0x0072_4A50),
             (0x0072_4C5C, 0x0072_4DF4, 0x0072_4AC8),
+            // the port's bottom screen gates: portraits, orb, Powers
+            (0x009E_2BB4, 0x009E_2D4C, 0x009E_2A18),
+            (0x00A1_3304, 0x00A1_3588, 0x00A1_3084),
+            (0x00A1_00B0, 0x00A1_0334, 0x00A0_FE1C),
         ] {
             assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
             assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");

@@ -1,13 +1,17 @@
-//! The Show FPS label in the game's own title lettering, put together at
-//! launch from the player's dump: the port ships none of the game's art.
+//! The generated Rows' labels (Show FPS, Portraits, Special Orb, Powers)
+//! in the game's own lettering, put together at launch from the player's
+//! dump: the port ships none of the game's art.
 //!
-//! The More Controls label atlas has S, h, o and w (Shot Homing, Guide
-//! Arrow) but no capital F or P. Those come from the Together mode titles
-//! (Free-For-All, `280.zrc`) and How to Play (`040.zrc`), whose letters are
-//! black inside a white outline: their dark insides are taken and scaled
-//! to the atlas' capital height. Every source is checked against a hash of
-//! the USA English art first, so another language or a Mod's art keeps the
-//! plain label.
+//! The More Controls label atlas has most of the small capitals (Shot
+//! Homing, Guide Arrow, Autofire, Reticle / Camera); Options > Other's
+//! labels (`220.zrc`, the same face) add b and s, and Profile's capital P
+//! scaled down is the small p. The capitals F, P and O come from the
+//! Together mode titles (Free-For-All, `280.zrc`), How to Play (`040.zrc`),
+//! both black inside a white outline, whose dark insides are taken, and
+//! the Options title (`170.zrc`), each scaled to the atlas' capital height.
+//! Every source is checked against a hash of the USA English art first, so
+//! another language or a Mod's art keeps Show FPS's plain label and leaves
+//! the other Rows out.
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
 /// the label: 19 tiles wide, 4 tall, as `kiu/branding/show-fps.a4`
@@ -160,55 +164,183 @@ impl Label {
     }
 }
 
-/// The label for `controls`, the More Controls archive at `path`, with
-/// `stock` reading the other archives; None where any of the lettering
-/// isn't the USA English art.
-pub(super) fn show_fps(path: &str, controls: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+/// a small capital from a capital of the same face (Profile's P), at the
+/// atlas' small capital height
+fn small_capital(letter: Sheet) -> Option<Sheet> {
+    let [x0, y0, x1, y1] = letter.inked(0.35)?;
+    let letter = letter.crop([x0, y0, x1, y1])?;
+    let width = ((letter.width * SMALL) as f32 / letter.height as f32).round().max(1.0) as usize;
+    let mut letter = letter.resized(width, SMALL);
+    for ink in &mut letter.ink {
+        *ink = if *ink > 0.8 { 1.0 } else if *ink < 0.12 { 0.0 } else { *ink };
+    }
+    Some(letter)
+}
+
+/// the height of the atlas' small capitals, which end at `BASELINE` as
+/// its capitals do
+const SMALL: usize = 15;
+
+/// the labels `label` puts together
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Word {
+    ShowFps,
+    Portraits,
+    SpecialOrb,
+    Powers,
+}
+
+/// the More Controls label atlas
+const ATLAS: &str = "MenOptionSousaBt_Lang00000";
+
+/// The label `word` for `controls`, the More Controls archive at `path`,
+/// with `stock` reading the other archives; None where any of its
+/// lettering isn't the USA English art, or it would not fit.
+pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let region = path.split('/').next()?;
     if region != "us" && region != "eu" { return None; }
-    let atlas = sheet(controls, "MenOptionSousaBt_Lang00000", false)?;
-    // Shot Homing's S, h, o and Guide Arrow's w, 28 tall from 2 under the capitals' foot
-    let shot = source(&atlas, [28, 195, 64, 223], 0xe769_0709_37c9_48f6)?;
-    let arrow = source(&atlas, [124, 131, 135, 159], 0x2b00_f92c_4d97_8eb2)?;
-    let modes = sheet(&stock(&format!("{region}/menu/280.zrc"))?, "MenOnlineSelgmUp_Lang0003", true)?;
-    let f = capital(source(&modes, [2, 10, 29, 58], 0x399a_dc62_3da5_cdf6)?)?;
-    let top = sheet(&stock(&format!("{region}/menu/040.zrc"))?, "MenTopUp_Lang0001", true)?;
-    let p = capital(source(&top, [141, 2, 166, 42], 0x8b1d_a517_d211_90c0)?)?;
+    let atlas = sheet(controls, ATLAS, false)?;
+    let other = |archive: &str, texture: &str, inside: bool| sheet(&stock(&format!("{region}/menu/{archive}.zrc"))?, texture, inside);
+    // the atlas' small capitals, each 28 tall from 2 under the capitals'
+    // foot, as the atlas' Rows are: Shot Homing's S, h, o, Guide Arrow's w,
+    // Autofire's u, t, o, f, i, r, e, Reticle's c, l and Camera's a
+    let shot = || source(&atlas, [28, 195, 64, 223], 0xe769_0709_37c9_48f6);
+    let arrow = || source(&atlas, [124, 131, 135, 159], 0x2b00_f92c_4d97_8eb2);
+    let autofire = || source(&atlas, [43, 99, 119, 127], AUTOFIRE);
+    let reticle = || source(&atlas, [90, 35, 171, 63], RETICLE_CAMERA);
+    // Options > Other's labels (220.zrc), the same face: Subtitles' b and
+    // s from the same foot, and Profile's capital P, for a small p
+    let others = || other("220", "MenOptionOthersBt_Lang0001", false);
+    let subtitles = || source(&others()?, [102, 50, 183, 78], SUBTITLES);
+    let small_p = || small_capital(source(&others()?, [74, 0, 94, 32], PROFILE_P)?);
+    // the titles' capitals: Free-For-All's F (280.zrc), How to Play's P
+    // (040.zrc), black inside a white outline, and Options' O (170.zrc)
+    let f = || capital(source(&other("280", "MenOnlineSelgmUp_Lang0003", true)?, [2, 10, 29, 58], 0x399a_dc62_3da5_cdf6)?);
+    let p = || capital(source(&other("040", "MenTopUp_Lang0001", true)?, [141, 2, 166, 42], 0x8b1d_a517_d211_90c0)?);
+    let o = || capital(source(&other("170", "MenOptionCmn_Lang0000", false)?, [8, 0, 31, 32], OPTIONS_O)?);
 
-    let mut label = Label(vec![0.0; WIDTH * HEIGHT]);
     let foot = BASELINE + 2;
-    let s = shot.crop([0, 0, 15, 28])?;
-    let mut x = START;
-    x = label.stamp(&s, x, foot);
-    x = label.stamp(&shot.crop([15, 0, 26, 28])?, x, foot);
-    x = label.stamp(&shot.crop([26, 0, 36, 28])?, x, foot);
-    x = label.stamp(&arrow, x, foot) + 5;
-    x = label.stamp(&f, x, BASELINE) + 1;
-    x = label.stamp(&p, x, BASELINE) + 1;
-    label.stamp(&s, x, foot);
+    // each a small capital from its source's columns, at the foot
+    let small = |label: &mut Label, from: &Sheet, columns: [usize; 2], x: usize| -> Option<usize> {
+        Some(label.stamp(&from.crop([columns[0], 0, columns[1], 28])?, x, foot))
+    };
+    // the label from `start`, and where it ends
+    let compose = |start: usize| -> Option<(Label, usize)> {
+        let mut label = Label(vec![0.0; WIDTH * HEIGHT]);
+        let mut x = start;
+        match word {
+            Word::ShowFps => {
+                let (shot, arrow) = (shot()?, arrow()?);
+                x = small(&mut label, &shot, [0, 15], x)?;
+                x = small(&mut label, &shot, [15, 26], x)?;
+                x = small(&mut label, &shot, [26, 36], x)?;
+                x = label.stamp(&arrow, x, foot) + 5;
+                x = label.stamp(&f()?, x, BASELINE) + 1;
+                x = label.stamp(&p()?, x, BASELINE) + 1;
+                x = small(&mut label, &shot, [0, 15], x)?;
+            }
+            Word::Portraits => {
+                let (auto, reticle, subtitles) = (autofire()?, reticle()?, subtitles()?);
+                x = label.stamp(&p()?, x, BASELINE) + 1;
+                for (from, columns) in [(&auto, A_O), (&auto, A_R), (&auto, A_T), (&auto, A_R), (&reticle, R_A), (&auto, A_I), (&auto, A_T), (&subtitles, S_S)] {
+                    x = small(&mut label, from, columns, x)?;
+                }
+            }
+            Word::SpecialOrb => {
+                // the longest: each small capital a column into the last's
+                // margin, to fit
+                let (shot, auto, reticle, subtitles) = (shot()?, autofire()?, reticle()?, subtitles()?);
+                x = small(&mut label, &shot, [0, 15], x)?;
+                x = label.stamp(&small_p()?, x, BASELINE) + 1;
+                for (from, columns) in [(&auto, A_E), (&reticle, R_C), (&auto, A_I), (&reticle, R_A), (&reticle, R_L)] {
+                    x = small(&mut label, from, columns, x - 1)?;
+                }
+                x = label.stamp(&o()?, x + 4, BASELINE) + 1;
+                for (from, columns) in [(&auto, A_R), (&subtitles, S_B)] {
+                    x = small(&mut label, from, columns, x - 1)?;
+                }
+            }
+            Word::Powers => {
+                let (auto, arrow, subtitles) = (autofire()?, arrow()?, subtitles()?);
+                x = label.stamp(&p()?, x, BASELINE) + 1;
+                x = small(&mut label, &auto, A_O, x)?;
+                x = label.stamp(&arrow, x, foot);
+                for (from, columns) in [(&auto, A_E), (&auto, A_R), (&subtitles, S_S)] {
+                    x = small(&mut label, from, columns, x)?;
+                }
+            }
+        }
+        Some((label, x))
+    };
+    // Autofire's band, which the other Rows' labels take, shows less of
+    // the label than Guide Arrow's: past `ROOM` its On is drawn over it. A
+    // longer label starts further left, into the place of the icon those
+    // Rows have none of.
+    let room = if word == Word::ShowFps { WIDTH } else { ROOM };
+    let (mut label, end) = compose(START)?;
+    if end > room {
+        let Some(start) = START.checked_sub(end - room).filter(|&start| start >= 6) else {
+            log::debug!("{word:?} lettering: ends at {end}, past {room}");
+            return None;
+        };
+        (label, _) = compose(start)?;
+    }
     Some(label.l4())
 }
+
+/// how far Autofire's band shows a label, its On drawn over it from there
+const ROOM: usize = 144;
+
+/// the sources' hashes, as `source` checks them, from a USA dump
+const AUTOFIRE: u64 = 0x5186_fc7c_7f05_a741;
+const RETICLE_CAMERA: u64 = 0xc3e1_fd79_74ba_e022;
+const SUBTITLES: u64 = 0x6311_46f3_da5e_38f0;
+const PROFILE_P: u64 = 0xdc6a_f4ba_7f4d_c4ec;
+const OPTIONS_O: u64 = 0x90b7_8780_5a71_bbb7;
+/// the letters' columns in their sources: Autofire's, Reticle / Camera's
+/// and Subtitles'
+const A_T: [usize; 2] = [10, 21];
+const A_O: [usize; 2] = [21, 33];
+const A_I: [usize; 2] = [44, 53];
+const A_R: [usize; 2] = [53, 64];
+const A_E: [usize; 2] = [64, 76];
+const R_C: [usize; 2] = [0, 11];
+const R_L: [usize; 2] = [11, 22];
+const R_A: [usize; 2] = [70, 81];
+const S_B: [usize; 2] = [0, 14];
+const S_S: [usize; 2] = [69, 81];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// KIU_LABEL_SRC: a folder with us_menu_190.zrc, us_menu_040.zrc and
-    /// us_menu_280.zrc from a USA dump; KIU_LABEL_REF optionally the label
-    /// the same recipe gives from the textures as PNGs.
+    /// KIU_LABEL_SRC: a folder with us_menu_190.zrc, us_menu_040.zrc,
+    /// us_menu_170.zrc, us_menu_220.zrc and us_menu_280.zrc from a USA
+    /// dump; KIU_LABEL_REF optionally the Show FPS label the same recipe
+    /// gives from the textures as PNGs. Writes each label there.
     #[test]
     #[ignore]
     fn the_lettering_comes_from_a_usa_dump() {
         let Ok(dir) = std::env::var("KIU_LABEL_SRC") else { return };
         let read = |name: &str| std::fs::read(format!("{dir}/{}", name.replace('/', "_"))).ok();
         let controls = read("us/menu/190.zrc").unwrap();
-        let atlas = sheet(&controls, "MenOptionSousaBt_Lang00000", false).unwrap();
+        let atlas = sheet(&controls, ATLAS, false).unwrap();
         let modes = sheet(&read("us/menu/280.zrc").unwrap(), "MenOnlineSelgmUp_Lang0003", true).unwrap();
         let top = sheet(&read("us/menu/040.zrc").unwrap(), "MenTopUp_Lang0001", true).unwrap();
-        for (sheet, area) in [(&atlas, [28, 195, 64, 223]), (&atlas, [124, 131, 135, 159]), (&modes, [2, 10, 29, 58]), (&top, [141, 2, 166, 42])] {
+        let others = sheet(&read("us/menu/220.zrc").unwrap(), "MenOptionOthersBt_Lang0001", false).unwrap();
+        let options = sheet(&read("us/menu/170.zrc").unwrap(), "MenOptionCmn_Lang0000", false).unwrap();
+        for (sheet, area) in [
+            (&atlas, [28, 195, 64, 223]), (&atlas, [124, 131, 135, 159]), (&modes, [2, 10, 29, 58]), (&top, [141, 2, 166, 42]),
+            (&atlas, [43, 99, 119, 127]), (&atlas, [90, 35, 171, 63]), (&others, [102, 50, 183, 78]), (&others, [74, 0, 94, 32]),
+            (&options, [8, 0, 31, 32]),
+        ] {
             println!("{area:?} {:#018x}", sheet.crop(area).unwrap().hash());
         }
-        let label = show_fps("us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
+        for (word, name) in [(Word::Portraits, "portraits"), (Word::SpecialOrb, "special-orb"), (Word::Powers, "powers")] {
+            let label = label(word, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
+            std::fs::write(format!("{dir}/{name}.a4"), &label).unwrap();
+        }
+        let label = label(Word::ShowFps, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
         if let Ok(reference) = std::env::var("KIU_LABEL_REF") {
             let reference = std::fs::read(reference).unwrap();
             let differ = label.iter().zip(&reference).flat_map(|(a, b)| [(a & 15).abs_diff(b & 15), (a >> 4).abs_diff(b >> 4)]).filter(|&d| d > 2).count();
