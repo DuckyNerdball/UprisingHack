@@ -1359,6 +1359,14 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // A window gaining focus while F2 is held can replay the press that moved focus.
+        if self.options.menu_editor && matches!(
+            &event,
+            WindowEvent::KeyboardInput { event: key, is_synthetic: true, .. }
+                if key.state == ElementState::Pressed && key.physical_key == PhysicalKey::Code(KeyCode::F2)
+        ) {
+            return;
+        }
         // the popped-out layout editor's own window: its events are its panel's, and F2 closes the editor from it too
         if let Some(editor) = self.editor_window.as_mut().filter(|editor| editor.id() == id) {
             if let WindowEvent::KeyboardInput { event: key, .. } = &event {

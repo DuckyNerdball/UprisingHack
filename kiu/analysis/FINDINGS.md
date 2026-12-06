@@ -3092,3 +3092,21 @@ From a Cauldron at 5.7 with 1583 hearts:
 - `MenBetHeartBt0004`'s hearts counter on the bottom screen: `saracount1` (the red box) around (221, 144, 102, 28), `num` (the number) around (248, 149, 64, 18); `line` runs from the pan to it. The `HEARTS_COUNTER` source box is (218, 142, 104, 32).
 - The top's hearts box (the hearts there are, 997178 here) is drawn from the top scene's layer 0xB: the pad, its two hearts and the dark swooshes behind are `MenBetheartUp0000`'s `NN_U0000` node, at around (162, 30, 76, 63) on the top screen with the swooshes out to (158, 21) and (245, 95); the number is `MenBetheartUp0004`'s `nm`. `MenBetheartUp0001` (`heart`) and `0002` (`heart00`, six of them) draw nothing at rest. The frame around the pad is part of `polySurface45`, the picture's background. `polySurface44` is the board's ghosts and chests, `49` its shading, `50` its paper. The `HEARTS_BOX` source box is (161, 29, 77, 64).
 - The top scene's layer 0xC holds `MenBetheartUp0003`, one node `fade`: the full-screen quad the game fades to black after Move Out. Drawn in the picture's pass (its viewport and cropped camera) and again in the panel's (the whole viewport, the camera moved and scaled for the panel), it showed as a dark box offset from the picture, darker where the two overlapped, and the bottom's parts replayed after it stayed bright.
+
+## Main Menu top-screen artwork by Cursor
+
+`crates/zakuro-core/src/aim_mouse/screen_transform.rs::MAIN_TOP` groups the
+headings and black icons into one Page title and one Silhouette Layer.
+The first entry for each Layer keeps its saved key.
+
+| Highlight | Model | Page title nodes | Silhouette nodes |
+| --- | --- | --- | --- |
+| Solo | `MenTopUp0000` | `NN_U0007` | `NN_U0009` |
+| Together | `MenTopUp0001` | `NN_U0007` | `NN_U0300`, `NN_U0000_3` |
+| Vault | `MenTopUp0002` | `NN_U0007` | `NN_U1005` |
+| StreetPass | `MenTopUp0003` | `NN_U0000` | `NN_U0107`, `NN_U00063` |
+| Options | `MenTopUp0004` | `NN_U0007` | `NN_U0009`, `NN_U00058`, `NN_U00059`, `NN_U00060` |
+| Back | `MenTopUp0006` | `NN_U0006` | |
+
+`MenTopUp0010:NN_U0008` supplies the shared Title flourish. The other
+artwork in these models keeps its existing ownership.

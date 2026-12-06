@@ -1699,7 +1699,10 @@ fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     }
     // After the backdrop, so Gear's earlier saved indices are kept; back to front.
     // A hint's backing sits under the hint's words, where the game draws it.
-    for &(layer, ..) in kind.map_or(&[][..], LayoutKind::top_layers) {
+    let top_layers = kind.map_or(&[][..], LayoutKind::top_layers);
+    for (at, &(layer, ..)) in top_layers.iter().enumerate() {
+        // Several models can supply the same Layer as the Cursor moves.
+        if top_layers[..at].iter().any(|&(earlier, ..)| earlier == layer) { continue; }
         let place = hint_place.filter(|_| super::screen_transform::HINT_BACKING.contains(&layer)).unwrap_or(native);
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }
@@ -4104,6 +4107,27 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_menu_highlights_share_the_saved_artwork_layers() {
+        let screen = scripted_screen_named("Main Menu").unwrap();
+        let layers = top_layers(screen);
+        let keys = scripted_layer_keys(screen);
+        assert_eq!(&keys[13..], ["MenTopUp0010:NN_U0008", "MenTopUp0000:NN_U0007", "MenTopUp0000:NN_U0009"]);
+        for (model, title, silhouette) in [
+            ("MenTopUp0000", "NN_U0007", "NN_U0009"),
+            ("MenTopUp0001", "NN_U0007", "NN_U0300"),
+            ("MenTopUp0002", "NN_U0007", "NN_U1005"),
+            ("MenTopUp0003", "NN_U0000", "NN_U0107"),
+            ("MenTopUp0004", "NN_U0007", "NN_U0009"),
+        ] {
+            assert_eq!(top_layer(layers, model, title), Some("Page title"));
+            assert_eq!(top_layer(layers, model, silhouette), Some("Silhouette"));
+            assert_eq!(top_layer(layers, model, "NN_U0000_1"), Some("Ornaments"));
+        }
+        assert_eq!(top_layer(layers, "MenTopUp0006", "NN_U0006"), Some("Page title"));
+        assert_eq!(top_layer(layers, "MenTopUp0010", "NN_U0008"), Some("Title flourish"));
+    }
 
     #[test]
     fn details_text_draws_after_split_artwork_instead_of_under_its_background() {

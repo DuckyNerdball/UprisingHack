@@ -176,7 +176,7 @@ pub(super) const ALTAR: &[(&str, [f32; 4])] = &[
 const SOLO_TOP: &[TopLayer] = &[
     ("Hall", "MenSgHomeUp0001", &[]),
 ];
-/// The Main Menu's top: paper, ink wash, ornaments, the Solo title, its flourish and Pit's silhouette.
+/// The Main Menu uses a different model per highlighted Control and one shared flourish.
 const MAIN_TOP: &[TopLayer] = &[
     ("Paper background", "MenTopUp0010", &["DN_U0000"]),
     ("Ink wash", "MenTopUp0000", &["NN_U0006"]),
@@ -184,6 +184,16 @@ const MAIN_TOP: &[TopLayer] = &[
     ("Title flourish", "MenTopUp0010", &["NN_U0008"]),
     ("Page title", "MenTopUp0000", &["NN_U0007"]),
     ("Silhouette", "MenTopUp0000", &["NN_U0009"]),
+    // Keep the first entries for each Layer as the layout file keys.
+    ("Page title", "MenTopUp0001", &["NN_U0007"]), // Together
+    ("Page title", "MenTopUp0002", &["NN_U0007"]), // Vault
+    ("Page title", "MenTopUp0003", &["NN_U0000"]), // StreetPass
+    ("Page title", "MenTopUp0004", &["NN_U0007"]), // Options
+    ("Page title", "MenTopUp0006", &["NN_U0006"]), // Back
+    ("Silhouette", "MenTopUp0001", &["NN_U0300", "NN_U0000_3"]),
+    ("Silhouette", "MenTopUp0002", &["NN_U1005"]),
+    ("Silhouette", "MenTopUp0003", &["NN_U0107", "NN_U00063"]),
+    ("Silhouette", "MenTopUp0004", &["NN_U0009", "NN_U00058", "NN_U00059", "NN_U00060"]),
 ];
 /// Options pages share one backdrop mesh (`...Up0000`) and a page picture (`...Up0001`).
 const OPTIONS_TOP: &[TopLayer] = &[
