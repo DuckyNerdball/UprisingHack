@@ -246,6 +246,16 @@ Setting that byte to 1 in the air freezes Pit.
   after 0x004E3AE0. At 0x004E375C it restores the request byte and any
   temporarily substituted wanted velocity after the game has copied it.
 
+The installed hook was traced from the on-foot Land Battle and free-flight
+training saves at 60 and 144 Hz. At each rate, 100 independent presses per
+case reached the native request once each while standing, walking and
+running on land, and while moving or neutral in the air. The directional
+traces include a simultaneous Movement press, both neutral fallbacks,
+held fire and a positive air reversal block. In the land trace, seeding
+the reserve at controller +0xCC near zero let both a natural flick and
+Dodge exhaust it and enter the game's StTired state, requested at
+0x005167F0. A further tap in that state produced no dash.
+
 ## Still to find
 
 - the lens virtual that fills the projection (camera+4, vtable+8)
