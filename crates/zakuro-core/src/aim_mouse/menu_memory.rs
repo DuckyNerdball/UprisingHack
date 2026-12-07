@@ -33,7 +33,10 @@
 //!   allocation from one of them (`ALLOCATE`(bytes, name, policy)) that
 //!   would not fit, the other's unused quota moves over, the way the
 //!   game's `quota` (0x00463634) sets a quota: the parent's account takes
-//!   each change, and its total stays the same.
+//!   each change, and its total stays the same. Where the other is in use
+//!   and can't spare enough, the quota grows within the account's capacity
+//!   instead (`grown`), and goes back to the game's total once the menus
+//!   no longer need it or a chapter starts (`give_back`).
 //!
 //! Credit: Darkshade's KIU v355 handoff (used with his permission) found
 //! both: `build_controls_memory_repair_v216.py` (blocks of 1 MiB) and
@@ -163,6 +166,12 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         // the game's heap frees the stand-in in the menus' place, and one
         // a reset allocated becomes the menus' stand-in
         SETUP_FREE | RELEASE_FREE | TEARDOWN_FREE => {
+            if pc == RELEASE_FREE {
+                let first = region::game(system, RESOURCES) + MENU_POLICIES[0];
+                if let Some(policies) = menu_policies(system, first) {
+                    give_back(system, policies, 0);
+                }
+            }
             let freed = system.cpu.regs[0];
             if let Some(menus) = menus(system).filter(|&menus| menus == freed) {
                 let stand_in = read_word(system, menus + STAND_IN);
@@ -253,7 +262,9 @@ fn moved(bytes: u32, policy: Quota, other: Quota) -> Option<(u32, u32)> {
     (more <= free).then(|| (other.quota - more, desired))
 }
 
-fn make_room(system: &mut System, bytes: u32, policy: u32) {
+/// the two menu policies, `policy` first, if it is one of them and both
+/// are as the game makes them
+fn menu_policies(system: &mut System, policy: u32) -> Option<[u32; 2]> {
     let resources = region::game(system, RESOURCES);
     let [first, second] = MENU_POLICIES.map(|offset| resources + offset);
     let other = if policy == first {
@@ -261,18 +272,68 @@ fn make_room(system: &mut System, bytes: u32, policy: u32) {
     } else if policy == second {
         first
     } else {
-        return;
+        return None;
     };
     let vtable = region::game(system, POLICY_VTABLE);
-    if read_word(system, policy) != vtable || read_word(system, other) != vtable {
-        return;
+    (read_word(system, policy) == vtable && read_word(system, other) == vtable).then_some([policy, other])
+}
+
+fn quota_of(system: &mut System, policy: u32) -> Quota {
+    Quota { quota: read_word(system, policy + QUOTA), used: read_word(system, policy + USED) }
+}
+
+/// the two menu quotas as the game has them together
+const GAME_QUOTAS: u32 = 2 * 0xB_3333;
+
+/// how much of `policy`'s quota it can give back of `excess`, keeping room
+/// for `bytes` with the rule's 0x12000 to spare
+fn spare(policy: Quota, bytes: u32, excess: u32) -> u32 {
+    let needed = policy.used.saturating_add(bytes).saturating_add(0x1_1FFF) & !0xFFF;
+    policy.quota.saturating_sub(needed).min(excess)
+}
+
+/// what `grown` took from the parent's account, given back where the menus
+/// no longer need it: the two quotas back toward the game's total, so the
+/// account is as the game keeps it for whatever else it holds (a
+/// chapter's start, `RELEASE_FREE`, gives it back before the reset)
+fn give_back(system: &mut System, [policy, other]: [u32; 2], bytes: u32) {
+    let (this, that) = (quota_of(system, policy), quota_of(system, other));
+    let Some(mut excess) = (this.quota + that.quota).checked_sub(GAME_QUOTAS).filter(|&excess| excess > 0) else { return };
+    for (at, quota, bytes) in [(other, that, 0), (policy, this, bytes)] {
+        let back = spare(quota, bytes, excess);
+        if back > 0 && set_quota(system, at, quota.quota - back) {
+            excess -= back;
+        }
     }
-    let mut quota = |at: u32| Quota { quota: read_word(system, at + QUOTA), used: read_word(system, at + USED) };
-    let (this, that) = (quota(policy), quota(other));
-    let Some((other_quota, quota)) = moved(bytes, this, that) else { return };
-    if set_quota(system, other, other_quota) {
+}
+
+fn make_room(system: &mut System, bytes: u32, policy: u32) {
+    let Some(policies @ [policy, other]) = menu_policies(system, policy) else { return };
+    give_back(system, policies, bytes);
+    let (this, that) = (quota_of(system, policy), quota_of(system, other));
+    if let Some((other_quota, quota)) = moved(bytes, this, that) {
+        if set_quota(system, other, other_quota) {
+            set_quota(system, policy, quota);
+        }
+    } else if let Some(quota) = grown(bytes, this) {
+        // the other menu in use, its spare too small: the parent's account
+        // takes the difference if its capacity has room (`set_quota`)
         set_quota(system, policy, quota);
     }
+}
+
+/// with the generated Rows (eleven since Hearts), Controls also needs more
+/// than the two menus' quotas hold together while Options is loaded beside
+/// it, and their parent account has room under its capacity (about 150 KiB
+/// in kiutrace): an allocation `moved` can't make room for gets the
+/// quota it needs by the same rule, the difference from the account, until
+/// `give_back`. None where it fits, or is left to fail as the game's would
+fn grown(bytes: u32, policy: Quota) -> Option<u32> {
+    if bytes > LARGEST {
+        return None;
+    }
+    let desired = policy.used.checked_add(bytes)?.checked_add(0x1_1FFF)? & !0xFFF;
+    (desired > policy.quota).then_some(desired)
 }
 
 /// the parent account's new total when a quota changes from `old` to
@@ -324,6 +385,37 @@ mod tests {
         assert_eq!(moved(0x8000, full, Quota { used: 0xB0000, ..idle }), None);
         // and a huge allocation is left to fail as the game's would
         assert_eq!(moved(LARGEST + 1, full, idle), None);
+    }
+
+    #[test]
+    fn a_menu_the_other_cant_lend_to_grows_by_the_same_rule() {
+        // Controls beside Options, as kiutrace has them: Options' spare is
+        // 0x9D2, too little for 0xB300 (sizes in pages, to keep them apart
+        // from the game addresses the hook tables count)
+        let page = |pages: u32| pages << 12;
+        let controls = Quota { quota: page(0x10E), used: page(0x106) + 0x774 };
+        let options = Quota { quota: 0x5_8666, used: 0x5_7C94 };
+        assert_eq!(moved(0xB300, controls, options), None);
+        assert_eq!(grown(0xB300, controls), Some(page(0x123)));
+        assert_eq!(grown(0x100, Quota { used: 0x9_0000, ..controls }), None, "what fits needs nothing");
+        assert_eq!(grown(LARGEST + 1, controls), None);
+        // 0x15000 more fits the account kiutrace shows
+        let (capacity, total) = (page(0x900) - 1, page(0x8D9) + 0x998);
+        assert_eq!(accounted(capacity, total, page(0x10E), page(0x123)), Some(total + 0x1_5000));
+    }
+
+    #[test]
+    fn a_menu_gives_back_what_it_no_longer_needs() {
+        let page = |pages: u32| pages << 12;
+        // grown 0x15000 past the game's total, then closed: all of it back
+        let excess = 0x1_5000;
+        let closed = Quota { quota: page(0x123), used: 0x2_0000 };
+        assert_eq!(spare(closed, 0, excess), excess);
+        // still open, nothing more than its room keeps
+        let open = Quota { quota: page(0x123), used: page(0x106) + 0x774 };
+        assert_eq!(spare(open, 0, excess), page(0x123) - ((page(0x106) + 0x774 + 0x1_1FFF) & !0xFFF));
+        assert_eq!(spare(open, 0xB300, excess), 0, "nor while it allocates");
+        assert_eq!(spare(closed, 0, 0), 0, "nothing past the game's total, nothing back");
     }
 
     #[test]

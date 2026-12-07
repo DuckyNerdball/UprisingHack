@@ -79,7 +79,7 @@ pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 186] = [
+pub const PLACES: [u32; 187] = [
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -193,7 +193,7 @@ pub const PLACES: [u32; 186] = [
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
-    hud_display::PLACES[8],
+    hud_display::PLACES[8], hud_display::PLACES[9],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
     menu_memory::PLACES[10],

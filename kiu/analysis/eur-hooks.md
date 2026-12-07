@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **541**.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **543**.
 - Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **21**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **520**: text 449 (435 at 17/17, 14 below with every miss explained), rodata 54, data 5, bss 12. By use: 420 in code, 13 only in tests, 87 only in comments.
+- Mapped with confidence: **522**: text 451 (437 at 17/17, 14 below with every miss explained), rodata 54, data 5, bss 12. By use: 421 in code, 13 only in tests, 88 only in comments.
 - Unresolved: **0**.
 - `PINNED` in `crates/zakuro/src/recompile.rs` holds no addresses: it pins the C Overrides to the USA code's hash (0xD6E028C6175A2B07), so the European code gets generated functions in their place. The overrides' own addresses are in the text table.
 - The [European build table](FINDINGS.md#european-build-eur) in FINDINGS.md checks out: `region_map.py check` (then `eur_map.py`) verifies 54/54 rows.
@@ -444,7 +444,9 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00A18368 | 0x00A185EC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1355` |
 | 0x00A18400 | 0x00A18684 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1347` |
 | 0x00A18430 | 0x00A186B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1348` |
+| 0x00A191DC | 0x00A19460 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:26` |
 | 0x00A192E4 | 0x00A19568 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1346` |
+| 0x00A1994C | 0x00A19BD0 | 17/17 | in | code | HEARTS_END | `crates/zakuro-core/src/aim_mouse/hud_display.rs:49` |
 | 0x00A30D00 | 0x00A30F84 | 17/17 | in | code | UI_COMMANDS | `crates/zakuro-core/src/aim_mouse.rs:1465` |
 | 0x00A3115C | 0x00A313E0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1496` (+1) |
 | 0x00A31530 | 0x00A317B4 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:29` |

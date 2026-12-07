@@ -24,6 +24,13 @@
 //! port's top-screen portraits), the Special Attack orb (from 0x00A18430)
 //! and the Powers list (from 0x00A17FF4, 0x00A18060 and 0x00A18400).
 //! None of the three returns a value its callers read.
+//!
+//! And the hearts box beside the chapter title (the intensity, the
+//! chapter's hearts and the hearts held): the strip's draw (0x00A191DC,
+//! from 0x00A181CC) flushes the chapter title first and comes to `HEARTS`
+//! after it, then draws only the box up to its epilogue, `HEARTS_END`,
+//! where hidden it goes at once. The title stays; the port's top-screen
+//! copy replays the same call.
 use super::*;
 
 pub(super) const HEALTH: u32 = 0x009F_438C;
@@ -39,10 +46,13 @@ const AUTOSAVE_SKIPPED: u32 = 0x0072_4C5C;
 pub(super) const SPECIAL_ORB: u32 = 0x00A1_3304;
 /// the Powers list: r0 the bottom UI, r1 the 2D context
 pub(super) const POWERS: u32 = 0x00A1_00B0;
+/// the hearts box, after the chapter title's flush, and the epilogue
+pub(super) const HEARTS: u32 = 0x00A1_92E4;
+const HEARTS_END: u32 = 0x00A1_994C;
 
 /// the places, for `PLACES`
-pub(super) const PLACES: [u32; 9] = [
-    HEALTH, TOGETHER_HEALTH, SCORE, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS,
+pub(super) const PLACES: [u32; 10] = [
+    HEALTH, TOGETHER_HEALTH, SCORE, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS, HEARTS,
 ];
 
 /// what a hidden element's place does instead: return from the draw, or
@@ -64,6 +74,7 @@ fn hidden(settings: &RowSettings, pc: u32) -> Option<Hidden> {
         DRAW_PORTRAITS => (settings.portraits, Hidden::Return),
         SPECIAL_ORB => (settings.special_orb, Hidden::Return),
         POWERS => (settings.powers, Hidden::Return),
+        HEARTS => (settings.hearts, Hidden::Skip(HEARTS_END)),
         _ => return None,
     };
     (!shown).then_some(hidden)
@@ -106,5 +117,9 @@ mod tests {
             assert_eq!(hidden(&shown, pc), None);
         }
         assert_eq!(hidden(&RowSettings { special_orb: false, ..shown }, POWERS), None);
+        assert_eq!(hidden(&shown, HEARTS), None);
+        let hearts = RowSettings { hearts: false, ..shown };
+        assert_eq!(hidden(&hearts, HEARTS), Some(Hidden::Skip(HEARTS_END)));
+        assert_eq!(PLACES.iter().filter(|&&pc| hidden(&hearts, pc).is_some()).count(), 2, "the hearts box and the battery");
     }
 }

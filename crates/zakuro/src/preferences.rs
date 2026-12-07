@@ -176,6 +176,9 @@ pub struct Presentation {
     pub show_portraits: bool,
     pub show_special_orb: bool,
     pub show_powers: bool,
+    /// the hearts box beside the chapter title (the intensity, the
+    /// chapter's hearts and the hearts held), also on More Controls
+    pub show_hearts: bool,
 }
 
 impl Default for Presentation {
@@ -183,7 +186,7 @@ impl Default for Presentation {
         Presentation {
             hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0,
             show_health: true, show_score: true, show_battery: false, show_view: true, show_autosave: true,
-            show_portraits: true, show_special_orb: true, show_powers: true,
+            show_portraits: true, show_special_orb: true, show_powers: true, show_hearts: true,
         }
     }
 }

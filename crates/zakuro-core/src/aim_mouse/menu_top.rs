@@ -704,6 +704,8 @@ pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
         source_body: "auto", below_body: "test" },
     GeneratedRow { screen: 5, model: "MenOptionControlBt0019", body: "powers", source: "MenOptionControlBt0003",
         source_body: "auto", below_body: "test" },
+    GeneratedRow { screen: 5, model: "MenOptionControlBt0020", body: "hearts", source: "MenOptionControlBt0003",
+        source_body: "auto", below_body: "test" },
 ];
 
 fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
@@ -4460,7 +4462,7 @@ mod tests {
         expected.extend(GENERATED_ROWS[1..].iter().map(|row| row.model));
         assert_eq!(list.rows, expected);
         let bodies: Vec<_> = GENERATED_ROWS[1..].iter().map(|row| row.body).collect();
-        assert_eq!(bodies, ["motion", "autosave", "health", "score", "battery", "view", "portraits", "specialorb", "powers"]);
+        assert_eq!(bodies, ["motion", "autosave", "health", "score", "battery", "view", "portraits", "specialorb", "powers", "hearts"]);
         // Autofire selected: the window ends at it, Motion Control below
         let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
         assert_eq!(visible, list.rows[1..5]);
@@ -4469,7 +4471,7 @@ mod tests {
         list.place(&mut parts, GENERATED_ROWS, |_| true, motion);
         let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
         assert_eq!(visible, list.rows[2..6]);
-        // Powers, the last, ends the window
+        // Hearts, the last, ends the window
         let view = button_hash(GENERATED_ROWS[GENERATED_ROWS.len() - 1].model).unwrap();
         parts.clone_from(&before);
         list.place(&mut parts, GENERATED_ROWS, |_| true, view);
