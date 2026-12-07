@@ -371,7 +371,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0092F408 | 0x0092F26C | 11/17, misses explained | in | code | SPRITE_FLUSH | `crates/zakuro-core/src/aim_mouse.rs:1145` |
 | 0x009E2BB4 | 0x009E2A18 | 17/17 | in | code | DRAW_PORTRAITS | `crates/zakuro-core/src/aim_mouse.rs:1288` |
 | 0x009E9A14 | 0x009E9824 | 17/17 | in | code | DRAW_MESSAGE_LINE | `crates/zakuro-core/src/aim_mouse.rs:1276` |
-| 0x009E9B94 | 0x009E99A4 | 17/17 | in | code | SCORE_TEXT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
+| 0x009E9B94 | 0x009E99A4 | 17/17 | in | code | DRAW_MESSAGE_LINE_TOP | `crates/zakuro-core/src/aim_mouse.rs:1341` |
 | 0x009EA06C | 0x009E9E7C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1336` |
 | 0x009EAC80 | 0x009EAA90 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1339` (+2) |
 | 0x009F0038 | 0x009EF8D4 | 17/17 | in | code | SCORE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:21` |

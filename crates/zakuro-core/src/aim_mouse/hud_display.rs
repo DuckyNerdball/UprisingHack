@@ -7,7 +7,10 @@
 //!
 //! - A draw function's entry: hidden, it returns at once, as his gate does.
 //!   Health (and, in Together, the local player's name drawn with it),
-//!   the score's digits and its label, and the Change View prompt.
+//!   the score, and the Change View prompt. His gate on `0x009E9B94` for
+//!   the score's text is left out: that is the large top-screen message
+//!   line, the Upper subtitles' draw, which is never called for the score
+//!   in a battle, and gating it hid the subtitles with the score.
 //! - The console status pass (0x00724xxx): the battery's draw from
 //!   `BATTERY`, its `ldr r0, [r6, #0x378]`, to `BATTERY_END`, which the
 //!   `beq` before it takes with no battery; the autosave indicator at
@@ -27,7 +30,6 @@ pub(super) const HEALTH: u32 = 0x009F_438C;
 /// Together's health, with the local player's name
 pub(super) const TOGETHER_HEALTH: u32 = 0x009F_60F8;
 pub(super) const SCORE: u32 = 0x009F_0038;
-pub(super) const SCORE_TEXT: u32 = 0x009E_9B94;
 pub(super) const VIEW_PROMPT: u32 = 0x009F_2328;
 pub(super) const BATTERY: u32 = 0x0072_4DD8;
 const BATTERY_END: u32 = 0x0072_4E8C;
@@ -39,8 +41,8 @@ pub(super) const SPECIAL_ORB: u32 = 0x00A1_3304;
 pub(super) const POWERS: u32 = 0x00A1_00B0;
 
 /// the places, for `PLACES`
-pub(super) const PLACES: [u32; 10] = [
-    HEALTH, TOGETHER_HEALTH, SCORE, SCORE_TEXT, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS,
+pub(super) const PLACES: [u32; 9] = [
+    HEALTH, TOGETHER_HEALTH, SCORE, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS,
 ];
 
 /// what a hidden element's place does instead: return from the draw, or
@@ -55,7 +57,7 @@ enum Hidden {
 fn hidden(settings: &RowSettings, pc: u32) -> Option<Hidden> {
     let (shown, hidden) = match pc {
         HEALTH | TOGETHER_HEALTH => (settings.health, Hidden::Return),
-        SCORE | SCORE_TEXT => (settings.score, Hidden::Return),
+        SCORE => (settings.score, Hidden::Return),
         VIEW_PROMPT => (settings.view, Hidden::Return),
         BATTERY => (settings.battery, Hidden::Skip(BATTERY_END)),
         AUTOSAVE => (settings.autosave, Hidden::Skip(AUTOSAVE_SKIPPED)),
@@ -93,7 +95,7 @@ mod tests {
         let none = RowSettings { health: false, score: false, battery: false, view: false, autosave: false, ..shown };
         assert_eq!(hidden(&none, HEALTH), Some(Hidden::Return));
         assert_eq!(hidden(&none, TOGETHER_HEALTH), Some(Hidden::Return));
-        assert_eq!(hidden(&none, SCORE_TEXT), Some(Hidden::Return));
+        assert_eq!(hidden(&none, SCORE), Some(Hidden::Return));
         assert_eq!(hidden(&none, VIEW_PROMPT), Some(Hidden::Return));
         assert_eq!(hidden(&none, AUTOSAVE), Some(Hidden::Skip(AUTOSAVE_SKIPPED)));
         let health_only = RowSettings { health: false, ..shown };

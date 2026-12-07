@@ -371,7 +371,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x0092F408 | 0x0092F5A0 | 17/17 | by-shift | code | SPRITE_FLUSH | `crates/zakuro-core/src/aim_mouse.rs:1143` |
 | 0x009E2BB4 | 0x009E2D4C | 17/17 | by-shift | code | DRAW_PORTRAITS | `crates/zakuro-core/src/aim_mouse.rs:1286` |
 | 0x009E9A14 | 0x009E9BAC | 17/17 | by-shift | code | DRAW_MESSAGE_LINE | `crates/zakuro-core/src/aim_mouse.rs:1274` |
-| 0x009E9B94 | 0x009E9D2C | 17/17 | by-shift | code | SCORE_TEXT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
+| 0x009E9B94 | 0x009E9D2C | 17/17 | by-shift | code | DRAW_MESSAGE_LINE_TOP | `crates/zakuro-core/src/aim_mouse.rs:1341` |
 | 0x009EA06C | 0x009EA204 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1334` |
 | 0x009EAC80 | 0x009EAE18 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:1337` (+2) |
 | 0x009F0038 | 0x009F02BC | 17/17 | in | code | SCORE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:21` |
