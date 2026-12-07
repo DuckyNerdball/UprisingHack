@@ -1,6 +1,7 @@
 //! PICA200 GPU emulation
 
 pub mod backend;
+pub mod backdrop;
 pub mod blend;
 #[cfg(feature = "vulkan")]
 mod device;

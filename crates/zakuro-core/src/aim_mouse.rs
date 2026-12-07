@@ -2956,6 +2956,8 @@ fn widen_view(system: &mut System) {
         return;
     }
     let wanted = given * aim_mouse.widen;
+    // Chapter 9's false credits roll over a plane as wide as 5:3 (see zakuro_gpu::backdrop)
+    zakuro_gpu::backdrop::set_widen(aim_mouse.widen);
     // the field of view applies to the top screen's lenses in a battle
     // alone (paused too, so the view stays put behind the pause menu): the
     // bottom screen's (4:3) and the menus' keep the game's. A flight's
