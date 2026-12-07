@@ -2701,8 +2701,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
         }
         AIM_OWNERSHIP => {
+            let aim = system.cpu.regs[4];
+            let local = system.cpu.regs[0] == 0
+                || chapter_18_camera_aim(system, aim, system.cpu.regs[5]);
             if let Some(mouse) = &mut system.aim_mouse {
-                mouse.local_aim = (system.cpu.regs[0] == 0).then_some(system.cpu.regs[4]);
+                mouse.local_aim = local.then_some(aim);
             }
         }
         PITCH_LIMITS => widen_pitch(system),
@@ -2998,6 +3001,21 @@ fn widening(system: &System) -> f32 {
         Some(&(_, 0)) => aim_mouse.widen,
         _ => 1.0,
     }
+}
+
+/// The Chapter 18 characters' camera aim takes native touch input even
+/// when the ordinary player-aim check rejects it. Use the camera's current
+/// target to pick its aim object, including when the player changes bodies.
+fn chapter_18_camera_aim(system: &mut System, aim: u32, camera: u32) -> bool {
+    if camera == 0 {
+        return false;
+    }
+    let target_kind = read_word(system, camera + 0x9C);
+    if target_kind == 0 || !matches!(read_word(system, target_kind + 0x20) as u16, 0x320..=0x322) {
+        return false;
+    }
+    let target = read_word(system, camera + 0xA0);
+    target != 0 && read_word(system, target + 0x28) == aim
 }
 
 /// Whether the captured mouse controls this ground controller. Ownership
