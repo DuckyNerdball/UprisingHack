@@ -592,6 +592,11 @@ The eight Rows read and set the generated More Controls Rows'
 PC page show one value. On this page START acts as A, for the native
 Rows as well as the added ones.
 
+The List's places map to the European and Japanese code at 16 or 17 of
+17 (`region_map.py map`, rows in eur-hooks.md and jpn-hooks.md). The
+Japanese table needed one more block, around the font calls. Neither
+build has been run with the Rows.
+
 ## Menu input (pause screen, Options, dialogs)
 
 Found on state 5 with call logging and disassembly (PLAN phase 4c).

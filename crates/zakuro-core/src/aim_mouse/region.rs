@@ -207,6 +207,37 @@ mod tests {
         }
     }
 
+    // the Pause List's added Rows (pause_settings.rs): its stops, where it
+    // jumps to and the font call it makes, mapped by region_map.py at 16 or
+    // 17 of 17 (eur-hooks.md and jpn-hooks.md)
+    #[test]
+    fn the_pause_rows_addresses_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x0051_38EC, 0x0051_39BC, 0x0051_37E4),
+            (0x0051_3940, 0x0051_3A10, 0x0051_3838),
+            (0x0051_3988, 0x0051_3A58, 0x0051_3880),
+            (0x0051_3A78, 0x0051_3B48, 0x0051_3970),
+            (0x00A0_1B40, 0x00A0_1DC4, 0x00A0_18DC),
+            (0x00A0_1EF4, 0x00A0_2178, 0x00A0_1C90),
+            (0x00A0_2364, 0x00A0_25E8, 0x00A0_2100),
+            (0x00A0_236C, 0x00A0_25F0, 0x00A0_2108),
+            (0x00A0_3078, 0x00A0_32FC, 0x00A0_2E14),
+            (0x00A0_31A0, 0x00A0_3424, 0x00A0_2F3C),
+            (0x00A0_31A4, 0x00A0_3428, 0x00A0_2F40),
+            (0x00A0_3DEC, 0x00A0_4070, 0x00A0_3B8C),
+            (0x00A0_5798, 0x00A0_5A1C, 0x00A0_5528),
+            (0x00A0_621C, 0x00A0_64A0, 0x00A0_5FAC),
+            (0x00A0_6378, 0x00A0_65FC, 0x00A0_6108),
+            (0x00A0_6384, 0x00A0_6608, 0x00A0_6114),
+            (0x00B5_2608, 0x00B5_2888, 0x00B5_265C),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
     // a generated Row's stops, where it returns to, the calls it makes and
     // the node names it passes (eur-hooks.md and jpn-hooks.md,
     // generated_rows.rs): the stops alone would leave a copied Row calling

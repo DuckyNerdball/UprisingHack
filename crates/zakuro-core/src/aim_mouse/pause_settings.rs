@@ -1,6 +1,7 @@
 //! The Solo Pause → More Controls List. Native rows retain their save and
 //! input handlers. The same viewport selects the rows to draw and touch.
 
+use super::region::game;
 use super::{
     AimMouse, OPTIONS_PAGE, PAUSE_CURSOR, PAUSE_STATE, ROW_STEP, System, flushed_quads, get,
     read_word, set,
@@ -247,7 +248,7 @@ fn count(system: &mut System, owner: u32) -> usize {
 }
 
 pub(super) fn update(system: &mut System, owner: u32) {
-    if system.build != super::region::Build::Usa || system.aim_mouse.is_none() {
+    if system.aim_mouse.is_none() {
         return;
     }
     let page = read_word(system, owner + OPTIONS_PAGE);
@@ -306,9 +307,10 @@ fn draw_title(system: &mut System, owner: u32, index: usize) {
     system.memory.write_bytes(text, &utf16);
     write(system, stack, 0);
     write(system, message_addr, 0);
+    let font = game(system, FONT);
     let cpu = &mut system.cpu;
     cpu.regs[0..4].copy_from_slice(&[owner, HELP_SLOT, 1, 0]);
-    cpu.regs[13..16].copy_from_slice(&[stack, back, FONT]);
+    cpu.regs[13..16].copy_from_slice(&[stack, back, font]);
     // Use the gaps between the native atlas bands. The first band also
     // contains the Options label at x = 401, so keep both titles below it.
     let (x, y) = system.aim_mouse.as_ref().unwrap().pause_settings.places[index];
@@ -427,7 +429,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 .first
                 .min(count.saturating_sub(VISIBLE));
             let Some(slot) = index.checked_sub(first).filter(|&slot| slot < VISIBLE) else {
-                system.cpu.regs[15] = ROW_DRAWN;
+                system.cpu.regs[15] = game(system, ROW_DRAWN);
                 return true;
             };
             let y = viewport_top(count) as f32 + slot as f32 * ROW_STEP;
@@ -467,7 +469,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                     hovering.looked = true;
                     hovering.found = true;
                 }
-                system.cpu.regs[15] = LIST_MISS;
+                system.cpu.regs[15] = game(system, LIST_MISS);
                 return true;
             }
             let first = mouse.pause_settings.first;
@@ -480,13 +482,13 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             if let Some(row) = row {
                 system.cpu.regs[4] = (row + first + 1) as u32;
                 system.cpu.regs[5] = 0;
-                system.cpu.regs[15] = ROW_TOUCHED;
+                system.cpu.regs[15] = game(system, ROW_TOUCHED);
                 if let Some(hovering) = system.aim_mouse.as_mut().unwrap().hovering.as_mut() {
                     hovering.looked = true;
                     hovering.found = true;
                 }
             } else {
-                system.cpu.regs[15] = LIST_MISS;
+                system.cpu.regs[15] = game(system, LIST_MISS);
             }
         }
         ROW_MAP => {
@@ -503,7 +505,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
         }
         ROW_ACTIVATE => {
             if custom_row(system, system.cpu.regs[4], r1.wrapping_sub(1) as usize).is_some() {
-                system.cpu.regs[15] = ACTIVATE_ALLOWED;
+                system.cpu.regs[15] = game(system, ACTIVATE_ALLOWED);
             }
         }
         ROW_APPLY => {
@@ -536,7 +538,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 } else {
                     call.length
                 };
-                system.cpu.regs[15] = pc + 4;
+                system.cpu.regs[15] = game(system, pc) + 4;
             }
         }
         FONT_QUEUE => {

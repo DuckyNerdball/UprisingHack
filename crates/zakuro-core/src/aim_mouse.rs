@@ -68,10 +68,9 @@ pub fn kid_icarus(program_id: u64) -> bool {
 /// into the same VRAM at its own size, 240 by 320, which is kept.
 pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1800_0000, dimensions: 0x011F_F100 };
 
-/// The shared interpreter stops, plus the Pause settings stops on USA code.
-pub fn hook_addresses(build: region::Build) -> impl Iterator<Item = u32> {
-    let pause = pause_settings::PLACES.iter().copied().filter(move |_| build == region::Build::Usa);
-    PLACES.into_iter().chain(pause)
+/// The shared interpreter stops, plus the Pause settings stops.
+pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
+    PLACES.into_iter().chain(pause_settings::PLACES)
 }
 
 /// the places below, which the interpreter has to run for it to stop at
@@ -2721,7 +2720,7 @@ impl AimMouse {
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
-    if system.build == region::Build::Usa && pause_settings::apply(system, pc) {
+    if pause_settings::apply(system, pc) {
         return;
     }
     menu_top::physics(system, pc);
