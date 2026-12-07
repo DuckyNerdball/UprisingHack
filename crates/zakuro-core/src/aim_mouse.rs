@@ -7,6 +7,7 @@
 
 use crate::System;
 
+mod dodge;
 mod idol_view;
 pub mod layer_rule;
 pub mod layout_check;
@@ -69,7 +70,8 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 161] = [
+pub const PLACES: [u32; 166] = [
+    dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
     0x0025EF84,
@@ -693,7 +695,7 @@ fn outline_armory(system: &mut System, object: u32, found: Found) -> Option<Vec<
 const IDOLS: u32 = 0x00CF93D8;
 const IDOLS_LIST: u32 = 0x330;
 const LIST_SCROLL: u32 = 0x0031AA88;
-/// the Music Gallery's vtable and its keys' Cursor step, (object, ±1).
+/// the Music Gallery's vtable and its keys' Cursor step, (object, Â±1).
 const MUSIC_GALLERY: u32 = 0x00CF_B010;
 const MUSIC_GALLERY_STEP: u32 = 0x002576C4;
 /// the Offering's vtable and its key handler, (object, buttons, direction):
@@ -1790,6 +1792,7 @@ pub struct AimMouse {
     /// the frame the power key was pressed in, for the battle UI's next
     /// update to use the current power, unless that is long after.
     power_requested: Option<u64>,
+    dodge: dodge::Dodge,
     vehicle_available: Option<u64>,
     vehicle_requested: Option<(u64, u32)>,
     /// whether the mouse over a menu's options lights the one under it, as
@@ -1927,6 +1930,7 @@ impl Default for AimMouse {
             top_projection: None,
             placed: Vec::new(),
             power_requested: None,
+            dodge: dodge::Dodge::default(),
             vehicle_available: None,
             vehicle_requested: None,
             menu_hover: false,
@@ -2606,6 +2610,11 @@ impl AimMouse {
         self.power_requested = Some(frame);
     }
 
+    /// Requests Dodge for the next game update.
+    pub fn dodge(&mut self, frame: u64) {
+        self.dodge.queue(frame);
+    }
+
     /// the bottom screen pixel a touch of the top screen's pixel x, y
     /// touches while the pause menu is shown there, frame as for
     /// pause_menu_shown. none off the bottom screen, beside Resume,
@@ -2683,6 +2692,7 @@ impl AimMouse {
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
+    dodge::apply(system, pc);
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
     match pc {
@@ -2902,6 +2912,10 @@ pub(crate) fn rewiden_lenses(system: &mut System, widened: &[(u32, u32, f32)]) {
 }
 
 impl AimMouse {
+    pub(crate) fn reset_dodge_after_load(&mut self) {
+        self.dodge = dodge::Dodge::default();
+    }
+
     /// a state loaded: the lenses widened before are not known any more,
     /// and for a while one it left widened is put back first.
     pub(crate) fn forget_lenses_after_load(&mut self, frames: u64) {

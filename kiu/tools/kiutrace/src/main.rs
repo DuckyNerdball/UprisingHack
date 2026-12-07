@@ -13,6 +13,7 @@
 //!   hold <buttons...>             hold buttons (A B X Y L R START SELECT UP DOWN LEFT RIGHT ZL ZR), none releases
 //!   touch <x> <y> / untouch       touch the bottom screen at a pixel, or let go
 //!   circle <x> <y>                circle pad, -1..1
+//!   dodge                         tap Dodge on the next game update
 //!   drag <x0> <y0> <x1> <y1> <frames>   touch and slide across frames, then let go
 //!   shot <name>                   write both screens as out/<name>_top.ppm and _bottom.ppm
 //!   shotscaled <name>             the same at the hardware renderer's scale, KIUTRACE_SCALE=<n>
@@ -223,6 +224,7 @@ fn main() {
                 input.touch = point.map(|(x, y)| (x as u16, y as u16));
             }
             "circle" => (input.circle_x, input.circle_y) = (float(1), float(2)),
+            "dodge" => system.aim_mouse.get_or_insert_with(Default::default).dodge(system.frames),
             "cstick" => (input.c_stick_x, input.c_stick_y) = (float(1), float(2)),
             "mstick" => {
                 // the Idol View Orbit binding's lean, right and up, past its dead zone

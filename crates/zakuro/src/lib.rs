@@ -1216,6 +1216,7 @@ const MAX_SKIPPED: u32 = 4;
 fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
     for action in started {
         match action {
+            bindings::Action::Dodge => mouse.dodge(frame),
             bindings::Action::UsePower => mouse.use_power(frame),
             bindings::Action::VehicleAbility => _ = mouse.use_vehicle(frame, false),
             bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
@@ -2093,7 +2094,7 @@ impl App {
     }
 
     /// does what the actions a press started do outside the console's
-    /// buttons: a power, or a vehicle's ability or exit.
+    /// buttons: Dodge, Use Power, and the vehicle actions.
     fn do_actions(&mut self, started: Vec<bindings::Action>) {
         if let Some(game) = self.game.as_mut() {
             let frame = game.system.frames;
