@@ -450,6 +450,29 @@ screen's decorative background animation can drift, as with earlier replay
 hooks. `kiutrace` supports `mirror 0/1`, `stereo 0..1`, and right-eye output
 from `shotscaled` for these checks.
 
+## Battle HUD visibility in the mirrored layout
+
+The top-screen replay redirects the current instruction into the native
+draw, bypassing the entry hook used by the normal bottom pass. Apply the
+same display settings before replaying the recorded target. The Air Battle
+Special Attack orb and Land Battle Powers use the same entry gates in
+both layouts.
+
+The Hearts Row shares the native chapter strip's draw gate
+(`0x00A192E4` to `0x00A1994C`), after the chapter title flushes. For the
+mirrored strip and the native hearts draw, use the top battle pass's
+visibility: the display flags at context +0x31B8, the health and score
+bits at +0x31BC, and the Remove Display check on the pause flags at
++0x243C (native helper `0x00A0E6B4`). Remove Display can leave the health
+and score bits set, so testing those bits alone leaks the hearts. The
+individual PC display settings never change those game flags.
+
+The USA Air and Land Battle replays with all tested HUD Rows off produced
+identical top-screen captures with mirroring on and off. The Chapter 3
+intro and the native Remove Display control left the hearts hidden, and
+the Hearts Row in Solo Pause changed the same setting used by the title's
+More Controls.
+
 ## Bottom-screen UI inventory (from your save states, PLAN phase 1)
 
 Sprite flush callers (return addresses into 0x0092F408), by element:

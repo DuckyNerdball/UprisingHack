@@ -4603,14 +4603,20 @@ fn model_name(system: &mut System, model: u32) -> String {
 /// bottom pass drew, whether there was one. Keep the calls for both eyes;
 /// the next bottom pass clears them before recording its visible elements.
 fn start_mirrored(system: &mut System, from: usize) -> bool {
-    let Some(aim_mouse) = &mut system.aim_mouse else { return false };
+    let Some(aim_mouse) = &system.aim_mouse else { return false };
     if !aim_mouse.mirror_bottom {
         return false;
     }
-    for index in from..MIRRORED.len() {
-        let Some(kept) = aim_mouse.recorded[index].filter(|kept| kept.for_pass(aim_mouse.extras_pass) && Some(kept.call.regs[1]) == aim_mouse.context) else { continue };
-        log::trace!("battle extras replay {} pass {}", index, aim_mouse.extras_pass);
+    let pass = aim_mouse.extras_pass;
+    let context = aim_mouse.context;
+    let recorded_calls = aim_mouse.recorded;
+    for (index, kept) in recorded_calls.into_iter().enumerate().skip(from) {
+        let Some(kept) = kept.filter(|kept| kept.for_pass(pass) && Some(kept.call.regs[1]) == context) else { continue };
         let recorded = kept.call;
+        if !hud_display::replay_visible(system, recorded) {
+            continue;
+        }
+        log::trace!("battle extras replay {} pass {}", index, pass);
         // These draw routines inherit the bottom pass's material selectors.
         // Restore them around each call and explicitly bind them on top.
         let mut moved = Vec::new();

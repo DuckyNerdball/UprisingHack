@@ -68,7 +68,7 @@ struct Toggle {
 
 /// The battle's own settings, in More Controls' order. Show FPS and
 /// Autosave Display stay in the title's Options only.
-const TOGGLES: [Toggle; 8] = [
+const TOGGLES: [Toggle; 9] = [
     Toggle { title: "Motion Control", body: "motion" },
     Toggle { title: "Health Display", body: "health" },
     Toggle { title: "Score Display", body: "score" },
@@ -77,6 +77,7 @@ const TOGGLES: [Toggle; 8] = [
     Toggle { title: "Portraits", body: "portraits" },
     Toggle { title: "Special Orb", body: "specialorb" },
     Toggle { title: "Powers", body: "powers" },
+    Toggle { title: "Hearts", body: "hearts" },
 ];
 
 fn shown(mouse: &AimMouse, index: usize) -> bool {
