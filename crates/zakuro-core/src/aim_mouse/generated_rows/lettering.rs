@@ -1,4 +1,5 @@
-//! The generated Rows' labels (Show FPS, Portraits, Special Orb, Powers)
+//! The generated Rows' labels (Show FPS, Portraits, Special Orb, Powers,
+//! Hearts)
 //! in the game's own lettering, put together at launch from the player's
 //! dump: the port ships none of the game's art.
 //!
@@ -188,6 +189,7 @@ pub(super) enum Word {
     Portraits,
     SpecialOrb,
     Powers,
+    Hearts,
 }
 
 /// the More Controls label atlas
@@ -208,6 +210,15 @@ pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str
     let arrow = || source(&atlas, [124, 131, 135, 159], 0x2b00_f92c_4d97_8eb2);
     let autofire = || source(&atlas, [43, 99, 119, 127], AUTOFIRE);
     let reticle = || source(&atlas, [90, 35, 171, 63], RETICLE_CAMERA);
+    // and Shot Homing's capital H, without the o's left edge, which its
+    // right serifs overhang
+    let homing = || {
+        let mut h = source(&atlas, [76, 195, 92, 223], HOMING_H)?;
+        for y in 10..22 {
+            h.ink[y * h.width + 15] = 0.0;
+        }
+        Some(h)
+    };
     // Options > Other's labels (220.zrc), the same face: Subtitles' b and
     // s from the same foot, and Profile's capital P, for a small p
     let others = || other("220", "MenOptionOthersBt_Lang0001", false);
@@ -269,6 +280,13 @@ pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str
                     x = small(&mut label, from, columns, x)?;
                 }
             }
+            Word::Hearts => {
+                let (auto, reticle, subtitles) = (autofire()?, reticle()?, subtitles()?);
+                x = label.stamp(&homing()?, x, foot);
+                for (from, columns) in [(&auto, A_E), (&reticle, R_A), (&auto, A_R), (&auto, A_T), (&subtitles, S_S)] {
+                    x = small(&mut label, from, columns, x)?;
+                }
+            }
         }
         Some((label, x))
     };
@@ -297,6 +315,7 @@ const RETICLE_CAMERA: u64 = 0xc3e1_fd79_74ba_e022;
 const SUBTITLES: u64 = 0x6311_46f3_da5e_38f0;
 const PROFILE_P: u64 = 0xdc6a_f4ba_7f4d_c4ec;
 const OPTIONS_O: u64 = 0x90b7_8780_5a71_bbb7;
+const HOMING_H: u64 = 0xa095_c903_1ae8_d75b;
 /// the letters' columns in their sources: Autofire's, Reticle / Camera's
 /// and Subtitles'
 const A_T: [usize; 2] = [10, 21];
@@ -332,11 +351,11 @@ mod tests {
         for (sheet, area) in [
             (&atlas, [28, 195, 64, 223]), (&atlas, [124, 131, 135, 159]), (&modes, [2, 10, 29, 58]), (&top, [141, 2, 166, 42]),
             (&atlas, [43, 99, 119, 127]), (&atlas, [90, 35, 171, 63]), (&others, [102, 50, 183, 78]), (&others, [74, 0, 94, 32]),
-            (&options, [8, 0, 31, 32]),
+            (&options, [8, 0, 31, 32]), (&atlas, [76, 195, 92, 223]),
         ] {
             println!("{area:?} {:#018x}", sheet.crop(area).unwrap().hash());
         }
-        for (word, name) in [(Word::Portraits, "portraits"), (Word::SpecialOrb, "special-orb"), (Word::Powers, "powers")] {
+        for (word, name) in [(Word::Portraits, "portraits"), (Word::SpecialOrb, "special-orb"), (Word::Powers, "powers"), (Word::Hearts, "hearts")] {
             let label = label(word, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
             std::fs::write(format!("{dir}/{name}.a4"), &label).unwrap();
         }

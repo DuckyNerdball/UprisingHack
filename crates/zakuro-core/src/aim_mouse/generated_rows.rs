@@ -116,10 +116,11 @@ fn add_rows(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -
 
 /// the generated Rows labeled by `lettering`: their body, the label and
 /// the atlas copy's texture name (26 characters, as the stock's)
-const LETTERED_ROWS: [(&str, lettering::Word, &str); 3] = [
+const LETTERED_ROWS: [(&str, lettering::Word, &str); 4] = [
     ("portraits", lettering::Word::Portraits, "MenOptionKiuPortraits00000"),
     ("specialorb", lettering::Word::SpecialOrb, "MenOptionKiuSpecialOrb0000"),
     ("powers", lettering::Word::Powers, "MenOptionKiuPowers00000000"),
+    ("hearts", lettering::Word::Hearts, "MenOptionKiuHearts00000000"),
 ];
 
 /// the generated Rows drawn with Darkshade's art: their body, his stable
@@ -177,10 +178,12 @@ pub struct RowSettings {
     pub view: bool,
     pub autosave: bool,
     /// the bottom screen's battle UI (`hud_display`), each true while drawn:
-    /// the speakers' portraits, the Special Attack orb and the Powers list
+    /// the speakers' portraits, the Special Attack orb, the Powers list and
+    /// the hearts box beside the chapter title
     pub portraits: bool,
     pub special_orb: bool,
     pub powers: bool,
+    pub hearts: bool,
 }
 
 impl Default for RowSettings {
@@ -189,7 +192,7 @@ impl Default for RowSettings {
     fn default() -> Self {
         RowSettings {
             show_fps: false, motion_control: false, health: true, score: true, battery: false, view: true, autosave: true,
-            portraits: true, special_orb: true, powers: true,
+            portraits: true, special_orb: true, powers: true, hearts: true,
         }
     }
 }
@@ -208,6 +211,7 @@ impl RowSettings {
             "portraits" => self.portraits,
             "specialorb" => self.special_orb,
             "powers" => self.powers,
+            "hearts" => self.hearts,
             _ => return None,
         })
     }
@@ -224,6 +228,7 @@ impl RowSettings {
             "portraits" => &mut self.portraits,
             "specialorb" => &mut self.special_orb,
             "powers" => &mut self.powers,
+            "hearts" => &mut self.hearts,
             _ => return,
         };
         *value = on;

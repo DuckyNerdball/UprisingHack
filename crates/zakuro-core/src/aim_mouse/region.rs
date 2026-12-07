@@ -257,6 +257,9 @@ mod tests {
             (0x009E_2BB4, 0x009E_2D4C, 0x009E_2A18),
             (0x00A1_3304, 0x00A1_3588, 0x00A1_3084),
             (0x00A1_00B0, 0x00A1_0334, 0x00A0_FE1C),
+            // the hearts box, and the strip's epilogue it skips to
+            (0x00A1_92E4, 0x00A1_9568, 0x00A1_93D0),
+            (0x00A1_994C, 0x00A1_9BD0, 0x00A1_9A38),
         ] {
             assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
             assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");

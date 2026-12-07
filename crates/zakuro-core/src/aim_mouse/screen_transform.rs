@@ -584,6 +584,7 @@ const CONTROLS: &[(&str, [f32; 4])] = &[
     ("MenOptionControlBt0017", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0018", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0019", [0.0, 250.0, 320.0, 46.0]),
+    ("MenOptionControlBt0020", [0.0, 250.0, 320.0, 46.0]),
 ];
 const RETICLE_CAMERA: &[(&str, [f32; 4])] = &[
     ("MenOptionCtlTpenBt0001", [0.0, 24.0, 166.0, 160.0]),

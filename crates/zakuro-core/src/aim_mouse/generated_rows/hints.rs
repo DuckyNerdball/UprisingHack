@@ -14,8 +14,8 @@
 //! View's from v252 (`visibility_descriptions_v252.json`), with his
 //! furigana on the one Japanese line he gives it to (Battery).
 //!
-//! The port's four (Show FPS, Portraits, Special Orb, Powers) are the
-//! port's own, in the game's wording for its terms in each language.
+//! The port's five (Show FPS, Portraits, Special Orb, Powers, Hearts) are
+//! the port's own, in the game's wording for its terms in each language.
 use zakuro_fs::{menu, msbt, FsError};
 
 /// the archive member holding the Options messages
@@ -47,7 +47,7 @@ fn language(locale: &str) -> Option<Language> {
 
 /// each generated Row's body and its hint: English, French, German,
 /// Italian, Spanish and Japanese. `{漢字|かんじ}` is furigana (`msbt::encode`).
-const HINTS: [(&str, [&str; 6]); 10] = [
+const HINTS: [(&str, [&str; 6]); 11] = [
     // the port's: English, then the port's own translations
     ("pcrow", [
         "Display the frame rate in a corner of the screen.",
@@ -130,6 +130,14 @@ const HINTS: [(&str, [&str; 6]); 10] = [
         "Mostra i doni selezionati sullo schermo\ninferiore nelle battaglie terrestri.",
         "Muestra los dones seleccionados en la pantalla\ninferior en combate terrestre.",
         "{地上戦|ちじょうせん}で{下画面|したがめん}にセットした{奇跡|きせき}を{表示|ひょうじ}します。",
+    ]),
+    ("hearts", [
+        "Display the intensity and the hearts you've\ncollected on the bottom screen in battle.",
+        "Affichez l'intensité et les cœurs obtenus\nsur l'écran inférieur en combat.",
+        "Blende im Kampf die Stufe und die gesammelten\nHerzen auf dem unteren Bildschirm ein.",
+        "Mostra l'intensità e i cuori raccolti sullo\nschermo inferiore in battaglia.",
+        "Muestra la intensidad y los corazones obtenidos\nen la pantalla inferior en combate.",
+        "{下画面|したがめん}にホンキ{度|ど}と{集|あつ}めたハートを{表示|ひょうじ}します。",
     ]),
 ];
 
