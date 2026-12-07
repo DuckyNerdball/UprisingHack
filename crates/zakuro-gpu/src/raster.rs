@@ -2970,6 +2970,7 @@ pub fn draw<M: GpuMemory>(
         }
     }
     fetch(registers, memory, &mut scratch, indexed);
+    crate::backdrop::widen(&mut scratch.inputs);
     let order = indexed.then_some(&scratch.order[..]);
     let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &scratch.inputs, order };
     rasterize(registers, memory, resources, vertices);
