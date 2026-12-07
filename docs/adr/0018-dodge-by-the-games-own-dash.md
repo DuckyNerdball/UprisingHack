@@ -8,6 +8,7 @@ In the air the flick bit never reaches Pit, and the game's dodge is a quick reve
 
 - Dodge goes the way the movement input points. Neither dash goes anywhere without a lean, so when none is held the hook also writes a full lean for that update: backward on land; in the air, the way Pit last moved, or left if he hasn't moved yet in the battle.
 - It is an Action Binding on keyboard and controller, by default Left Ctrl and South, and a Tap Action, so a Wheel Notch can trigger it. A press while a dodge is still starting is ignored; holding it does not repeat.
+- Flick to Dash is on by default. Turning it off under Movement in the keyboard or controller controls suppresses native land flicks and air reversals at the same hook points.
 - The tap is consumed on the next game update. When the virtual pad or input ring still holds an older sample, the hook uses the current Movement direction for the tap.
 - The game's own rules still apply: forced dashes tire Pit as flicks do, in a vehicle Dodge does whatever a flick does there, and in the air Dodge does nothing while fire is held or while the reversal's own block ([r5+0x80] above 0) is on, since the hook skips the check that holds those.
 

@@ -2008,6 +2008,10 @@ impl Menus {
                 .open(Some(!folded))
                 .show(ui, |ui| {
                     self.binding_rows(ui, settings, device, section, &id);
+                    if matches!(section, Section::Movement) {
+                        ui.checkbox(&mut settings.pc.movement.flick_to_dash, "Flick to Dash")
+                            .on_hover_text("Turn off to dash and dodge only with the Dodge binding.");
+                    }
                     self.section_settings(ui, settings, device, section);
                 });
             // the folds are kept with the settings, across runs

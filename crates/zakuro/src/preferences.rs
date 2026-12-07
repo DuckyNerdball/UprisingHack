@@ -190,7 +190,7 @@ impl Presentation {
     }
 }
 
-/// moving Pit with the keyboard.
+/// Movement preferences for both input devices.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Movement {
@@ -203,11 +203,12 @@ pub struct Movement {
     /// the movement keys walk by themselves, and Walk held gives them the
     /// full lean, so it runs.
     pub walk_by_default: bool,
+    pub flick_to_dash: bool,
 }
 
 impl Default for Movement {
     fn default() -> Self {
-        Movement { walk_lean: 0.5, walk_by_default: false }
+        Movement { walk_lean: 0.5, walk_by_default: false, flick_to_dash: true }
     }
 }
 
@@ -259,7 +260,8 @@ impl Category {
                 aim.idol_view_sensitivity = defaults.pc.aim.idol_view_sensitivity;
                 aim.mouse_invert_x = defaults.pc.aim.mouse_invert_x;
                 aim.mouse_invert_y = defaults.pc.aim.mouse_invert_y;
-                settings.pc.movement = defaults.pc.movement;
+                settings.pc.movement.walk_lean = defaults.pc.movement.walk_lean;
+                settings.pc.movement.walk_by_default = defaults.pc.movement.walk_by_default;
             }
             Category::Controller => {
                 settings.pc.bindings.controller = defaults.pc.bindings.controller;
@@ -400,6 +402,15 @@ mod tests {
         assert!(!saved.contains("\nstick_sensitivity"), "the old name is not written again");
         let back = Settings::parse(&saved).unwrap();
         assert_eq!((back.pc.aim.air_stick_sensitivity, back.pc.aim.land_stick_sensitivity), (1.5, 0.5));
+    }
+
+    #[test]
+    fn flick_to_dash_defaults_on_and_an_unchecked_setting_persists() {
+        assert!(Settings::parse("volume = 0.4\n").unwrap().pc.movement.flick_to_dash);
+        let mut settings = Settings::default();
+        settings.pc.movement.flick_to_dash = false;
+        let saved = toml::to_string_pretty(&settings).unwrap();
+        assert!(!Settings::parse(&saved).unwrap().pc.movement.flick_to_dash);
     }
 
     /// Walk's lean is kept, comes as half from a file without it, and stays

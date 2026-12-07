@@ -1793,6 +1793,7 @@ pub struct AimMouse {
     /// update to use the current power, unless that is long after.
     power_requested: Option<u64>,
     dodge: dodge::Dodge,
+    pub flick_to_dash: bool,
     vehicle_available: Option<u64>,
     vehicle_requested: Option<(u64, u32)>,
     /// whether the mouse over a menu's options lights the one under it, as
@@ -1931,6 +1932,7 @@ impl Default for AimMouse {
             placed: Vec::new(),
             power_requested: None,
             dodge: dodge::Dodge::default(),
+            flick_to_dash: true,
             vehicle_available: None,
             vehicle_requested: None,
             menu_hover: false,

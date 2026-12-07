@@ -59,9 +59,9 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             // This call builds the local player's virtual pad. Its r2 is
             // also passed to the input ring and selects the Land Battle format.
             if system.cpu.regs[2] != 0 {
-                let dodge = &mut system.aim_mouse.as_mut().unwrap().dodge;
-                dodge.air = AirInput::default();
-                dodge.land_pad = dodge.active.then_some(system.cpu.regs[0]);
+                let mouse = system.aim_mouse.as_mut().unwrap();
+                mouse.dodge.air = AirInput::default();
+                mouse.dodge.land_pad = (mouse.dodge.active || !mouse.flick_to_dash).then_some(system.cpu.regs[0]);
             }
         }
         LAND_FLICK => land(system),
@@ -74,12 +74,17 @@ pub(super) fn apply(system: &mut System, pc: u32) {
 
 fn land(system: &mut System) {
     let pad = system.cpu.regs[4];
-    let dodge = &mut system.aim_mouse.as_mut().unwrap().dodge;
-    if !dodge.active || dodge.land_pad != Some(pad) {
+    let mouse = system.aim_mouse.as_mut().unwrap();
+    if mouse.dodge.land_pad != Some(pad) {
         return;
     }
-    dodge.active = false;
-    dodge.land_pad = None;
+    mouse.dodge.land_pad = None;
+    if !mouse.flick_to_dash {
+        system.cpu.regs[0] &= !FLICK;
+    }
+    if !std::mem::take(&mut mouse.dodge.active) {
+        return;
+    }
 
     // The instruction here ORs the flick decision's result into r5. The
     // snapshot builder requires a direction bit even though movement itself
@@ -135,7 +140,12 @@ fn track_air_input(system: &mut System) {
 fn air(system: &mut System) {
     let controller = system.cpu.regs[4];
     let state = system.cpu.regs[5];
-    let dodge = &mut system.aim_mouse.as_mut().unwrap().dodge;
+    let request = state + DODGE_REQUEST;
+    let mouse = system.aim_mouse.as_mut().unwrap();
+    if !mouse.flick_to_dash {
+        system.memory.write_bytes(request, &[0]);
+    }
+    let dodge = &mut mouse.dodge;
     if !dodge.active || !dodge.air.seen_this_update || dodge.air.controller != controller {
         return;
     }
@@ -150,7 +160,6 @@ fn air(system: &mut System) {
     let last_direction = input.last_direction;
     let movement = system.services.hid.input;
     let lean = [movement.circle_x, movement.circle_y];
-    let request = state + DODGE_REQUEST;
     let mut native_request = [0];
     system.memory.read_bytes(request, &mut native_request);
     if native_request[0] != 0 || f32::from_bits(read_word(system, controller + DODGE_BLOCK)) > 0.0 {
@@ -187,6 +196,60 @@ fn restore_air(system: &mut System) {
         system.memory.write_bytes(request, &[0]);
         if let Some((at, previous)) = velocity {
             system.memory.write_bytes(at, &previous);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aim_mouse::AimMouse;
+    use crate::memory::{MemoryState, Permission};
+
+    #[test]
+    fn flick_to_dash_gates_native_gestures_but_keeps_dodge() {
+        for enabled in [true, false] {
+            let mut system = System::new(crate::Config::default());
+            system.memory.map(0x1400_0000, 0x2000_0000, 0x1000, Permission::RW, MemoryState::Private);
+            system.aim_mouse = Some(AimMouse { flick_to_dash: enabled, ..AimMouse::default() });
+
+            let pad = 0x1400_0000;
+            system.cpu.regs[0] = pad;
+            system.cpu.regs[2] = 1;
+            apply(&mut system, LOCAL_PAD);
+            system.cpu.regs[4] = pad;
+            system.cpu.regs[0] = FLICK | 0x40;
+            apply(&mut system, LAND_FLICK);
+            assert_eq!(system.cpu.regs[0], if enabled { FLICK | 0x40 } else { 0x40 });
+
+            system.aim_mouse.as_mut().unwrap().dodge(0);
+            apply(&mut system, variable_step::STEP);
+            system.cpu.regs[0] = pad;
+            apply(&mut system, LOCAL_PAD);
+            system.cpu.regs[0] = 0;
+            apply(&mut system, LAND_FLICK);
+            assert_eq!(system.cpu.regs[0], FLICK);
+
+            let controller = 0x1400_0200;
+            let state = 0x1400_0400;
+            system.cpu.regs[4] = controller;
+            system.cpu.regs[5] = state;
+            system.memory.write_bytes(state + DODGE_REQUEST, &[2]);
+            apply(&mut system, AIR_REQUEST);
+            assert_eq!(read_word(&mut system, state + DODGE_REQUEST), if enabled { 2 } else { 0 });
+
+            system.aim_mouse.as_mut().unwrap().dodge(0);
+            apply(&mut system, variable_step::STEP);
+            let record = 0x1400_0800;
+            system.cpu.regs[5] = controller;
+            system.cpu.regs[8] = record;
+            apply(&mut system, AIR_INPUT);
+            system.cpu.regs[5] = state;
+            system.memory.write_bytes(state + DODGE_REQUEST, &[0]);
+            apply(&mut system, AIR_REQUEST);
+            assert_eq!(read_word(&mut system, state + DODGE_REQUEST), 1);
+            apply(&mut system, AIR_RETURN);
+            assert_eq!(read_word(&mut system, state + DODGE_REQUEST), 0);
         }
     }
 }
