@@ -166,6 +166,8 @@ pub struct Presentation {
     pub show_score: bool,
     /// the console's battery, which the port has always hidden
     pub show_battery: bool,
+    /// the console's Wi-Fi connection icon, across lobbies, transitions and Together
+    pub show_wifi: bool,
     /// the Change View prompt
     pub show_view: bool,
     /// the yellow autosave indicator, not the saving
@@ -185,7 +187,7 @@ impl Default for Presentation {
     fn default() -> Self {
         Presentation {
             hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0,
-            show_health: true, show_score: true, show_battery: false, show_view: true, show_autosave: true,
+            show_health: true, show_score: true, show_battery: false, show_wifi: true, show_view: true, show_autosave: true,
             show_portraits: true, show_special_orb: true, show_powers: true, show_hearts: true,
         }
     }

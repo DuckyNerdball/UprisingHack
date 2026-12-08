@@ -2101,6 +2101,7 @@ impl Menus {
         ui.checkbox(&mut shown.show_health, "Health").on_hover_text("Pit's health and, in Together, your name with it.");
         ui.checkbox(&mut shown.show_score, "Score").on_hover_text("The score's label and number. Points still count.");
         ui.checkbox(&mut shown.show_battery, "Battery").on_hover_text("The console's battery indicator.");
+        ui.checkbox(&mut shown.show_wifi, "Wi-Fi").on_hover_text("The console's Wi-Fi connection indicator, in lobbies, transitions and Together.");
         ui.checkbox(&mut shown.show_view, "Change View prompt");
         ui.checkbox(&mut shown.show_autosave, "Autosave").on_hover_text("The yellow autosave indicator. The game still saves.");
         ui.checkbox(&mut shown.show_portraits, "Portraits").on_hover_text("The talking characters' portraits, on either screen. Their lines still show.");

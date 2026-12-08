@@ -17,6 +17,7 @@
 //! game they don't match is left alone, and the variable step stays off so
 //! the game keeps the console's timing (docs/adr/0016).
 
+use std::collections::HashMap;
 use super::{read_fixed, read_word, region, System};
 use crate::CYCLES_PER_FRAME;
 
@@ -32,6 +33,54 @@ pub(crate) const STEP: u32 = 0x0082_8E14;
 /// `0x007472BC`, at its +0x34) and whatever else that call runs go by it,
 /// so with a vblank a host refresh they ran at the host's rate.
 pub(crate) const SECONDS: u32 = 0x0082_905C;
+/// SoundManager Doppler factor load (`vldr s6, [pc, #0xC4]`, 0.03125 = 1/32
+/// for a 30 Hz step). Scaled by `2.0 / step` so Doppler pitch stays at 30 Hz
+/// parity at any refresh rate (Darkshade v348).
+pub(crate) const DOPPLER_FACTOR: u32 = 0x008F_FB90;
+/// SoundManager listener velocity cap load (`vldr s0, [r3, #0x220]`,
+/// 5.666667 in 30 Hz displacement units). Scaled by `step / 2.0` to match
+/// the per-update displacement before Doppler normalization (Darkshade v360).
+pub(crate) const LISTENER_CAP: u32 = 0x0092_9C34;
+/// Item-state timeout step (`vldr s1, [pc, #8]`, hardcoded 1/30 s). Replaced
+/// with `step / 60.0` (Darkshade v348).
+pub(crate) const ITEM_TIMEOUT: u32 = 0x007C_5E28;
+/// Enemy firing-state timer store (`vstr s0, [r4, #0x104]`). Quantizes the
+/// randomized interval to its vanilla 30 Hz cadence and carries negative
+/// overshoot across shots (Darkshade v355).
+pub(crate) const ENEMY_RESET: u32 = 0x0062_0B84;
+/// Shared discrete-fire clip reload threshold load (`vldr s0, [r0, #8]`,
+/// strict `>`). Quantized to vanilla 30 Hz boundary (Darkshade v360).
+pub(crate) const WEAPON_RELOAD: u32 = 0x004D_46B0;
+/// Shared discrete-fire shot spacing threshold load (`vldr s0, [r2, #0x1C]`,
+/// `>=`). Quantized to vanilla 30 Hz boundary (Darkshade v360).
+pub(crate) const WEAPON_SHOT: u32 = 0x004D_4AFC;
+/// Passive item / dropped weapon collision integration call (`bl 0x00405B88`)
+/// and its return site, plus item destruction (`0x007FF96C`) to drop carry
+/// state (Darkshade v313/v385).
+pub(crate) const ITEM_PHYSICS: u32 = 0x003E_5F5C;
+pub(crate) const ITEM_PHYSICS_RETURN: u32 = 0x003E_5F60;
+pub(crate) const ITEM_DESTROY: u32 = 0x007F_F96C;
+
+/// Rodata statics holding the item state IDs checked by `0x0054A3A0`
+/// (`MainAirIdle` = 0x42, `MainIdle` = 0x43).
+const MAIN_AIR_IDLE: u32 = 0x00C9_B900;
+const MAIN_IDLE: u32 = 0x00C9_B914;
+
+/// All hook sites owned by variable_step, for `aim_mouse::PLACES`.
+pub(crate) const PLACES: [u32; 12] = [
+    UPDATES,
+    STEP,
+    SECONDS,
+    DOPPLER_FACTOR,
+    LISTENER_CAP,
+    ITEM_TIMEOUT,
+    ENEMY_RESET,
+    WEAPON_RELOAD,
+    WEAPON_SHOT,
+    ITEM_PHYSICS,
+    ITEM_PHYSICS_RETURN,
+    ITEM_DESTROY,
+];
 /// the literal the step is loaded from, 1.0 with the 60 FPS patch.
 const STEP_FRAMES: u32 = 0x0082_8E30;
 const PATCHED_STEP: f32 = 1.0;
@@ -143,6 +192,14 @@ pub(crate) fn unwrite_sixty_fps(system: &mut System) {
     }
 }
 
+/// Accumulated partial 30 Hz step for one idle pickup or dropped weapon.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PassiveItemCarry {
+    actor: u32,
+    frames: f32,
+    elapsed: f32,
+}
+
 /// the variable step's state, on the System while it is on.
 #[derive(Debug, Default, Clone)]
 pub struct VariableStep {
@@ -155,6 +212,20 @@ pub struct VariableStep {
     pub(crate) seconds_used: Option<u64>,
     /// whether it wrote the 60 FPS patch's words, to put back when it goes off
     pub(crate) wrote_sixty_fps: bool,
+    /// pending 30 Hz collision carries for idle passive items, keyed by locate pointer
+    pub(crate) passive_items: HashMap<u32, PassiveItemCarry>,
+    /// original `*(frame + 12)` bits to restore when `ITEM_PHYSICS` returns
+    pub(crate) item_dt_restore: Option<(u32, u32)>,
+}
+
+impl VariableStep {
+    /// clears transient per-session timing state after loading a save state.
+    pub(crate) fn reset_for_load(&mut self) {
+        self.used = None;
+        self.seconds_used = None;
+        self.passive_items.clear();
+        self.item_dt_restore = None;
+    }
 }
 
 fn patched(system: &mut System) -> bool {
@@ -188,11 +259,246 @@ fn shown_at(system: &System) -> u64 {
 
 /// the hooks on their own, for a System without the mouse's
 pub(crate) fn apply(system: &mut System, pc: u32) {
-    match region::usa(system, pc) {
+    apply_usa(system, region::usa(system, pc));
+}
+
+/// dispatches a USA hook address for variable_step.
+pub(crate) fn apply_usa(system: &mut System, pc: u32) {
+    match pc {
         UPDATES => count_updates(system),
         STEP => set_step(system),
         SECONDS => set_seconds(system),
+        DOPPLER_FACTOR => doppler_factor(system),
+        LISTENER_CAP => listener_cap(system),
+        ITEM_TIMEOUT => item_timeout(system),
+        ENEMY_RESET => enemy_reset(system),
+        WEAPON_RELOAD => weapon_reload(system),
+        WEAPON_SHOT => weapon_shot(system),
+        ITEM_PHYSICS => item_physics(system),
+        ITEM_PHYSICS_RETURN => item_physics_return(system),
+        ITEM_DESTROY => item_destroy(system),
         _ => {}
+    }
+}
+
+fn active_step(system: &mut System) -> Option<f32> {
+    let step = system.variable_step.as_ref()?.step;
+    (step > 0.0 && step.is_finite() && patched(system)).then_some(step)
+}
+
+/// Reproduces the vanilla 30 Hz strict float countdown (`left -= 1/30` until
+/// `left < 0`) so higher refresh rates keep the native quantized attack
+/// interval rather than speeding up enemy fire rates.
+fn cadence_30hz(interval: f32) -> f32 {
+    if !interval.is_finite() || interval <= 0.0 {
+        return interval;
+    }
+    let step = 1.0_f32 / 30.0_f32;
+    let mut left = interval;
+    let mut ticks = 0u32;
+    loop {
+        left -= step;
+        ticks += 1;
+        if left < 0.0 || ticks >= 3600 {
+            break;
+        }
+    }
+    if left >= 0.0 {
+        interval
+    } else {
+        ticks as f32 * step
+    }
+}
+
+/// Reproduces the vanilla 30 Hz comparison boundary for the shared discrete
+/// weapon fire (`strict = false`) and clip reload (`strict = true`, 3x speed
+/// when `idle`) scheduler, subtracting 1 us so variable-step float sums hit
+/// the same native frame instead of spilling into the next one.
+fn boundary_30hz(target: f32, strict: bool, idle: bool) -> f32 {
+    if !target.is_finite() || target <= 0.0 {
+        return target;
+    }
+    let step = (1.0_f32 / 30.0_f32) * if idle { 3.0_f32 } else { 1.0_f32 };
+    let mut elapsed = 0.0_f32;
+    let mut ticks = 0u32;
+    loop {
+        elapsed += step;
+        ticks += 1;
+        let keep_going = if strict { elapsed <= target } else { elapsed < target };
+        if !keep_going || ticks >= 3600 {
+            break;
+        }
+    }
+    if ticks >= 3600 {
+        target
+    } else {
+        ticks as f32 * step - 0.000_001_f32
+    }
+}
+
+/// at DOPPLER_FACTOR: `s6 = 0.0625 / step` (0.03125 at 30 Hz, 0.0625 at 60 Hz,
+/// 0.125 at 120 Hz) and skip `vldr s6, [pc, #0xC4]`.
+fn doppler_factor(system: &mut System) {
+    let Some(step) = active_step(system) else { return };
+    system.cpu.vfp.regs[6] = (0.0625_f32 / step).to_bits();
+    system.cpu.regs[15] = system.cpu.regs[15].wrapping_add(4);
+}
+
+/// at LISTENER_CAP: `s0 = *(r3 + 0x220) * (step * 0.5)` and skip
+/// `vldr s0, [r3, #0x220]`.
+fn listener_cap(system: &mut System) {
+    let Some(step) = active_step(system) else { return };
+    let addr = system.cpu.regs[3].wrapping_add(0x220);
+    let cap = f32::from_bits(read_word(system, addr));
+    system.cpu.vfp.regs[0] = (cap * (step * 0.5_f32)).to_bits();
+    system.cpu.regs[15] = system.cpu.regs[15].wrapping_add(4);
+}
+
+/// at ITEM_TIMEOUT: `s1 = step / 60.0` (1/30 s at 30 Hz) and skip
+/// `vldr s1, [pc, #8]`.
+fn item_timeout(system: &mut System) {
+    let Some(step) = active_step(system) else { return };
+    system.cpu.vfp.regs[1] = (step / 60.0_f32).to_bits();
+    system.cpu.regs[15] = system.cpu.regs[15].wrapping_add(4);
+}
+
+/// at ENEMY_RESET (`vstr s0, [r4, #0x104]`): quantize the new interval to its
+/// 30 Hz cadence and carry finite negative overshoot from `[r4 + 0x104]`.
+fn enemy_reset(system: &mut System) {
+    if system.variable_step.is_none() || !patched(system) {
+        return;
+    }
+    let interval = f32::from_bits(system.cpu.vfp.regs[0]);
+    if !interval.is_finite() || interval <= 0.0 {
+        return;
+    }
+    let mut next = cadence_30hz(interval);
+    let addr = system.cpu.regs[4].wrapping_add(0x104);
+    let rem = f32::from_bits(read_word(system, addr));
+    if rem.is_finite() && rem < 0.0 {
+        next = (next + rem).max(0.0_f32);
+    }
+    system.cpu.vfp.regs[0] = next.to_bits();
+}
+
+/// at WEAPON_RELOAD (`vldr s0, [r0, #8]`): adjust clip reload threshold to the
+/// vanilla 30 Hz strict `>` boundary and skip the load.
+fn weapon_reload(system: &mut System) {
+    if system.variable_step.is_none() || !patched(system) {
+        return;
+    }
+    let target = f32::from_bits(read_word(system, system.cpu.regs[0].wrapping_add(8)));
+    let owner = read_word(system, system.cpu.regs[4].wrapping_add(0x34));
+    let idle = owner != 0 && (read_word(system, owner.wrapping_add(0x94)) & 1) == 0;
+    system.cpu.vfp.regs[0] = boundary_30hz(target, true, idle).to_bits();
+    system.cpu.regs[15] = system.cpu.regs[15].wrapping_add(4);
+}
+
+/// at WEAPON_SHOT (`vldr s0, [r2, #0x1C]`): adjust shot-spacing threshold to
+/// the vanilla 30 Hz `>=` boundary and skip the load.
+fn weapon_shot(system: &mut System) {
+    if system.variable_step.is_none() || !patched(system) {
+        return;
+    }
+    let target = f32::from_bits(read_word(system, system.cpu.regs[2].wrapping_add(0x1C)));
+    system.cpu.vfp.regs[0] = boundary_30hz(target, false, false).to_bits();
+    system.cpu.regs[15] = system.cpu.regs[15].wrapping_add(4);
+}
+
+fn is_passive_item_state(system: &mut System, locate: u32) -> bool {
+    let a = read_word(system, locate.wrapping_add(0x30));
+    if a == 0 {
+        return false;
+    }
+    let b = read_word(system, a.wrapping_add(0x168));
+    if b == 0 {
+        return false;
+    }
+    let id = read_word(system, b.wrapping_add(0x08));
+    id == read_fixed(system, MAIN_AIR_IDLE) || id == read_fixed(system, MAIN_IDLE)
+}
+
+/// at ITEM_PHYSICS (`bl 0x00405B88`, args r0=locate, r1=frame, r2=actor):
+/// accumulate idle passive items' collision steps until 2 console frames
+/// (1/30 s of game time) have passed, preserving slowed/accelerated item
+/// clocks and matching 30 Hz bounce/gravity trajectories at any refresh rate.
+fn item_physics(system: &mut System) {
+    let locate = system.cpu.regs[0];
+    let frame = system.cpu.regs[1];
+    let actor = system.cpu.regs[2];
+    let Some(step) = active_step(system) else {
+        if let Some(state) = &mut system.variable_step {
+            state.passive_items.remove(&locate);
+        }
+        return;
+    };
+    let character = read_word(system, actor.wrapping_add(0x1E4));
+    if character == 0 {
+        return;
+    }
+    let mut kind = [0u8; 1];
+    system.memory.read_bytes(character.wrapping_add(0x2C), &mut kind);
+    if kind[0] != 5 {
+        return;
+    }
+    if step >= LONGEST - 1e-5 || !is_passive_item_state(system, locate) {
+        if let Some(state) = &mut system.variable_step {
+            state.passive_items.remove(&locate);
+        }
+        return;
+    }
+    let dt_addr = frame.wrapping_add(12);
+    let dt_bits = read_word(system, dt_addr);
+    let dt = f32::from_bits(dt_bits);
+    if !dt.is_finite() || dt <= 0.0 {
+        if let Some(state) = &mut system.variable_step {
+            state.passive_items.remove(&locate);
+        }
+        return;
+    }
+    let Some(state) = &mut system.variable_step else { return };
+    let entry = state.passive_items.entry(locate).or_insert(PassiveItemCarry {
+        actor,
+        frames: 0.0,
+        elapsed: 0.0,
+    });
+    if entry.actor != actor {
+        entry.actor = actor;
+        entry.frames = 0.0;
+        entry.elapsed = 0.0;
+    }
+    let frames = entry.frames + step;
+    let elapsed = entry.elapsed + dt;
+    if frames < LONGEST - 1e-5 {
+        entry.frames = frames;
+        entry.elapsed = elapsed;
+        system.cpu.regs[15] = region::game(system, ITEM_PHYSICS_RETURN);
+        return;
+    }
+    entry.frames = 0.0;
+    entry.elapsed = 0.0;
+    state.item_dt_restore = Some((dt_addr, dt_bits));
+    system.memory.write_bytes(dt_addr, &elapsed.to_le_bytes());
+}
+
+/// at ITEM_PHYSICS_RETURN: restore `*(frame + 12)` after the accumulated
+/// passive-item collision call returns.
+fn item_physics_return(system: &mut System) {
+    let Some((addr, orig_bits)) = system.variable_step.as_mut().and_then(|s| s.item_dt_restore.take()) else {
+        return;
+    };
+    system.memory.write_bytes(addr, &orig_bits.to_le_bytes());
+}
+
+/// at ITEM_DESTROY (`r0 = proc`, `locate = *(proc + 12)`): drop any carry for
+/// the destroyed item.
+fn item_destroy(system: &mut System) {
+    if system.variable_step.is_none() {
+        return;
+    }
+    let locate = read_word(system, system.cpu.regs[0].wrapping_add(12));
+    if let Some(state) = &mut system.variable_step {
+        state.passive_items.remove(&locate);
     }
 }
 
@@ -361,5 +667,156 @@ mod tests {
     fn the_first_update_and_one_after_a_load_step_a_frame() {
         assert_eq!(frames_between(None, 123), 1.0);
         assert_eq!(frames_between(Some(500), 100), 1.0);
+    }
+
+    #[test]
+    fn doppler_factor_and_listener_cap_preserve_30hz_pitch_at_any_step() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        let obj = 0x1400_0000u32;
+        system.memory.map(obj, 0x2000_6000, 0x1000, Permission::RW, MemoryState::Private);
+        let native_cap = 5.666_667_f32;
+        system.memory.write_bytes(obj + 0x220, &native_cap.to_le_bytes());
+
+        // Fast camera moving 10.0 units per 30 Hz tick: capped to native_cap at 30 Hz.
+        let native_product = native_cap * 0.03125_f32;
+        for step in [2.0_f32, 1.0, 0.5, 0.25] {
+            system.variable_step.as_mut().unwrap().step = step;
+            system.cpu.regs[3] = obj;
+            system.cpu.regs[15] = LISTENER_CAP;
+            apply(&mut system, LISTENER_CAP);
+            assert_eq!(system.cpu.regs[15], LISTENER_CAP + 4);
+            let cap = f32::from_bits(system.cpu.vfp.regs[0]);
+
+            system.cpu.regs[15] = DOPPLER_FACTOR;
+            apply(&mut system, DOPPLER_FACTOR);
+            assert_eq!(system.cpu.regs[15], DOPPLER_FACTOR + 4);
+            let factor = f32::from_bits(system.cpu.vfp.regs[6]);
+
+            let disp = (10.0_f32 * (step / 2.0)).min(cap);
+            assert!((disp * factor - native_product).abs() < 1e-6, "step={step}: {disp} * {factor}");
+        }
+    }
+
+    #[test]
+    fn item_timeout_scales_with_variable_step() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        for step in [2.0_f32, 1.0, 0.5, 0.25] {
+            system.variable_step.as_mut().unwrap().step = step;
+            system.cpu.regs[15] = ITEM_TIMEOUT;
+            apply(&mut system, ITEM_TIMEOUT);
+            assert_eq!(system.cpu.regs[15], ITEM_TIMEOUT + 4);
+            assert!((f32::from_bits(system.cpu.vfp.regs[1]) - step / 60.0).abs() < 1e-7);
+        }
+    }
+
+    #[test]
+    fn enemy_reset_quantizes_to_30hz_and_carries_negative_overshoot() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        let enemy = 0x1400_0000u32;
+        system.memory.map(enemy, 0x2000_6000, 0x1000, Permission::RW, MemoryState::Private);
+        system.cpu.regs[4] = enemy;
+
+        // 0.05 s takes 2 ticks at 30 Hz (0.06666667 s). With -0.01 s overshoot, carry gives ~0.05666667 s.
+        system.memory.write_bytes(enemy + 0x104, &(-0.01_f32).to_le_bytes());
+        system.cpu.vfp.regs[0] = 0.05_f32.to_bits();
+        apply(&mut system, ENEMY_RESET);
+        let carried = f32::from_bits(system.cpu.vfp.regs[0]);
+        assert!((carried - (2.0 / 30.0 - 0.01)).abs() < 1e-6, "{carried}");
+
+        // Huge negative overshoot clamps to 0.0 instead of building an unbounded backlog.
+        system.memory.write_bytes(enemy + 0x104, &(-5.0_f32).to_le_bytes());
+        system.cpu.vfp.regs[0] = 0.05_f32.to_bits();
+        apply(&mut system, ENEMY_RESET);
+        assert_eq!(f32::from_bits(system.cpu.vfp.regs[0]), 0.0);
+    }
+
+    #[test]
+    fn weapon_shot_and_reload_boundaries_match_30hz_cadence() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        let base = 0x1400_0000u32;
+        system.memory.map(base, 0x2000_6000, 0x1000, Permission::RW, MemoryState::Private);
+        // Shot spacing 0.05 s -> 2 ticks at 30 Hz (0.06666567 s)
+        system.memory.write_bytes(base + 0x1C, &0.05_f32.to_le_bytes());
+        system.cpu.regs[2] = base;
+        system.cpu.regs[15] = WEAPON_SHOT;
+        apply(&mut system, WEAPON_SHOT);
+        assert_eq!(system.cpu.regs[15], WEAPON_SHOT + 4);
+        assert!((f32::from_bits(system.cpu.vfp.regs[0]) - (2.0 / 30.0 - 1e-6)).abs() < 1e-6);
+
+        // Idle reload (bit 0 of owner+0x94 == 0 -> 3x step = 0.1 s/tick): 0.25 s strict > takes 3 ticks (0.3 s)
+        let owner = base + 0x200;
+        let r4 = base + 0x100;
+        system.memory.write_bytes(r4 + 0x34, &owner.to_le_bytes());
+        system.memory.write_bytes(owner + 0x94, &0u32.to_le_bytes());
+        system.memory.write_bytes(base + 8, &0.25_f32.to_le_bytes());
+        system.cpu.regs[0] = base;
+        system.cpu.regs[4] = r4;
+        system.cpu.regs[15] = WEAPON_RELOAD;
+        apply(&mut system, WEAPON_RELOAD);
+        assert_eq!(system.cpu.regs[15], WEAPON_RELOAD + 4);
+        assert!((f32::from_bits(system.cpu.vfp.regs[0]) - (0.3 - 1e-6)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn passive_item_collision_accumulates_to_30hz_at_60_and_120_hz() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        // Map rodata page for MAIN_AIR_IDLE / MAIN_IDLE state IDs
+        system.memory.map(0x00C9_B000, 0x2000_6000, 0x1000, Permission::RW, MemoryState::Private);
+        system.memory.write_bytes(MAIN_AIR_IDLE, &0x42u32.to_le_bytes());
+        system.memory.write_bytes(MAIN_IDLE, &0x43u32.to_le_bytes());
+
+        let base = 0x1400_0000u32;
+        system.memory.map(base, 0x2000_7000, 0x2000, Permission::RW, MemoryState::Private);
+        let locate = base;
+        let sub_a = base + 0x100;
+        let sub_b = base + 0x300;
+        let frame = base + 0x500;
+        let actor = base + 0x600;
+        let character = base + 0x900;
+        let proc_obj = base + 0xA00;
+        system.memory.write_bytes(locate + 0x30, &sub_a.to_le_bytes());
+        system.memory.write_bytes(sub_a + 0x168, &sub_b.to_le_bytes());
+        system.memory.write_bytes(sub_b + 0x08, &0x43u32.to_le_bytes()); // MainIdle
+        system.memory.write_bytes(actor + 0x1E4, &character.to_le_bytes());
+        system.memory.write_bytes(character + 0x2C, &[5u8]); // item kind
+        system.memory.write_bytes(proc_obj + 12, &locate.to_le_bytes());
+
+        // At 120 Hz (step = 0.5) with a 0.5x slowed item clock (dt = 1/240 s):
+        // 3 skips, then 4th tick runs native solver with accumulated dt = 4/240 = 1/60 s, then restores 1/240 s.
+        system.variable_step.as_mut().unwrap().step = 0.5;
+        let dt = 1.0_f32 / 240.0;
+        let mut ran = Vec::new();
+        for _ in 0..8 {
+            system.memory.write_bytes(frame + 12, &dt.to_le_bytes());
+            system.cpu.regs[0] = locate;
+            system.cpu.regs[1] = frame;
+            system.cpu.regs[2] = actor;
+            system.cpu.regs[15] = ITEM_PHYSICS;
+            apply(&mut system, ITEM_PHYSICS);
+            if system.cpu.regs[15] == ITEM_PHYSICS {
+                ran.push(f32::from_bits(read_word(&mut system, frame + 12)));
+            }
+            apply(&mut system, ITEM_PHYSICS_RETURN);
+            assert_eq!(read_word(&mut system, frame + 12), dt.to_bits());
+        }
+        assert_eq!(ran.len(), 2);
+        assert!((ran[0] - 4.0 * dt).abs() < 1e-6);
+
+        // Destroying the item drops any partial carry.
+        system.memory.write_bytes(frame + 12, &dt.to_le_bytes());
+        system.cpu.regs[0] = locate;
+        system.cpu.regs[1] = frame;
+        system.cpu.regs[2] = actor;
+        system.cpu.regs[15] = ITEM_PHYSICS;
+        apply(&mut system, ITEM_PHYSICS);
+        assert_eq!(system.cpu.regs[15], ITEM_PHYSICS_RETURN);
+        system.cpu.regs[0] = proc_obj;
+        apply(&mut system, ITEM_DESTROY);
+        assert!(system.variable_step.as_ref().unwrap().passive_items.is_empty());
     }
 }

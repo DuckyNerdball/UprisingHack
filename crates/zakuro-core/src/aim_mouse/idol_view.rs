@@ -80,6 +80,9 @@ pub(super) struct IdolView {
     /// the view the shown idol was first shown with: the Screen object,
     /// the idol and the view words, in VIEW's order.
     first_view: Option<(u32, u32, [u32; VIEW.len()])>,
+    /// last viewer tick length in 30 Hz ticks (1.0 at 30 Hz, 0.5 at 60 Hz,
+    /// 0.25 at 120 Hz) so release momentum stays independent of refresh rate.
+    last_scale: f32,
 }
 
 /// the view words Reset View puts back. The drawn position twins settle
@@ -121,12 +124,14 @@ impl IdolView {
         }
     }
 
-    /// the button came up: the recent motion becomes momentum, in degrees.
+    /// the button came up: the recent motion becomes momentum, in degrees
+    /// per 30 Hz tick.
     pub(super) fn release(&mut self, gain: f32) {
         if self.grab.take().is_none() { return; }
         let frames = self.recent.len().max(1) as f32;
+        let scale = if self.last_scale > 0.0 { self.last_scale } else { 1.0 };
         let sum = self.recent.iter().fold([0.0; 2], |sum, step| [sum[0] + step[0], sum[1] + step[1]]);
-        self.velocity = [sum[0] / frames * gain, sum[1] / frames * gain];
+        self.velocity = [sum[0] / (frames * scale) * gain, sum[1] / (frames * scale) * gain];
         self.recent.clear();
     }
 
@@ -155,21 +160,30 @@ impl IdolView {
         self.zoom_pending = (self.zoom_pending + amount).clamp(-1.0, 1.0);
     }
 
-    /// this tick's Zoom, eased.
-    fn zoom_step(&mut self) -> f32 {
+    /// this tick's Zoom, eased for `scale` 30 Hz ticks.
+    fn zoom_step(&mut self, scale: f32) -> f32 {
         if self.zoom_pending.abs() < 0.002 { return std::mem::take(&mut self.zoom_pending); }
-        let step = self.zoom_pending * ZOOM_EASE;
+        let ease = 1.0 - (1.0 - ZOOM_EASE).powf(scale);
+        let step = self.zoom_pending * ease;
         self.zoom_pending -= step;
         step
     }
 
     /// stops any Orbit, as when the Screen goes.
     pub(super) fn cancel(&mut self) {
-        *self = IdolView { held: self.held, stick: self.stick, first_view: self.first_view, ..IdolView::default() };
+        *self = IdolView {
+            held: self.held,
+            stick: self.stick,
+            first_view: self.first_view,
+            last_scale: self.last_scale,
+            ..IdolView::default()
+        };
     }
 
-    /// this frame's turn, in degrees: the drag's motion, or the momentum.
-    fn step(&mut self, gain: f32) -> Option<[f32; 2]> {
+    /// this frame's turn, in degrees: the drag's motion, or the momentum,
+    /// scaled for `scale` 30 Hz ticks (1.0 at 30 Hz, 0.5 at 60 Hz).
+    fn step(&mut self, gain: f32, scale: f32) -> Option<[f32; 2]> {
+        self.last_scale = scale;
         if self.grab.is_some() {
             let moved = std::mem::take(&mut self.pending);
             self.recent.push(moved);
@@ -179,14 +193,15 @@ impl IdolView {
         if self.stick != [0.0; 2] {
             // stick up raises the view as a drag up does
             self.velocity = [0.0; 2];
-            return Some([self.stick[0] * STICK_ORBIT, -self.stick[1] * STICK_ORBIT]);
+            return Some([self.stick[0] * STICK_ORBIT * scale, -self.stick[1] * STICK_ORBIT * scale]);
         }
         if self.velocity[0].hypot(self.velocity[1]) < REST {
             self.velocity = [0.0; 2];
             return None;
         }
-        let turn = self.velocity;
-        self.velocity = [turn[0] * DECAY, turn[1] * DECAY];
+        let turn = [self.velocity[0] * scale, self.velocity[1] * scale];
+        let decay = DECAY.powf(scale);
+        self.velocity = [self.velocity[0] * decay, self.velocity[1] * decay];
         Some(turn)
     }
 }
@@ -212,11 +227,16 @@ fn land_invert(system: &mut System) -> [bool; 2] {
 /// Battle camera's inversion applies.
 pub(super) fn update(system: &mut System, object: u32, gain: f32) {
     let invert = land_invert(system);
+    let scale = system
+        .variable_step
+        .as_ref()
+        .filter(|v| v.step > 0.0 && v.step.is_finite())
+        .map_or(1.0, |v| (v.step / 2.0).clamp(0.125, 1.0));
     let Some(mouse) = system.aim_mouse.as_mut() else { return };
     let view = &mut mouse.idol_view;
-    let turn = view.step(gain);
+    let turn = view.step(gain, scale);
     let pan = std::mem::take(&mut view.pan_pending);
-    let zoom = view.zoom_step();
+    let zoom = view.zoom_step(scale);
     let acting = view.grab.is_some() || view.stick != [0.0; 2] || view.pan.is_some() || zoom != 0.0;
     let stop_spin = acting && !std::mem::replace(&mut view.spin_stopped, true);
     if !acting && turn.is_none() { view.spin_stopped = false; }
@@ -288,13 +308,13 @@ mod tests {
         view.begin([0.0, 0.0]);
         for x in 1..=4 {
             view.drag([x as f32 * 10.0, 0.0]);
-            assert_eq!(view.step(0.3), Some([3.0, 0.0]));
+            assert_eq!(view.step(0.3, 1.0), Some([3.0, 0.0]));
         }
         view.release(0.3);
-        let first = view.step(0.3).unwrap();
+        let first = view.step(0.3, 1.0).unwrap();
         assert!((first[0] - 3.0).abs() < 0.001, "momentum starts at the release speed");
         let mut frames = 1;
-        while view.step(0.3).is_some() { frames += 1; }
+        while view.step(0.3, 1.0).is_some() { frames += 1; }
         assert!((60..=120).contains(&frames), "rest after about a second, took {frames}");
     }
 
@@ -303,17 +323,17 @@ mod tests {
         let mut view = IdolView::default();
         view.begin([0.0, 0.0]);
         view.drag([50.0, 20.0]);
-        view.step(0.3);
-        for _ in 0..RECENT { view.step(0.3); }
+        view.step(0.3, 1.0);
+        for _ in 0..RECENT { view.step(0.3, 1.0); }
         view.release(0.3);
-        assert_eq!(view.step(0.3), None);
+        assert_eq!(view.step(0.3, 1.0), None);
     }
 
     #[test]
     fn a_wheel_notch_eases_in_over_a_few_frames() {
         let mut view = IdolView::default();
         view.zoom_by(0.1);
-        let steps: Vec<f32> = std::iter::from_fn(|| Some(view.zoom_step()).filter(|step| *step != 0.0)).collect();
+        let steps: Vec<f32> = std::iter::from_fn(|| Some(view.zoom_step(1.0)).filter(|step| *step != 0.0)).collect();
         assert!((steps.iter().sum::<f32>() - 0.1).abs() < 1e-6);
         assert!((3..=8).contains(&steps.len()), "{steps:?}");
     }
@@ -328,12 +348,29 @@ mod tests {
     fn a_full_stick_turns_180_degrees_a_second_and_stops_at_once() {
         let mut view = IdolView::default();
         view.stick = [1.0, 0.0];
-        let turned: f32 = (0..30).map(|_| view.step(0.3).unwrap()[0]).sum();
+        let turned: f32 = (0..30).map(|_| view.step(0.3, 1.0).unwrap()[0]).sum();
         assert!((turned - 180.0).abs() < 0.01, "{turned}");
         view.stick = [0.0, 1.0];
-        assert_eq!(view.step(0.3), Some([0.0, -STICK_ORBIT]), "stick up lowers the tilt, as a drag up does");
+        assert_eq!(view.step(0.3, 1.0), Some([0.0, -STICK_ORBIT]), "stick up lowers the tilt, as a drag up does");
         view.stick = [0.0; 2];
-        assert_eq!(view.step(0.3), None, "no momentum after the stick");
+        assert_eq!(view.step(0.3, 1.0), None, "no momentum after the stick");
+    }
+
+    #[test]
+    fn stick_orbit_and_zoom_keep_30hz_speed_at_higher_refresh_rates() {
+        let mut view = IdolView::default();
+        view.stick = [1.0, 0.0];
+        // 120 ticks at 120 Hz (scale = 0.25) = 1 second = 180 degrees
+        let turned: f32 = (0..120).map(|_| view.step(0.3, 0.25).unwrap()[0]).sum();
+        assert!((turned - 180.0).abs() < 0.05, "{turned}");
+
+        let mut z30 = IdolView::default();
+        let mut z120 = IdolView::default();
+        z30.zoom_by(0.4);
+        z120.zoom_by(0.4);
+        let one_30 = z30.zoom_step(1.0);
+        let four_120: f32 = (0..4).map(|_| z120.zoom_step(0.25)).sum();
+        assert!((one_30 - four_120).abs() < 1e-5, "{one_30} vs {four_120}");
     }
 
     #[test]
