@@ -82,11 +82,55 @@ pub fn active(system: &System) -> bool {
     system.config.slider_3d <= 0.0 || aim_mouse.placed_screen_shown(system.frames)
 }
 
+/// whether the right eye was drawn in the game's last frames that drew the
+/// top screen: in the newest, and in the one before it. A frame drew it only
+/// when every switch to it ran while Single View was off; one skipped or
+/// dropped (a placed Screen opening part way through a frame) leaves it
+/// unfinished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RightEyeDrawn {
+    frame: u64,
+    newest: bool,
+    before: bool,
+}
+
+impl RightEyeDrawn {
+    fn note(&mut self, frame: u64, drawn: bool) {
+        if self.frame != frame {
+            *self = Self { frame, newest: drawn, before: self.newest };
+        } else {
+            self.newest &= drawn;
+        }
+    }
+}
+
+/// whether the presenter shows the top screen's right eye picture, or the
+/// left eye's to both: only while Single View is off and the right eye of
+/// the picture shown was drawn, and for a picture drawn in between
+/// (High Refresh Mode) of the picture before it too. A menu or a Screen
+/// placed on the top (Single View on) is one steady flat picture: the
+/// right eye's buffer then holds what the game drew before it, or its
+/// clear, never the menu, and anaglyph showed that through the menu.
+/// Without the hooks, the title's own buffers always show.
+pub fn right_eye_shown(system: &System, between: bool) -> bool {
+    let Some(aim_mouse) = &system.aim_mouse else { return true };
+    let drawn = aim_mouse.right_eye_drawn;
+    !active(system) && drawn.newest && (!between || drawn.before)
+}
+
 /// at EYE_SWITCH's entry: a switch to the right eye from a Right Eye Pass
 /// goes on where the pass switches back. any other is logged once per
 /// caller, and the GPU still drops its draws (RIGHT_EYE).
 pub(super) fn switch(system: &mut System) {
-    if system.cpu.regs[1] != RIGHT || !active(system) {
+    if system.cpu.regs[1] != RIGHT {
+        return;
+    }
+    let single = active(system);
+    let frame = system.frames;
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.right_eye_drawn.note(frame, !single);
+    }
+    if !single {
         return;
     }
     let lr = system.cpu.regs[14];
@@ -229,6 +273,86 @@ mod tests {
         system.cpu.regs[15] = EYE_SWITCH;
         apply(&mut system, EYE_SWITCH);
         assert_eq!(system.cpu.regs[15], EYE_SWITCH, "back in the battle, both eyes");
+    }
+
+    /// runs the game's switch to the right eye at a frame, as a frame's
+    /// top pass does.
+    fn switch_right_at(system: &mut System, frame: u64) {
+        system.frames = frame;
+        system.cpu.regs[1] = RIGHT;
+        system.cpu.regs[14] = 0x0099F4C4;
+        system.cpu.regs[15] = EYE_SWITCH;
+        apply(system, EYE_SWITCH);
+    }
+
+    /// the presenter shows a right eye only of a picture the game drew it
+    /// for: none before a frame drew it, none with the 3D off, and one in
+    /// between (High Refresh Mode) only once two frames in a row drew it.
+    #[test]
+    fn the_right_eye_shows_once_the_game_drew_it() {
+        let mut system = at_switch(0x0099F4C4, RIGHT);
+        assert!(!right_eye_shown(&system, false), "no frame drew it yet");
+        switch_right_at(&mut system, 10);
+        assert!(!right_eye_shown(&system, false), "3D off: skipped, the left eye to both");
+
+        system.config.slider_3d = 0.5;
+        switch_right_at(&mut system, 11);
+        system.frames = 12;
+        assert!(right_eye_shown(&system, false));
+        assert!(!right_eye_shown(&system, true), "the picture before it has no right eye");
+        switch_right_at(&mut system, 12);
+        system.frames = 13;
+        assert!(right_eye_shown(&system, true));
+        system.frames = 14;
+        assert!(right_eye_shown(&system, true), "a frame that draws nothing keeps the last picture's eyes");
+    }
+
+    /// a menu placed on the top screen is one steady flat picture: from the
+    /// frame it is drawn to the first frame whose right eye is drawn again,
+    /// whatever the right eye's buffer still holds (anaglyph showed the
+    /// battle before the pause and the bottom screen's VRAM through it).
+    #[test]
+    fn a_placed_screen_is_flat_until_the_right_eye_is_drawn_again() {
+        let mut system = at_switch(0x0099F4C4, RIGHT);
+        system.config.slider_3d = 0.5;
+        switch_right_at(&mut system, 99);
+        switch_right_at(&mut system, 100);
+        system.aim_mouse.as_mut().unwrap().pause_on_top = true;
+        // the pause menu opens after this frame's right eye was drawn
+        system.aim_mouse.as_mut().unwrap().transform.mark_drawn(100, 0);
+        system.frames = 101;
+        assert!(!right_eye_shown(&system, false), "flat from the frame it is drawn");
+        for frame in 101..=103 {
+            system.aim_mouse.as_mut().unwrap().transform.mark_drawn(frame, 0);
+            switch_right_at(&mut system, frame);
+            assert_eq!(system.cpu.regs[15], 0x0099F4F0, "skipped");
+            system.frames = frame + 1;
+            assert!(!right_eye_shown(&system, false) && !right_eye_shown(&system, true), "frame {frame}");
+        }
+        // closed at 103: still shown through 106, skipped while it is
+        for frame in 104..=107 {
+            switch_right_at(&mut system, frame);
+            system.frames = frame + 1;
+            assert_eq!(right_eye_shown(&system, false), frame == 107, "frame {frame}");
+        }
+        // 107 drew both eyes again; a picture in between waits for the next
+        assert!(!right_eye_shown(&system, true));
+        switch_right_at(&mut system, 108);
+        system.frames = 109;
+        assert!(right_eye_shown(&system, true));
+    }
+
+    /// a frame whose top passes are part skipped (a Screen marked shown part
+    /// way through it) has no right eye to show.
+    #[test]
+    fn a_frame_part_skipped_has_no_right_eye() {
+        let mut drawn = RightEyeDrawn::default();
+        drawn.note(50, true);
+        drawn.note(50, false);
+        drawn.note(50, true);
+        assert!(!drawn.newest, "one pass's right eye skipped");
+        drawn.note(51, true);
+        assert!(drawn.newest && !drawn.before);
     }
 
     #[test]

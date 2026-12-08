@@ -1515,11 +1515,22 @@ impl System {
     /// does the title draw the top screen in 3D, a picture per eye
     /// its format asks for the screen's two buffers (the 2nd for the right eye),
     /// the console's GSP only turns 3D on w/ bit 5 set and bit 6 clear.
-    /// not while Kid Icarus builds only the left eye (Single View), whose
-    /// right buffer then holds nothing to show
+    /// not while Kid Icarus builds only the left eye (Single View), or when
+    /// the picture shown is one it did not draw the right eye of: its right
+    /// buffer then holds nothing to show
     pub fn draws_in_3d(&self) -> bool {
+        self.top_has_two_buffers() && aim_mouse::single_view::right_eye_shown(self, false)
+    }
+
+    /// draws_in_3d for a picture of the kind given: one in between takes
+    /// the right eye of the two pictures it is drawn between.
+    fn draws_in_3d_at(&self, kind: PictureKind) -> bool {
+        self.top_has_two_buffers() && aim_mouse::single_view::right_eye_shown(self, matches!(kind, PictureKind::InBetween(_)))
+    }
+
+    fn top_has_two_buffers(&self) -> bool {
         let config = self.gpu.framebuffers[0];
-        config.format & 0x60 == 0x20 && config.address_right() != 0 && !aim_mouse::single_view::active(self)
+        config.format & 0x60 == 0x20 && config.address_right() != 0
     }
 
     /// moves the 3D slider, titles read it every frame to decide if and how deep to draw 3D, 0 down and 1 all the way up
@@ -1609,7 +1620,7 @@ impl System {
     pub fn stereo_picture_at_host_time(&mut self, host_time: std::time::Duration) -> StereoPicture {
         let kind = self.picture_kind_at_host_time(host_time);
         let left = HostPicture { kind, screen: self.picture_of_kind(zakuro_common::Screen::Top, false, kind) };
-        let right = if self.draws_in_3d() {
+        let right = if self.draws_in_3d_at(kind) {
             Some(HostPicture { kind, screen: self.picture_of_kind(zakuro_common::Screen::Top, true, kind) })
         } else {
             None
@@ -1620,10 +1631,20 @@ impl System {
     /// a screen's picture at a host time on the host's GPU, and whether it is
     /// the title's own or one in between, for a presenter sharing the device
     /// to draw straight from. none when the GPU does not show the screens
-    /// itself or did not draw what the screen shows.
+    /// itself or did not draw what the screen shows, and for the right eye
+    /// when the title does not draw that picture in 3D.
     pub fn gpu_picture_at_host_time(&mut self, screen: zakuro_common::Screen, right: bool, host_time: std::time::Duration) -> (Option<zakuro_gpu::GpuScreen>, PictureKind) {
         let kind = self.picture_kind_at_host_time(host_time);
+        if right && !self.draws_in_3d_at(kind) {
+            return (None, kind);
+        }
         (self.gpu_picture_of_kind(screen, right, kind), kind)
+    }
+
+    /// whether the top screen's picture at a host time has a right eye of
+    /// its own to show, as stereo_picture_at_host_time decides it.
+    pub fn draws_in_3d_at_host_time(&self, host_time: std::time::Duration) -> bool {
+        self.draws_in_3d_at(self.picture_kind_at_host_time(host_time))
     }
 
     /// the top screen's pictures for both eyes at a host time on the host's
@@ -1635,7 +1656,7 @@ impl System {
     pub fn gpu_stereo_picture_at_host_time(&mut self, host_time: std::time::Duration) -> GpuStereoPicture {
         let kind = self.picture_kind_at_host_time(host_time);
         let left = self.gpu_picture_of_kind(zakuro_common::Screen::Top, false, kind);
-        let right = if self.draws_in_3d() { self.gpu_picture_of_kind(zakuro_common::Screen::Top, true, kind) } else { None };
+        let right = if self.draws_in_3d_at(kind) { self.gpu_picture_of_kind(zakuro_common::Screen::Top, true, kind) } else { None };
         GpuStereoPicture { left, right, kind }
     }
 
@@ -1712,6 +1733,17 @@ impl System {
     /// the left eye's of the top screen. it waits for the GPU.
     pub fn upright_screen(&mut self, screen: zakuro_common::Screen, between: bool) -> Option<Screen> {
         self.upright_screen_at(screen, false, between)
+    }
+
+    /// the top screen's eyes as High Refresh Mode shows them in between:
+    /// the left, the right when that picture has one of its own, and the
+    /// right buffer's picture in between whether it does or not, for tools
+    /// comparing what each eye shows.
+    pub fn stereo_between_pictures(&mut self) -> (Option<Screen>, Option<Screen>, Option<Screen>) {
+        let left = self.upright_screen_at(zakuro_common::Screen::Top, false, true);
+        let raw = self.upright_screen_at(zakuro_common::Screen::Top, true, true);
+        let right = raw.clone().filter(|_| self.draws_in_3d_at(PictureKind::InBetween(0.5)));
+        (left, right, raw)
     }
 
     /// the same, for the eye given, so each eye of a stereo picture can be

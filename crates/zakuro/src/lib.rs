@@ -4283,8 +4283,12 @@ fn shown_at_host_time(system: &mut System, screen: Screen, host_time: Duration) 
 }
 
 /// the top screen's picture at a host time for the right eye, when the
-/// title draws in 3D.
+/// title draws that picture in 3D: none, and so the left eye's picture to
+/// both, while a menu is shown flat or the right eye was not drawn.
 fn shown_right_at_host_time(system: &mut System, host_time: Duration) -> Option<(zakuro_core::Screen, Option<GpuScreen>)> {
+    if !system.draws_in_3d_at_host_time(host_time) {
+        return None;
+    }
     let (gpu, _) = system.gpu_picture_at_host_time(Screen::Top, true, host_time);
     if let Some(gpu) = gpu {
         let scale = system.gpu.scale();

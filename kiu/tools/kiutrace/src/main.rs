@@ -21,6 +21,8 @@
 //!   shotbetween <name>            the picture in between High Refresh Mode shows, as shotscaled;
 //!                                 needs KIUTRACE_DIRECT=1, KIUTRACE_SCALE and interpolation 1
 //!   stereo <0..1>                 set the console's 3D slider (0 is off)
+//!   eyesbetween <name>            each eye's picture in between as High Refresh Mode shows it,
+//!                                 as shotbetween: <name>_left, _right (when it has one), _rawright
 //!   fb                            print the top framebuffer's format, eye addresses and draws_in_3d
 //!   prompts keyboard|controller|console   show sample bindings in the button symbols and
 //!                                 Dynamic Input Textures (needs KIUTRACE_SCALE for the textures)
@@ -299,6 +301,18 @@ fn main() {
                     match system.upright_screen(screen, true) {
                         Some((image, width, height)) => write_ppm(&path, width, height, &image),
                         None => println!("  no picture in between for the {suffix} screen"),
+                    }
+                }
+            }
+            "eyesbetween" => {
+                // what High Refresh Mode's presenter shows each eye in between:
+                // <name>_left, <name>_right when the picture has a right eye of
+                // its own, and <name>_rawright, the right buffer's whether or not
+                let (left, right, raw) = system.stereo_between_pictures();
+                for (picture, suffix) in [(left, "left"), (right, "right"), (raw, "rawright")] {
+                    match picture {
+                        Some((image, width, height)) => write_ppm(&out.join(format!("{}_{suffix}.ppm", words[1])), width, height, &image),
+                        None => println!("  no {suffix} picture in between"),
                     }
                 }
             }
