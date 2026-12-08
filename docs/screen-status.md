@@ -27,7 +27,7 @@ touch screen beside the large top screen at the lower right. Launch with
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Pause | ✅ | ✅ | ✅ | ? | Sixteen Layers with rules (ADR 0019 step 5), placed as before at every width; edited in the one Menu editor window. |
+| Pause | ✅ | ✅ | ✅ | ? | Solo More Controls opens Controls, Menu Visibility and Presentation. Controls keeps the native Rows and Motion Control. The display Rows share their values with the title-screen More Controls. Back returns to the selected category. The List shows up to six Rows and keeps Back fixed. Pause Layers, including the scrollbar, are available in the Layout Editor. Battle HUD Rows apply to both screen modes. Hearts also follows the game's HUD visibility. Upper subtitles draw once with Score Display on or off. |
 | Retreat Dialog | ✅ | ✅ | ✅ | ? | Its own `DialogRules`, two Layers with rules (ADR 0019 step 5); moved No click checked on `trace/s5.state`. |
 | Midstage Loading | ✅ | — | — | ✅ | No Controls. Four Layers with rules (ADR 0019 step 5), apart by default; Midstage Progress 4 px off the left edge below 418 wide. |
 | Control Configuration | ☐ | ? | ◐ | ☐ | No `ScreenId`; Step 1 has input hooks only. |

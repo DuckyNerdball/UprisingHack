@@ -434,6 +434,19 @@ digit around its panel's bottom corner (0,240 or 400,240), with widescreen
 correction on x. Headless screenshots checked in both modes at 16:9 and
 21:9 with HUD scale 0.7; a unit test checks shared slice edges stay joined.
 
+## Upper subtitles and Score Display
+
+Slot 1 on December 6 (Chapter 17) reproduces two copies of the subtitle
+after enabling Dialogue with Subtitles set to Upper. The Score Display
+hook claimed `0x009E9B94`, the native Upper draw called at `0x0060D6E4`.
+This kept the subtitle hook from suppressing the native copy while the
+port drew its own. Score Display uses the score draw at `0x009F0038`.
+The subtitle hook owns `0x009E9B94` in both Score Display states.
+Darkshade's score-text gate at the same address is left out of
+`hud_display`. No call reaches it during a battle without a subtitle
+(`calls 0x009e9b94`, slot 1, 20 frames), and gated it hid the Upper
+subtitles with the score.
+
 ## Dialogue illustrations and boss panels (October 31)
 
 The current desktop slot 1 is the Chapter 3 air scene from the Hewdraw
@@ -506,6 +519,29 @@ byte-for-byte; all top pixels outside the mirrored UI match. The bottom
 screen's decorative background animation can drift, as with earlier replay
 hooks. `kiutrace` supports `mirror 0/1`, `stereo 0..1`, and right-eye output
 from `shotscaled` for these checks.
+
+## Battle HUD visibility in the mirrored layout
+
+The top-screen replay redirects the current instruction into the native
+draw, bypassing the entry hook used by the normal bottom pass. Apply the
+same display settings before replaying the recorded target. The Air Battle
+Special Attack orb and Land Battle Powers use the same entry gates in
+both layouts.
+
+The Hearts Row shares the native chapter strip's draw gate
+(`0x00A192E4` to `0x00A1994C`), after the chapter title flushes. For the
+mirrored strip and the native hearts draw, use the top battle pass's
+visibility: the display flags at context +0x31B8, the health and score
+bits at +0x31BC, and the Remove Display check on the pause flags at
++0x243C (native helper `0x00A0E6B4`). Remove Display can leave the health
+and score bits set, so testing those bits alone leaks the hearts. The
+individual PC display settings never change those game flags.
+
+The USA Air and Land Battle replays with all tested HUD Rows off produced
+identical top-screen captures with mirroring on and off. The Chapter 3
+intro and the native Remove Display control left the hearts hidden, and
+the Hearts Row in Solo Pause changed the same setting used by the title's
+More Controls.
 
 ## Bottom-screen UI inventory (from your save states, PLAN phase 1)
 
@@ -622,6 +658,37 @@ tracing what changed.
   0x0060D60C inside it): every frame in states 1-5, never on the title
   screen or file select. Paused, it still runs.
 
+
+## Solo Pause → More Controls viewport
+
+Darkshade's v355 handoff extends the in-battle List. The port uses the
+USA game's pause object, with page 1 at `+0x678`, Cursor at `+0x67C`, and
+row count at `+0x680`. The List draws at `0x00A03078` and calls the native
+Row renderer from `0x00A031A0`. The touch path at `0x00A0621C` receives
+bottom-screen x in r9 and y in r8. Back has its own hit test before the
+List, so it stays fixed when the List scrolls.
+
+The added Rows use the native On/Off renderer and submit the English
+titles to the native font queue. The queue call at `0x00513A78` copies
+the temporary UTF-16 when its first stack argument is 1.
+
+The atlas is 512 by 128. Its 81 slots each hold a message at `+0x24`
+and a box at `+0x168`. On More Controls (Chapter 17, slot 1) the help
+line fills x 9 to 363 from y=1, two lines tall at most. The Options
+label sits at x=401, y=1, and the Row labels pack bands at y=49, 89
+and 109. A title at y=130 or lower does not draw. Each time the List
+opens, the titles take first-fit 106 by 19 boxes clear of every box the
+slots hold and of the help band.
+
+The eight Rows read and set the generated More Controls Rows'
+`RowSettings` by body, so the Pause Rows, the title-screen Rows and the
+PC page show one value. On this page START acts as A, for the native
+Rows as well as the added ones.
+
+The List's places map to the European and Japanese code at 16 or 17 of
+17 (`region_map.py map`, rows in eur-hooks.md and jpn-hooks.md). The
+Japanese table needed one more block, around the font calls. Neither
+build has been run with the Rows.
 
 ## Menu input (pause screen, Options, dialogs)
 

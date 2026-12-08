@@ -263,6 +263,10 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0048A7EC | 0x0048A6E4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:49` |
 | 0x0048C578 | 0x0048C470 | 17/17 | in | code | CLEAR_WORKS | `crates/zakuro-core/src/aim_mouse/script_fades.rs:18` (+1) |
 | 0x004C5E44 | 0x004C5D3C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:105` |
+| 0x005138EC | 0x005137E4 | 16/17, misses explained | by-shift | code | FONT | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:29` |
+| 0x00513940 | 0x00513838 | 17/17 | by-shift | code | FONT_TEXT | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:30` |
+| 0x00513988 | 0x00513880 | 17/17 | by-shift | code | FONT_LENGTH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:31` |
+| 0x00513A78 | 0x00513970 | 17/17 | by-shift | code | FONT_QUEUE | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:32` |
 | 0x00538B34 | 0x00538A2C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:42` |
 | 0x0057A98C | 0x0057A884 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:53` |
 | 0x005CB24C | 0x005CB100 | 17/17 | in | code | FONT_DRAW | `crates/zakuro-core/src/aim_mouse/menu_top.rs:19` (+1) |
@@ -393,7 +397,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0099F50C | 0x0099F370 | 17/17 | in | test |  | `crates/zakuro-core/src/aim_mouse/single_view.rs:188` |
 | 0x009E2BB4 | 0x009E2A18 | 17/17 | in | code | DRAW_PORTRAITS | `crates/zakuro-core/src/aim_mouse.rs:1288` |
 | 0x009E9A14 | 0x009E9824 | 17/17 | in | code | DRAW_MESSAGE_LINE | `crates/zakuro-core/src/aim_mouse.rs:1276` |
-| 0x009E9B94 | 0x009E99A4 | 17/17 | in | code | SCORE_TEXT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
+| 0x009E9B94 | 0x009E99A4 | 17/17 | in | code | DRAW_MESSAGE_LINE_TOP | `crates/zakuro-core/src/aim_mouse.rs:1341` |
 | 0x009EA06C | 0x009E9E7C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1336` |
 | 0x009EAC80 | 0x009EAA90 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1339` (+2) |
 | 0x009F0038 | 0x009EF8D4 | 17/17 | in | code | SCORE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:21` |
@@ -408,14 +412,25 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x009F60F8 | 0x009F5E60 | 13/17, misses explained | in | code | TOGETHER_HEALTH | `crates/zakuro-core/src/aim_mouse/hud_display.rs:20` |
 | 0x00A01A1C | 0x00A017B8 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1193` |
 | 0x00A01A4C | 0x00A017E8 | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1260` |
+| 0x00A01B40 | 0x00A018DC | 17/17 | in | code | BAND_FLUSH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:14` |
 | 0x00A01DA0 | 0x00A01B3C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1500` |
+| 0x00A01EF4 | 0x00A01C90 | 17/17 | in | code | LIST_BACKGROUND | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:17` |
 | 0x00A01FC8 | 0x00A01D64 | 11/17, misses explained | in | code | PAUSE_OPTIONS_DIMMING | `crates/zakuro-core/src/aim_mouse.rs:1255` |
+| 0x00A02364 | 0x00A02100 | 17/17 | in | code | ROW_ACTIVATE | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:25` |
+| 0x00A0236C | 0x00A02108 | 17/17 | in | code | ACTIVATE_ALLOWED | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:26` |
+| 0x00A03078 | 0x00A02E14 | 17/17 | in | code | LIST_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:18` |
+| 0x00A031A0 | 0x00A02F3C | 17/17 | in | code | ROW_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:19` |
+| 0x00A031A4 | 0x00A02F40 | 17/17 | in | code | ROW_DRAWN | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:20` |
+| 0x00A03DEC | 0x00A03B8C | 17/17 | in | code | ROW_APPLY | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:27` |
 | 0x00A04710 | 0x00A044B0 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A04B34 | 0x00A048D4 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A04D14 | 0x00A04AA0 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A04F00 | 0x00A04C90 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
+| 0x00A05798 | 0x00A05528 | 16/17, misses explained | in | code | ROW_HELP | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:28` |
 | 0x00A05C70 | 0x00A05A00 | 16/17, misses explained | in | code | PAUSE_BACK | `crates/zakuro-core/src/aim_mouse.rs:1259` |
 | 0x00A06188 | 0x00A05F18 | 17/17 | in | code | OPTIONS_TOUCHES | `crates/zakuro-core/src/aim_mouse.rs:1533` (+1) |
+| 0x00A0621C | 0x00A05FAC | 17/17 | in | code | LIST_TOUCH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:21` |
+| 0x00A06378 | 0x00A06108 | 17/17 | in | code | LIST_MISS | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:22` |
 | 0x00A06384 | 0x00A06114 | 17/17 | in | code | OPTIONS_OPTION_FOUND | `crates/zakuro-core/src/aim_mouse.rs:1539` |
 | 0x00A0867C | 0x00A083FC | 17/17 | in | code | PAUSE_TOUCHES | `crates/zakuro-core/src/aim_mouse.rs:1532` (+1) |
 | 0x00A08820 | 0x00A085A0 | 17/17 | in | code | PAUSE_OPTION_FOUND | `crates/zakuro-core/src/aim_mouse.rs:1538` |
@@ -496,6 +511,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00B40F98 | 0x00B40FEC | 17/17 | in | code |  | `kiu/overrides/scalar.c:29` |
 | 0x00B49860 | 0x00B498B4 | 17/17 | in | code |  | `kiu/overrides/scalar.c:36` (+1) |
 | 0x00B49890 | 0x00B498E4 | 17/17 | in | code |  | `kiu/overrides/scalar.c:39` |
+| 0x00B52608 | 0x00B5265C | 17/17 | in | code | ROW_MAP | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:24` |
 | 0x00B8C030 | 0x00B8BF7C | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1021` |
 | 0x00BA67A4 | 0x00BA66F0 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse.rs:4059` |
 
@@ -506,6 +522,7 @@ The text rows below 17, and why each miss is no difference:
 - 0x0029B26C (16/17): -2 pointer into text 002E4C1C -> 002E4B20 (17/17).
 - 0x002B435C (16/17): -2 pointer into text 002FB9A8 -> 002FB8AC (17/17).
 - 0x003506C4 (11/17): +3 jump-table entry 003506FC -> 003505F4, inside an anchored segment; +4 jump-table entry 00350704 -> 003505FC, inside an anchored segment; +5 jump-table entry 0035070C -> 00350604, inside an anchored segment; +6 pointer into text 00350714 -> 0035060C (17/17); +7 jump-table entry 003506F4 -> 003505EC, inside an anchored segment; +8 pointer into text 0035071C -> 00350614 (17/17).
+- 0x005138EC (16/17): -1 equal words (AAAAAAAB) that decode as a branch.
 - 0x00722D14 (16/17): -4 call to a this-adjusting thunk laid out apart (005C79F0 / 005BFA8C); both go on to 005C79F8 / 005C78AC, whose words match for 547.
 - 0x00724AE0 (16/17): -2 equal words (3A83126F) that decode as a branch.
 - 0x007255AC (16/17): -8 equal words (3A088889) that decode as a branch.
@@ -514,6 +531,7 @@ The text rows below 17, and why each miss is no difference:
 - 0x009F2328 (9/17): function entry, the Change View prompt's draw, which the Japanese build compiles apart (push E92D4070 against E92D41F0, and 6 of its first 8 words differ); the 8 words before it, its literal pool, match. It is the target of the same tail call in both, the `b` at 0x009F2FAC (17/17), 0x009F2D14 here, which gives 0x009F2108. The hook only returns at its entry.
 - 0x009F60F8 (13/17): +3 to +6 pc-relative loads (`ldr`, three `vldr`) of the same literals (3E2AAAAB, 40C00000, 437F0000, 43C80000) from a pool one word further on, the Japanese function being longer (0x924 bytes to its next push, against 0x884).
 - 0x00A01FC8 (11/17): +3 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +4 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +5 jump-table entry 00A01FF0 -> 00A01D8C, inside an anchored segment; +6 pointer into text 00A020BC -> 00A01E58 (17/17); +7 pointer into text 00A020BC -> 00A01E58 (17/17); +8 pointer into text 00A020D4 -> 00A01E70 (17/17).
+- 0x00A05798 (16/17): -3 equal words (AAAAAAAB) that decode as a branch.
 - 0x00A05C70 (16/17): +6 equal words (3B808081) that decode as a branch.
 - 0x00A0CC04 (16/17): +8 pointer into text 00A0CC98 -> 00A0CA04 (17/17).
 - 0x00A100B0 (16/17): -1 tail call 0092F408 -> 0092F26C, its place in this map; +7 a `vldr` of the same 1.0 (3F800000), from 00A10478 -> 00A101D4, its place in this map.

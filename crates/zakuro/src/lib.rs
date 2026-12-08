@@ -4378,10 +4378,9 @@ fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> 
 fn interpret_aim_stops(system: &mut zakuro_core::System) -> bool {
     let build = system.build;
     let Some(library) = &mut system.recompiled else { return false };
-    let unplaced: Vec<String> = zakuro_core::aim_mouse::PLACES
-        .iter()
-        .filter(|&&address| library.interpret_at(build.game(address)) == 0)
-        .map(|&address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
+    let unplaced: Vec<String> = zakuro_core::aim_mouse::hook_addresses(build)
+        .filter(|&address| library.interpret_at(build.game(address)) == 0)
+        .map(|address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
         .collect();
     if unplaced.is_empty() {
         return true;

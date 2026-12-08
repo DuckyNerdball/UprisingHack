@@ -164,12 +164,18 @@ Pause | Overlap: left, row1 at 320–505 wide
 Pause | Overlap: left, row2 at 320–505 wide
 Pause | Overlap: options, row3 at 320–853 wide
 Pause | Overlap: options, row4 at 320–853 wide
+Pause | Overlap: options, row5 at 320–853 wide
 Pause | Overlap: right, row1 at 320–512 wide
 Pause | Overlap: right, row2 at 320–512 wide
 Pause | Overlap: right, row3 at 320–512 wide
+Pause | Overlap: right, scrollbar at 320–556 wide
 Pause | Overlap: row1, row2 at 320–853 wide
 Pause | Overlap: row2, row3 at 320–853 wide
 Pause | Overlap: row3, row4 at 320–853 wide
+Pause | Overlap: row3, row5 at 320–853 wide
+Pause | Overlap: row4, row5 at 320–853 wide
+Pause | Overlap: row4, row6 at 320–853 wide
+Pause | Overlap: row5, row6 at 320–853 wide
 Practice Range | Off-screen: MenTrymissionBt0003 at 320–853 wide
 Practice Range | Off-screen: hint at 320–853 wide
 Records | Off-screen: MenCollectionTopUp0003 at 320–853 wide

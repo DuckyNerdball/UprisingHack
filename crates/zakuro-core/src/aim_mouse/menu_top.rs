@@ -3156,6 +3156,7 @@ impl AimMouse {
         self.placed.clear();
         self.top_moved.clear();
         self.pause_drawn = Default::default();
+        self.pause_settings.reset();
         self.transform.reset();
         self.battle_drawn = None;
     }
