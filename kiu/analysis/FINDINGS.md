@@ -101,6 +101,18 @@ State 2 replay verified horizontal/vertical mouse response and Circle Pad
 movement; the regression covers local vehicle input and remote rejection.
 Game camera (`aim+0x8C → +0x2C`): fovy at +0x2B8, aspect at +0x2BC.
 
+Chapter 18, save slots 4–6: the girl, dog and Magnus reach the ownership
+hook from `0x006D2E04` with r0 set to one, but native touch still drives
+their camera through `0x006D2BE4` and `0x006D2BE8`. At the hook, r5 holds
+the game camera. Its `+0x9C → +0x20` halfword identifies the camera's
+target kind (girl `0x322`, dog `0x321`, Magnus `0x320`). The current
+target's aim object is `camera+0xA0 → +0x28`, also returned by
+`0x006D6D18(camera+0x98)`. The PC aim hook accepts these kinds when the
+target's aim object is the one being updated. Slot 5 keeps the girl's old
+aim object in memory while the dog is active. Replaying all three slots
+with `kiutrace` and the recompiled game confirmed that mouse motion, Stick
+Aim and Gyro Aim each change both camera axes compared with idle.
+
 Vehicle actions share the battle power panel (`UI+0x140 → context+0xB64`).
 Fresh State 2 touch/release at (30,220) writes command bit `0x4` at panel+8
 from `0x00A12F88`; (85,220) writes `0x8` from `0x00A12FA0`. The battle
