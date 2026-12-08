@@ -2737,9 +2737,15 @@ impl App {
     /// toggled is saved, and otherwise the Rows show what the settings say
     fn sync_row_settings(&mut self) {
         let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
+        let mut changed = false;
+        if let Some(enabled) = mouse.take_changed_flick_to_dash() {
+            if self.settings.pc.movement.flick_to_dash != enabled {
+                self.settings.pc.movement.flick_to_dash = enabled;
+                changed = true;
+            }
+        }
         match mouse.take_changed_row_settings() {
             Some(rows) => {
-                let mut changed = false;
                 if self.settings.show_fps != rows.show_fps {
                     self.settings.show_fps = rows.show_fps;
                     changed = true;
@@ -2765,7 +2771,6 @@ impl App {
                         changed = true;
                     }
                 }
-                if changed { self.save_settings(); }
             }
             None => {
                 mouse.row_settings.show_fps = self.settings.show_fps;
@@ -2783,6 +2788,7 @@ impl App {
                 mouse.row_settings.hearts = shown.show_hearts;
             }
         }
+        if changed { self.save_settings(); }
     }
 
     fn sync_scripted_layout(&mut self) {
