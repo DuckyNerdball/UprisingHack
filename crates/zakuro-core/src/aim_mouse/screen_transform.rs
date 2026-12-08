@@ -1657,6 +1657,10 @@ impl LegacyPauseRules {
             if role == QuadRole::Band {
                 rule.anchor.v = Vertical::Top;
             }
+            if role == QuadRole::Corner {
+                rule.anchor.v = Vertical::Bottom;
+                rule.offset[1] += rule.size[1] - 240.0;
+            }
             rule
         }))
     }
@@ -2969,6 +2973,19 @@ mod tests {
         assert_eq!(place(QuadRole::LeftButton).map_x(100.0), 100.0);
         assert_eq!(place(QuadRole::RightButton).map_x(0.0), 80.0);
         assert_eq!(place(QuadRole::Span).map_x(320.0), 400.0);
+    }
+
+    #[test]
+    fn remove_display_follows_the_bottom_edge() {
+        let rules = PauseRules::default();
+        let box_at = |size: zakuro_gpu::TopSize| {
+            let [_, y, _, height] = rules.layout(10, size).place(QuadRole::Corner).unwrap().to;
+            (size.layout_y(y), height * size.stretch())
+        };
+        let (y, height) = box_at(zakuro_gpu::TopSize::NATIVE);
+        let (tall_y, tall_height) = box_at(zakuro_gpu::TopSize::FOUR_THREE);
+        assert!((tall_y - y - 30.0).abs() < 0.001);
+        assert!((tall_height - height).abs() < 0.001);
     }
 
     /// each rule hides its own group from the layout, at its own index, and
