@@ -2846,9 +2846,17 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         PAUSE_KEY => pause_key(system),
         PAUSE_TOUCH => {
-            if system.cpu.regs[8] == 0 {
-                if let Some(mouse) = system.aim_mouse.as_mut() {
+            if let Some(mouse) = system.aim_mouse.as_mut() {
+                let regs = &mut system.cpu.regs;
+                let touching = regs[8] != 0;
+                if !touching {
                     mouse.pause_settings.release_scrollbar();
+                }
+                if mouse.pause_settings.ignore_touch(touching, regs[6] != 0) {
+                    let touch = [regs[6], regs[7], regs[8], system.cpu.vfp.regs[16]];
+                    mouse.hovering = Some(Hovering { touch, looked: false, found: false });
+                    regs[8] = 0;
+                    return;
                 }
             }
             keep_circle_pad_choice(system);

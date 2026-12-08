@@ -677,7 +677,7 @@ tracing what changed.
   screen or file select. Paused, it still runs.
 
 
-## Solo Pause → More Controls viewport
+## Solo Pause → Options categories
 
 Darkshade's v355 handoff extends the in-battle List. The port uses the
 USA game's pause object, with page 1 at `+0x678`, Cursor at `+0x67C`, and
@@ -686,22 +686,38 @@ Row renderer from `0x00A031A0`. The touch path at `0x00A0621C` receives
 bottom-screen x in r9 and y in r8. Back has its own hit test before the
 List, so it stays fixed when the List scrolls.
 
-The added Rows use the native On/Off renderer and submit the English
-titles to the native font queue. The queue call at `0x00513A78` copies
-the temporary UTF-16 when its first stack argument is 1.
+The native Options List presents Volume, Accessibility, Commentary, Controls
+and HUD. Volume opens its native page. The other four categories use the
+native More Controls page. Accessibility and Commentary route displayed
+indices to the original native Rows, including their help and save behavior.
+Controls contains Motion Control, Flick to Dash and Reticle/Camera. HUD
+holds the eight display settings. The same page chooses the row count,
+labels and hit targets. Back and B restore the parent List's selection.
+
+The activation entry is `0x00A022C8` on USA,
+`0x00A0254C` on EUR and `0x00A02064` on JPN. Reticle/Camera opens native page 6 from Controls.
+The page transition at `0x00A02B64` (EUR `0x00A02DE8`, JPN `0x00A02900`)
+returns it to page 1 with Reticle/Camera selected. Volume returns to the
+first Row on page 0. Together retains its native More Controls Rows.
+
+The setting Rows use the native On/Off renderer. The category Rows have
+zero choices, so they use the same renderer without On/Off Controls.
+Both submit English titles to the native font queue. The queue call at
+`0x00513A78` copies the temporary UTF-16 when its first stack argument
+is 1.
 
 The atlas is 512 by 128. Its 81 slots each hold a message at `+0x24`
 and a box at `+0x168`. On More Controls (Chapter 17, slot 1) the help
 line fills x 9 to 363 from y=1, two lines tall at most. The Options
 label sits at x=401, y=1, and the Row labels pack bands at y=49, 89
-and 109. A title at y=130 or lower does not draw. Each time the List
-opens, the titles take first-fit 106 by 19 boxes clear of every box the
-slots hold and of the help band.
+and 109. All added titles take separate 17-pixel-high boxes, clear of every
+box the native slots hold and of the help band. The widest titles are
+placed first so the font queue can blend into the atlas without
+overprinting a title from another page.
 
-The eight Rows read and set the generated More Controls Rows'
-`RowSettings` by body, so the Pause Rows, the title-screen Rows and the
-PC page show one value. On this page START acts as A, for the native
-Rows as well as the added ones.
+Motion Control and the HUD Rows share the generated More Controls
+Rows' settings by body. Flick to Dash updates the live movement setting and
+the existing PC preference. On these pages START acts as A.
 
 The List's places map to the European and Japanese code at 16 or 17 of
 17 (`region_map.py map`, rows in eur-hooks.md and jpn-hooks.md). The
