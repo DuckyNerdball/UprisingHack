@@ -505,7 +505,9 @@ sprite. The saved fixture is `trace/ui-probe/hewdraw-blue.state`.
   score, especially across state loads. Bottom passes clear missing calls;
   recordings are valid for the next top UI pass, independently of the number
   of intervening vblanks. Retain calls for both eyes: the game submits the
-  shared UI list to each. Allow twelve refreshes after loading a fixture so
+  shared UI list to each. Replays made at `0x0060D66C` go into that list, so
+  with Stereo 3D on they are in the right eye too (its 2D begins at
+  `0x0092F9A0` after the switch at `0x0060D748`), at the same place. Allow twelve refreshes after loading a fixture so
   captures include a completed replay, not only the initial cold frame.
 - `0x0060D66C` is also the native training-HUD flush return. Restrict its
   corner placement to native draws; otherwise a replayed narration line

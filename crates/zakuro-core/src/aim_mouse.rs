@@ -1901,6 +1901,9 @@ pub struct AimMouse {
     /// the callers (USA) seen switching to the right eye in Single View
     /// that no Right Eye Pass skips, each logged once.
     right_eye_callers: Vec<u32>,
+    /// whether the game's last top frames drew the right eye, for the
+    /// presenter (single_view::right_eye_shown).
+    right_eye_drawn: single_view::RightEyeDrawn,
     /// how many times wider than the console's 5:3 the top screen shows,
     /// 1 for its own shape: the view is that much wider and the top
     /// screen's 2D that much narrower, so it shows the right shape stretched.
@@ -2013,6 +2016,7 @@ impl Default for AimMouse {
             pulled_back: None,
             solo_camera_back: None,
             right_eye_callers: Vec::new(),
+            right_eye_drawn: single_view::RightEyeDrawn::default(),
             screens: Vec::new(),
             lenses: Vec::new(),
             repair_lenses_until: 0,
