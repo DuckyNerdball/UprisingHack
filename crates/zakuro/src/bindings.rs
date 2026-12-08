@@ -35,6 +35,7 @@ pub enum Action {
     /// walks instead of dashing and sprinting. Keyboard only: a stick
     /// already leans as far as it is pushed.
     Walk,
+    Dodge,
     AimUp,
     AimDown,
     AimLeft,
@@ -75,12 +76,13 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 30] = [
+    pub const ALL: [Action; 31] = [
         Action::MoveUp,
         Action::MoveDown,
         Action::MoveLeft,
         Action::MoveRight,
         Action::Walk,
+        Action::Dodge,
         Action::AimUp,
         Action::AimDown,
         Action::AimLeft,
@@ -115,6 +117,7 @@ impl Action {
             Action::MoveLeft => "Move Left",
             Action::MoveRight => "Move Right",
             Action::Walk => "Walk (hold)",
+            Action::Dodge => "Dodge",
             Action::AimUp => "Aim Up",
             Action::AimDown => "Aim Down",
             Action::AimLeft => "Aim Left",
@@ -173,7 +176,7 @@ impl Action {
     pub fn section(self) -> Section {
         use Action::*;
         match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight | Walk => Section::Movement,
+            MoveUp | MoveDown | MoveLeft | MoveRight | Walk | Dodge => Section::Movement,
             AimUp | AimDown | AimLeft | AimRight | GyroAim => Section::Aim,
             Attack | UsePower | PreviousPower | NextPower | ChangeView | Pause => Section::Combat,
             VehicleAbility | ExitVehicle => Section::Vehicles,
@@ -197,7 +200,7 @@ impl Action {
     /// a Wheel Notch can tap it. All of them act in a battle.
     pub fn tap(self) -> bool {
         use Action::*;
-        matches!(self, PreviousPower | NextPower | UsePower | ChangeView | VehicleAbility | ExitVehicle | Pause)
+        matches!(self, Dodge | PreviousPower | NextPower | UsePower | ChangeView | VehicleAbility | ExitVehicle | Pause)
     }
 
     /// whether the action can take source at all, on its device.
@@ -435,6 +438,7 @@ impl Default for ActionBindings {
             (MoveLeft, vec![key(KeyCode::KeyA)]),
             (MoveRight, vec![key(KeyCode::KeyD)]),
             (Walk, vec![key(KeyCode::ShiftLeft)]),
+            (Dodge, vec![key(KeyCode::ControlLeft)]),
             (Attack, vec![Source::Mouse(MouseButton::Left), key(KeyCode::Space)]),
             (UsePower, vec![key(KeyCode::KeyE), Source::Mouse(MouseButton::Right)]),
             (PreviousPower, vec![key(KeyCode::ArrowLeft), Source::Wheel(Wheel::Up)]),
@@ -456,6 +460,7 @@ impl Default for ActionBindings {
             (ZoomOut, vec![key(KeyCode::KeyF)]),
         ];
         let controller = [
+            (Dodge, vec![pad(Button::South)]),
             (Attack, vec![pad(Button::RightTrigger2)]),
             (UsePower, vec![pad(Button::RightTrigger), pad(Button::DPadDown)]),
             (PreviousPower, vec![pad(Button::DPadLeft)]),
@@ -911,6 +916,21 @@ mod tests {
         let mut inputs = Inputs::default();
         inputs.press(&bindings, key(KeyCode::KeyS), Context::Screens);
         assert_eq!(inputs.held(&bindings, Context::Screens).circle, [0.0, -1.0]);
+    }
+
+    #[test]
+    fn dodge_loads_its_defaults_and_only_starts_once_per_press() {
+        let bindings: ActionBindings = toml::from_str("[controller]\nconfirm = [{ Pad = \"South\" }]\n").unwrap();
+        let south = Source::Pad(Button::South);
+        assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Dodge), &[Source::Key(KeyCode::ControlLeft)]);
+        assert_eq!(bindings.sources(Device::Controller, Action::Dodge), &[south]);
+        assert!(Action::Dodge.tap());
+
+        let mut inputs = Inputs::default();
+        assert_eq!(inputs.press(&bindings, south, Context::Gameplay), vec![Action::Dodge]);
+        assert!(inputs.press(&bindings, south, Context::Gameplay).is_empty());
+        inputs.release(south);
+        assert_eq!(inputs.press(&bindings, south, Context::Screens), vec![Action::Confirm]);
     }
 
     /// Walk is held in a battle only, and shortens a lean to its length,

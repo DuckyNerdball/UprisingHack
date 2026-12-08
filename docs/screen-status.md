@@ -76,7 +76,8 @@ touch screen beside the large top screen at the lower right. Launch with
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Settings Window | — | — | — | — | The Game tab has an Automatically recompile on startup checkbox. |
+| Frontend Menu | — | — | — | — | The keyboard and controller Movement sections have a Flick to Dash checkbox. |
+| Settings Window | — | — | — | — | The Game tab has an Automatically recompile on startup checkbox. Controls lists Dodge under Movement for keyboard and controller. |
 
 ## Not registered yet
 

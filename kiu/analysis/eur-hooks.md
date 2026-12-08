@@ -23,6 +23,10 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 
 | USA | EUR | Score | How | Use | Name | First reference |
 | 0x001ED480 | 0x001ED460 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:953` |
+| 0x004E36AC | 0x004E377C | 17/17 | in | code | AIR_REQUEST | `crates/zakuro-core/src/aim_mouse/dodge.rs:10` |
+| 0x004E375C | 0x004E382C | 17/17 | in | code | AIR_RETURN | `crates/zakuro-core/src/aim_mouse/dodge.rs:11` |
+| 0x004E3AE4 | 0x004E3BB4 | 17/17 | in | code | AIR_INPUT | `crates/zakuro-core/src/aim_mouse/dodge.rs:9` |
+| 0x0060FEF0 | 0x0061003C | 17/17 | in | code | LAND_FLICK | `crates/zakuro-core/src/aim_mouse/dodge.rs:8` |
 | 0x00A150F4 | 0x00A15378 | 17/17 | in | code | DRAW_QUIT | `crates/zakuro-core/src/aim_mouse.rs:1384` (+1) |
 | 0x00A18440 | 0x00A186C4 | 17/17 | in | code | QUIT_SITE | `crates/zakuro-core/src/aim_mouse.rs:1382` (+1) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -505,6 +509,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00A390EC | 0x00A39370 | 16/17, misses explained | in | test |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:4737` (+4) |
 | 0x00A390F0 | 0x00A39374 | 16/17, misses explained | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:77` (+1) |
 | 0x00A391E4 | 0x00A39468 | 17/17 | in | code | MENU_NO_TOUCH | `crates/zakuro-core/src/aim_mouse.rs:208` (+1) |
+| 0x00A41B40 | 0x00A41DC4 | 17/17 | in | code | LOCAL_PAD | `crates/zakuro-core/src/aim_mouse/dodge.rs:7` |
 | 0x00A4245C | 0x00A426E0 | 17/17 | in | code | INPUT_FRAME | `crates/zakuro-core/src/aim_mouse.rs:1523` (+2) |
 | 0x00AEAD80 | 0x00AEB000 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:27` |
 | 0x00B12218 | 0x00B12498 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1090` |

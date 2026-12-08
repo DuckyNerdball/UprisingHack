@@ -218,8 +218,11 @@ Battle (Pit's position at 0x14216514), state 1 the Chapter 8 Air Battle.
   dashed while running at full lean (speed 1.18 to 3.8-4.3), while walking
   at 0.5 and from a 0.3 lean, in the lean's direction (sideways gives the
   side dash). With no lean nothing happens.
-- Open (land): whether forced dashes tire Pit as flicks do; which of the
-  two pads feeds Pit; EUR/JPN addresses.
+- The local caller at 0x00A41B40 identifies the virtual pad for Pit and
+  passes the input ring format in r2. The hook uses the pad from this call
+  only when r2 selects the land format. At 0x0060FEF0, immediately after the
+  flick decision, it adds 0x800 to the return value and, when needed, writes
+  the processed lean and direction bits. Positive processed y is backward.
 
 Air (free-flight training state, Patrick's `%APPDATA%` slot 8): a flick
 only changes Pit's speed gradually. 0x0060F94C still returns 0x800, but the
@@ -248,7 +251,22 @@ Setting that byte to 1 in the air freezes Pit.
 - Open (air): whether the dodge gives invincibility; what [r5+0x80] is (a
   cooldown?); how long before a second dodge, and why a reversal 60 updates
   after one set no request; what +0x88 and +0xA4 change; EUR/JPN addresses
-  for 0x004E36AC and 0x004E3C20.
+  for 0x004E3C20.
+- The flight hook checks the same controller field at +0x80 as the reversal
+  handler. The controller is r5 in the handler and r4 at the request read.
+  The hook reads the native fire byte and remembers the last nonzero lean
+  after 0x004E3AE0. At 0x004E375C it restores the request byte and any
+  temporarily substituted wanted velocity after the game has copied it.
+
+The installed hook was traced from the on-foot Land Battle and free-flight
+training saves at 60 and 144 Hz. At each rate, 100 independent presses per
+case reached the native request once each while standing, walking and
+running on land, and while moving or neutral in the air. The directional
+traces include a simultaneous Movement press, both neutral fallbacks,
+held fire and a positive air reversal block. In the land trace, seeding
+the reserve at controller +0xCC near zero let both a natural flick and
+Dodge exhaust it and enter the game's StTired state, requested at
+0x005167F0. A further tap in that state produced no dash.
 
 ## Still to find
 

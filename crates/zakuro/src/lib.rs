@@ -1216,6 +1216,7 @@ const MAX_SKIPPED: u32 = 4;
 fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
     for action in started {
         match action {
+            bindings::Action::Dodge => mouse.dodge(frame),
             bindings::Action::UsePower => mouse.use_power(frame),
             bindings::Action::VehicleAbility => _ = mouse.use_vehicle(frame, false),
             bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
@@ -1805,6 +1806,7 @@ impl App {
             let menu_hover = std::env::var("ZAKURO_MENU_HOVER").map_or(true, |value| value != "0");
             let mut aim_mouse = zakuro_core::aim_mouse::AimMouse::new(hud_scale, false, portrait_scale, false, false, menu_hover);
             aim_mouse.native_unfinished_menus = !self.options.menu_editor;
+            aim_mouse.flick_to_dash = self.settings.pc.movement.flick_to_dash;
             // the bottom screen's parts on the top one, unless Dual Screen Mode shows both
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
@@ -2110,7 +2112,7 @@ impl App {
     }
 
     /// does what the actions a press started do outside the console's
-    /// buttons: a power, or a vehicle's ability or exit.
+    /// buttons: Dodge, Use Power, and the vehicle actions.
     fn do_actions(&mut self, started: Vec<bindings::Action>) {
         if let Some(game) = self.game.as_mut() {
             let frame = game.system.frames;
@@ -2616,6 +2618,7 @@ impl App {
                 game.system.set_slider_3d(slider);
             }
             if let Some(mouse) = game.system.aim_mouse.as_mut() {
+                mouse.flick_to_dash = self.settings.pc.movement.flick_to_dash;
                 let shown = &self.settings.pc.presentation;
                 mouse.hud_scale = shown.hud_scale;
                 mouse.portrait_scale = shown.portrait_scale;

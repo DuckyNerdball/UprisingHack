@@ -290,6 +290,7 @@ impl System {
         // between, start again
         if let Some(mouse) = &mut self.aim_mouse {
             mouse.reset_menu_after_load();
+            mouse.reset_dodge_after_load();
             mouse.forget_lenses_after_load(self.frames);
         }
         // and the generated Rows' bodies are where the state has them
