@@ -663,9 +663,9 @@ void main() {
         textures[3] = procedural(set == 0u ? in_texcoords01.xy : (set == 1u ? in_texcoords01.zw : in_texcoord2));
     }
 
-    // w/o fragment lighting the primary fragment color is the vertex color and there's no specular term
-    vec4 fragment_primary = primary;
-    vec4 fragment_secondary = vec4(0.0, 0.0, 0.0, 1.0);
+    // w/o fragment lighting both fragment colors are zero, alpha too, as Citra and Azahar have them
+    vec4 fragment_primary = vec4(0.0);
+    vec4 fragment_secondary = vec4(0.0);
     if (LIGHTING != 0u) {
         shade(textures, fragment_primary, fragment_secondary);
     }

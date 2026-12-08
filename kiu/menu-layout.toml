@@ -4512,6 +4512,48 @@ size = [
 ]
 scale = "Fixed"
 
+[[screens.layers]]
+key = "row5"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    128.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row6"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    155.0,
+]
+size = [
+    268.0,
+    30.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "scrollbar"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    149.0,
+    20.0,
+]
+size = [
+    14.0,
+    162.0,
+]
+scale = "Fixed"
+
 [[screens]]
 screen = "Fiend's Cauldron"
 
