@@ -1,6 +1,7 @@
 //! PICA200 GPU emulation
 
 pub mod backend;
+pub mod backdrop;
 pub mod blend;
 #[cfg(feature = "vulkan")]
 mod device;
@@ -25,7 +26,7 @@ pub mod texture;
 use format::ColorFormat;
 pub use interpolation::Matches;
 use registers::*;
-pub use backend::{layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, PresentMode, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+pub use backend::{eye_point, layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, PresentMode, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
 pub use device::SharedDevice;

@@ -2014,6 +2014,15 @@ impl App {
         if code == KeyCode::KeyM && !event.repeat && !self.settings.keys.binds(KeyCode::KeyM) && (to_game || !pressed) {
             self.blow(pressed);
         }
+        // Delete on File Select opens the native "Delete this file?" Dialog for the outlined book
+        if pressed && !event.repeat && code == KeyCode::Delete && to_game {
+            if let Some(game) = self.game.as_mut() {
+                let frame = game.system.frames;
+                if let Some(mouse) = game.system.aim_mouse.as_mut() {
+                    mouse.request_file_delete(frame);
+                }
+            }
+        }
         if self.keyboard.acting() {
             // letting go always gets through, so that no action stays held
             if (to_game && !event.repeat) || !pressed {
@@ -2375,7 +2384,9 @@ impl App {
         }
         let Some(window) = &self.window else { return };
         let size = window.inner_size();
-        let (top, bottom) = layout(size.width, size.height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale);
+        // in side by side or top and bottom, the pointer over either eye's half
+        let (width, height, cursor) = self.eye_cursor(size);
+        let (top, bottom) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale);
         if top.is_none() {
             if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                 mouse.clear_menus_top_pointer();
@@ -2383,8 +2394,8 @@ impl App {
         }
         let orbit = self.settings.pc.aim.idol_view_sensitivity;
         let top_pointer = top.and_then(|top| {
-            let x = (self.cursor.0 - top.x) / top.width * 400.0;
-            let y = (self.cursor.1 - top.y) / top.height * 240.0;
+            let x = (cursor.0 - top.x) / top.width * 400.0;
+            let y = (cursor.1 - top.y) / top.height * 240.0;
             let game = self.game.as_mut()?;
             let frames = game.system.frames;
             let mouse = game.system.aim_mouse.as_mut()?;
@@ -2401,8 +2412,8 @@ impl App {
         let pointer = top_pointer.or_else(|| {
             if top_dragging { return None; }
             let bottom = bottom?;
-            let x = (self.cursor.0 - bottom.x) / bottom.width * 320.0;
-            let y = (self.cursor.1 - bottom.y) / bottom.height * 240.0;
+            let x = (cursor.0 - bottom.x) / bottom.width * 320.0;
+            let y = (cursor.1 - bottom.y) / bottom.height * 240.0;
             ((0.0..320.0).contains(&x) && (0.0..240.0).contains(&y)).then_some((x, y))
         });
         let pointer = pointer.filter(|_| !self.pointer_taken(false));
@@ -2419,6 +2430,14 @@ impl App {
         self.keyboard.touch(touch.map(|(x, y)| (x.clamp(0.0, 319.0) as u16, y.clamp(0.0, 239.0) as u16)));
     }
 
+    /// the window size each eye's screens are laid out in, and the cursor
+    /// in that layout: side by side and top and bottom lay each eye out in
+    /// its half, so either half takes the pointer.
+    fn eye_cursor(&self, size: winit::dpi::PhysicalSize<u32>) -> (u32, u32, (f32, f32)) {
+        let (width, height, x, y) = zakuro_gpu::eye_point(self.active.stereo.mode(), size.width, size.height, self.cursor.0, self.cursor.1);
+        (width, height, (x, y))
+    }
+
     /// tilts the console while the right button is held, toward where the
     /// pointer went and by how far, as Citra's motion emulation does,
     /// which titles were tried with. letting go stands it upright again.
@@ -2427,9 +2446,10 @@ impl App {
     fn idol_pan(&mut self, pressed: bool) -> bool {
         let Some(window) = &self.window else { return false };
         let size = window.inner_size();
-        let (Some(top), _) = layout(size.width, size.height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale) else { return false };
-        let x = (self.cursor.0 - top.x) / top.width * 400.0;
-        let y = (self.cursor.1 - top.y) / top.height * 240.0;
+        let (width, height, cursor) = self.eye_cursor(size);
+        let (Some(top), _) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale) else { return false };
+        let x = (cursor.0 - top.x) / top.width * 400.0;
+        let y = (cursor.1 - top.y) / top.height * 240.0;
         let Some(game) = self.game.as_mut() else { return false };
         let frames = game.system.frames;
         game.system.aim_mouse.as_mut().is_some_and(|mouse| mouse.idol_view_pan(frames, x, y, pressed))
@@ -4785,15 +4805,18 @@ mod tests {
             }
         }
         let mut moved = Vec::new();
+        // Controls gained 11 generated rows (MenOptionControlBt0010..=0020) after its 9 native Controls (0..9).
+        let shift = |screen, part| if screen == 5 && part >= 9 { part + 11 } else { part };
         for layer in &old.layers {
-            let &(.., rule) = scripted.overrides.iter().find(|&&(screen, part, _)| (screen, part) == (layer.screen, layer.part))
+            let part = shift(layer.screen, layer.part);
+            let &(.., rule) = scripted.overrides.iter().find(|&&(screen, kept, _)| (screen, kept) == (layer.screen, part))
                 .unwrap_or_else(|| panic!("Screen {} layer {} lost its edit", layer.screen, layer.part));
             assert!(close(rule.resolve(400.0), layer.to), "Screen {} layer {}: {:?} is not {:?} at 400", layer.screen, layer.part, rule.resolve(400.0), layer.to);
             for width in [240.0 * 16.0 / 9.0, 560.0, 853.0] {
                 let (now, was) = (rule.resolve(width), zakuro_core::aim_mouse::seat_override(layer.to, width));
                 let most = now.iter().zip(was).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
                 let screen = zakuro_core::aim_mouse::scripted_screen_name(layer.screen).unwrap_or("?");
-                let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, layer.part).unwrap_or_default();
+                let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, part).unwrap_or_default();
                 if most > 0.05 {
                     moved.push(format!("{screen} | {key} | {:.0} | {} {} | {} | was x {:.1} w {:.1} → now x {:.1} w {:.1} (Δ {most:.1})",
                         width, rule.role.name(), rule.anchor.name(), rule.scale.name(), was[0], was[2], now[0], now[2]));
@@ -4824,7 +4847,9 @@ mod tests {
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.clone()));
         let mut orders = scripted.orders.clone();
-        let mut old_orders: Vec<_> = old.orders.iter().map(|order| (order.screen, order.parts.clone())).collect();
+        let mut old_orders: Vec<_> = old.orders.iter()
+            .map(|order| (order.screen, order.parts.iter().map(|&p| shift(order.screen, p)).collect::<Vec<_>>()))
+            .collect();
         orders.sort();
         old_orders.sort();
         assert_eq!(orders, old_orders);

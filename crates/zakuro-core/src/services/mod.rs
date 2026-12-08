@@ -461,4 +461,53 @@ pub(crate) mod tests {
         system.memory.read_bytes(page + 0xC00, &mut answer);
         assert_eq!(answer, mii_selector::result());
     }
+
+    /// IsRegistered reports a specific library applet as registered only while
+    /// it is prepared or running, so titles like KIU call PrepareToStartLibraryApplet
+    /// before SendParameter(SIGNAL_REQUEST) instead of deadlocking.
+    #[test]
+    fn library_applet_is_registered_only_when_prepared() {
+        use crate::kernel::ipc::Descriptor;
+        use zakuro_common::memory_map::TLS_IPC_STATIC_BUFFERS;
+
+        let (mut system, buffer) = system_with_thread();
+        let tls = system.kernel.current().unwrap().tls;
+        let page = tls & !0xFFF;
+        let apt = || Target::service("APT:U".into(), 0);
+        let word = |value: u32| value.to_le_bytes();
+        system.memory.write_bytes(tls + TLS_IPC_STATIC_BUFFERS, &word(Descriptor::static_buffer(0x100, 0)));
+        system.memory.write_bytes(tls + TLS_IPC_STATIC_BUFFERS + 4, &word(page + 0xC00));
+
+        let is_registered = |system: &mut System, id: u32| -> u32 {
+            buffer.set(&mut system.memory, 0, Header::new(0x0009, 1, 0).0);
+            buffer.set(&mut system.memory, 1, id);
+            handle_request(system, apt());
+            buffer.get(&mut system.memory, 2)
+        };
+
+        assert_eq!(is_registered(&mut system, 0x300), 1, "application stays registered");
+        assert_eq!(is_registered(&mut system, 0x101), 1, "home menu stays registered");
+        assert_eq!(is_registered(&mut system, 0x400), 0, "no library applet prepared yet");
+        assert_eq!(is_registered(&mut system, 0x402), 0, "Mii selector not prepared yet");
+
+        // PrepareToStartLibraryApplet(0x402)
+        buffer.set(&mut system.memory, 0, Header::new(0x0018, 1, 0).0);
+        buffer.set(&mut system.memory, 1, 0x402);
+        handle_request(&mut system, apt());
+
+        assert_eq!(is_registered(&mut system, 0x400), 1);
+        assert_eq!(is_registered(&mut system, 0x402), 1);
+        assert_eq!(is_registered(&mut system, 0x406), 0, "other library applets are not prepared");
+
+        // StartLibraryApplet(0x402) closes immediately and clears library_applet
+        buffer.set(&mut system.memory, 0, Header::new(0x001E, 2, 4).0);
+        for (i, value) in [0x402, 0x104, 0, 0, Descriptor::static_buffer(0x104, 0), page + 0x800]
+            .into_iter()
+            .enumerate()
+        {
+            buffer.set(&mut system.memory, i as u32 + 1, value);
+        }
+        handle_request(&mut system, apt());
+        assert_eq!(is_registered(&mut system, 0x402), 0, "unregistered again after exit");
+    }
 }
