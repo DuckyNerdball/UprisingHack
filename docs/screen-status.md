@@ -27,7 +27,7 @@ touch screen beside the large top screen at the lower right. Launch with
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Pause | ✅ | ✅ | ✅ | ? | Sixteen Layers with rules (ADR 0019 step 5), placed as before at every width; edited in the one Menu editor window. |
+| Pause | ✅ | ✅ | ✅ | ? | Solo More Controls opens Controls, Menu Visibility and Presentation. Controls keeps the native Rows and Motion Control. The display Rows share their values with the title-screen More Controls. Back returns to the selected category. The List shows up to six Rows and keeps Back fixed. Pause Layers, including the scrollbar, are available in the Layout Editor. Battle HUD Rows apply to both screen modes. Hearts also follows the game's HUD visibility. Upper subtitles draw once with Score Display on or off. |
 | Retreat Dialog | ✅ | ✅ | ✅ | ? | Its own `DialogRules`, two Layers with rules (ADR 0019 step 5); moved No click checked on `trace/s5.state`. |
 | Midstage Loading | ✅ | — | — | ✅ | No Controls. Four Layers with rules (ADR 0019 step 5), apart by default; Midstage Progress 4 px off the left edge below 418 wide. |
 | Control Configuration | ☐ | ? | ◐ | ☐ | No `ScreenId`; Step 1 has input hooks only. |
@@ -38,10 +38,10 @@ touch screen beside the large top screen at the lower right. Launch with
 | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | Board and backdrop are separate layers. Delete Data Dialog (`MenCmnWindowBt0000`) and controller chord overlay (`MenSelfileBt0100`) render cleanly on top; keyboard `Delete` on an outlined populated book opens `"Delete this file?"` directly. |
 | Chapter Select | ✅ | ✅ | ✅ | ✅ | The keyboard or controller binding shown in the Gear Hint strip opens Armory — Gear. Rows in one row; wheel glides it; keys pull it back to the Outline. #53, the band and words as Layer rules and the rest a List Driver (ADR 0019 step 5): rainbow band across the window with "Chapter XX" (and a cleared chapter's laurels) over the title, both centred at 0.8 size; picture from the List's left edge, records ending at its right edge level with the picture's middle, every glyph of a cleared chapter's third line shown, on a grey card from just above the picture to below it. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. With the generated shared font, the GPU draws its glyph outlines at four times the texture resolution. |
-| Main Menu | ✅ | ✅ | ✅ | ? | StreetPass/Together/AR out of scope. |
+| Main Menu | ✅ | ✅ | ✅ | ? | Page title and Silhouette follow the Cursor across the main Controls. StreetPass, Together and AR destinations are out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
-| Controls | ✅ | ✅ | ✅ | ? | |
+| Controls | ✅ | ✅ | ✅ | ? | More Controls includes Show FPS, and Darkshade's Rows after Autofire with his art: Motion Control (the gyro), then Autosave, Health, Score, Battery and View Display (the battle HUD, also in the PC settings), then the port's Portraits, Special Orb, Powers and Hearts (the bottom screen's battle UI, Hearts the intensity and hearts box beside the chapter title on either screen, also in the PC settings; labeled in the game's own lettering from a USA or European English dump, and left out with any other). Each added Row has its own hint, added at launch to the stock messages of all six languages: Darkshade's descriptions for his, the port's own lines for the rest (a modded message archive keeps the source Row's hint). More Controls shows four Rows at a time when it overflows. Room for them comes from Darkshade's menu memory repair, ported, and past it the menus' parent account's spare capacity. The Outline follows pad and keyboard navigation. The wheel and scrollbar move the List, with Try It! below it. |
 | Reticle/Camera | ☐ | ✅ | ✅ | ☐ | No layers. |
 | Subtitles | ☐ | ✅ | ✅ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | |

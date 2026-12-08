@@ -13,6 +13,12 @@ pub mod layer_rule;
 pub mod layout_check;
 mod command_lists;
 mod menu_top;
+mod pause_settings;
+mod generated_rows;
+mod hud_display;
+mod menu_memory;
+pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
+pub use generated_rows::RowSettings;
 mod screen_transform;
 mod script_fades;
 pub mod single_view;
@@ -64,13 +70,18 @@ pub fn kid_icarus(program_id: u64) -> bool {
 /// into the same VRAM at its own size, 240 by 320, which is kept.
 pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1800_0000, dimensions: 0x011F_F100 };
 
+/// The shared interpreter stops, plus the Pause settings stops.
+pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
+    PLACES.into_iter().chain(pause_settings::PLACES)
+}
+
 /// the places below, which the interpreter has to run for it to stop at
 /// them: every function whose code takes one in runs in it, the rest of the
 /// game stays recompiled. one place a function does, the pause menu's top
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 169] = [
+pub const PLACES: [u32; 196] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -185,6 +196,14 @@ pub const PLACES: [u32; 169] = [
     0x002B75E4, 0x002B7638, 0x002B7688, 0x002B76E0,
     0x001C66CC,
     variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
+    generated_rows::BODY_FOUND, generated_rows::REDRAWN,
+    generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
+    hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
+    hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
+    hud_display::PLACES[8], hud_display::PLACES[9],
+    menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
+    menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
+    menu_memory::PLACES[10],
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -1749,6 +1768,7 @@ pub struct AimMouse {
     /// whether the pause screen drawing now is its first page, with Resume
     /// and Retreat, rather than an Options page: its dimming says which.
     pause_first_page: bool,
+    pause_settings: pause_settings::PauseSettings,
     /// the frame the top screen's battle UI was last drawn in, which it is
     /// in every frame of a battle and in no menu's.
     battle_drawn: Option<u64>,
@@ -1813,6 +1833,13 @@ pub struct AimMouse {
     /// screen. while set, the game applies that scheme whatever the save
     /// says, and Step 1's face buttons card cannot be chosen.
     pub circle_pad_only: bool,
+    /// the port's settings the generated Rows show (`generated_rows`)
+    pub row_settings: RowSettings,
+    /// whether the game changed `row_settings` since the frontend took them
+    row_settings_changed: bool,
+    /// each generated Row's body in the shown menu, by its hash
+    generated_bodies: Vec<(u32, u32, u32)>,
+    row_call: Option<generated_rows::RowCall>,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1923,6 +1950,7 @@ impl Default for AimMouse {
             edges_drawn: None,
             pause_drawn: [None; PAUSE_PARTS],
             pause_first_page: true,
+            pause_settings: pause_settings::PauseSettings::default(),
             battle_drawn: None,
             cauldron_on_top: false,
             cauldron_backdrop: None,
@@ -1947,6 +1975,10 @@ impl Default for AimMouse {
             vehicle_requested: None,
             menu_hover: false,
             circle_pad_only: true,
+            row_settings: RowSettings::default(),
+            row_settings_changed: false,
+            generated_bodies: Vec::new(),
+            row_call: None,
             controls_call: None,
             menus_on_top: true,
             native_unfinished_menus: false,
@@ -2088,6 +2120,7 @@ impl AimMouse {
     pub fn cancel_menu_touch(&mut self) {
         self.menu_top.blocked |= self.menu_button_down;
         self.menu_top.grab = None;
+        self.cancel_controls_scroll();
         self.menu_button_down = false;
         self.pointer = None;
         self.menu_looked = None;
@@ -2100,8 +2133,17 @@ impl AimMouse {
     /// Wheel amounts in rows/columns, positive down/right. Never touch
     /// or activate an item, and never carry a wheel gesture into a battle.
     pub fn scroll_menu(&mut self, frame: u64, delta: [f32; 2]) -> bool {
+        if !self.captured && !self.menu_button_down && self.pause_settings.scrollable(frame) {
+            let point = self.pointer.and_then(|(x, y)| self.pause_menu_touch(frame, x, y));
+            if self.pause_settings.scroll(point, delta[1]) {
+                return true;
+            }
+        }
         let Some((index, object, seen)) = self.menu_screen else { return false };
         if delta[1].is_finite() && delta[1] != 0.0 && !self.captured && self.idol_view_wheel(frame, delta[1]) { return true; }
+        if index == 5 && !self.captured && !self.menu_button_down && self.menu_hover && self.scroll_controls(frame, delta[1]) {
+            return true;
+        }
         // Chapter Select's row scrolls by itself, with no game call
         if index == 1 && frame <= seen + self.menu_age() && self.menu_hover && !self.captured
             && delta.iter().all(|value| value.is_finite()) {
@@ -2200,6 +2242,19 @@ impl AimMouse {
 
     pub fn set_pause_rules(&mut self, rules: PauseRules) {
         self.transform.set_pause_rules(rules);
+    }
+
+    /// the generated Rows' settings, when the game changed them since the
+    /// last call: the frontend saves them, and otherwise sets
+    /// `row_settings` from its own.
+    pub fn take_changed_row_settings(&mut self) -> Option<RowSettings> {
+        std::mem::take(&mut self.row_settings_changed).then_some(self.row_settings)
+    }
+
+    /// each generated Row's hash, body and name record, as setup or a
+    /// loaded state's walk found them
+    pub fn generated_row_bodies(&self) -> &[(u32, u32, u32)] {
+        &self.generated_bodies
     }
 
     /// keeps that a Pause part was drawn in `frame`, over `bounds`, with
@@ -2704,9 +2759,15 @@ impl AimMouse {
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
     let pc = region::usa(system, pc);
+    if pause_settings::apply(system, pc) {
+        return;
+    }
     dodge::apply(system, pc);
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
+    generated_rows::apply(system, pc);
+    hud_display::apply(system, pc);
+    menu_memory::apply(system, pc);
     match pc {
         SOLO_CAMERA => {
             let object = system.cpu.regs[0];
@@ -2749,7 +2810,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
         }
         SPRITE_FLUSH => {
-            if region::usa(system, system.cpu.regs[14]) == SCORE_FLUSH_CALLER {
+            let caller = region::usa(system, system.cpu.regs[14]);
+            if caller == pause_settings::BAND_FLUSH {
+                pause_settings::draw_scrollbar(system);
+            }
+            if caller == SCORE_FLUSH_CALLER {
                 let context = system.cpu.regs[0];
                 if let Some(aim_mouse) = &mut system.aim_mouse {
                     aim_mouse.context = Some(context);
@@ -2775,6 +2840,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         PAUSE_KEY => pause_key(system),
         PAUSE_TOUCH => {
+            if system.cpu.regs[8] == 0 {
+                if let Some(mouse) = system.aim_mouse.as_mut() {
+                    mouse.pause_settings.release_scrollbar();
+                }
+            }
             keep_circle_pad_choice(system);
             hover_pause(system);
         }
@@ -2785,7 +2855,12 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                 system.cpu.regs[1] = 0;
             }
         }
-        PAUSE_INPUT_DONE => hovered_pause(system),
+        PAUSE_INPUT_DONE => {
+            hovered_pause(system);
+            // The early exits reach here without putting the Pause object in r9.
+            let pause = system.cpu.regs[4] + 0x243C;
+            pause_settings::update(system, pause);
+        }
         PAUSE_TOUCHES | OPTIONS_TOUCHES | PAUSE_OPTION_FOUND | OPTIONS_OPTION_FOUND => {
             if let Some(hovering) = system.aim_mouse.as_mut().and_then(|aim_mouse| aim_mouse.hovering.as_mut()) {
                 hovering.looked = true;
@@ -3242,6 +3317,7 @@ fn special_command(system: &mut System, panel: u32) -> bool {
 /// the mouse moves over it.
 fn pause_key(system: &mut System) {
     let pause = system.cpu.regs[9];
+    pause_settings::update(system, pause);
     let key = system.cpu.regs[5] as i32;
     let cursor = read_word(system, pause + PAUSE_CURSOR) as i32;
     let frame = system.frames;
@@ -4073,6 +4149,15 @@ fn outline_menu(system: &mut System, pc: u32) {
         next_menu_call(system, index, object, at);
         return;
     }
+    // a generated Row has no place of its own on the bottom screen, where
+    // the hit test looks: the Row the pointer is over on top is it
+    if let Some(found) = generated_rows::hovered(aim_mouse).filter(|_| screen.id == screen_transform::Screen::Controls) {
+        aim_mouse.menu_part = Some(found);
+        let calls = outline_controls(system, object, found).unwrap_or_default();
+        system.aim_mouse.as_mut().unwrap().menu_calls = calls;
+        next_menu_call(system, index, object, at);
+        return;
+    }
     aim_mouse.menu_part = None;
     let mut record = [0u8; 0x18];
     record[0x10..0x14].copy_from_slice(&x.to_le_bytes());
@@ -4590,14 +4675,20 @@ fn model_name(system: &mut System, model: u32) -> String {
 /// bottom pass drew, whether there was one. Keep the calls for both eyes;
 /// the next bottom pass clears them before recording its visible elements.
 fn start_mirrored(system: &mut System, from: usize) -> bool {
-    let Some(aim_mouse) = &mut system.aim_mouse else { return false };
+    let Some(aim_mouse) = &system.aim_mouse else { return false };
     if !aim_mouse.mirror_bottom {
         return false;
     }
-    for index in from..MIRRORED.len() {
-        let Some(kept) = aim_mouse.recorded[index].filter(|kept| kept.for_pass(aim_mouse.extras_pass) && Some(kept.call.regs[1]) == aim_mouse.context) else { continue };
-        log::trace!("battle extras replay {} pass {}", index, aim_mouse.extras_pass);
+    let pass = aim_mouse.extras_pass;
+    let context = aim_mouse.context;
+    let recorded_calls = aim_mouse.recorded;
+    for (index, kept) in recorded_calls.into_iter().enumerate().skip(from) {
+        let Some(kept) = kept.filter(|kept| kept.for_pass(pass) && Some(kept.call.regs[1]) == context) else { continue };
         let recorded = kept.call;
+        if !hud_display::replay_visible(system, recorded) {
+            continue;
+        }
+        log::trace!("battle extras replay {} pass {}", index, pass);
         // These draw routines inherit the bottom pass's material selectors.
         // Restore them around each call and explicitly bind them on top.
         let mut moved = Vec::new();
@@ -4642,7 +4733,10 @@ fn context(system: &System) -> Option<u32> {
 
 /// starts drawing the portraits on the top screen, whether it did.
 fn start_portraits(system: &mut System) -> bool {
-    let scale = system.aim_mouse.as_ref().map_or(0.0, |aim_mouse| aim_mouse.portrait_scale);
+    // hidden (the Portraits Row), as on the bottom screen
+    let scale = system.aim_mouse.as_ref()
+        .filter(|aim_mouse| aim_mouse.row_settings.portraits)
+        .map_or(0.0, |aim_mouse| aim_mouse.portrait_scale);
     let Some(context) = context(system).filter(|_| scale > 0.0) else { return false };
     let mut pointer = [0u8; 4];
     system.memory.read_bytes(context + PORTRAITS, &mut pointer);
@@ -5056,16 +5150,20 @@ fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
             QuadRole::Corner
         } else if buttons {
             if by_right { QuadRole::RightButton } else { QuadRole::LeftButton }
+        } else if caller == pause_settings::BAND_FLUSH && left >= pause_settings::SCROLLBAR_LEFT {
+            QuadRole::Scrollbar
         } else if caller == PAUSE_BACK {
             QuadRole::Back
         } else if PAUSE_LOOT.contains(&caller) {
             QuadRole::Loot
+        } else if let Some(slot) = aim_mouse.pause_settings.drawing_slot {
+            QuadRole::ROWS[slot]
         } else if PAUSE_ROW.contains(&caller) {
             if first_page {
                 QuadRole::OptionsButton
             } else {
                 let row = ((top + bottom) * 0.5 - OPTIONS_ROWS_TOP) / ROW_STEP;
-                QuadRole::ROWS[(row.max(0.0) as usize).min(QuadRole::ROWS.len() - 1)]
+                QuadRole::ROWS[(row.max(0.0) as usize).min(3)]
             }
         } else {
             QuadRole::Center
@@ -5201,8 +5299,10 @@ fn top_hud(system: &System, caller: u32) -> bool {
 /// own middle when they are by none, like a marker on an enemy.
 fn shrink_hud(system: &mut System) {
     // The console status pass flushes the battery sprite separately from
-    // the scene's menu models. Remove it before any widescreen transform.
-    if region::usa(system, system.cpu.regs[14]) == 0x00725828 {
+    // the scene's menu models. Remove it before any widescreen transform,
+    // unless Battery Display shows it (`hud_display`).
+    let battery = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.row_settings.battery);
+    if !battery && region::usa(system, system.cpu.regs[14]) == 0x00725828 {
         if let Some((at, quads)) = flushed_quads(system) {
             let kept: Vec<u8> = quads.chunks_exact(0x60).filter(|quad| {
                 !(0..4).all(|corner| {
@@ -5820,14 +5920,17 @@ mod tests {
             hide_subtitles(&mut system);
             assert_eq!(system.cpu.regs[15] == back, skipped, "flags {flags:X}, one screen {one_screen}, message {message:08X}");
         }
-        // the game's own large top-screen line (Upper) is always skipped, other messages drawn
-        for (message, skipped) in [(context + NARRATION, true), (context + 0x100, false)] {
-            system.cpu.regs[0] = message;
-            system.cpu.regs[1] = context;
-            system.cpu.regs[14] = back;
-            system.cpu.regs[15] = DRAW_MESSAGE_LINE_TOP;
-            hide_top_subtitles(&mut system);
-            assert_eq!(system.cpu.regs[15] == back, skipped, "top, message {message:08X}");
+        // The native Upper draw must reach the subtitle hook in either Score Display state.
+        for score in [true, false] {
+            system.aim_mouse.as_mut().unwrap().row_settings.score = score;
+            for (message, skipped) in [(context + NARRATION, true), (context + 0x100, false)] {
+                system.cpu.regs[0] = message;
+                system.cpu.regs[1] = context;
+                system.cpu.regs[14] = back;
+                system.cpu.regs[15] = DRAW_MESSAGE_LINE_TOP;
+                apply(&mut system, DRAW_MESSAGE_LINE_TOP);
+                assert_eq!(system.cpu.regs[15] == back, skipped, "top, score {score}, message {message:08X}");
+            }
         }
         // the port's own copy is never skipped
         system.memory.write_bytes(save + SAVE_SUBTITLES, &0x400u32.to_le_bytes());
