@@ -202,9 +202,11 @@ impl TexEnv {
                 let pick = |source: Source| -> [f32; 4] {
                     match source {
                         Source::PrimaryColor => primary,
-                        Source::PrimaryFragmentColor => fragment.map_or(primary, |(diffuse, _)| diffuse),
-                        // w/o fragment lighting there's no specular term
-                        Source::SecondaryFragmentColor => fragment.map_or([0.0, 0.0, 0.0, 1.0], |(_, specular)| specular),
+                        // w/o fragment lighting both fragment colors are zero, alpha too, as Citra and
+                        // Azahar have them: Chapter 9's whiteout box adds its primary fragment color
+                        // over the false credits, and the vertex color in its place hid them under white
+                        Source::PrimaryFragmentColor => fragment.map_or([0.0; 4], |(diffuse, _)| diffuse),
+                        Source::SecondaryFragmentColor => fragment.map_or([0.0; 4], |(_, specular)| specular),
                         Source::Texture(unit) => textures[unit.min(3)],
                         Source::PreviousBuffer => buffer,
                         Source::Constant => stage.constant,
@@ -384,6 +386,21 @@ mod tests {
         assert!((out[1] - 0.25).abs() < 1e-5, "green was {}", out[1]);
         assert!((out[2] - 0.0).abs() < 1e-5, "blue was {}", out[2]);
         assert!((out[3] - 0.5).abs() < 1e-5, "alpha was {}", out[3]);
+    }
+
+    /// w/o fragment lighting the fragment colors read zero, not the vertex color: Chapter 9's whiteout box
+    /// adds its primary fragment color over the false credits
+    #[test]
+    fn unlit_fragment_colors_are_zero() {
+        let mut registers = vec![0u32; 0x300];
+        for (index, base) in STAGE_REGISTERS.iter().enumerate() {
+            // the first stage adds the primary and secondary fragment colors, the rest pass it along
+            registers[*base] = if index == 0 { 0x0002_0021 } else { 0x000F_000F };
+            registers[base + 2] = if index == 0 { 0x0000_0002 } else { 0x0000_0000 };
+        }
+        let env = TexEnv::read(&registers);
+        let out = env.apply([1.0; 4], [[1.0; 4]; 4], None);
+        assert_eq!(out, [0.0; 4]);
     }
 
     /// a stage set to Replace from the vertex color has to leave it alone, that's what an untextured draw sets up,

@@ -2008,6 +2008,15 @@ impl App {
         if code == KeyCode::KeyM && !event.repeat && !self.settings.keys.binds(KeyCode::KeyM) && (to_game || !pressed) {
             self.blow(pressed);
         }
+        // Delete on File Select opens the native "Delete this file?" Dialog for the outlined book
+        if pressed && !event.repeat && code == KeyCode::Delete && to_game {
+            if let Some(game) = self.game.as_mut() {
+                let frame = game.system.frames;
+                if let Some(mouse) = game.system.aim_mouse.as_mut() {
+                    mouse.request_file_delete(frame);
+                }
+            }
+        }
         if self.keyboard.acting() {
             // letting go always gets through, so that no action stays held
             if (to_game && !event.repeat) || !pressed {

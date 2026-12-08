@@ -409,6 +409,11 @@ fn main() {
                 system.aim_mouse.get_or_insert_with(Default::default).use_power(frame);
                 println!("  [{frame}] power key");
             }
+            "filedelete" => {
+                let frame = system.frames;
+                system.aim_mouse.get_or_insert_with(Default::default).request_file_delete(frame);
+                println!("  [{frame}] file delete key");
+            }
             "fov" => system.aim_mouse.get_or_insert_with(Default::default).field_of_view = float(1),
             "camdist" => system.aim_mouse.get_or_insert_with(Default::default).land_camera_distance = float(1),
             "overclock" => system.cpu.overclock = num(1).max(1),

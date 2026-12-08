@@ -70,7 +70,7 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 166] = [
+pub const PLACES: [u32; 169] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -125,6 +125,9 @@ pub const PLACES: [u32; 166] = [
     menu_top::FONT_DRAWN,
     command_lists::CLEAR_COMMAND_LIST,
     script_fades::CLEAR_WORKS,
+    PROFILE_NOTICE,
+    FILE_DELETE_CHECK,
+    FILE_DELETE_CHORD_DONE,
     CAMERA_CALL,
     RIGHT_EYE_LAYER,
     single_view::EYE_SWITCH,
@@ -1794,6 +1797,11 @@ pub struct AimMouse {
     power_requested: Option<u64>,
     dodge: dodge::Dodge,
     pub flick_to_dash: bool,
+    /// the frame keyboard Delete was pressed in, to open File Select's native
+    /// Delete Data confirmation Dialog when a populated book is outlined.
+    file_delete_requested: Option<u64>,
+    /// skip File Select's 5-button chord after a keyboard Delete trigger.
+    file_delete_skip_chord: bool,
     vehicle_available: Option<u64>,
     vehicle_requested: Option<(u64, u32)>,
     /// whether the mouse over a menu's options lights the one under it, as
@@ -1933,6 +1941,8 @@ impl Default for AimMouse {
             power_requested: None,
             dodge: dodge::Dodge::default(),
             flick_to_dash: true,
+            file_delete_requested: None,
+            file_delete_skip_chord: false,
             vehicle_available: None,
             vehicle_requested: None,
             menu_hover: false,
@@ -2713,8 +2723,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
         }
         AIM_OWNERSHIP => {
+            let aim = system.cpu.regs[4];
+            let local = system.cpu.regs[0] == 0
+                || chapter_18_camera_aim(system, aim, system.cpu.regs[5]);
             if let Some(mouse) = &mut system.aim_mouse {
-                mouse.local_aim = (system.cpu.regs[0] == 0).then_some(system.cpu.regs[4]);
+                mouse.local_aim = local.then_some(aim);
             }
         }
         PITCH_LIMITS => widen_pitch(system),
@@ -2811,6 +2824,9 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         menu_top::BOTTOM_TRANSLUCENT => menu_top::bottom_translucent(system),
         command_lists::CLEAR_COMMAND_LIST => command_lists::make_room(system),
         script_fades::CLEAR_WORKS => script_fades::finish_fade(system),
+        PROFILE_NOTICE => skip_profile_notices(system),
+        FILE_DELETE_CHECK => check_file_delete(system),
+        FILE_DELETE_CHORD_DONE => finish_file_delete_chord(system),
         variable_step::UPDATES => variable_step::count_updates(system),
         variable_step::STEP => variable_step::set_step(system),
         variable_step::SECONDS => variable_step::set_seconds(system),
@@ -2972,6 +2988,8 @@ fn widen_view(system: &mut System) {
         return;
     }
     let wanted = given * aim_mouse.widen;
+    // Chapter 9's false credits roll over a plane as wide as 5:3 (see zakuro_gpu::backdrop)
+    zakuro_gpu::backdrop::set_widen(aim_mouse.widen);
     // the field of view applies to the top screen's lenses in a battle
     // alone (paused too, so the view stays put behind the pause menu): the
     // bottom screen's (4:3) and the menus' keep the game's. A flight's
@@ -3014,6 +3032,21 @@ fn widening(system: &System) -> f32 {
         Some(&(_, 0)) => aim_mouse.widen,
         _ => 1.0,
     }
+}
+
+/// The Chapter 18 characters' camera aim takes native touch input even
+/// when the ordinary player-aim check rejects it. Use the camera's current
+/// target to pick its aim object, including when the player changes bodies.
+fn chapter_18_camera_aim(system: &mut System, aim: u32, camera: u32) -> bool {
+    if camera == 0 {
+        return false;
+    }
+    let target_kind = read_word(system, camera + 0x9C);
+    if target_kind == 0 || !matches!(read_word(system, target_kind + 0x20) as u16, 0x320..=0x322) {
+        return false;
+    }
+    let target = read_word(system, camera + 0xA0);
+    target != 0 && read_word(system, target + 0x28) == aim
 }
 
 /// Whether the captured mouse controls this ground controller. Ownership
@@ -5324,6 +5357,81 @@ impl Ruled {
     fn named(name: &str) -> Option<Ruled> {
         Ruled::ALL.into_iter().find(|&which| AimMouse::ruled_name(which) == name)
     }
+}
+
+/// `ldrb r1, [r0, #0xf9]` in Profile Yes/No's notice sequencer (`0x001726E4`),
+/// which drives the StreetPass / personal-info / "no Mii characters" notices
+/// and transitions into the Mii Selector (`+0xf5 = 1`) after Birthday Entry.
+const PROFILE_NOTICE: u32 = 0x0017_26F0;
+
+/// Skip the StreetPass/personal-info notices (`+0xf9 == 0 -> 1 -> 2`) and the
+/// post-birthday "no Mii characters" notice + Mii Selector (`+0xf9 == 3 -> 4`):
+/// - On `+0xf9 == 0` (after Make changes? Yes/No), jump straight to `+0xf9 = 2`,
+///   which opens Name Entry on Yes or saves and enters the Main Menu on No.
+/// - On `+0xf9 == 3` (after Birthday Confirm), clear the Yes flag (`+0xf1` bit
+///   `0x40`) and jump to `+0xf9 = 2`, saving Name and Birthday and entering the
+///   Main Menu without launching the Mii Selector.
+fn skip_profile_notices(system: &mut System) {
+    let obj = system.cpu.regs[0];
+    let mut state = [0u8];
+    system.memory.read_bytes(obj + 0xF9, &mut state);
+    match state[0] {
+        0 => system.memory.write_bytes(obj + 0xF9, &[2]),
+        3 => {
+            let mut flags = [0u8];
+            system.memory.read_bytes(obj + 0xF1, &mut flags);
+            system.memory.write_bytes(obj + 0xF1, &[flags[0] & !0x40]);
+            system.memory.write_bytes(obj + 0xF9, &[2]);
+        }
+        _ => {}
+    }
+}
+
+/// `tst r0, #0x4000` in File Select's update (`0x002BBDE8`), where `r5` is the
+/// File Select object, `r4` is 1 iff a book is outlined, and `r7` is non-zero
+/// iff that book has save data.
+const FILE_DELETE_CHECK: u32 = 0x002B_C480;
+/// right after `bl #0x337fd0` in File Select's Delete Data State 2 (`0x003012B8`),
+/// where `r4` is the File Select object.
+const FILE_DELETE_CHORD_DONE: u32 = 0x0030_12C0;
+
+impl AimMouse {
+    /// Request opening File Select's native Delete Data confirmation Dialog for
+    /// the currently outlined save slot (keyboard Delete).
+    pub fn request_file_delete(&mut self, frame: u64) {
+        self.file_delete_requested = Some(frame);
+    }
+}
+
+fn check_file_delete(system: &mut System) {
+    let frame = system.frames;
+    let requested = system.aim_mouse.as_mut().and_then(|m| m.file_delete_requested.take());
+    if !requested.is_some_and(|at| frame.saturating_sub(at) <= 6) {
+        return;
+    }
+    let (obj, is_book, has_save) = (system.cpu.regs[5], system.cpu.regs[4], system.cpu.regs[7]);
+    if is_book == 0 || has_save == 0 || read_word(system, obj + 0x270) != 0 {
+        return;
+    }
+    system.memory.write_bytes(obj + 0x270, &1u32.to_le_bytes());
+    if let Some(mouse) = system.aim_mouse.as_mut() {
+        mouse.file_delete_skip_chord = true;
+    }
+}
+
+fn finish_file_delete_chord(system: &mut System) {
+    let skip = system.aim_mouse.as_mut().is_some_and(|m| std::mem::take(&mut m.file_delete_skip_chord));
+    if !skip {
+        return;
+    }
+    let obj = system.cpu.regs[4];
+    // Undo the State 10 cancel from L not being held and satisfy State 2's 6-frame chord check
+    // so the game's own State 2 exit runs and opens the native "Delete this file?" Dialog (State 3).
+    system.memory.write_bytes(obj + 0x270, &2u32.to_le_bytes());
+    let mut flags = [0u8];
+    system.memory.read_bytes(obj + 0x278, &mut flags);
+    system.memory.write_bytes(obj + 0x278, &[flags[0] | 4]);
+    system.memory.write_bytes(obj + 0xD5, &[6u8]);
 }
 
 #[cfg(test)]
