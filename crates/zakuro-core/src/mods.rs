@@ -335,20 +335,22 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
 
 /// lays the title's enabled mods over it in their Load Order, logging what they changed
 pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
-    let Some(data_dir) = data_dir else {
-        return;
-    };
-    let dirs = laid(data_dir, title.program_id());
-    if dirs.is_empty() {
+    lay_with_edit(title, data_dir, None);
+}
+
+pub(crate) fn lay_with_edit(title: &mut Title, data_dir: Option<&Path>, edit: Option<&zakuro_fs::layered::StockEdit<'_>>) {
+    let dirs = data_dir.map_or_else(Vec::new, |dir| laid(dir, title.program_id()));
+    if dirs.is_empty() && edit.is_none() {
         return;
     }
     let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
     let names = dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(", ");
-    if let Some((_, exheader)) = exheader(title, data_dir) {
+    if let Some((_, exheader)) = data_dir.and_then(|dir| exheader(title, dir)) {
         log::info!("mods: the game's exheader is a mod's");
         title.exheader = exheader;
     }
-    match title.lay_mod_stack(&dirs) {
+    match title.lay_mod_stack_with_edit(&dirs, edit) {
+        Ok(Some(changes)) if dirs.is_empty() => log::info!("{} stock menu archives updated", changes.patched),
         Ok(Some(changes)) => log::info!(
             "mods from {names}: {} files replaced, {} added, {} patched, {} removed",
             changes.replaced,
@@ -356,12 +358,13 @@ pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
             changes.patched,
             changes.removed
         ),
-        Ok(None) => log::info!("mods: {names} change nothing in the game's files"),
+        Ok(None) if !dirs.is_empty() => log::info!("mods: {names} change nothing in the game's files"),
+        Ok(None) => {},
         Err(error) => log::warn!("mods: {names} can't be laid over the game: {error}"),
     }
     // and over the update's files, a game reads those besides its own
     if let Some(update) = title.update_mut() {
-        match update.title.lay_mod_stack(&dirs) {
+        match update.title.lay_mod_stack_with_edit(&dirs, edit) {
             Ok(Some(changes)) => log::info!(
                 "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
                 changes.replaced,

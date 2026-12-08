@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **518**.
-- Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **18**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **500**: text 432 (420 at 17/17, 12 below with every miss explained), rodata 53, data 4, bss 11. By use: 401 in code, 15 only in tests, 84 only in comments.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **543**.
+- Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **21**, under [Not addresses](#not-addresses).
+- Mapped with confidence: **522**: text 451 (437 at 17/17, 14 below with every miss explained), rodata 54, data 5, bss 12. By use: 421 in code, 13 only in tests, 88 only in comments.
 - Unresolved: **0**.
 - `PINNED` in `crates/zakuro/src/recompile.rs` holds no addresses: it pins the C Overrides to the USA code's hash (0xD6E028C6175A2B07), so the European code gets generated functions in their place. The overrides' own addresses are in the text table.
 - The [European build table](FINDINGS.md#european-build-eur) in FINDINGS.md checks out: `region_map.py check` (then `eur_map.py`) verifies 54/54 rows.
@@ -27,6 +27,9 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00A18440 | 0x00A186C4 | 17/17 | in | code | QUIT_SITE | `crates/zakuro-core/src/aim_mouse.rs:1382` (+1) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0x001018E8 | 0x00101904 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/command_lists.rs:4` |
+| 0x001054A8 | 0x001054C4 | 17/17 | in | code | MENU_BACKING | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:31` |
+| 0x0010558C | 0x001055A8 | 17/17 | in | code | SHADER_BACKING | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:33` |
+| 0x0010A474 | 0x0010A490 | 17/17 | in | code | RESET_SIZE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:35` |
 | 0x0012BC68 | 0x0012BC84 | 16/17, misses explained | in | code | SET_VIEWPORT | `crates/zakuro-core/src/aim_mouse.rs:1085` (+1) |
 | 0x00167410 | 0x00167428 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:933` |
 | 0x0016756C | 0x00167584 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:931` |
@@ -92,7 +95,10 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x002412A4 | 0x002412A8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1799` |
 | 0x0024130C | 0x00241310 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1800` |
 | 0x00241368 | 0x0024136C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:176` (+1) |
+| 0x0024235C | 0x00242360 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:5` |
 | 0x00242360 | 0x00242364 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:3781` |
+| 0x0024270C | 0x00242710 | 17/17 | in | code | BODY_LIST | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:67` (+1) |
+| 0x002428F8 | 0x002428FC | 17/17 | in | code | BODY_FOUND | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:24` |
 | 0x00245624 | 0x00245628 | 17/17 | in | code | OFFERING_KEYS | `crates/zakuro-core/src/aim_mouse.rs:686` |
 | 0x002474B0 | 0x002474B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
 | 0x0024751C | 0x00247520 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
@@ -113,6 +119,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x0026E114 | 0x0026E150 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
 | 0x0026E18C | 0x0026E1C8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
 | 0x0026E204 | 0x0026E240 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:167` (+1) |
+| 0x00275CA0 | 0x00275D20 | 16/17, misses explained | in | code | DESCRIPTOR_KEY | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:68` (+1) |
 | 0x0027B100 | 0x0027B180 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:190` |
 | 0x0027BBA0 | 0x0027BC20 | 17/17 | in | code | CAULDRON_CURSOR_KEYS_DONE | `crates/zakuro-core/src/aim_mouse.rs:191` (+1) |
 | 0x0027EED4 | 0x0027EF54 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:649` |
@@ -171,8 +178,17 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x002D5D74 | 0x002D5E0C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:175` (+2) |
 | 0x002D699C | 0x002D6A34 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:175` (+1) |
 | 0x002DC68C | 0x002DC724 | 17/17 | in | code | LIGHT_DIALOG_PICKED | `crates/zakuro-core/src/aim_mouse.rs:877` (+1) |
+| 0x002E1328 | 0x002E13C0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:8` |
 | 0x002E135C | 0x002E13F4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:171` (+1) |
+| 0x002E1460 | 0x002E14F8 | 17/17 | in | code | LEFT_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:25` |
+| 0x002E1490 | 0x002E1528 | 17/17 | in | code | LEFT_REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:31` |
+| 0x002E14DC | 0x002E1574 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:9` |
+| 0x002E16C4 | 0x002E175C | 17/17 | in | code | TOUCH_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:27` |
+| 0x002E16D4 | 0x002E176C | 17/17 | in | code | TOUCH_TOGGLED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:33` |
+| 0x002E1820 | 0x002E18B8 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:8` |
 | 0x002E1854 | 0x002E18EC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:171` (+1) |
+| 0x002E1958 | 0x002E19F0 | 17/17 | in | code | RIGHT_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:26` |
+| 0x002E1984 | 0x002E1A1C | 17/17 | in | code | RIGHT_REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:32` |
 | 0x002E1CF8 | 0x002E1D90 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:791` |
 | 0x002E2F4C | 0x002E2FE4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:842` (+1) |
 | 0x002E5448 | 0x002E54E0 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:924` (+1) |
@@ -188,6 +204,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x002FEA08 | 0x002FEAA0 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:625` |
 | 0x002FF834 | 0x002FF8CC | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:634` |
 | 0x00302488 | 0x00302520 | 17/17 | by-shift | code | OUTLINE_FILE_PART | `crates/zakuro-core/src/aim_mouse.rs:407` (+1) |
+| 0x0030296C | 0x00302A04 | 17/17 | by-shift | code | SHOW_NODE | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:19` (+1) |
 | 0x00305D44 | 0x00305DDC | 17/17 | by-shift | code | CAULDRON_CURSOR_MOVED | `crates/zakuro-core/src/aim_mouse.rs:193` (+1) |
 | 0x003062F0 | 0x00306388 | 17/17 | by-shift | code | SET_CAULDRON_CURSOR | `crates/zakuro-core/src/aim_mouse.rs:193` (+1) |
 | 0x0030B5B4 | 0x0030B64C | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:383` (+1) |
@@ -195,7 +212,16 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00314DF8 | 0x00314E90 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:877` (+1) |
 | 0x003181C0 | 0x00318258 | 17/17 | by-shift | code | CONTROLS_PAGE | `crates/zakuro-core/src/aim_mouse.rs:797` (+1) |
 | 0x003186E8 | 0x00318780 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:792` (+1) |
+| 0x00318748 | 0x003187E0 | 17/17 | by-shift | code | A_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:28` |
+| 0x00318774 | 0x0031880C | 17/17 | by-shift | code | A_REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:36` |
+| 0x00318C74 | 0x00318D0C | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:16` |
 | 0x00318DD0 | 0x00318E68 | 17/17 | by-shift | code | CONTROLS_ROWS | `crates/zakuro-core/src/aim_mouse.rs:790` (+1) |
+| 0x00319068 | 0x00319100 | 17/17 | by-shift | code | REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:29` |
+| 0x0031907C | 0x00319114 | 17/17 | by-shift | code | MN_G_ON | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:43` |
+| 0x00319084 | 0x0031911C | 17/17 | by-shift | code | MN_G_OFF | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:44` |
+| 0x00319090 | 0x00319128 | 17/17 | by-shift | code | MN_R_ON | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:45` |
+| 0x00319098 | 0x00319130 | 17/17 | by-shift | code | MN_R_OFF | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:46` |
+| 0x003190A4 | 0x0031913C | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:17` |
 | 0x0031AA88 | 0x0031AB20 | 17/17 | by-shift | code | LIST_SCROLL | `crates/zakuro-core/src/aim_mouse.rs:673` (+1) |
 | 0x0031AED8 | 0x0031AF70 | 17/17 | by-shift | code | REFRESH_LIST | `crates/zakuro-core/src/aim_mouse.rs:553` (+1) |
 | 0x00321720 | 0x003217B8 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:166` (+1) |
@@ -228,13 +254,19 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00425F00 | 0x00425F98 | 17/17 | in | code |  | `kiu/overrides/memory.c:19` (+1) |
 | 0x00425F74 | 0x0042600C | 17/17 | in | code |  | `kiu/overrides/string.c:64` (+1) |
 | 0x00448770 | 0x00448808 | 17/17 | in | code |  | `kiu/overrides/string.c:106` (+1) |
+| 0x00463634 | 0x004636CC | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:21` |
 | 0x004641E0 | 0x00464278 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:49` |
 | 0x00464210 | 0x004642A8 | 17/17 | by-shift | code | FADED_IN | `crates/zakuro-core/src/aim_mouse/script_fades.rs:53` |
+| 0x00474774 | 0x0047480C | 17/17 | by-shift | code | ALLOCATE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:36` |
 | 0x0048A794 | 0x0048A82C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:79` |
 | 0x0048A7E4 | 0x0048A87C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:48` |
 | 0x0048A7EC | 0x0048A884 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:49` |
 | 0x0048C578 | 0x0048C610 | 17/17 | in | code | CLEAR_WORKS | `crates/zakuro-core/src/aim_mouse/script_fades.rs:18` (+1) |
 | 0x004C5E44 | 0x004C5EDC | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:105` |
+| 0x005138EC | 0x005139BC | 16/17, misses explained | in | code | FONT | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:29` |
+| 0x00513940 | 0x00513A10 | 17/17 | in | code | FONT_TEXT | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:30` |
+| 0x00513988 | 0x00513A58 | 17/17 | in | code | FONT_LENGTH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:31` |
+| 0x00513A78 | 0x00513B48 | 17/17 | in | code | FONT_QUEUE | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:32` |
 | 0x00538B34 | 0x00538C04 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:42` |
 | 0x0057A98C | 0x0057AA5C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:53` |
 | 0x005CB24C | 0x005CB328 | 17/17 | in | code | FONT_DRAW | `crates/zakuro-core/src/aim_mouse/menu_top.rs:19` (+1) |
@@ -281,6 +313,10 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00722DAC | 0x00722F44 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1213` |
 | 0x00722DB8 | 0x00722F50 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1214` |
 | 0x00724AE0 | 0x00724C78 | 16/17, misses explained | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1224` |
+| 0x00724BE4 | 0x00724D7C | 17/17 | in | code | AUTOSAVE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:26` |
+| 0x00724C5C | 0x00724DF4 | 17/17 | in | code | AUTOSAVE_SKIPPED | `crates/zakuro-core/src/aim_mouse/hud_display.rs:27` |
+| 0x00724DD8 | 0x00724F70 | 17/17 | in | code | BATTERY | `crates/zakuro-core/src/aim_mouse/hud_display.rs:24` |
+| 0x00724E8C | 0x00725024 | 17/17 | in | code | BATTERY_END | `crates/zakuro-core/src/aim_mouse/hud_display.rs:25` |
 | 0x007255AC | 0x00725744 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1200` (+1) |
 | 0x00725784 | 0x0072591C | 17/17 | in | code | LOADING_PASS | `crates/zakuro-core/src/aim_mouse.rs:1226` |
 | 0x00725818 | 0x007259B0 | 17/17 | in | code | TIP_BAR_FLUSHED | `crates/zakuro-core/src/aim_mouse.rs:1227` |
@@ -361,24 +397,40 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x0099F50C | 0x0099F6A4 | 17/17 | by-shift | test |  | `crates/zakuro-core/src/aim_mouse/single_view.rs:188` |
 | 0x009E2BB4 | 0x009E2D4C | 17/17 | by-shift | code | DRAW_PORTRAITS | `crates/zakuro-core/src/aim_mouse.rs:1286` |
 | 0x009E9A14 | 0x009E9BAC | 17/17 | by-shift | code | DRAW_MESSAGE_LINE | `crates/zakuro-core/src/aim_mouse.rs:1274` |
+| 0x009E9B94 | 0x009E9D2C | 17/17 | by-shift | code | DRAW_MESSAGE_LINE_TOP | `crates/zakuro-core/src/aim_mouse.rs:1341` |
 | 0x009EA06C | 0x009EA204 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1334` |
 | 0x009EAC80 | 0x009EAE18 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:1337` (+2) |
+| 0x009F0038 | 0x009F02BC | 17/17 | in | code | SCORE | `crates/zakuro-core/src/aim_mouse/hud_display.rs:21` |
+| 0x009F2328 | 0x009F25AC | 16/17, misses explained | in | code | VIEW_PROMPT | `crates/zakuro-core/src/aim_mouse/hud_display.rs:23` |
 | 0x009F2F90 | 0x009F3214 | 17/17 | in | code | SCORE_FLUSH_CALLER, TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:1278` (+1) |
+| 0x009F438C | 0x009F4610 | 17/17 | in | code | HEALTH | `crates/zakuro-core/src/aim_mouse/hud_display.rs:18` |
 | 0x009F45FC | 0x009F4880 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4701` |
 | 0x009F4800 | 0x009F4A84 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4701` |
 | 0x009F4BD4 | 0x009F4E58 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4701` |
 | 0x009F52C8 | 0x009F554C | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4701` |
 | 0x009F557C | 0x009F5800 | 17/17 | in | code | TOP_HUD | `crates/zakuro-core/src/aim_mouse.rs:4701` |
+| 0x009F60F8 | 0x009F637C | 17/17 | in | code | TOGETHER_HEALTH | `crates/zakuro-core/src/aim_mouse/hud_display.rs:20` |
 | 0x00A01A1C | 0x00A01CA0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1191` |
 | 0x00A01A4C | 0x00A01CD0 | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1258` |
+| 0x00A01B40 | 0x00A01DC4 | 17/17 | in | code | BAND_FLUSH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:14` |
 | 0x00A01DA0 | 0x00A02024 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1498` |
+| 0x00A01EF4 | 0x00A02178 | 17/17 | in | code | LIST_BACKGROUND | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:17` |
 | 0x00A01FC8 | 0x00A0224C | 11/17, misses explained | in | code | PAUSE_OPTIONS_DIMMING | `crates/zakuro-core/src/aim_mouse.rs:1253` |
+| 0x00A02364 | 0x00A025E8 | 17/17 | in | code | ROW_ACTIVATE | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:25` |
+| 0x00A0236C | 0x00A025F0 | 17/17 | in | code | ACTIVATE_ALLOWED | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:26` |
+| 0x00A03078 | 0x00A032FC | 17/17 | in | code | LIST_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:18` |
+| 0x00A031A0 | 0x00A03424 | 17/17 | in | code | ROW_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:19` |
+| 0x00A031A4 | 0x00A03428 | 17/17 | in | code | ROW_DRAWN | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:20` |
+| 0x00A03DEC | 0x00A04070 | 17/17 | in | code | ROW_APPLY | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:27` |
 | 0x00A04710 | 0x00A04994 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1256` |
 | 0x00A04B34 | 0x00A04DB8 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1256` |
 | 0x00A04D14 | 0x00A04F98 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1256` |
 | 0x00A04F00 | 0x00A05184 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1256` |
+| 0x00A05798 | 0x00A05A1C | 16/17, misses explained | in | code | ROW_HELP | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:28` |
 | 0x00A05C70 | 0x00A05EF4 | 16/17, misses explained | in | code | PAUSE_BACK | `crates/zakuro-core/src/aim_mouse.rs:1257` |
 | 0x00A06188 | 0x00A0640C | 17/17 | in | code | OPTIONS_TOUCHES | `crates/zakuro-core/src/aim_mouse.rs:1531` (+1) |
+| 0x00A0621C | 0x00A064A0 | 17/17 | in | code | LIST_TOUCH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:21` |
+| 0x00A06378 | 0x00A065FC | 17/17 | in | code | LIST_MISS | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:22` |
 | 0x00A06384 | 0x00A06608 | 17/17 | in | code | OPTIONS_OPTION_FOUND | `crates/zakuro-core/src/aim_mouse.rs:1537` |
 | 0x00A0867C | 0x00A08900 | 17/17 | in | code | PAUSE_TOUCHES | `crates/zakuro-core/src/aim_mouse.rs:1530` (+1) |
 | 0x00A08820 | 0x00A08AA4 | 17/17 | in | code | PAUSE_OPTION_FOUND | `crates/zakuro-core/src/aim_mouse.rs:1536` |
@@ -395,21 +447,28 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00A0E290 | 0x00A0E514 | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A0E338 | 0x00A0E5BC | 17/17 | in | code | PAUSE_LOOT | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A0F9E8 | 0x00A0FC6C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1350` (+1) |
+| 0x00A100B0 | 0x00A10334 | 17/17 | in | code | POWERS | `crates/zakuro-core/src/aim_mouse/hud_display.rs:39` |
 | 0x00A129F0 | 0x00A12C74 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1469` |
+| 0x00A13304 | 0x00A13588 | 17/17 | in | code | SPECIAL_ORB | `crates/zakuro-core/src/aim_mouse/hud_display.rs:37` |
 | 0x00A15D3C | 0x00A15FC0 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:4411` |
 | 0x00A171B4 | 0x00A17438 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1486` |
 | 0x00A17A10 | 0x00A17C94 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1470` (+2) |
 | 0x00A17F70 | 0x00A181F4 | 16/17, misses explained | in | code | BOTTOM_BATTLE_UI | `crates/zakuro-core/src/aim_mouse.rs:1300` (+1) |
+| 0x00A17FF4 | 0x00A18278 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
+| 0x00A18060 | 0x00A182E4 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:22` |
 | 0x00A18130 | 0x00A183B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1354` |
 | 0x00A181CC | 0x00A18450 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1346` |
 | 0x00A18204 | 0x00A18488 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1352` |
 | 0x00A18224 | 0x00A184A8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1353` |
 | 0x00A18244 | 0x00A184C8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1351` |
 | 0x00A182C4 | 0x00A18548 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1293` |
+| 0x00A182E0 | 0x00A18564 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:20` |
 | 0x00A18368 | 0x00A185EC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1355` |
 | 0x00A18400 | 0x00A18684 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1347` |
 | 0x00A18430 | 0x00A186B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1348` |
+| 0x00A191DC | 0x00A19460 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/hud_display.rs:26` |
 | 0x00A192E4 | 0x00A19568 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:1346` |
+| 0x00A1994C | 0x00A19BD0 | 17/17 | in | code | HEARTS_END | `crates/zakuro-core/src/aim_mouse/hud_display.rs:49` |
 | 0x00A30D00 | 0x00A30F84 | 17/17 | in | code | UI_COMMANDS | `crates/zakuro-core/src/aim_mouse.rs:1465` |
 | 0x00A3115C | 0x00A313E0 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1496` (+1) |
 | 0x00A31530 | 0x00A317B4 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:29` |
@@ -453,18 +512,23 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x00B40F98 | 0x00B41218 | 17/17 | by-shift | code |  | `kiu/overrides/scalar.c:29` |
 | 0x00B49860 | 0x00B49AE0 | 17/17 | by-shift | code |  | `kiu/overrides/scalar.c:36` (+1) |
 | 0x00B49890 | 0x00B49B10 | 17/17 | by-shift | code |  | `kiu/overrides/scalar.c:39` |
+| 0x00B52608 | 0x00B52888 | 17/17 | by-shift | code | ROW_MAP | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:24` |
 | 0x00B8C030 | 0x00B8C2B0 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1021` |
 | 0x00BA67A4 | 0x00BA6A24 | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse.rs:4040` |
 
 The text rows below 17, and why each miss is no difference:
 
 - 0x0012BC68 (16/17): -1 pointer into text 00153AA4 -> 00153AC0 (17/17).
+- 0x00275CA0 (16/17): -1 pointer into text 00141974 -> 00141990 (17/17).
 - 0x0029B26C (16/17): -2 pointer into text 002E4C1C -> 002E4CB4 (17/17).
 - 0x002B435C (16/17): -2 pointer into text 002FB9A8 -> 002FBA40 (17/17).
 - 0x003506C4 (11/17): +3 jump-table entry 003506FC -> 00350794, inside an anchored segment; +4 jump-table entry 00350704 -> 0035079C, inside an anchored segment; +5 jump-table entry 0035070C -> 003507A4, inside an anchored segment; +6 pointer into text 00350714 -> 003507AC (17/17); +7 jump-table entry 003506F4 -> 0035078C, inside an anchored segment; +8 pointer into text 0035071C -> 003507B4 (17/17).
+- 0x005138EC (16/17): -1 equal words (AAAAAAAB) that decode as a branch.
 - 0x00724AE0 (16/17): -2 equal words (3A83126F) that decode as a branch.
 - 0x009164A8 (16/17): -1 pointer into text 00916EB0 -> 00917048 (17/17).
+- 0x009F2328 (16/17): -6 equal words (3B800000) that decode as a branch.
 - 0x00A01FC8 (11/17): +3 jump-table entry 00A01FF0 -> 00A02274, inside an anchored segment; +4 jump-table entry 00A01FF0 -> 00A02274, inside an anchored segment; +5 jump-table entry 00A01FF0 -> 00A02274, inside an anchored segment; +6 pointer into text 00A020BC -> 00A02340 (17/17); +7 pointer into text 00A020BC -> 00A02340 (17/17); +8 pointer into text 00A020D4 -> 00A02358 (17/17).
+- 0x00A05798 (16/17): -3 equal words (AAAAAAAB) that decode as a branch.
 - 0x00A05C70 (16/17): +6 equal words (3B808081) that decode as a branch.
 - 0x00A0CC04 (16/17): +8 pointer into text 00A0CC98 -> 00A0CF1C (17/17).
 - 0x00A17F70 (16/17): -6 equal words (3B800000) that decode as a branch.
@@ -527,12 +591,14 @@ The text rows below 17, and why each miss is no difference:
 | 0x00D14A8C | 0x00D14B2C | 17/17, literal 2/2 | +0xa0 | code | PARTICLE_MODEL | `crates/zakuro-core/src/aim_mouse.rs:1078` |
 | 0x00D14AF4 | 0x00D14B94 | 17/17, literal 2/2 | +0xa0 | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:771` (+3) |
 | 0x00D1510C | 0x00D151AC | 17/17, literal 2/2 | +0xa0 | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:776` (+4) |
+| 0x00D163A8 | 0x00D16448 | 17/17, literal 4/4 | +0xa0 | code | POLICY_VTABLE | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:43` |
 | 0x00D20080 | 0x00D20120 | 17/17, literal 1/1 | +0xa0 | code | PERSPECTIVE_LENS | `crates/zakuro-core/src/aim_mouse.rs:1153` |
 
 ## Data and bss
 
 | USA | EUR | Evidence | Segment | Use | Name | First reference |
 | --- | --- | --- | --- | --- | --- | --- |
+| 0x00D486E8 | 0x00D486E8 | literal 1/1 | data | code | BLOCK_SIZES | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:38` |
 | 0x00D63620 | 0x00D63620 | literal 42/42 | data | code | FADES | `crates/zakuro-core/src/aim_mouse/script_fades.rs:44` |
 | 0x00D636B4 | 0x00D636B4 | literal 645/645 | data | code | CONTROLS_MEMORY | `crates/zakuro-core/src/aim_mouse.rs:803` (+1) |
 | 0x00D636C4 | 0x00D636C4 | literal 463/463 | data | code | SAVE | `crates/zakuro-core/src/aim_mouse.rs:1504` (+2) |
@@ -547,6 +613,7 @@ The text rows below 17, and why each miss is no difference:
 | 0x00D7681D | 0x00D7681D | 0x00D7681C +0x1, which is literal-paired | bss | test |  | `crates/zakuro-core/src/aim_mouse.rs:5733` |
 | 0x00DBC4F8 | 0x00DBC4F8 | literal 41/41 | bss | code | GX_STATE | `crates/zakuro-core/src/aim_mouse/command_lists.rs:22` |
 | 0x00E6F98C | 0x00E6F98C | 0x00E6F928 +0x64, which is literal-paired | bss | code | MENU_SLOT | `crates/zakuro-core/src/aim_mouse/menu_top.rs:3195` |
+| 0x00EFD508 | 0x00EFD508 | literal 1/1 | bss | code | RESOURCES | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:41` |
 | 0x00F2E918 | 0x00F2E918 | literal 1/1 | bss | test |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:278` (+1) |
 
 ## Not addresses
@@ -558,8 +625,11 @@ The text rows below 17, and why each miss is no difference:
 | --- | --- | --- |
 | 0x00100000 | PANEL_OFF: a flag bit of the power panel (and the text base, in a comment) | `crates/zakuro-core/src/aim_mouse.rs:1487` (+4) |
 | 0x00123456 | a made-up return address in a test | `crates/zakuro-core/src/aim_mouse.rs:5130` (+1) |
+| 0x00180000 | LARGEST: the largest allocation the menu quota rule borrows for, a size | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:61` |
+| 0x001AF000 | GAME_BACKING: the size of the game's menuResource backing | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:46` |
 | 0x0029B000 | a test maps this page for 0x0029BCAC; it is that address's page | `crates/zakuro-core/src/aim_mouse.rs:5122` |
 | 0x002A0EEA | the name hash of MenOptionSoundBt0004 | `crates/zakuro-core/src/aim_mouse/menu_top.rs:619` |
+| 0x002C0000 | BACKING: the size of the port's menuResource backing | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:49` |
 | 0x00400000 | scalar.c: the quiet bit of a NaN | `kiu/overrides/scalar.c:53` |
 | 0x00464000 | a test maps this page for 0x00464210; it is that address's page | `crates/zakuro-core/src/aim_mouse/script_fades.rs:159` |
 | 0x0048A000 | a test maps this page for 0x0048A7E4; it is that address's page | `crates/zakuro-core/src/aim_mouse/variable_step.rs:240` |

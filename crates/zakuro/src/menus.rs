@@ -1345,6 +1345,8 @@ impl Menus {
     /// Whether an edit began this frame (one step to undo).
     fn inspector(&mut self, ui: &mut egui::Ui, layers: &[(String, [f32; 4])], actions: &mut Vec<Action>) -> bool {
         let mut keep_box = false;
+        let mut across = None;
+        let mut down = None;
         let mut began = false;
         if let Some(screen) = self.editor_screen {
             let mut margin = self.safe_margin();
@@ -1360,6 +1362,9 @@ impl Menus {
         let edited = self.editor_rules.get(index).copied().flatten().is_some();
         let mut next = rule;
         egui::CollapsingHeader::new(if edited { "Inspector" } else { "Inspector (the port's place; an edit keeps it)" }).id_salt("layer inspector").default_open(true).show(ui, |ui| {
+            if self.editor_group.len() > 1 {
+                ui.label(RichText::new("Anchor applies to the selection. Role, Scale, Offset, Size, Room and Board edit the active Layer.").weak());
+            }
             ui.horizontal(|ui| {
                 ui.label("Role");
                 egui::ComboBox::from_id_salt("inspector role").selected_text(next.role.name()).show_ui(ui, |ui| {
@@ -1394,7 +1399,9 @@ impl Menus {
                         for (h, label) in [Horizontal::Left, Horizontal::Centre, Horizontal::Right].into_iter().zip(row) {
                             let on = next.anchor == Anchor { h, v };
                             if ui.selectable_label(on, label).on_hover_text(Anchor { h, v }.label()).clicked() {
-                                next = LayerRule { anchor: Anchor { h, v }, ..next }; keep_box = true;
+                                next.anchor = Anchor { h, v };
+                                across = Some((h, true));
+                                down = Some((v, true));
                                 began = true;
                             }
                         }
@@ -1410,37 +1417,41 @@ impl Menus {
                     ui.horizontal(|ui| {
                         if ui.checkbox(&mut across_span, "Span across").changed() {
                             let h = if across_span { Horizontal::Span } else { Horizontal::Left };
-                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }; keep_box = true;
+                            next.anchor.h = h;
+                            across = Some((h, true));
                             began = true;
                         }
                         if ui.checkbox(&mut across_share, "Share").on_hover_text("At a share of the room beside it, kept at every width.").changed() {
                             let h = if across_share { Horizontal::Share(0.0) } else { Horizontal::Left };
-                            next = LayerRule { anchor: Anchor { h, ..next.anchor }, ..next }; keep_box = true;
+                            next.anchor.h = h;
+                            across = Some((h, true));
                             began = true;
                         }
                         if let Horizontal::Share(share) = next.anchor.h {
                             let mut percent = share * 100.0;
                             let field = ui.add(egui::DragValue::new(&mut percent).speed(0.5).suffix("%"));
                             began |= starts_edit(&field);
-                            if field.changed() { next.anchor.h = Horizontal::Share(percent / 100.0); next.offset[0] = 0.0; }
+                            if field.changed() { across = Some((Horizontal::Share(percent / 100.0), false)); }
                         }
                     });
                     ui.horizontal(|ui| {
                         if ui.checkbox(&mut down_span, "Span down").changed() {
                             let v = if down_span { Vertical::Span } else { Vertical::Top };
-                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }; keep_box = true;
+                            next.anchor.v = v;
+                            down = Some((v, true));
                             began = true;
                         }
                         if ui.checkbox(&mut down_share, "Share").changed() {
                             let v = if down_share { Vertical::Share(0.0) } else { Vertical::Top };
-                            next = LayerRule { anchor: Anchor { v, ..next.anchor }, ..next }; keep_box = true;
+                            next.anchor.v = v;
+                            down = Some((v, true));
                             began = true;
                         }
                         if let Vertical::Share(share) = next.anchor.v {
                             let mut percent = share * 100.0;
                             let field = ui.add(egui::DragValue::new(&mut percent).speed(0.5).suffix("%"));
                             began |= starts_edit(&field);
-                            if field.changed() { next.anchor.v = Vertical::Share(percent / 100.0); next.offset[1] = 0.0; }
+                            if field.changed() { down = Some((Vertical::Share(percent / 100.0), false)); }
                         }
                     });
                 });
@@ -1503,13 +1514,52 @@ impl Menus {
             }
             ui.label(RichText::new("At the 400×240 design (inside its Board when it has one); edits keep this layer's rule, saved by its key.").weak());
         });
-        if next != rule {
+        if across.is_some() || down.is_some() {
+            self.edit_selection_anchor(index, next, across, down, layers, actions);
+        } else if next != rule {
             actions.push(Action::EditorLayerRule(index, Some(next)));
-            // a new Anchor keeps the box where it is: the rule is moved back
-            // to it under the new Anchor, inside its Board if it has one
-            if keep_box { if let Some(&(_, shown)) = layers.get(index) { actions.push(Action::EditorLayer(index, shown)); } }
+            if keep_box {
+                if let Some(&(_, shown)) = layers.get(index) {
+                    actions.push(Action::EditorLayer(index, shown));
+                }
+            }
         }
         began
+    }
+
+    fn edit_selection_anchor(
+        &self,
+        index: usize,
+        next: LayerRule,
+        across: Option<(Horizontal, bool)>,
+        down: Option<(Vertical, bool)>,
+        layers: &[(String, [f32; 4])],
+        actions: &mut Vec<Action>,
+    ) {
+        let mut selected = self.editor_group.clone();
+        if !selected.contains(&index) { selected.push(index); }
+        // Preserve a Board's box before resolving its selected children.
+        selected.sort_by_key(|&layer| self.editor_parents.get(layer).copied().flatten().is_some());
+        for layer in selected {
+            let Some(before) = self.editor_effective.get(layer).copied().flatten() else { continue };
+            let mut edited = if layer == index { next } else { before };
+            if let Some((anchor, preserve)) = across {
+                edited.anchor.h = anchor;
+                if !preserve { edited.offset[0] = 0.0; }
+            }
+            if let Some((anchor, preserve)) = down {
+                edited.anchor.v = anchor;
+                if !preserve { edited.offset[1] = 0.0; }
+            }
+            if edited != before {
+                actions.push(Action::EditorLayerRule(layer, Some(edited)));
+                if across.is_some_and(|(_, preserve)| preserve) || down.is_some_and(|(_, preserve)| preserve) {
+                    if let Some(&(_, shown)) = layers.get(layer) {
+                        actions.push(Action::EditorLayer(layer, shown));
+                    }
+                }
+            }
+        }
     }
 
     /// Align and Distribute evenly for two or more selected layers, each one
@@ -2042,6 +2092,17 @@ impl Menus {
                 .custom_formatter(|scale, _| format!("{:.0}%", scale * 100.0)),
         )
         .on_hover_text("How much of the scene the top screen's 3D view takes in during battles; menus keep the game's. 100% is the game's own; the game's zooms still apply on top.");
+        let shown = &mut settings.pc.presentation;
+        ui.label("Battle display (also on the game's More Controls)");
+        ui.checkbox(&mut shown.show_health, "Health").on_hover_text("Pit's health and, in Together, your name with it.");
+        ui.checkbox(&mut shown.show_score, "Score").on_hover_text("The score's label and number. Points still count.");
+        ui.checkbox(&mut shown.show_battery, "Battery").on_hover_text("The console's battery indicator.");
+        ui.checkbox(&mut shown.show_view, "Change View prompt");
+        ui.checkbox(&mut shown.show_autosave, "Autosave").on_hover_text("The yellow autosave indicator. The game still saves.");
+        ui.checkbox(&mut shown.show_portraits, "Portraits").on_hover_text("The talking characters' portraits, on either screen. Their lines still show.");
+        ui.checkbox(&mut shown.show_special_orb, "Special Attack orb").on_hover_text("The blue orb that fills for a Special Attack. It still charges and fires.");
+        ui.checkbox(&mut shown.show_powers, "Powers list").on_hover_text("The list of Powers on the bottom screen. Only its drawing is hidden.");
+        ui.checkbox(&mut shown.show_hearts, "Hearts").on_hover_text("The box beside the chapter title with the intensity and the hearts collected, on either screen. Hearts are still collected.");
         self.reset_button(ui, settings, Category::Presentation, "Default presentation");
     }
 
@@ -2966,6 +3027,35 @@ mod tests {
             Action::EditorLayer(index, to) => Some((*index, *to)),
             _ => None,
         })
+    }
+
+    #[test]
+    fn reanchoring_the_selection_keeps_each_layers_box_and_rule() {
+        let layers = vec![layer("Solo", [12.0, 80.0, 90.0, 50.0]), layer("Title", [20.0, 12.0, 180.0, 50.0])];
+        let mut editor = Editor::new(layers.clone(), [500.0, 0.0, 400.0, 240.0]);
+        let solo = LayerRule::seated(Role::Control, layers[0].1, 400.0);
+        let title = LayerRule::seated(Role::Information, layers[1].1, 400.0);
+        editor.menus.editor_effective = vec![Some(solo), Some(title)];
+        editor.menus.editor_group = vec![0, 1];
+        let centred_solo = LayerRule { anchor: Anchor { h: Horizontal::Centre, ..solo.anchor }, ..solo };
+        let centred_title = LayerRule { anchor: Anchor { h: Horizontal::Centre, ..title.anchor }, ..title };
+        let mut actions = Vec::new();
+        editor.menus.edit_selection_anchor(0, solo, Some((Horizontal::Centre, true)), None, &layers, &mut actions);
+        assert_eq!(actions, vec![
+            Action::EditorLayerRule(0, Some(centred_solo)),
+            Action::EditorLayer(0, layers[0].1),
+            Action::EditorLayerRule(1, Some(centred_title)),
+            Action::EditorLayer(1, layers[1].1),
+        ]);
+
+        // A mixed selection can use the Anchor the active Layer already has.
+        editor.menus.editor_effective[0] = Some(centred_solo);
+        actions.clear();
+        editor.menus.edit_selection_anchor(0, centred_solo, Some((Horizontal::Centre, true)), None, &layers, &mut actions);
+        assert_eq!(actions, vec![
+            Action::EditorLayerRule(1, Some(centred_title)),
+            Action::EditorLayer(1, layers[1].1),
+        ]);
     }
 
     impl Editor {

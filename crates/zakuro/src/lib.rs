@@ -1359,6 +1359,14 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // A window gaining focus while F2 is held can replay the press that moved focus.
+        if self.options.menu_editor && matches!(
+            &event,
+            WindowEvent::KeyboardInput { event: key, is_synthetic: true, .. }
+                if key.state == ElementState::Pressed && key.physical_key == PhysicalKey::Code(KeyCode::F2)
+        ) {
+            return;
+        }
         // the popped-out layout editor's own window: its events are its panel's, and F2 closes the editor from it too
         if let Some(editor) = self.editor_window.as_mut().filter(|editor| editor.id() == id) {
             if let WindowEvent::KeyboardInput { event: key, .. } = &event {
@@ -2722,6 +2730,57 @@ impl App {
     }
 
     /// Switch the live arrangement and input together when the game changes Screens.
+    /// the settings the game's generated menu Rows show: a Row the player
+    /// toggled is saved, and otherwise the Rows show what the settings say
+    fn sync_row_settings(&mut self) {
+        let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
+        match mouse.take_changed_row_settings() {
+            Some(rows) => {
+                let mut changed = false;
+                if self.settings.show_fps != rows.show_fps {
+                    self.settings.show_fps = rows.show_fps;
+                    changed = true;
+                }
+                // Motion Control On aims with the gyro always; Off turns
+                // it off; Hold to aim shows On and stays until turned Off
+                let aim = &mut self.settings.pc.aim;
+                use crate::preferences::GyroMode;
+                if (aim.gyro != GyroMode::Off) != rows.motion_control {
+                    aim.gyro = if rows.motion_control { GyroMode::Always } else { GyroMode::Off };
+                    changed = true;
+                }
+                let shown = &mut self.settings.pc.presentation;
+                for (setting, row) in [
+                    (&mut shown.show_health, rows.health), (&mut shown.show_score, rows.score),
+                    (&mut shown.show_battery, rows.battery), (&mut shown.show_view, rows.view),
+                    (&mut shown.show_autosave, rows.autosave), (&mut shown.show_portraits, rows.portraits),
+                    (&mut shown.show_special_orb, rows.special_orb), (&mut shown.show_powers, rows.powers),
+                    (&mut shown.show_hearts, rows.hearts),
+                ] {
+                    if *setting != row {
+                        *setting = row;
+                        changed = true;
+                    }
+                }
+                if changed { self.save_settings(); }
+            }
+            None => {
+                mouse.row_settings.show_fps = self.settings.show_fps;
+                mouse.row_settings.motion_control = self.settings.pc.aim.gyro != crate::preferences::GyroMode::Off;
+                let shown = &self.settings.pc.presentation;
+                mouse.row_settings.health = shown.show_health;
+                mouse.row_settings.score = shown.show_score;
+                mouse.row_settings.battery = shown.show_battery;
+                mouse.row_settings.view = shown.show_view;
+                mouse.row_settings.autosave = shown.show_autosave;
+                mouse.row_settings.portraits = shown.show_portraits;
+                mouse.row_settings.special_orb = shown.show_special_orb;
+                mouse.row_settings.powers = shown.show_powers;
+                mouse.row_settings.hearts = shown.show_hearts;
+            }
+        }
+    }
+
     fn sync_scripted_layout(&mut self) {
         let Some(game) = &mut self.game else { return };
         let fallback = zakuro_core::aim_mouse::scripted_layout_fallback(&mut game.system);
@@ -3732,7 +3791,10 @@ impl App {
             audio.push(&sound);
         }
         match outcome {
-            FrameOutcome::Completed => self.sync_scripted_layout(),
+            FrameOutcome::Completed => {
+                self.sync_scripted_layout();
+                self.sync_row_settings();
+            }
             FrameOutcome::Exited => {
                 log::info!("the title exited");
                 self.back_to_library();
@@ -4015,10 +4077,24 @@ impl App {
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
         let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
+        let controls_scrollbar = self.game.as_ref().and_then(|game| {
+            let mouse = game.system.aim_mouse.as_ref()?;
+            Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
+        });
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
+            if let (Some([x, y, w, h]), Some(([track, thumb], widen))) = (canvas, controls_scrollbar) {
+                let pixels = ui.ctx().pixels_per_point();
+                let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
+                    egui::pos2((x + left * w / (400.0 * widen)) / pixels, (y + top * h / 240.0) / pixels),
+                    egui::vec2(width * w / (400.0 * widen) / pixels, height * h / 240.0 / pixels),
+                );
+                let rail = rect(track).shrink2(egui::vec2(3.0 * w / (400.0 * widen) / pixels, 0.0));
+                ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
+                ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
+            }
             match &game {
                 Some((name, fps, recompiled)) => {
                     actions.extend(menus.game(
@@ -4302,10 +4378,9 @@ fn set_screen_mode(mouse: &mut zakuro_core::aim_mouse::AimMouse, dual: bool) -> 
 fn interpret_aim_stops(system: &mut zakuro_core::System) -> bool {
     let build = system.build;
     let Some(library) = &mut system.recompiled else { return false };
-    let unplaced: Vec<String> = zakuro_core::aim_mouse::PLACES
-        .iter()
-        .filter(|&&address| library.interpret_at(build.game(address)) == 0)
-        .map(|&address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
+    let unplaced: Vec<String> = zakuro_core::aim_mouse::hook_addresses(build)
+        .filter(|&address| library.interpret_at(build.game(address)) == 0)
+        .map(|address| format!("USA {address:#010X} (game {:#010X})", build.game(address)))
         .collect();
     if unplaced.is_empty() {
         return true;
@@ -4729,15 +4804,18 @@ mod tests {
             }
         }
         let mut moved = Vec::new();
+        // Controls gained 11 generated rows (MenOptionControlBt0010..=0020) after its 9 native Controls (0..9).
+        let shift = |screen, part| if screen == 5 && part >= 9 { part + 11 } else { part };
         for layer in &old.layers {
-            let &(.., rule) = scripted.overrides.iter().find(|&&(screen, part, _)| (screen, part) == (layer.screen, layer.part))
+            let part = shift(layer.screen, layer.part);
+            let &(.., rule) = scripted.overrides.iter().find(|&&(screen, kept, _)| (screen, kept) == (layer.screen, part))
                 .unwrap_or_else(|| panic!("Screen {} layer {} lost its edit", layer.screen, layer.part));
             assert!(close(rule.resolve(400.0), layer.to), "Screen {} layer {}: {:?} is not {:?} at 400", layer.screen, layer.part, rule.resolve(400.0), layer.to);
             for width in [240.0 * 16.0 / 9.0, 560.0, 853.0] {
                 let (now, was) = (rule.resolve(width), zakuro_core::aim_mouse::seat_override(layer.to, width));
                 let most = now.iter().zip(was).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
                 let screen = zakuro_core::aim_mouse::scripted_screen_name(layer.screen).unwrap_or("?");
-                let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, layer.part).unwrap_or_default();
+                let key = zakuro_core::aim_mouse::scripted_layer_key(layer.screen, part).unwrap_or_default();
                 if most > 0.05 {
                     moved.push(format!("{screen} | {key} | {:.0} | {} {} | {} | was x {:.1} w {:.1} → now x {:.1} w {:.1} (Δ {most:.1})",
                         width, rule.role.name(), rule.anchor.name(), rule.scale.name(), was[0], was[2], now[0], now[2]));
@@ -4768,7 +4846,9 @@ mod tests {
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.clone()));
         let mut orders = scripted.orders.clone();
-        let mut old_orders: Vec<_> = old.orders.iter().map(|order| (order.screen, order.parts.clone())).collect();
+        let mut old_orders: Vec<_> = old.orders.iter()
+            .map(|order| (order.screen, order.parts.iter().map(|&p| shift(order.screen, p)).collect::<Vec<_>>()))
+            .collect();
         orders.sort();
         old_orders.sort();
         assert_eq!(orders, old_orders);
