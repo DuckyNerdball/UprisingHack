@@ -16,6 +16,7 @@ mod menu_top;
 mod pause_settings;
 mod generated_rows;
 mod hud_display;
+mod idol_award;
 mod menu_memory;
 pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
@@ -81,7 +82,7 @@ pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 196] = [
+pub const PLACES: [u32; 211] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -195,12 +196,15 @@ pub const PLACES: [u32; 196] = [
     0x002BC5A4, 0x002BC618, 0x002BC688, 0x002BC6CC,
     0x002B75E4, 0x002B7638, 0x002B7688, 0x002B76E0,
     0x001C66CC,
-    variable_step::UPDATES, variable_step::STEP, variable_step::SECONDS,
+    variable_step::PLACES[0], variable_step::PLACES[1], variable_step::PLACES[2], variable_step::PLACES[3],
+    variable_step::PLACES[4], variable_step::PLACES[5], variable_step::PLACES[6], variable_step::PLACES[7],
+    variable_step::PLACES[8], variable_step::PLACES[9], variable_step::PLACES[10], variable_step::PLACES[11],
     generated_rows::BODY_FOUND, generated_rows::REDRAWN,
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
-    hud_display::PLACES[8], hud_display::PLACES[9],
+    hud_display::PLACES[8], hud_display::PLACES[9], hud_display::PLACES[10],
+    idol_award::PLACES[0], idol_award::PLACES[1], idol_award::PLACES[2], idol_award::PLACES[3], idol_award::PLACES[4],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
     menu_memory::PLACES[10],
@@ -2767,7 +2771,9 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
     hud_display::apply(system, pc);
+    idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
+    variable_step::apply_usa(system, pc);
     match pc {
         SOLO_CAMERA => {
             let object = system.cpu.regs[0];
@@ -2902,9 +2908,6 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         PROFILE_NOTICE => skip_profile_notices(system),
         FILE_DELETE_CHECK => check_file_delete(system),
         FILE_DELETE_CHORD_DONE => finish_file_delete_chord(system),
-        variable_step::UPDATES => variable_step::count_updates(system),
-        variable_step::STEP => variable_step::set_step(system),
-        variable_step::SECONDS => variable_step::set_seconds(system),
         menu_top::FONT_DRAW => menu_top::font_draw(system),
         menu_top::FONT_DRAWN => menu_top::font_done(system),
         TOP_SCENE_DRAWN => top_screen_cauldron(system),
@@ -3062,7 +3065,8 @@ fn widen_view(system: &mut System) {
     if !(given.is_finite() && given > 0.0) {
         return;
     }
-    let wanted = given * aim_mouse.widen;
+    let bottom_lens = (given - 4.0 / 3.0).abs() < 0.01;
+    let wanted = if bottom_lens { given } else { given * aim_mouse.widen };
     // Chapter 9's false credits roll over a plane as wide as 5:3 (see zakuro_gpu::backdrop)
     zakuro_gpu::backdrop::set_widen(aim_mouse.widen);
     // the field of view applies to the top screen's lenses in a battle
@@ -6402,6 +6406,13 @@ mod tests {
         widen_view(&mut system);
         assert_eq!(aspect(&mut system), TOP_ASPECT);
         assert_eq!(read_word(&mut system, camera + 8) & 4, 0, "the projection is built again");
+        // a 4:3 bottom-screen lens keeps its native aspect so MENU_HIT stays aligned with placed controls
+        let bottom_aspect = 4.0f32 / 3.0;
+        system.memory.write_bytes(lens + LENS_ASPECT, &bottom_aspect.to_le_bytes());
+        system.memory.write_bytes(camera + 8, &0x77u32.to_le_bytes());
+        system.aim_mouse = Some(AimMouse { widen: 1.6, ..AimMouse::default() });
+        widen_view(&mut system);
+        assert_eq!(aspect(&mut system), bottom_aspect);
     }
 
     #[test]

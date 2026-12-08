@@ -40,6 +40,10 @@ pub(super) const SCORE: u32 = 0x009F_0038;
 pub(super) const VIEW_PROMPT: u32 = 0x009F_2328;
 pub(super) const BATTERY: u32 = 0x0072_4DD8;
 const BATTERY_END: u32 = 0x0072_4E8C;
+/// Wi-Fi connection icon in the status pass (0x00724AE0), hidden globally
+/// across lobbies, transitions and Together when off (Darkshade v379).
+pub(super) const WIFI: u32 = 0x0072_4C80;
+const WIFI_END: u32 = 0x0072_4DCC;
 pub(super) const AUTOSAVE: u32 = 0x0072_4BE4;
 const AUTOSAVE_SKIPPED: u32 = 0x0072_4C5C;
 /// the Special Attack orb: r0 the bottom UI, r1 the 2D context
@@ -53,8 +57,8 @@ pub(super) const HEARTS: u32 = 0x00A1_92E4;
 const HEARTS_END: u32 = 0x00A1_994C;
 
 /// the places, for `PLACES`
-pub(super) const PLACES: [u32; 10] = [
-    HEALTH, TOGETHER_HEALTH, SCORE, VIEW_PROMPT, BATTERY, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS, HEARTS,
+pub(super) const PLACES: [u32; 11] = [
+    HEALTH, TOGETHER_HEALTH, SCORE, VIEW_PROMPT, BATTERY, WIFI, AUTOSAVE, DRAW_PORTRAITS, SPECIAL_ORB, POWERS, HEARTS,
 ];
 
 /// what a hidden element's place does instead: return from the draw, or
@@ -72,6 +76,7 @@ fn hidden(settings: &RowSettings, pc: u32) -> Option<Hidden> {
         SCORE => (settings.score, Hidden::Return),
         VIEW_PROMPT => (settings.view, Hidden::Return),
         BATTERY => (settings.battery, Hidden::Skip(BATTERY_END)),
+        WIFI => (settings.wifi, Hidden::Skip(WIFI_END)),
         AUTOSAVE => (settings.autosave, Hidden::Skip(AUTOSAVE_SKIPPED)),
         DRAW_PORTRAITS => (settings.portraits, Hidden::Return),
         SPECIAL_ORB => (settings.special_orb, Hidden::Return),
@@ -185,11 +190,12 @@ mod tests {
         let shown = RowSettings::default();
         assert!(PLACES.iter().all(|&pc| pc == BATTERY || hidden(&shown, pc).is_none()), "shown as the game draws them");
         assert_eq!(hidden(&shown, BATTERY), Some(Hidden::Skip(BATTERY_END)), "the port has hidden the battery");
-        let none = RowSettings { health: false, score: false, battery: false, view: false, autosave: false, ..shown };
+        let none = RowSettings { health: false, score: false, battery: false, wifi: false, view: false, autosave: false, ..shown };
         assert_eq!(hidden(&none, HEALTH), Some(Hidden::Return));
         assert_eq!(hidden(&none, TOGETHER_HEALTH), Some(Hidden::Return));
         assert_eq!(hidden(&none, SCORE), Some(Hidden::Return));
         assert_eq!(hidden(&none, VIEW_PROMPT), Some(Hidden::Return));
+        assert_eq!(hidden(&none, WIFI), Some(Hidden::Skip(WIFI_END)));
         assert_eq!(hidden(&none, AUTOSAVE), Some(Hidden::Skip(AUTOSAVE_SKIPPED)));
         let health_only = RowSettings { health: false, ..shown };
         assert_eq!(PLACES.iter().filter(|&&pc| hidden(&health_only, pc).is_some()).count(), 3);

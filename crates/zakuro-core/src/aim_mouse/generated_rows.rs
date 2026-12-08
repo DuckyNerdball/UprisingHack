@@ -175,6 +175,7 @@ pub struct RowSettings {
     pub health: bool,
     pub score: bool,
     pub battery: bool,
+    pub wifi: bool,
     pub view: bool,
     pub autosave: bool,
     /// the bottom screen's battle UI (`hud_display`), each true while drawn:
@@ -191,7 +192,7 @@ impl Default for RowSettings {
     /// console's battery, which it has always hidden
     fn default() -> Self {
         RowSettings {
-            show_fps: false, motion_control: false, health: true, score: true, battery: false, view: true, autosave: true,
+            show_fps: false, motion_control: false, health: true, score: true, battery: false, wifi: true, view: true, autosave: true,
             portraits: true, special_orb: true, powers: true, hearts: true,
         }
     }
@@ -206,6 +207,7 @@ impl RowSettings {
             "health" => self.health,
             "score" => self.score,
             "battery" => self.battery,
+            "wifi" => self.wifi,
             "view" => self.view,
             "autosave" => self.autosave,
             "portraits" => self.portraits,
@@ -223,6 +225,7 @@ impl RowSettings {
             "health" => &mut self.health,
             "score" => &mut self.score,
             "battery" => &mut self.battery,
+            "wifi" => &mut self.wifi,
             "view" => &mut self.view,
             "autosave" => &mut self.autosave,
             "portraits" => &mut self.portraits,

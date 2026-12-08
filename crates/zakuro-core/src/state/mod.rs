@@ -255,8 +255,7 @@ impl System {
         // the variable step starts over from the loaded state's next vblank
         self.vblank_cycle = self.cpu.cycles;
         if let Some(state) = &mut self.variable_step {
-            state.used = None;
-            state.seconds_used = None;
+            state.reset_for_load();
         }
         // and a state saved without the 60 FPS patch, or at 30 FPS, gets them again; one whose code doesn't match
         // them goes back to the game's own timing
