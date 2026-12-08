@@ -242,13 +242,19 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
             );
             true
         }
-        // IsRegistered(app id) => true, so a title believes the applet it asked about exists
-        // any library applet is only there while the title prepares or runs one
-        // a title told one's there cancels it and waits for it to close, Yo-kai Watch 2 does that at boot
+        // IsRegistered(app id) => true for system/application applets, and for a library applet only while the title prepares or runs it
+        // a title told one's there skips preparing it (KIU's Mii selector) or cancels it and waits for it to close (Yo-kai Watch 2)
         0x0009 => {
             let applet = buffer.get(&mut system.memory, 1);
             let apt = &system.services.apt;
-            let registered = applet != ANY_LIBRARY_APPLET || apt.library_applet.is_some() || apt.keyboard.is_some();
+            let registered = match applet {
+                ANY_LIBRARY_APPLET => apt.library_applet.is_some() || apt.keyboard.is_some(),
+                0x200..=0x2FF | 0x401..=0x4FF => {
+                    apt.library_applet == Some(applet)
+                        || (applet == super::keyboard::APPLET_ID && apt.keyboard.is_some())
+                }
+                _ => true,
+            };
             buffer.reply(&mut system.memory, 0x0009, &[registered as u32]);
             true
         }

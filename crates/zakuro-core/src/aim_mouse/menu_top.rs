@@ -1998,6 +1998,8 @@ const SCREEN_DIALOGS: &[(Screen, DialogModel)] = &[
     // `NN_B0007` is the dim. Measured closed only (x 2027..2288).
     (Screen::ArmoryWeapons, ("MenEquipBt0131", &["base", "cursor", "icon0", "icon1", "icon2", "icon3",
         "icon4", "icon5", "icon6", "icon7", "icon8", "icon9"], None)),
+    // File Select's red Delete Data chord overlay (shown while holding L on a populated book)
+    (Screen::FileSelect, ("MenSelfileBt0100", &["BBG", "BBG2"], None)),
 ];
 
 const FUSE_QUESTION: &[&str] = &["NN_B0000", "NN_B0001", "cursor8", "cursor9",
@@ -2071,6 +2073,9 @@ fn dialog_word(system: &mut System, step: usize) -> Option<bool> {
     let text = system.cpu.regs[0];
     let point = [f32::from_bits(read_word(system, text + 0x2C)), f32::from_bits(read_word(system, text + 0x30))];
     if part.dialog {
+        if dialog.model == "MenSelfileBt0100" {
+            return Some(inside(point, dialog.window));
+        }
         let [x, y, w, h] = dialog.window;
         let words = [x - DIALOG_WORDS_MARGIN, y - DIALOG_WORDS_MARGIN, w + DIALOG_WORDS_MARGIN * 2.0, h + DIALOG_WORDS_MARGIN * 2.0];
         return Some(inside(point, words) && read_word(system, text + TEXT_PRIORITY) == DIALOG_PRIORITY);
@@ -3042,8 +3047,15 @@ pub(super) fn begin(system: &mut System) -> bool {
     // the choice box over the Screen under it (whichever class opened it),
     // or the Screen's own popup
     let window = if dialog_row(index) { None } else {
-        let own = screen_dialogs(index).find_map(|source| Some((source, dialog_window(system, bottom, source)?)));
-        own.or_else(|| Some((CHOICE_BOX_DIALOG, dialog_window(system, bottom, CHOICE_BOX_DIALOG)?)))
+        let choice = dialog_window(system, bottom, CHOICE_BOX_DIALOG).map(|w| (CHOICE_BOX_DIALOG, w));
+        choice
+            .or_else(|| screen_dialogs(index).find_map(|source| Some((source, dialog_window(system, bottom, source)?))))
+            .or_else(|| {
+                // File Select's Delete Data chord bar (`MenSelfileBt0100`) sits on layer 0x10
+                // while holding L on a populated book (`[object + 0x270] == 2`).
+                (index == 0 && object != 0 && read_word(system, object + 0x270) == 2)
+                    .then_some((("MenSelfileBt0100", &["BBG2"], Some(&["BBG2"])), [0.0, 176.0, 320.0, 48.0]))
+            })
     };
     let lens = if index == 1 { ListLens::of(system, bottom) } else { None };
     let chapters = lens.map_or_else(Vec::new, |lens| chapter_list(system, bottom, lens));
@@ -3166,7 +3178,7 @@ pub(super) fn begin(system: &mut System) -> bool {
     let replay_details = !top_layers(index).is_empty();
     let order: Vec<usize> = layer_order.iter().copied().filter(|&at| {
         let part = &parts[at];
-        menu_top.enabled(part) && !menu_top.dialog_owners.contains(&at) && if file_select { FILE_SELECT_ORDER.contains(&at) } else {
+        menu_top.enabled(part) && !menu_top.dialog_owners.contains(&at) && if file_select { part.dialog || FILE_SELECT_ORDER.contains(&at) } else {
             // A texture layer draws through its owner's mesh, never by itself.
             drawable(part, replay_details) && texture_layer(index, part.model).is_none()
         }
@@ -3261,7 +3273,7 @@ fn filter_models(system: &mut System, drawing: u32, top: bool, foreground: bool,
 fn file_models(system: &mut System, drawing: u32, part: Option<&Part>, moved: &mut Vec<(u32, Vec<u8>)>) {
     let scene = read_word(system, drawing + 0x40);
     let layers = read_word(system, scene + SCENE_LAYERS);
-    for layer in 0..16 {
+    for layer in 0..0x13 {
         let list = read_word(system, layers + layer * LAYER_SIZE + 4);
         if list == 0 { continue; }
         let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
@@ -3269,11 +3281,15 @@ fn file_models(system: &mut System, drawing: u32, part: Option<&Part>, moved: &m
         for at in (start..end).step_by(4) {
             let model = read_word(system, at);
             let name = model_name(system, model);
-            let selected = part.is_some_and(|part| if part.top {
+            let selected = part.is_some_and(|part| if part.dialog {
+                name == part.model.unwrap_or("MenCmnWindowBt0000")
+            } else if part.top {
                 name == "MenSelFileUp0001"
             } else { name == part.model.unwrap_or("MenDemoBt0000") });
             // The upper model also contains the backdrop and corner artwork.
-            show_nodes(system, moved, model, |node| selected && part.is_some_and(|part| if part.top {
+            show_nodes(system, moved, model, |node| selected && part.is_some_and(|part| if part.dialog {
+                part.model != Some("MenSelfileBt0100") || node == "BBG2"
+            } else if part.top {
                 match part.model {
                     None => !node.starts_with("NN_U") && node != "fade" && !node.starts_with("RotObj"),
                     Some("NN_U0000") => matches!(node, "NN_U0000" | "NN_U0001" | "NN_U0002" | "fade"),
