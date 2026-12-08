@@ -343,32 +343,34 @@ impl Filter {
 #[serde(rename_all = "snake_case")]
 pub enum TopShape {
     Console,
+    FourThree,
     Wide16x9,
     Wide21x9,
-    /// as wide as the window leaves it, see App::top_width.
+    /// as wide as the window leaves it, see App::top_size.
     #[default]
     Fit,
 }
 
 impl TopShape {
-    pub const ALL: [TopShape; 4] = [TopShape::Console, TopShape::Wide16x9, TopShape::Wide21x9, TopShape::Fit];
+    pub const ALL: [TopShape; 5] = [TopShape::Console, TopShape::FourThree, TopShape::Wide16x9, TopShape::Wide21x9, TopShape::Fit];
 
     pub fn name(self) -> &'static str {
         match self {
             TopShape::Console => "The console's, 5:3",
+            TopShape::FourThree => "4:3",
             TopShape::Wide16x9 => "16:9",
             TopShape::Wide21x9 => "21:9",
             TopShape::Fit => "Fit the window",
         }
     }
 
-    /// the top screen's width at its height of 240, the console's for one
-    /// that fits the window when the window is sized to the screens.
-    pub fn width(self) -> f32 {
+    pub fn size(self) -> zakuro_gpu::TopSize {
+        use zakuro_gpu::TopSize;
         match self {
-            TopShape::Console | TopShape::Fit => 400.0,
-            TopShape::Wide16x9 => 240.0 * 16.0 / 9.0,
-            TopShape::Wide21x9 => 560.0,
+            TopShape::Console | TopShape::Fit => TopSize::NATIVE,
+            TopShape::FourThree => TopSize::FOUR_THREE,
+            TopShape::Wide16x9 => (240.0 * 16.0 / 9.0).into(),
+            TopShape::Wide21x9 => 560.0.into(),
         }
     }
 }

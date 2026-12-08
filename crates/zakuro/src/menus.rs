@@ -322,7 +322,8 @@ pub struct Menus {
     editor_renaming: Option<usize>,
     /// the top width the editor previews the Screen at, letterboxed in the
     /// window; none for the window's own (ADR 0019, Preview Width).
-    pub preview_width: Option<f32>,
+    pub preview_size: Option<zakuro_gpu::TopSize>,
+    pub editor_top_height: f32,
     /// Check all widths' problems for the edited Screen, once checked.
     pub width_problems: Option<Vec<zakuro_core::aim_mouse::layout_check::Problem>>,
     /// whether the selected layer's outlines at the other named widths show.
@@ -924,7 +925,7 @@ impl Menus {
             self.editor_resizing = false;
             self.editor_drag.clear();
             // closing the editor shows the window's own width again
-            self.preview_width = None;
+            self.preview_size = None;
             self.width_problems = None;
             self.editor_pending = None;
             return NavigationEditorResponse::default();
@@ -990,7 +991,10 @@ impl Menus {
             let pixels = ctx.pixels_per_point();
             let area = egui::Rect::from_min_size(egui::pos2(x / pixels, y / pixels), egui::vec2(width / pixels, height / pixels));
             let scale_x = area.width() / (400.0 * widen);
-            let scale_y = area.height() / 240.0;
+            let top_height = self.editor_top_height.max(240.0);
+            let scale_y = area.height() / top_height;
+            let top_size = zakuro_gpu::TopSize { width: 400.0 * widen, height: top_height };
+            let origin_y = -top_size.bounds()[1] * scale_y;
             let onion = if self.onion_skin && self.editor_layer.is_some() { self.editor_onion.clone() } else { Vec::new() };
             let effective = self.editor_effective.clone();
             let margin = self.safe_margin();
@@ -1015,12 +1019,12 @@ impl Menus {
                 for &(width, [x, y, w, h]) in &onion {
                     if (width - 400.0 * widen).abs() < 0.5 || width <= 0.0 { continue; }
                     let across = canvas.width() / width;
-                    let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, y * scale_y), egui::vec2(w * across, h * scale_y));
+                    let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, origin_y + y * scale_y), egui::vec2(w * across, h * scale_y));
                     painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 140)), egui::StrokeKind::Inside);
                     painter.text(rect.left_top() + egui::vec2(2.0, 1.0), egui::Align2::LEFT_TOP, format!("{width:.0}"), egui::FontId::proportional(10.0), Color32::from_rgba_unmultiplied(120, 200, 255, 200));
                 }
                 let rect_of = |to: [f32; 4]| egui::Rect::from_min_size(
-                    canvas.min + egui::vec2(to[0] * scale_x, to[1] * scale_y),
+                    canvas.min + egui::vec2(to[0] * scale_x, origin_y + to[1] * scale_y),
                     egui::vec2(to[2] * scale_x, to[3] * scale_y),
                 );
                 let handle_of = |to: [f32; 4]| egui::Rect::from_min_size(rect_of(to).max - egui::vec2(9.0, 9.0), egui::vec2(10.0, 10.0));
@@ -1112,7 +1116,7 @@ impl Menus {
                                 .filter(|&(index, _)| shown(index) && !drag.iter().any(|&(dragged, _)| dragged == index))
                                 .map(|(_, &(_, to))| to).collect();
                             if let Some(around) = guides::bounds(&boxes) {
-                                let snap = guides::snap(around, 400.0 * widen, margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
+                                let snap = guides::snap(around, top_size.bounds(), margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
                                 for (_, to) in &mut moved { to[0] += snap.by[0]; to[1] += snap.by[1]; }
                                 guides_now = snap.guides;
                             }
@@ -1125,7 +1129,7 @@ impl Menus {
                         let x = canvas.min.x + guide.at * scale_x;
                         [egui::pos2(x, canvas.min.y), egui::pos2(x, canvas.max.y)]
                     } else {
-                        let y = canvas.min.y + guide.at * scale_y;
+                        let y = canvas.min.y + origin_y + guide.at * scale_y;
                         [egui::pos2(canvas.min.x, y), egui::pos2(canvas.max.x, y)]
                     };
                     painter.line_segment(line, egui::Stroke::new(1.0, colour));
@@ -1309,17 +1313,18 @@ impl Menus {
         use zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS;
         ui.horizontal_wrapped(|ui| {
             ui.label("Preview:");
-            for (name, width) in NAMED_WIDTHS {
-                let label = if width < 400.0 { "4:3 (preview only, issue #106)".to_owned() } else { name.to_owned() };
-                let on = self.preview_width.is_some_and(|shown| (shown - width).abs() < 0.01);
-                if ui.selectable_label(on, label).on_hover_text(format!("Show the top screen {width:.0} wide, letterboxed in the window.")).clicked() {
-                    self.preview_width = Some(width);
+            let shapes = std::iter::once(("4:3", zakuro_gpu::TopSize::FOUR_THREE))
+                .chain(NAMED_WIDTHS.into_iter().map(|(name, width)| (name, width.into())));
+            for (name, size) in shapes {
+                let on = self.preview_size == Some(size);
+                if ui.selectable_label(on, name).on_hover_text(format!("Show the top screen at {:.0} × {:.0}, letterboxed in the window.", size.width, size.height)).clicked() {
+                    self.preview_size = Some(size);
                 }
             }
-            if ui.selectable_label(self.preview_width.is_none(), "Window").on_hover_text("The window's own width, as without the editor.").clicked() {
-                self.preview_width = None;
+            if ui.selectable_label(self.preview_size.is_none(), "Window").on_hover_text("The window's own width, as without the editor.").clicked() {
+                self.preview_size = None;
             }
-            if let Some(width) = self.preview_width.filter(|width| !NAMED_WIDTHS.iter().any(|&(_, named)| (named - width).abs() < 0.01)) {
+            if let Some(width) = self.preview_size.filter(|size| size.height == 240.0 && !NAMED_WIDTHS.iter().any(|&(_, named)| (named - size.width).abs() < 0.01)).map(|size| size.width) {
                 ui.label(RichText::new(format!("{width:.0} wide")).weak());
             }
             ui.checkbox(&mut self.onion_skin, "Onion skin").on_hover_text("Outline the selected layer where it is at the other named widths.");
@@ -1592,7 +1597,7 @@ impl Menus {
     fn width_check(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Check all widths").on_hover_text("Look at this Screen at every top width from 4:3 to 32:9 for overlapping Controls and layers off the screen.").clicked() {
+            if ui.button("Check all widths").on_hover_text("Look at this Screen at top widths from the console’s 5:3 to 32:9 for overlapping Controls and layers off the screen.").clicked() {
                 actions.push(Action::CheckWidths);
             }
             if let Some(problems) = &self.width_problems {
@@ -1608,7 +1613,7 @@ impl Menus {
             }
         }
         if let Some((width, layers)) = picked {
-            self.preview_width = Some(width);
+            self.preview_size = Some(width.into());
             self.editor_layer = layers.first().copied();
             self.editor_group = layers;
         }

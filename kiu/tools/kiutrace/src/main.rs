@@ -91,7 +91,7 @@
 //!                                 PC Preferences since the last look, and the Rows' values if the player changed one
 //!                                 (none given: no change)
 //!   interpolation [0|1]           inspect or toggle frame interpolation (requires KIUTRACE_DIRECT=1)
-//!   wide <aspect>                 widen the top screen to aspect (width / height), with Zakuro's hooks
+//!   wide <aspect>                 set the top screen aspect (width / height), with Zakuro’s hooks
 //!   hud <scale>                   draw the top screen's HUD and reticle at scale, with Zakuro's hook
 //!   calls <addr> <frames> [max]   print r0..r3, lr, sp, s0..s3 and r0's first words each time addr runs, up to max (8) a frame;
 //!                                 addr can be several, a,b,c, printed in the order they run
@@ -812,7 +812,18 @@ fn main() {
                 }
                 println!("  between: {}, matches: {:?}", system.shows_between(), system.interpolation_matches());
             }
-            "wide" => system.aim_mouse.get_or_insert_with(Default::default).widen = float(1) / (5.0 / 3.0),
+            "wide" => {
+                let aspect = float(1);
+                let size = if aspect < 5.0 / 3.0 {
+                    zakuro_gpu::TopSize {
+                        height: (400.0 / aspect).clamp(240.0, 300.0),
+                        ..zakuro_gpu::TopSize::NATIVE
+                    }
+                } else {
+                    (240.0 * aspect).into()
+                };
+                system.aim_mouse.get_or_insert_with(Default::default).set_top_size(size);
+            }
             "hud" => system.aim_mouse.get_or_insert_with(Default::default).hud_scale = float(1),
             "calls" => {
                 let addresses: Vec<u32> = words[1].split(',').map(parse).collect();

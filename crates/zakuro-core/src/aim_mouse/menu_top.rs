@@ -1719,10 +1719,17 @@ fn boards_of(screen: usize, parents: &[(usize, usize, usize)]) -> Vec<(usize, us
 /// puts `screen`'s parts at `width` where their rules say: each edited
 /// layer's rule over the port's layout, a Control in a Board inside the
 /// Board's box.
-fn seat_parts(screen: usize, width: f32, parts: &mut [Part], overrides: &[(usize, usize, LayerRule)], parents: &[(usize, usize, usize)]) {
-    for &(kept, part, rule) in overrides {
-        if kept == screen {
-            if let Some(part) = parts.get_mut(part) { part.place.to = rule.resolve(width); }
+fn seat_parts(screen: usize, top: impl Into<zakuro_gpu::TopSize>, parts: &mut [Part], overrides: &[(usize, usize, LayerRule)], parents: &[(usize, usize, usize)]) {
+    let size = top.into();
+    let width = size.width;
+    let bounds = size.bounds();
+    for (index, part) in parts.iter_mut().enumerate() {
+        let rule = overrides.iter().find(|&&(kept, at, _)| kept == screen && at == index)
+            .map(|&(_, _, rule)| rule);
+        if let Some(rule) = rule {
+            part.place.to = rule.resolve_in(bounds, [400.0, 240.0]);
+        } else if part_role(screen, index, part) == Role::Background && part.place.to == [0.0, 0.0, width, 240.0] {
+            part.place.to = bounds;
         }
     }
     for (child, board) in boards_of(screen, parents) {
@@ -2553,6 +2560,11 @@ impl AimMouse {
         self.menu_top.controls_list.scrollbar()
     }
 
+    pub(super) fn invalidate_scripted_placement(&mut self) {
+        self.menu_top.drawn = None;
+        self.clear_menus_top_pointer();
+    }
+
     pub fn clear_menus_top_pointer(&mut self) {
         self.cancel_controls_scroll();
         self.menu_top.pointer = None;
@@ -2614,7 +2626,7 @@ impl AimMouse {
             self.menu_top.pointer = Some(point);
             let file = self.menu_top.file_select();
             let cropped = self.menu_screen.is_some_and(|(index, ..)| board_cut(index));
-            let on_screen = inside(point, [0.0, 0.0, 400.0 * self.widen, 240.0]);
+            let on_screen = inside(point, self.top_size().bounds());
             let idols = self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::Idols);
             let fuse = self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::ArmoryFuseWeapons);
             // a Background takes no pointer
@@ -2901,7 +2913,7 @@ impl AimMouse {
         let to = match rule {
             Some(rule) => {
                 self.menu_top.overrides.push((screen, at, rule));
-                match self.board_box(screen, at) { Some((within, design)) => rule.resolve_in(within, design), None => rule.resolve(width) }
+                match self.board_box(screen, at) { Some((within, design)) => rule.resolve_in(within, design), None => rule.resolve_in(self.top_size().bounds(), [400.0, 240.0]) }
             }
             None => layout(screen, width).1.get(at).map_or([0.0; 4], |part| part.place.to),
         };
@@ -3113,15 +3125,16 @@ impl AimMouse {
         // offset and size move under the layer's Anchor: its rule's, or
         // for a layer not edited yet, where the port puts it now
         let board = self.board_box(screen, index);
+        let bounds = self.top_size().bounds();
         match self.menu_top.overrides.iter_mut().find(|(kept, part, _)| *kept == screen && *part == index) {
             Some(entry) => entry.2 = match board {
                 Some((within, design)) => entry.2.moved_to_in(to, within, design),
-                None => entry.2.moved_to(to, width),
+                None => entry.2.moved_to_in(to, bounds, [400.0, 240.0]),
             },
             None => {
                 let role = layer_role(screen, index);
                 let was = layout(screen, width).1.get(index).map_or(to, |part| part.place.to);
-                self.menu_top.overrides.push((screen, index, LayerRule::seated(role, was, width).moved_to(to, width)));
+                self.menu_top.overrides.push((screen, index, LayerRule::seated(role, was, width).moved_to_in(to, bounds, [400.0, 240.0])));
             }
         }
     }
@@ -3371,8 +3384,12 @@ pub(super) fn begin(system: &mut System) -> bool {
         mouse.menu_top.chapter_target = 0.0;
         mouse.menu_top.chapter_outlined = None;
     }
-    let (mut native, mut parts) = layout(index, 400.0 * mouse.widen);
-    seat_parts(index, 400.0 * mouse.widen, &mut parts, &mouse.menu_top.overrides, &mouse.menu_top.parents);
+    let size = mouse.top_size();
+    let (mut native, mut parts) = layout(index, size.width);
+    if native.to == [0.0, 0.0, size.width, 240.0] {
+        native.to = size.bounds();
+    }
+    seat_parts(index, mouse.top_size(), &mut parts, &mouse.menu_top.overrides, &mouse.menu_top.parents);
     for &(screen, part) in &mouse.menu_top.hidden {
         if screen == index {
             if let Some(part) = parts.get_mut(part) { part.visible = false; }
@@ -3731,7 +3748,6 @@ fn set_clip(system: &mut System, drawing: Drawing, moved: Vec<(u32, Vec<u8>)>) {
 pub(super) fn scissor(system: &mut System) {
     let Some(mouse) = system.aim_mouse.as_ref() else { return };
     let Some((place, top)) = mouse.menu_top.clip else { return };
-    let widen = mouse.widen;
     let text_clip = mouse.menu_top.text_parent.is_some();
     // A Row draws only its own chapter, so it needs no cut at all: not its
     // slot, which would crop its laurel and cursor, nor the native List
@@ -3753,7 +3769,7 @@ pub(super) fn scissor(system: &mut System) {
                 || mouse.menu_top.active.is_some_and(|(index, ..)| uncut_layer(index, part))),
         _ => false,
     } };
-    let mut rect = if isolated { [0.0, 0.0, 400.0 * widen, 240.0] } else { place.to };
+    let mut rect = if isolated { mouse.top_size().bounds() } else { place.to };
     if let Some(Drawing::MenuTop(step)) = drawing(system) {
         if let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.file_book().is_some()) {
             // The model also contains its open, upper-screen representation
@@ -3781,7 +3797,8 @@ pub(super) fn scissor(system: &mut System) {
         rect[2] = (place.to[0] + place.to[2]).min(end[0]) - rect[0];
         rect[3] = (place.to[1] + place.to[3]).min(end[1]) - rect[1];
     }
-    let clip = [240.0 - rect[1] - rect[3], 400.0 - (rect[0] + rect[2]) / widen, rect[3].max(0.0), (rect[2] / widen).max(0.0)];
+    let [x, y, width, height] = mouse.top_size().guest_rect(rect);
+    let clip = [240.0 - y - height, 400.0 - x - width, height.max(0.0), width.max(0.0)];
     let bytes: Vec<u8> = clip.into_iter().flat_map(|value| (value.round() as i32).to_le_bytes()).collect();
     log::debug!("menu scissor {:?}, own {own}, rect {rect:?}, rotated {clip:?}", drawing(system));
     system.memory.write_bytes(at, &bytes);
@@ -4303,14 +4320,13 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         place_scene(system, top, drawing, Placement { from, to }, true, true, &mut moved);
     } else if !node_layer && !part.dialog && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
         && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
-        let widen = system.aim_mouse.as_ref().unwrap().widen;
-        let canvas = [400.0 * widen, 240.0];
+        let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();
         let scale = [part.place.to[2] / part.place.from[2], part.place.to[3] / part.place.from[3]];
-        let source = [part.place.from[0] - part.place.to[0] / scale[0],
-            part.place.from[1] - part.place.to[1] / scale[1], canvas[0] / scale[0], canvas[1] / scale[1]];
+        let source = [part.place.from[0] + (canvas[0] - part.place.to[0]) / scale[0],
+            part.place.from[1] + (canvas[1] - part.place.to[1]) / scale[1], canvas[2] / scale[0], canvas[3] / scale[1]];
         // Put the transform in the projection so the viewport never cuts
         // an animated mesh at its original screen or nominal button box.
-        place_scene(system, top, drawing, Placement { from: source, to: [0.0, 0.0, canvas[0], canvas[1]] }, part.top, true, &mut moved);
+        place_scene(system, top, drawing, Placement { from: source, to: canvas }, part.top, true, &mut moved);
     } else {
         // Node groups keep the native viewport mapping; enlarging it for a
         // guard band also enlarges models whose camera setup resets the lens.
@@ -4433,6 +4449,25 @@ fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_three_seats_the_background_and_an_edge_control_on_the_same_canvas() {
+        let screen = (0..ScreenTransform::scripted_len())
+            .find(|&index| ScreenTransform::scripted(index).id == Screen::ArmoryWeapons).unwrap();
+        let (_, mut parts) = layout(screen, 400.0);
+        let backdrop = parts.iter().position(|part| part.model == Some("Paper background")).unwrap();
+        let corner = parts.iter().position(armory_back).unwrap();
+        let corner_rule = LayerRule::seated(Role::Control, [8.0, 212.0, 40.0, 20.0], 400.0);
+        let size = zakuro_gpu::TopSize::FOUR_THREE;
+        seat_parts(screen, size, &mut parts, &[(screen, corner, corner_rule)], &[]);
+        assert_eq!(parts[backdrop].place.to, size.bounds());
+        let placement = parts[corner].place;
+        assert_eq!(placement.to, [8.0, 242.0, 40.0, 20.0]);
+        let source = [placement.from[0] + placement.from[2] * 0.5, placement.from[1] + placement.from[3] * 0.5];
+        let [x, y] = placement.map_point(source);
+        assert!(placement.unmap_point([x, size.layout_y(size.guest_y(y))]).iter().zip(source)
+            .all(|(actual, expected)| (*actual - expected).abs() < 0.001));
+    }
 
     #[test]
     fn main_menu_highlights_share_the_saved_artwork_layers() {

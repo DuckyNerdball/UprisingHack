@@ -1446,7 +1446,12 @@ impl PlacementRule {
     /// `[design_width, 240]` at the design (`RuledLayers::DESIGN`).
     pub fn layer_rule(self, role: Role) -> LayerRule {
         let [x, y, width, height] = self.to;
-        let rule = |h, offset, size| LayerRule::new(role, Anchor { h, v: Vertical::Top }, offset, size, ScaleMode::Fixed, self.visible);
+        let v = if role == Role::Background && y == 0.0 && height == 240.0 {
+            Vertical::Span
+        } else {
+            Vertical::Top
+        };
+        let rule = |h, offset, size| LayerRule::new(role, Anchor { h, v }, offset, size, ScaleMode::Fixed, self.visible);
         match self.scale {
             RuleScale::Fixed => rule(Horizontal::Span, [x, y], [width, height]),
             RuleScale::Stretch => rule(Horizontal::Span, [0.0, y], [400.0, height]),
@@ -1645,7 +1650,15 @@ impl LegacyPauseRules {
 
     /// the same places as Layer rules.
     pub fn rules(&self) -> PauseRules {
-        PauseRules(QuadRole::ALL.map(|role| self.rule(role).layer_rule(role.layer_role())))
+        PauseRules(QuadRole::ALL.map(|role| {
+            let mut rule = self.rule(role).layer_rule(role.layer_role());
+            // The Options band is a slice of the source box and must stay
+            // beside its row when the dimming grows vertically.
+            if role == QuadRole::Band {
+                rule.anchor.v = Vertical::Top;
+            }
+            rule
+        }))
     }
 }
 
@@ -1689,11 +1702,12 @@ impl PauseRules {
 
     /// seats the rules for a completed title frame. `frame` is the title's
     /// own: in-between pictures never seat a second, blended layout.
-    pub(super) fn layout(self, frame: u64, widen: f32) -> ScreenLayout {
+    pub(super) fn layout(self, frame: u64, top: impl Into<ReplaySize>) -> ScreenLayout {
+        let size = top.into().0;
         let mut placements = [None; ROLES];
         for role in QuadRole::ALL {
             let rule = self.rule(role);
-            placements[role as usize] = rule.visible.then(|| Placement { from: role.from(), to: rule.squeezed(widen) });
+            placements[role as usize] = rule.visible.then(|| Placement { from: role.from(), to: rule.squeezed_on(size, [400.0, 240.0]) });
         }
         ScreenLayout { frame, placements }
     }
@@ -1756,8 +1770,9 @@ impl RuledLayers for DialogRules {
 impl DialogRules {
     /// seats the rules for a completed title frame, in QuadRole order: the
     /// dimming spans, the panel is the middle, and there are no edges.
-    pub(super) fn layout(self, frame: u64, widen: f32) -> ScreenLayout {
-        let place = |rule: LayerRule| rule.visible.then(|| Placement { from: DIALOG_FROM, to: rule.squeezed(widen) });
+    pub(super) fn layout(self, frame: u64, top: impl Into<ReplaySize>) -> ScreenLayout {
+        let size = top.into().0;
+        let place = |rule: LayerRule| rule.visible.then(|| Placement { from: DIALOG_FROM, to: rule.squeezed_on(size, [400.0, 240.0]) });
         let mut placements = [None; ROLES];
         placements[QuadRole::Span as usize] = place(self.span);
         placements[QuadRole::Center as usize] = place(self.panel);
@@ -2073,7 +2088,11 @@ impl CauldronRules {
     /// The Driver slides the panel's and the dial's source with the value
     /// and centres both across on the bar where it shows it.
     pub fn boxes(&self, widen: f32, value: f32) -> [Placement; CAULDRON_ROLES] {
-        let mut boxes = CauldronRole::ALL.map(|role| Placement { from: role.from(), to: self.rule(role).squeezed_in(widen, Self::DESIGN) });
+        self.boxes_on((400.0 * widen).into(), value)
+    }
+
+    fn boxes_on(&self, size: zakuro_gpu::TopSize, value: f32) -> [Placement; CAULDRON_ROLES] {
+        let mut boxes = CauldronRole::ALL.map(|role| Placement { from: role.from(), to: self.rule(role).squeezed_on(size, Self::DESIGN) });
         let point = boxes[CauldronRole::Bar as usize].map_x(DIAL_ZERO + value * DIAL_STEP);
         for (role, from_step) in [(CauldronRole::Panel, PANEL_STEP), (CauldronRole::Dial, DIAL_STEP)] {
             let place = &mut boxes[role as usize];
@@ -2086,18 +2105,22 @@ impl CauldronRules {
     /// every Layer's box on a top screen `width` wide at the pot's value,
     /// in pixels as shown.
     pub fn placed_at(&self, width: f32, value: f32) -> Vec<[f32; 4]> {
-        let widen = width / 400.0;
-        self.boxes(widen, value).iter().map(|place| {
+        self.placed_on(width.into(), value)
+    }
+
+    pub(super) fn placed_on(&self, size: zakuro_gpu::TopSize, value: f32) -> Vec<[f32; 4]> {
+        let widen = size.width / 400.0;
+        self.boxes_on(size, value).iter().map(|place| {
             let [x, y, w, h] = place.to;
-            [x * widen, y, w * widen, h]
+            [x * widen, size.layout_y(y), w * widen, h * size.stretch()]
         }).collect()
     }
 
     /// seats the rules for a completed title frame at the pot's value: the
     /// panel and the dial slide along the bar with it, and have no place
     /// without one.
-    pub(super) fn layout(&self, frame: u64, widen: f32, value: Option<f32>) -> ScreenLayout {
-        let boxes = self.boxes(widen, value.unwrap_or(0.0));
+    pub(super) fn layout(&self, frame: u64, top: impl Into<ReplaySize>, value: Option<f32>) -> ScreenLayout {
+        let boxes = self.boxes_on(top.into().0, value.unwrap_or(0.0));
         let mut placements = [None; ROLES];
         for role in CauldronRole::ALL {
             placements[role as usize] = (self.rule(role).visible && (value.is_some() || !role.rides_the_bar())).then_some(boxes[role as usize]);
@@ -2246,13 +2269,28 @@ impl LoadingRules {
     }
 
     /// seats the rules for a completed title frame, by `LoadingRole`.
-    pub(super) fn layout(&self, frame: u64, widen: f32) -> ScreenLayout {
+    pub(super) fn layout(&self, frame: u64, top: impl Into<ReplaySize>) -> ScreenLayout {
+        let size = top.into().0;
         let mut placements = [None; ROLES];
-        let boxes = self.boxes(widen);
+        let boxes = LoadingRole::ALL.map(|role| Placement { from: role.from(), to: self.rule(role).squeezed_on(size, [400.0, 240.0]) });
         for role in LoadingRole::ALL {
             placements[role as usize] = self.rule(role).visible.then_some(boxes[role as usize]);
         }
         ScreenLayout { frame, placements }
+    }
+}
+
+pub(super) struct ReplaySize(zakuro_gpu::TopSize);
+
+impl From<f32> for ReplaySize {
+    fn from(widen: f32) -> Self {
+        Self((400.0 * widen).into())
+    }
+}
+
+impl From<zakuro_gpu::TopSize> for ReplaySize {
+    fn from(size: zakuro_gpu::TopSize) -> Self {
+        Self(size)
     }
 }
 
@@ -2274,6 +2312,7 @@ pub(super) struct ScreenTransform {
     /// with the width and the pot's value they were seated at.
     cauldron_rules: CauldronRules,
     cauldron_layout: Option<ScreenLayout>,
+    top_height: f32,
     cauldron_seat: (f32, Option<f32>),
     /// the pause screen's editable placement rules, and the Retreat
     /// Dialog's over it.
@@ -2304,6 +2343,7 @@ impl Default for ScreenTransform {
             cauldron_task: None,
             cauldron_rules: CauldronRules::default(),
             cauldron_layout: None,
+            top_height: 240.0,
             cauldron_seat: (1.0, None),
             pause_rules: PauseRules::default(),
             dialog_rules: DialogRules::default(),
@@ -2344,10 +2384,11 @@ impl ScreenTransform {
     /// the placements of one of the shared call table's Screens, Pause or
     /// the Retreat Dialog.
     pub fn screen_layout(&self, screen: Screen, frame: u64, widen: f32) -> ScreenLayout {
+        let size = self.top_size(widen);
         match screen {
-            Screen::RetreatDialog => self.dialog_rules.layout(frame, widen),
-            Screen::MidstageLoading => self.loading_rules.layout(frame, widen),
-            _ => self.pause_rules.layout(frame, widen),
+            Screen::RetreatDialog => self.dialog_rules.layout(frame, size),
+            Screen::MidstageLoading => self.loading_rules.layout(frame, size),
+            _ => self.pause_rules.layout(frame, size),
         }
     }
 
@@ -2358,6 +2399,21 @@ impl ScreenTransform {
     pub fn layout_for(&self, frame: u64, widen: f32, shown: crate::PictureKind) -> ScreenLayout {
         let _ = shown;
         self.layout(frame, widen)
+    }
+
+    pub(super) fn top_size(&self, widen: f32) -> zakuro_gpu::TopSize {
+        zakuro_gpu::TopSize { width: 400.0 * widen, height: self.top_height }
+    }
+
+    pub(super) fn set_top_height(&mut self, height: f32) {
+        if height == self.top_height {
+            return;
+        }
+        self.top_height = height;
+        let (widen, value) = self.cauldron_seat;
+        if let Some(layout) = self.cauldron_layout {
+            self.cauldron_layout = Some(self.cauldron_rules.layout(layout.frame, self.top_size(widen), value));
+        }
     }
 
     pub fn pause_rules(&self) -> PauseRules {
@@ -2530,7 +2586,7 @@ impl ScreenTransform {
         self.cauldron_task = Some(task);
         self.cauldron_pouring = pouring;
         self.cauldron_seat = (widen, value);
-        self.cauldron_layout = Some(self.cauldron_rules.layout(frame, widen, value));
+        self.cauldron_layout = Some(self.cauldron_rules.layout(frame, self.top_size(widen), value));
         self.mark_active(Screen::FiendsCauldron, frame);
     }
 
@@ -2562,8 +2618,9 @@ impl ScreenTransform {
     pub fn set_cauldron_rules(&mut self, rules: CauldronRules) {
         self.cauldron_rules = rules;
         let (widen, value) = self.cauldron_seat;
+        let size = self.top_size(widen);
         if let Some(layout) = &mut self.cauldron_layout {
-            *layout = rules.layout(layout.frame, widen, value);
+            *layout = rules.layout(layout.frame, size, value);
         }
     }
 }

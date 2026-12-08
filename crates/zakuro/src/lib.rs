@@ -37,7 +37,7 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 use zakuro_common::Screen;
 use zakuro_core::aim_mouse::{CauldronRules, DialogRules, LayerRule, LegacyCauldronRules, LegacyDialogRules, LegacyLoadingRules, LegacyPauseRules, LoadingRules, NavigationLink, PauseRules};
 use zakuro_core::{loader, Config, FrameOutcome, System};
-use zakuro_gpu::{layout, GpuScreen, Overlay, PresentError, RendererKind, ScreenImage};
+use zakuro_gpu::{layout, GpuScreen, Overlay, PresentError, RendererKind, ScreenImage, TopSize};
 
 use gui::Gui;
 use input::Keyboard;
@@ -547,7 +547,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         layout_overrides,
         layout_parents: parents,
         layout_missing,
-        shown_top_width: 0.0,
+        shown_top_size: TopSize::NATIVE,
         pause_rules,
         dialog_rules,
         cauldron_rules,
@@ -635,7 +635,11 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
 
     if let Some(frames) = app.options.headless {
         app.start();
+        let top_size = app.top_size();
         if let Some(game) = &mut app.game {
+            if let Some(mouse) = &mut game.system.aim_mouse {
+                mouse.set_top_size(top_size);
+            }
             run_headless(&mut game.system, frames);
             if let Some(file) = app.options.state_save.clone() {
                 // written beside it first, so a state cut short never replaces a whole one
@@ -930,7 +934,7 @@ struct App {
     layout_missing: Vec<layout_file::SavedScreen>,
     /// the top width the backend was last given, so a Preview Width or its
     /// end reaches it.
-    shown_top_width: f32,
+    shown_top_size: TopSize,
     /// the editor's Pause rules, kept across a game restart.
     pause_rules: PauseRules,
     /// the editor's Retreat Dialog rules, kept across a game restart.
@@ -1337,7 +1341,7 @@ impl ApplicationHandler for App {
                 backend.set_present_mode(self.present_mode());
                 backend.set_layout(self.layout.screens());
                 backend.set_orientation(self.orientation.screen_orientation());
-                backend.set_top_width(self.top_width());
+                backend.set_top_size(self.top_size());
                 backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
                 backend.set_stereo(self.active.stereo());
                 self.gui = Some(Gui::new(&window));
@@ -1417,10 +1421,10 @@ impl ApplicationHandler for App {
                 if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                     mouse.cancel_menu_touch();
                 }
-                let top_width = self.top_width();
+                let top_size = self.top_size();
                 if let Some(backend) = &mut self.backend {
                     backend.resize(size.width, size.height);
-                    backend.set_top_width(top_width);
+                    backend.set_top_size(top_size);
                 }
             }
             // another display can refresh at another rate, which High
@@ -2388,21 +2392,24 @@ impl App {
         let size = window.inner_size();
         // in side by side or top and bottom, the pointer over either eye's half
         let (width, height, cursor) = self.eye_cursor(size);
-        let (top, bottom) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale);
+        let (top, bottom) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_size(), self.active.integer_scale);
         if top.is_none() {
             if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                 mouse.clear_menus_top_pointer();
             }
         }
         let orbit = self.settings.pc.aim.idol_view_sensitivity;
+        let top_size = self.top_size();
+        let rotated = self.orientation.screen_orientation().is_portrait();
         let top_pointer = top.and_then(|top| {
-            let x = (cursor.0 - top.x) / top.width * 400.0;
-            let y = (cursor.1 - top.y) / top.height * 240.0;
+            let [x, y] = self.screen_point(cursor, top, [400.0, 240.0]);
             let game = self.game.as_mut()?;
             let frames = game.system.frames;
             let mouse = game.system.aim_mouse.as_mut()?;
+            mouse.set_top_size(top_size);
             // 0.3° a window pixel; a top-screen pixel is height / 240 of them.
-            mouse.idol_orbit_gain = 0.3 * orbit * top.height / 240.0;
+            let vertical = if rotated { top.width } else { top.height };
+            mouse.idol_orbit_gain = 0.3 * orbit * vertical / top_size.height;
             let dragging = self.mouse_down && mouse.menus_top_dragging();
             if !dragging && (!(0.0..400.0).contains(&x) || !(0.0..240.0).contains(&y)) {
                 mouse.clear_menus_top_pointer();
@@ -2414,8 +2421,7 @@ impl App {
         let pointer = top_pointer.or_else(|| {
             if top_dragging { return None; }
             let bottom = bottom?;
-            let x = (cursor.0 - bottom.x) / bottom.width * 320.0;
-            let y = (cursor.1 - bottom.y) / bottom.height * 240.0;
+            let [x, y] = self.screen_point(cursor, bottom, [320.0, 240.0]);
             ((0.0..320.0).contains(&x) && (0.0..240.0).contains(&y)).then_some((x, y))
         });
         let pointer = pointer.filter(|_| !self.pointer_taken(false));
@@ -2435,6 +2441,19 @@ impl App {
     /// the window size each eye's screens are laid out in, and the cursor
     /// in that layout: side by side and top and bottom lay each eye out in
     /// its half, so either half takes the pointer.
+    fn screen_point(&self, cursor: (f32, f32), viewport: zakuro_gpu::Viewport, [width, height]: [f32; 2]) -> [f32; 2] {
+        use zakuro_gpu::ScreenOrientation::*;
+        let x = (cursor.0 - viewport.x) / viewport.width;
+        let y = (cursor.1 - viewport.y) / viewport.height;
+        let [x, y] = match self.orientation.screen_orientation() {
+            North => [x, y],
+            East => [y, 1.0 - x],
+            South => [1.0 - x, 1.0 - y],
+            West => [1.0 - y, x],
+        };
+        [x * width, y * height]
+    }
+
     fn eye_cursor(&self, size: winit::dpi::PhysicalSize<u32>) -> (u32, u32, (f32, f32)) {
         let (width, height, x, y) = zakuro_gpu::eye_point(self.active.stereo.mode(), size.width, size.height, self.cursor.0, self.cursor.1);
         (width, height, (x, y))
@@ -2449,9 +2468,9 @@ impl App {
         let Some(window) = &self.window else { return false };
         let size = window.inner_size();
         let (width, height, cursor) = self.eye_cursor(size);
-        let (Some(top), _) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_width(), self.active.integer_scale) else { return false };
-        let x = (cursor.0 - top.x) / top.width * 400.0;
-        let y = (cursor.1 - top.y) / top.height * 240.0;
+        let (Some(top), _) = layout(width, height, self.layout.screens(), self.orientation.screen_orientation(), self.top_size(), self.active.integer_scale) else { return false };
+        let [x, y] = self.screen_point(cursor, top, [400.0, 240.0]);
+        let y = self.top_size().layout_y(y);
         let Some(game) = self.game.as_mut() else { return false };
         let frames = game.system.frames;
         game.system.aim_mouse.as_mut().is_some_and(|mouse| mouse.idol_view_pan(frames, x, y, pressed))
@@ -2708,7 +2727,7 @@ impl App {
         if scale != self.scale || layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
             // a window the top screen fits keeps the top screen's width, so another
             // arrangement, Dual Screen Mode's say, leaves a wide one as wide
-            let top = if self.active.top_shape == self.top_shape { self.window_top_width() } else { self.active.top_shape.width() };
+            let top = if self.active.top_shape == self.top_shape { self.window_top_size() } else { self.active.top_shape.size() };
             self.scale = scale;
             self.layout = layout;
             self.orientation = self.active.orientation;
@@ -2726,9 +2745,9 @@ impl App {
                 _ => {}
             }
         }
-        let top_width = self.top_width();
+        let top_size = self.top_size();
         if let Some(backend) = &mut self.backend {
-            backend.set_top_width(top_width);
+            backend.set_top_size(top_size);
         }
     }
 
@@ -2799,37 +2818,36 @@ impl App {
         self.apply_layout();
     }
 
-    /// the top screen's width at its height of 240: the layout editor's
+    /// the top screen's logical size: the layout editor's
     /// Preview Width while it is open, otherwise the window's
-    /// (`window_top_width`). A preview is letterboxed in the window, and the
+    /// (`window_top_size`). A preview is letterboxed in the window, and the
     /// game, the pointer and the editor's canvas all follow it as they
     /// follow a resize.
-    fn top_width(&self) -> f32 {
-        match self.menus.preview_width.filter(|_| self.menus.editor_open && self.options.menu_editor) {
-            Some(width) => width,
-            None => self.window_top_width(),
+    fn top_size(&self) -> TopSize {
+        match self.menus.preview_size.filter(|_| self.menus.editor_open && self.options.menu_editor) {
+            Some(size) => size,
+            None => self.window_top_size(),
         }
     }
 
-    /// the top screen's width the window gives it: the shape chosen, or
-    /// fitting the window, as wide as the window leaves it beside or over
-    /// the bottom screen, from the console's 5:3 to 32:9.
-    fn window_top_width(&self) -> f32 {
+    /// the chosen top-screen shape or the size that fits the arrangement.
+    fn window_top_size(&self) -> TopSize {
         if self.top_shape != settings::TopShape::Fit {
-            return self.top_shape.width();
+            return self.top_shape.size();
         }
-        let Some(size) = self.window.as_ref().map(|window| window.inner_size()) else { return 400.0 };
-        fit_top_width(size.width, size.height, self.layout.screens(), self.orientation.screen_orientation())
+        let Some(size) = self.window.as_ref().map(|window| window.inner_size()) else { return TopSize::NATIVE };
+        let (width, height, _) = self.eye_cursor(size);
+        fit_top_size(width, height, self.layout.screens(), self.orientation.screen_orientation())
     }
 
     /// the window size that fits the screens at the chosen scale
     fn window_size(&self) -> winit::dpi::Size {
-        self.window_size_for(self.top_shape.width())
+        self.window_size_for(self.top_shape.size())
     }
 
     /// the window size that fits the screens at the chosen scale, the top
     /// one top wide at its height of 240
-    fn window_size_for(&self, top: f32) -> winit::dpi::Size {
+    fn window_size_for(&self, top: TopSize) -> winit::dpi::Size {
         let (width, height) = self.layout.screens().size(top);
         let (width, height) = match self.orientation.screen_orientation().is_portrait() {
             true => (height, width),
@@ -3082,7 +3100,14 @@ impl App {
     fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
         match action {
             Action::CheckWidths => {
-                self.menus.width_problems = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_check_widths());
+                self.menus.width_problems = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref())
+                    .and_then(|mouse| mouse.editor_check_widths()).map(|mut problems| {
+                        problems.retain_mut(|problem| {
+                            problem.widths[0] = problem.widths[0].max(400.0);
+                            problem.widths[1] >= problem.widths[0]
+                        });
+                        problems
+                    });
             }
             Action::SaveLayout => {
                 let (layers, pause, dialog, cauldron, loading, navigation, hidden, orders) = match self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()) {
@@ -3664,7 +3689,7 @@ impl App {
 
     /// runs one frame of the game
     fn emulate(&mut self) {
-        let top_width = self.top_width();
+        let top_size = self.top_size();
         // when the frame started on the host's clock, which the pictures in
         // between the last two are drawn at a fraction of
         let host_clock = self.host_time(Instant::now());
@@ -3685,7 +3710,7 @@ impl App {
             bindings::Context::Screens
         };
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
-            aim_mouse.widen = top_width / 400.0;
+            aim_mouse.set_top_size(top_size);
             self.keyboard.set_context(context);
             let started = self.keyboard.step_notches();
             do_actions(aim_mouse, game.system.frames, started);
@@ -4023,14 +4048,15 @@ impl App {
         // dropped picture and a dropped frame can be told apart
         let high_refresh = self.high_refresh();
         let shown = self.shown.rate();
+        let top_size = self.top_size();
+        self.menus.editor_top_height = top_size.height;
         let canvas = {
             let layout_kind = self.layout;
-            let top_width = self.top_width();
             let integer = self.active.integer_scale;
             let orientation = self.orientation.screen_orientation();
             self.window.as_ref().and_then(|window| {
                 let size = window.inner_size();
-                let (top, _) = layout(size.width, size.height, layout_kind.screens(), orientation, top_width, integer);
+                let (top, _) = layout(size.width, size.height, layout_kind.screens(), orientation, top_size, integer);
                 top.map(|top| [top.x, top.y, top.width, top.height])
             })
         };
@@ -4156,10 +4182,10 @@ impl App {
         }
         // a Preview Width picked or ended reaches the backend and the game
         // as a resize would
-        let top_width = self.top_width();
-        if top_width != self.shown_top_width {
-            self.shown_top_width = top_width;
-            if let Some(backend) = &mut self.backend { backend.set_top_width(top_width); }
+        let top_size = self.top_size();
+        if top_size != self.shown_top_size {
+            self.shown_top_size = top_size;
+            if let Some(backend) = &mut self.backend { backend.set_top_size(top_size); }
             if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) { mouse.cancel_menu_touch(); }
         }
         overlay
@@ -4332,26 +4358,29 @@ const _: RendererKind = RendererKind::Software;
 /// the top screen's width at its height of 240 that fills a window w/ the
 /// screens laid out as arrangement says, from the console's 5:3 to 32:9.
 /// the bottom screen alone keeps the console's.
-fn fit_top_width(width: u32, height: u32, arrangement: zakuro_gpu::ScreenLayout, orientation: zakuro_gpu::ScreenOrientation) -> f32 {
+fn fit_top_size(width: u32, height: u32, arrangement: zakuro_gpu::ScreenLayout, orientation: zakuro_gpu::ScreenOrientation) -> TopSize {
     use zakuro_gpu::{ScreenLayout, ScreenOrientation};
-    if width == 0 || height == 0 {
-        return 400.0;
+    if width == 0 || height == 0 || arrangement == ScreenLayout::BottomOnly {
+        return TopSize::NATIVE;
     }
     let (width, height) = match orientation {
         ScreenOrientation::East | ScreenOrientation::West => (height as f32, width as f32),
         _ => (width as f32, height as f32),
     };
-    let across = 240.0 * width / height;
-    let top = match arrangement {
-        ScreenLayout::TopOnly => across,
-        // the top over the bottom: twice the height
-        ScreenLayout::Stacked => 2.0 * across,
-        // the bottom beside it, whole or half size
-        ScreenLayout::SideBySide => across - 320.0,
-        ScreenLayout::LargeTop => across - 160.0,
-        ScreenLayout::BottomOnly => 400.0,
+    let aspect = width / height;
+    let across = 240.0 * aspect;
+    let (wide, tall) = match arrangement {
+        ScreenLayout::TopOnly => (across, 400.0 / aspect),
+        ScreenLayout::Stacked => (2.0 * across, 400.0 / aspect - 240.0),
+        ScreenLayout::SideBySide => (across - 320.0, 720.0 / aspect),
+        ScreenLayout::LargeTop => (across - 160.0, 560.0 / aspect),
+        ScreenLayout::BottomOnly => return TopSize::NATIVE,
     };
-    top.clamp(400.0, 240.0 * 32.0 / 9.0)
+    if wide >= TopSize::NATIVE.width {
+        wide.min(240.0 * 32.0 / 9.0).into()
+    } else {
+        TopSize { height: tall.clamp(240.0, 300.0), ..TopSize::NATIVE }
+    }
 }
 
 fn scripted_screen_arrangement(layout: Screens, fallback: bool) -> Screens {
@@ -5108,18 +5137,36 @@ mod tests {
     fn a_fit_top_screen_fills_the_window_beside_or_over_the_bottom_one() {
         use zakuro_gpu::{ScreenLayout, ScreenOrientation::{East, North}};
         // 16:9 alone, and a stacked window as tall as two 16:9 tops
-        assert!((fit_top_width(1920, 1080, ScreenLayout::TopOnly, North) - 426.67).abs() < 0.01);
-        assert!((fit_top_width(854, 960, ScreenLayout::Stacked, North) - 427.0).abs() < 0.01);
+        assert!((fit_top_size(1920, 1080, ScreenLayout::TopOnly, North).width - 426.67).abs() < 0.01);
+        assert!((fit_top_size(854, 960, ScreenLayout::Stacked, North).width - 427.0).abs() < 0.01);
         // the bottom screen's 320 beside it, or its half
-        assert!((fit_top_width(2988, 960, ScreenLayout::SideBySide, North) - 427.0).abs() < 0.01);
-        assert!((fit_top_width(2348, 960, ScreenLayout::LargeTop, North) - 427.0).abs() < 0.01);
+        assert!((fit_top_size(2988, 960, ScreenLayout::SideBySide, North).width - 427.0).abs() < 0.01);
+        assert!((fit_top_size(2348, 960, ScreenLayout::LargeTop, North).width - 427.0).abs() < 0.01);
         // never narrower than the console's, nor wider than 32:9
-        assert_eq!(fit_top_width(800, 960, ScreenLayout::Stacked, North), 400.0);
-        assert_eq!(fit_top_width(4000, 480, ScreenLayout::Stacked, North), 240.0 * 32.0 / 9.0);
-        assert_eq!(fit_top_width(1920, 1080, ScreenLayout::BottomOnly, North), 400.0);
+        assert_eq!(fit_top_size(800, 960, ScreenLayout::Stacked, North).width, 400.0);
+        assert_eq!(fit_top_size(4000, 480, ScreenLayout::Stacked, North).width, 240.0 * 32.0 / 9.0);
+        assert_eq!(fit_top_size(1920, 1080, ScreenLayout::BottomOnly, North).width, 400.0);
         // turned on its side, the window's height runs across the screens
-        assert!((fit_top_width(1080, 1920, ScreenLayout::TopOnly, East) - 426.67).abs() < 0.01);
-        assert_eq!(fit_top_width(0, 1080, ScreenLayout::TopOnly, North), 400.0);
+        assert!((fit_top_size(1080, 1920, ScreenLayout::TopOnly, East).width - 426.67).abs() < 0.01);
+        assert_eq!(fit_top_size(0, 1080, ScreenLayout::TopOnly, North).width, 400.0);
+    }
+
+    #[test]
+    fn four_three_fit_expands_the_top_vertically_from_its_native_width() {
+        use zakuro_gpu::{ScreenLayout::*, ScreenOrientation::*};
+        for (width, height, layout, orientation) in [
+            (400, 300, TopOnly, North),
+            (400, 540, Stacked, North),
+            (720, 300, SideBySide, North),
+            (560, 300, LargeTop, North),
+            (300, 400, TopOnly, East),
+            (400, 500, TopOnly, North),
+        ] {
+            assert_eq!(fit_top_size(width, height, layout, orientation), TopSize::FOUR_THREE);
+        }
+        assert_eq!(fit_top_size(400, 240, TopOnly, North), TopSize::NATIVE);
+        assert_eq!(fit_top_size(400, 270, TopOnly, North), TopSize { width: 400.0, height: 270.0 });
+        assert_eq!(fit_top_size(320, 500, BottomOnly, North), TopSize::NATIVE);
     }
 
     #[test]

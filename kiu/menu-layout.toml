@@ -4291,7 +4291,7 @@ screen = "Pause"
 [[screens.layers]]
 key = "span"
 role = "Background"
-anchor = "top-span"
+anchor = "span-span"
 offset = [
     0.0,
     0.0,
@@ -4704,7 +4704,7 @@ screen = "Retreat Dialog"
 [[screens.layers]]
 key = "dimming"
 role = "Background"
-anchor = "top-span"
+anchor = "span-span"
 offset = [
     0.0,
     0.0,
