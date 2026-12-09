@@ -4836,14 +4836,14 @@ mod tests {
                 }
             }
         }
-        // and Chapter Select's band and words, placed by chapter_top
-        // before step 5 of ADR 0019, have the rules that place them the same
+        // and Chapter Select's top-screen Layers have the rules chapter_rules
+        // gives (Patrick's editor layout)
         let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
         let keys = zakuro_core::aim_mouse::scripted_layer_keys(chapter);
-        let ruled = zakuro_core::aim_mouse::chapter_band_and_words();
+        let ruled = zakuro_core::aim_mouse::chapter_rules();
         for (key, rule) in ruled {
             let part = keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer");
-            assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_band_and_words gives");
+            assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_rules gives");
         }
         // and the Armory's, placed by arrange_armory before it, too
         let mut armory = 0;
@@ -4858,7 +4858,11 @@ mod tests {
         }
         assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len() + armory);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
-        assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.clone()));
+        // and Chapter Select's band and board, which Patrick hid in the
+        // editor, are hidden too
+        let chapter_hidden = ruled.iter().filter(|(_, rule)| !rule.visible)
+            .map(|&(key, _)| (chapter, keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer")));
+        assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.iter().copied().chain(chapter_hidden).collect()));
         let mut orders = scripted.orders.clone();
         let mut old_orders: Vec<_> = old.orders.iter()
             .map(|order| (order.screen, order.parts.iter().map(|&p| shift(order.screen, p)).collect::<Vec<_>>()))

@@ -63,6 +63,9 @@
 //!   layer <index> <x> <y> <w> <h> move/resize a Scripted Menu layer through the editor
 //!   visible <index> <0|1>         hide/show a Scripted Menu editor item, without changing its geometry
 //!   override <screen> <part> <x> <y> <w> <h>  a saved menu-layout.toml layer, as the frontend loads it
+//!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
+//!                                 launch of the frontend starts from (without them the rule-placed Layers
+//!                                 fall back to unruled boxes no player sees)
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
 //!   ptouch <x> <y>       touch where a top-screen point lands on Pause (untouch releases)
 //!   pausevisible <span|center|left|right|corner|band|options|loot|row1..row4|back|hint_bar|hint|label> <0|1>  hide/show one Pause part
@@ -707,6 +710,15 @@ fn main() {
                 orders.retain(|(kept, _)| *kept != screen);
                 orders.push((screen, words[2..].iter().map(|word| word.parse().expect("a part index")).collect()));
                 mouse.set_editor_orders(orders);
+            }
+            "portlayout" => {
+                let mouse = system.aim_mouse.as_mut().expect("menutop before portlayout");
+                let mut overrides = mouse.editor_overrides();
+                for (screen, part, rule) in port_layout() {
+                    overrides.retain(|&(kept, index, _)| (kept, index) != (screen, part));
+                    overrides.push((screen, part, rule));
+                }
+                mouse.set_editor_overrides(overrides);
             }
             "override" => {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before override");
@@ -1552,4 +1564,39 @@ fn ruled_screen(word: &str) -> String {
         "cauldron" => "Fiend's Cauldron".to_owned(),
         _ => word.replace('_', " "),
     }
+}
+
+/// The Scripted Menu Layer rules of the port's `kiu/menu-layout.toml`, by
+/// screen and part index, as `zakuro`'s launch reads them (Layer geometry
+/// only: folders, hidden Layers and orders are left out).
+fn port_layout() -> Vec<(usize, usize, zakuro_core::aim_mouse::LayerRule)> {
+    use zakuro_core::aim_mouse::{scripted_layer_index, scripted_layer_roles, scripted_screen_named, Anchor, LayerRule, Role, Room, ScaleMode};
+    #[derive(serde::Deserialize)]
+    struct Layout { #[serde(default)] screens: Vec<Screen> }
+    #[derive(serde::Deserialize)]
+    struct Screen { screen: String, #[serde(default)] layers: Vec<Layer> }
+    #[derive(serde::Deserialize)]
+    struct Layer {
+        key: String,
+        role: Option<Role>,
+        anchor: Option<Anchor>,
+        offset: Option<[f32; 2]>,
+        size: Option<[f32; 2]>,
+        scale: Option<ScaleMode>,
+        visible: Option<bool>,
+        room: Option<Room>,
+    }
+    let layout: Layout = toml::from_str(include_str!("../../../menu-layout.toml")).expect("kiu/menu-layout.toml is a layout");
+    let mut rules = Vec::new();
+    for saved in layout.screens {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        for layer in saved.layers {
+            let Some(part) = scripted_layer_index(screen, &layer.key) else { continue };
+            let (Some(anchor), Some(offset), Some(size)) = (layer.anchor, layer.offset, layer.size) else { continue };
+            let role = layer.role.or_else(|| scripted_layer_roles(screen).get(part).copied()).unwrap_or(Role::Control);
+            let rule = LayerRule::new(role, anchor, offset, size, layer.scale.unwrap_or(ScaleMode::Fit), layer.visible.unwrap_or(true));
+            rules.push((screen, part, LayerRule { room: layer.room, ..rule }));
+        }
+    }
+    rules
 }

@@ -3283,3 +3283,20 @@ The first entry for each Layer keeps its saved key.
 
 `MenTopUp0010:NN_U0008` supplies the shared Title flourish. The other
 artwork in these models keeps its existing ownership.
+
+## Headless shots without the port's layout (9 December)
+
+Chapter Select shots from `kiutrace` showed the title's words on a
+shrunken copy of the band, with its dark rule, over the full-width band,
+and Back and the Gear Hint strip in places that changed with the aspect.
+The game does not draw that: the frontend starts every launch from
+`kiu/menu-layout.toml` (`crates/zakuro/src/lib.rs`, `default_layout`) and
+passes its Layer rules to `set_editor_overrides`, but `kiutrace` never
+read that file. Without rules the Band, Title, Label, Back and Hint strip
+fall back to unruled boxes (the Band at about [136, 17, 154, 20] at 16:9);
+the full-width band under them is the backdrop pass. `MenStageselectUp0000`
+(`NL_U0000`, `PN_U0000`..`PN_U0002`) and `MenStageselectUp0001` (the
+laurels, `MN_U0000`, `MN_U0003`) are the only top models; the Title and
+Label replays already hide the backdrop's nodes. The harness command
+`portlayout`, after `menutop`, applies the committed rules: the band spans
+the window, and only the words and laurels sit on it.
