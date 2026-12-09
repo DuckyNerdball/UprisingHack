@@ -1370,12 +1370,14 @@ const CHAPTER_RECORDS_MIDDLE: f32 = 192.0;
 /// Room between the art and the records, and above the List.
 const CHAPTER_GAP: f32 = 8.0;
 /// The title words' centred anchors on the 3DS ("Chapter 1" at 0.65, the
-/// name at 0.9), and where they go: stacked in the band, both on the
-/// window's middle.
+/// name at 0.9). They stay side by side in the band as on the 3DS, at their
+/// 3DS heights, the pair centred on the window's middle: CHAPTER_WORDS_MIDDLE
+/// is the middle of the label's left edge and the name's right edge.
 const CHAPTER_LABEL_ANCHOR: [f32; 2] = [61.607, 43.115];
 const CHAPTER_NAME_ANCHOR: [f32; 2] = [226.574, 44.076];
-const CHAPTER_LABEL_Y: f32 = 31.0;
-const CHAPTER_NAME_Y: f32 = 55.0;
+const CHAPTER_LABEL_Y: f32 = CHAPTER_LABEL_ANCHOR[1];
+const CHAPTER_NAME_Y: f32 = CHAPTER_NAME_ANCHOR[1];
+const CHAPTER_WORDS_MIDDLE: f32 = (13.2 + 110.0 + 233.15) * 0.5;
 /// The title's words at most this size, so they stay in step with the
 /// picture and records shrunk beneath them.
 const CHAPTER_TITLE_SCALE: f32 = 0.8;
@@ -1385,9 +1387,9 @@ const CHAPTER_CARD_MARGIN: f32 = 4.0;
 /// The rules the port's layout gives Chapter Select's band and words (ADR
 /// 0019, step 5), by key: the band across the window, its top and height
 /// kept; the name and the "Chapter N" label shrunk with the window up to
-/// CHAPTER_TITLE_SCALE, centred on their words' anchors across, the label
-/// over the name, down at the share of the room that keeps each anchor at
-/// its height at 400 and lifts it as they shrink. `kiu/menu-layout.toml`
+/// CHAPTER_TITLE_SCALE, side by side as on the 3DS with the pair centred
+/// across, down at the share of the room that keeps each anchor at its
+/// height at 400 and lifts it as they shrink. `kiu/menu-layout.toml`
 /// holds them; `the_committed_layout_is_the_index_keyed_one_by_name`
 /// checks they are these.
 pub fn chapter_band_and_words() -> [(&'static str, LayerRule); 3] {
@@ -1395,7 +1397,7 @@ pub fn chapter_band_and_words() -> [(&'static str, LayerRule); 3] {
         let size = [from[2] * CHAPTER_TITLE_SCALE, from[3] * CHAPTER_TITLE_SCALE];
         let share = y / 240.0;
         let anchor_y = (anchor[1] - from[1]) * CHAPTER_TITLE_SCALE;
-        let offset = [CHAPTER_TITLE_SCALE * (from[0] - anchor[0]) + size[0] * 0.5, size[1] * share - anchor_y];
+        let offset = [CHAPTER_TITLE_SCALE * (from[0] - CHAPTER_WORDS_MIDDLE) + size[0] * 0.5, size[1] * share - anchor_y];
         LayerRule::new(Role::Information, Anchor { h: Horizontal::Centre, v: Vertical::Share(share) }, offset, size, ScaleMode::Fit, true)
     };
     let at = |index: usize| CHAPTER_LAYERS[index].2;
@@ -4864,7 +4866,7 @@ mod tests {
             // as chapter_top placed them
             let fit_title = (width / 400.0).min(1.0) * CHAPTER_TITLE_SCALE;
             let words = |from: [f32; 4], anchor: [f32; 2], y: f32| [
-                width * 0.5 - (anchor[0] - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title];
+                width * 0.5 - (CHAPTER_WORDS_MIDDLE - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title];
             let at = |index: usize| CHAPTER_LAYERS[index].2;
             for (key, want) in [
                 ("title", words(at(CHAPTER_TITLE), CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
@@ -5004,8 +5006,8 @@ mod tests {
             assert!(stats.from[0] < CHAPTER_RECORDS_LEFT && stats.from[0] + stats.from[2] >= 310.0, "the Stats hold \"Highest\" through \"(Challenging)\"");
             assert!(stats.to[0] >= 0.0 && records_right <= width, "{width}: the records are inside the window");
             assert!(stats.to[1] >= picture.to[1] && stats.to[1] + stats.to[3] < list[2], "{width}: the records are beside the picture, above the List");
-            // the words: shrunk below 1:1, the label over the name, both on
-            // the window's middle and inside the band
+            // the words: shrunk below 1:1, side by side as on the 3DS, the
+            // pair centred on the window's middle and inside the band
             let (name, label) = (place(CHAPTER_TITLE), place(CHAPTER_LABEL));
             let anchor = |words: Placement, at: [f32; 2]| {
                 let scale = words.to[2] / words.from[2];
@@ -5015,10 +5017,12 @@ mod tests {
             assert!(name_at[2] < 1.0 && (name_at[2] - label_at[2]).abs() < 0.001, "{width}: the words are shrunk alike");
             assert!(name_at[2] <= scale.max(CHAPTER_TITLE_SCALE), "{width}: the words are no bigger than the rest");
             for at in [name_at, label_at] {
-                assert!((at[0] - width * 0.5).abs() < 0.01, "{width}: the words are on the window's middle");
                 assert!(at[1] > band.to[1] && at[1] < band.to[1] + band.to[3], "{width}: the words are inside the band");
             }
-            assert!(label_at[1] < name_at[1], "{width}: the label is over the name");
+            let pair_middle = (label.to[0] + name.to[0] + name.to[2]) * 0.5;
+            assert!((pair_middle - width * 0.5).abs() < 0.01, "{width}: the pair is on the window's middle");
+            assert!(label.to[0] + label.to[2] <= name.to[0] + 0.01, "{width}: the label is left of the name");
+            assert!((label_at[1] - name_at[1]).abs() < 2.0, "{width}: the label and the name share a line");
             assert!(label.to[0] + label.to[2] <= width && name.to[0] + name.to[2] <= width && label.to[0] >= 0.0 && name.to[0] >= 0.0);
             // the card: from the window's left edge to past the records, from
             // above the picture to below it and the records, over its 3DS place
