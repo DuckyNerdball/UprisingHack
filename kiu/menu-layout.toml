@@ -221,14 +221,42 @@ screen = "Chapter Select"
 [[screens.layers]]
 key = "title"
 role = "Information"
-anchor = "share:0.18365-centre"
+anchor = "share:0.094736844-share:0.65927476"
 offset = [
-    38.720013,
-    -13.514799,
+    0.0,
+    0.0,
 ]
 size = [
-    186.52,
-    40.0,
+    233.15,
+    50.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "picture"
+role = "Information"
+anchor = "share:0.47887325-share:0.5625"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    304.0,
+    98.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "stats"
+role = "Information"
+anchor = "share:0.95454544-share:0.29032257"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    276.0,
+    64.0,
 ]
 scale = "Fit"
 
@@ -237,26 +265,40 @@ key = "band"
 role = "Decoration"
 anchor = "top-span"
 offset = [
-    0.0,
-    18.0,
+    40.0,
+    27.0,
 ]
 size = [
-    400.0,
-    50.0,
+    320.0,
+    41.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "board"
+role = "Decoration"
+anchor = "top-span"
+offset = [
+    52.0,
+    70.0,
+]
+size = [
+    320.0,
+    112.0,
 ]
 scale = "Fixed"
 
 [[screens.layers]]
 key = "label"
 role = "Information"
-anchor = "share:0.17964584-centre"
+anchor = "share:0.094736844-share:0.043535616"
 offset = [
-    -93.259995,
-    -12.906168,
+    0.0,
+    0.0,
 ]
 size = [
-    77.44,
-    40.0,
+    96.8,
+    50.0,
 ]
 scale = "Fit"
 

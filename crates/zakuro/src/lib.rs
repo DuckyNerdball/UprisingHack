@@ -4836,14 +4836,14 @@ mod tests {
                 }
             }
         }
-        // and Chapter Select's band and words, placed by chapter_top
-        // before step 5 of ADR 0019, have the rules that place them the same
+        // and Chapter Select's top-screen Layers have the rules that put
+        // them where the 3DS draws them
         let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
         let keys = zakuro_core::aim_mouse::scripted_layer_keys(chapter);
-        let ruled = zakuro_core::aim_mouse::chapter_band_and_words();
+        let ruled = zakuro_core::aim_mouse::chapter_rules();
         for (key, rule) in ruled {
             let part = keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer");
-            assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_band_and_words gives");
+            assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_rules gives");
         }
         // and the Armory's, placed by arrange_armory before it, too
         let mut armory = 0;

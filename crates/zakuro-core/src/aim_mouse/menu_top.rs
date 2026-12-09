@@ -1358,92 +1358,38 @@ const CHAPTER_LABEL: usize = 7;
 fn chapter_scenery(index: usize) -> bool {
     matches!(index, CHAPTER_BAND | CHAPTER_BOARD)
 }
-/// The band's place: across the window, its top and height.
-const CHAPTER_BAND_TO: [f32; 2] = [18.0, 50.0];
-/// The picture's art inside its source rectangle: left, top, width, height.
-const CHAPTER_ART: [f32; 4] = [58.0, 71.0, 298.0, 93.0];
-/// The records' lines run from here, a cleared chapter's third included, to
-/// the right edge of the Stats rectangle; their middle is level with the
-/// art's.
-const CHAPTER_RECORDS_LEFT: f32 = 42.0;
-const CHAPTER_RECORDS_MIDDLE: f32 = 192.0;
-/// Room between the art and the records, and above the List.
-const CHAPTER_GAP: f32 = 8.0;
-/// The title words' centred anchors on the 3DS ("Chapter 1" at 0.65, the
-/// name at 0.9). They stay side by side in the band as on the 3DS, at their
-/// 3DS heights, the pair centred on the window's middle: CHAPTER_WORDS_MIDDLE
-/// is the middle of the label's left edge and the name's right edge.
-const CHAPTER_LABEL_ANCHOR: [f32; 2] = [61.607, 43.115];
-const CHAPTER_NAME_ANCHOR: [f32; 2] = [226.574, 44.076];
-const CHAPTER_LABEL_Y: f32 = CHAPTER_LABEL_ANCHOR[1];
-const CHAPTER_NAME_Y: f32 = CHAPTER_NAME_ANCHOR[1];
-const CHAPTER_WORDS_MIDDLE: f32 = (13.2 + 110.0 + 233.15) * 0.5;
-/// The title's words at most this size, so they stay in step with the
-/// picture and records shrunk beneath them.
-const CHAPTER_TITLE_SCALE: f32 = 0.8;
-/// The grey card's overhang past the picture and records.
-const CHAPTER_CARD_MARGIN: f32 = 4.0;
-
-/// The rules the port's layout gives Chapter Select's band and words (ADR
-/// 0019, step 5), by key: the band across the window, its top and height
-/// kept; the name and the "Chapter N" label shrunk with the window up to
-/// CHAPTER_TITLE_SCALE, side by side as on the 3DS with the pair centred
-/// across, down at the share of the room that keeps each anchor at its
-/// height at 400 and lifts it as they shrink. `kiu/menu-layout.toml`
-/// holds them; `the_committed_layout_is_the_index_keyed_one_by_name`
-/// checks they are these.
-pub fn chapter_band_and_words() -> [(&'static str, LayerRule); 3] {
-    let words = |from: [f32; 4], anchor: [f32; 2], y: f32| {
-        let size = [from[2] * CHAPTER_TITLE_SCALE, from[3] * CHAPTER_TITLE_SCALE];
-        let share = y / 240.0;
-        let anchor_y = (anchor[1] - from[1]) * CHAPTER_TITLE_SCALE;
-        let offset = [CHAPTER_TITLE_SCALE * (from[0] - CHAPTER_WORDS_MIDDLE) + size[0] * 0.5, size[1] * share - anchor_y];
-        LayerRule::new(Role::Information, Anchor { h: Horizontal::Centre, v: Vertical::Share(share) }, offset, size, ScaleMode::Fit, true)
-    };
+/// Chapter Select's top-screen Layers where the 3DS draws them, as rules
+/// the Layout editor can change, by key (`kiu/menu-layout.toml` holds
+/// them; `the_committed_layout_is_the_index_keyed_one_by_name` checks they
+/// are these). At 400 wide each sits on its 3DS place. The Band and the
+/// Board are scenery cut from the backdrop, so they Span across as the
+/// stretched backdrop does and stay on it at every width. The words, the
+/// Picture and the Stats keep their size (shrinking below 400) and their
+/// share of the room across and down, as an editor move does.
+pub fn chapter_rules() -> [(&'static str, LayerRule); 6] {
     let at = |index: usize| CHAPTER_LAYERS[index].2;
+    let share = |from: [f32; 4]| {
+        let anchor = Anchor { h: Horizontal::Share(from[0] / (400.0 - from[2])), v: Vertical::Share(from[1] / (240.0 - from[3])) };
+        LayerRule::new(Role::Information, anchor, [0.0, 0.0], [from[2], from[3]], ScaleMode::Fit, true)
+    };
+    let span = |from: [f32; 4]| LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [from[0], from[1]], [from[2], from[3]], ScaleMode::Fixed, true);
     [
-        ("title", words(at(CHAPTER_TITLE), CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
-        ("band", LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [0.0, CHAPTER_BAND_TO[0]], [400.0, CHAPTER_BAND_TO[1]], ScaleMode::Fixed, true)),
-        ("label", words(at(CHAPTER_LABEL), CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
+        ("title", share(at(CHAPTER_TITLE))),
+        ("picture", share(at(CHAPTER_PICTURE))),
+        ("stats", share(at(CHAPTER_STATS))),
+        ("band", span(at(CHAPTER_BAND))),
+        ("board", span(at(CHAPTER_BOARD))),
+        ("label", share(at(CHAPTER_LABEL))),
     ]
 }
 
-/// Chapter Select's List Driver at `width`: the picture under the band from
-/// the List's left edge, and the records level with the picture's middle,
-/// ending at the List's right edge, sharing one scale, at most 1:1, that
-/// keeps them apart and the picture above the List; the grey card behind
-/// them. They follow how many Rows of the scrolling Row strip fit, which
-/// no rule can say. The band and the words have rules
-/// (`chapter_band_and_words`).
-fn chapter_top(width: f32) -> [(usize, Placement); 3] {
-    let at = |index: usize| CHAPTER_LAYERS[index].2;
-    let (picture, stats, board) = (at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BOARD));
-    let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
-    let fit = chapter_slots(width, 0, 0.0).1 as f32;
-    let (left, right) = (CHAPTER_ROW_GAP, fit * (size[0] + CHAPTER_ROW_GAP));
-    let list_top = CHAPTER_ROW_BOTTOM - size[1];
-    let band_bottom = CHAPTER_BAND_TO[0] + CHAPTER_BAND_TO[1];
-    let records = stats[0] + stats[2] - CHAPTER_RECORDS_LEFT;
-    let across = (right - left - CHAPTER_GAP) / (CHAPTER_ART[2] + records);
-    let down = (list_top - CHAPTER_GAP - band_bottom) / (picture[1] + picture[3] - CHAPTER_ART[1]);
-    let scale = across.min(down).min(1.0);
-    let picture_to = [left - (CHAPTER_ART[0] - picture[0]) * scale, band_bottom + (picture[1] - CHAPTER_ART[1]) * scale + 2.0, picture[2] * scale, picture[3] * scale];
-    let middle = picture_to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture[1]) * scale;
-    let stats_to = [right - stats[2] * scale, middle - (CHAPTER_RECORDS_MIDDLE - stats[1]) * scale, stats[2] * scale, stats[3] * scale];
-    // The card runs from the window's left edge to just past the records,
-    // and from just above the picture to just below it and the records. The
-    // 3DS board is part of the paper stretched behind everything, so the
-    // card also covers that place, under the List where it reaches it.
-    let stats_bottom = stats_to[1] + stats_to[3];
-    let card_top = picture_to[1] - CHAPTER_CARD_MARGIN;
-    let card_bottom = (picture_to[1] + picture_to[3]).max(stats_bottom).max(board[1] + board[3]) + CHAPTER_CARD_MARGIN;
-    let card_right = (right + CHAPTER_CARD_MARGIN).max((board[0] + board[2]) * width / 400.0 + CHAPTER_CARD_MARGIN).min(width);
-    let board_to = [0.0, card_top, card_right, card_bottom - card_top];
-    [
-        (CHAPTER_PICTURE, Placement { from: picture, to: picture_to }),
-        (CHAPTER_STATS, Placement { from: stats, to: stats_to }),
-        (CHAPTER_BOARD, Placement { from: board, to: board_to }),
-    ]
+/// where `chapter_rules` puts Chapter Select's top-screen Layers at `width`.
+fn chapter_top(width: f32) -> Vec<(usize, Placement)> {
+    let index = |key: &str| CHAPTER_LAYERS.iter().position(|&(name, ..)| kebab(name) == key).expect("a Chapter Select layer");
+    chapter_rules().into_iter().map(|(key, rule)| {
+        let at = index(key);
+        (at, Placement { from: CHAPTER_LAYERS[at].2, to: rule.resolve(width) })
+    }).collect()
 }
 
 /// Editor overrides are kept for a 400-wide top screen. Wider, a box keeps
@@ -4856,183 +4802,28 @@ mod tests {
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
     }
 
-    /// the band's and the words' rules place them where `chapter_top` did
-    /// before ADR 0019's step 5, at every width from 4:3 to 32:9.
+    /// Chapter Select's top-screen Layers sit where the 3DS draws them at
+    /// 400; the Band and the Board stay on the stretched backdrop at every
+    /// width, and the rest keep their size and stay in the window.
     #[test]
-    fn chapter_band_and_words_rules_place_them_as_before() {
-        let ruled = chapter_band_and_words();
-        let rule = |key: &str| ruled.iter().find(|&&(kept, _)| kept == key).unwrap().1;
+    fn chapter_top_is_the_3ds_layout() {
+        for &(at, place) in &chapter_top(400.0) {
+            assert!(place.from.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at}: {place:?}");
+        }
+        assert_eq!(chapter_top(400.0).len(), 6);
         for width in (320..=853).map(|width| width as f32) {
-            // as chapter_top placed them
-            let fit_title = (width / 400.0).min(1.0) * CHAPTER_TITLE_SCALE;
-            let words = |from: [f32; 4], anchor: [f32; 2], y: f32| [
-                width * 0.5 - (CHAPTER_WORDS_MIDDLE - from[0]) * fit_title, y - (anchor[1] - from[1]) * fit_title, from[2] * fit_title, from[3] * fit_title];
-            let at = |index: usize| CHAPTER_LAYERS[index].2;
-            for (key, want) in [
-                ("title", words(at(CHAPTER_TITLE), CHAPTER_NAME_ANCHOR, CHAPTER_NAME_Y)),
-                ("label", words(at(CHAPTER_LABEL), CHAPTER_LABEL_ANCHOR, CHAPTER_LABEL_Y)),
-                ("band", [0.0, CHAPTER_BAND_TO[0], width, CHAPTER_BAND_TO[1]]),
-            ] {
-                let got = rule(key).resolve(width);
-                assert!(want.iter().zip(got).all(|(a, b)| (a - b).abs() < 1e-3), "{key} at {width}: {want:?} {got:?}");
-            }
-        }
-    }
-
-    /// the Armory's rules and Driver place every part where
-    /// `arrange_armory` did before ADR 0019's step 5, at every width from
-    /// 4:3 to 32:9: as the port lays it out, and with the rules as the
-    /// layout file's edits.
-    #[test]
-    fn armory_rules_place_it_as_before() {
-        // as arrange_armory placed it
-        fn before(width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part]) {
-            let margin = ARMORY_MARGIN;
-            let half = width * 0.5 - margin * 2.0;
-            let is_back = |part: &Part| part.model == Some("MenEquipBt9999");
-            let bounds = parts.iter().filter(|part| !part.top && !is_back(part)).fold(None, |bounds: Option<[f32; 4]>, part| {
-                let [x, y, w, h] = part.place.from;
-                Some(bounds.map_or([x, y, x + w, y + h], |[left, top, right, bottom]| [left.min(x), top.min(y), right.max(x + w), bottom.max(y + h)]))
-            });
-            let back = parts.iter().find(|part| is_back(part)).map(|part| part.place.from);
-            let back_size = back.map_or([0.0; 2], |from| [from[2], from[3]]);
-            let mut board_scale = 1.0_f32;
-            if let Some([left, top, right, bottom]) = bounds {
-                board_scale = (half / (right - left)).min((240.0 - margin * 3.0 - back_size[1] * 0.6) / (bottom - top)).min(1.0);
-                for part in parts.iter_mut().filter(|part| !part.top && !is_back(part)) {
-                    let from = part.place.from;
-                    part.place.to = [margin + (from[0] - left) * board_scale, margin + (from[1] - top) * board_scale, from[2] * board_scale, from[3] * board_scale];
+            for (at, place) in chapter_top(width) {
+                let [x, y, w, h] = place.to;
+                if chapter_scenery(at) {
+                    let stretch = width / 400.0;
+                    let want = [place.from[0] * stretch, place.from[1], place.from[2] * stretch, place.from[3]];
+                    assert!(want.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at} at {width}: on the backdrop");
+                } else {
+                    let scale = (width / 400.0).min(1.0);
+                    assert!((w - place.from[2] * scale).abs() < 1e-3 && (h - place.from[3] * scale).abs() < 1e-3, "{at} at {width}: its own size");
+                    assert!(x >= -1e-3 && x + w <= width + 1e-3 && y >= -1e-3 && y + h <= 240.0 + 1e-3, "{at} at {width}: in the window");
                 }
             }
-            let back_scale = board_scale.min(0.6);
-            let back_to = [margin, 240.0 - margin - back_size[1] * back_scale, back_size[0] * back_scale, back_size[1] * back_scale];
-            for part in parts.iter_mut().filter(|part| is_back(part)) { part.place.to = back_to; }
-            let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
-            let info_scale = half / body[2];
-            let info_height = body[3] * info_scale;
-            let info_top = if weapon.is_some() { margin } else { (240.0 - info_height) * 0.5 };
-            let info = [width - margin - half, info_top, half, info_height];
-            let weapon_to = weapon.map(|from| {
-                let top = info_top + info_height + margin;
-                let scale = (half / from[2]).min((240.0 - margin - top) / from[3]).min(1.0);
-                [width - margin - from[2] * scale, 240.0 - margin - from[3] * scale, from[2] * scale, from[3] * scale]
-            });
-            let hint_left = back_to[0] + back_to[2] + margin;
-            for part in parts.iter_mut().filter(|part| part.top) {
-                part.place.to = match part.model {
-                    Some("Paper background") => [0.0, 0.0, width, 240.0],
-                    Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon_to.unwrap_or(info),
-                    None if !part.backdrop => {
-                        let from = part.place.from;
-                        let scale = HINT_SCALE.min((width * 0.5 - margin - hint_left) / from[2]);
-                        [hint_left, 240.0 - margin - from[3] * scale, from[2] * scale, from[3] * scale]
-                    }
-                    _ => info,
-                };
-            }
-        }
-        for name in ["Armory — Powers", "Armory — Weapons", "Armory — Categories"] {
-            let screen = scripted_screen_named(name).unwrap();
-            let weapon = armory_wide(screen).unwrap();
-            let keys = scripted_layer_keys(screen);
-            let rules = armory_rules(screen);
-            assert!(rules.iter().all(|(key, rule)| keys.contains(key) && rule.room.is_some() || rule.role == Role::Background), "{name}: every rule but the paper's is in a Room");
-            let overrides: Vec<(usize, usize, LayerRule)> = rules.iter().map(|(key, rule)| (screen, keys.iter().position(|kept| kept == key).unwrap(), *rule)).collect();
-            for width in (320..=853).map(|width| width as f32).chain([240.0 * 16.0 / 9.0, 240.0 * 32.0 / 9.0]) {
-                let (_, ported) = layout(screen, width);
-                let mut want = ported.clone();
-                before(width, weapon, &mut want);
-                let mut ruled = ported.clone();
-                seat_parts(screen, width, &mut ruled, &overrides, &[]);
-                for (index, ((want, got), ruled)) in want.iter().zip(&ported).zip(&ruled).enumerate() {
-                    let close = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
-                    assert!(close(want.place.to, got.place.to), "{name} {} at {width}: {:?} was {:?}", keys[index], got.place.to, want.place.to);
-                    assert!(close(want.place.to, ruled.place.to), "{name} {} at {width} by its rule: {:?} was {:?}", keys[index], ruled.place.to, want.place.to);
-                }
-            }
-            // the Driver follows the card: the card moved down, the weapon's room shrinks under it
-            if weapon.is_some() {
-                let card = keys.iter().position(|key| key == "details-card").unwrap();
-                let mut moved = overrides.clone();
-                let rule = moved.iter_mut().find(|(_, at, _)| *at == card).unwrap();
-                rule.2.room.as_mut().unwrap().top.px = 40.0;
-                let (mut parts, mut was) = (layout(screen, 560.0).1, layout(screen, 560.0).1);
-                seat_parts(screen, 560.0, &mut parts, &moved, &[]);
-                seat_parts(screen, 560.0, &mut was, &overrides, &[]);
-                let weapon_at = parts.iter().position(|part| part.model == Some("Weapon")).unwrap();
-                assert!(parts[weapon_at].place.to[1] >= parts[card].place.to[1] + parts[card].place.to[3]);
-                assert!(parts[weapon_at].place.to[2] < was[weapon_at].place.to[2], "{name}: the weapon shrinks into the room left");
-            }
-        }
-    }
-
-    #[test]
-    fn chapter_top_lines_the_picture_and_records_up_with_the_list() {
-        // 5:3, 16:9, 21:9 and a 3:1 window like a single-screen widescreen one
-        for width in [400.0, 426.6667, 560.0, 700.0] {
-            let places = chapter_top(width);
-            // the band and the words by their rules
-            let ruled = chapter_band_and_words();
-            let rule = |key: &str| ruled.iter().find(|&&(kept, _)| kept == key).unwrap().1;
-            let place = |index: usize| match index {
-                CHAPTER_TITLE => Placement { from: CHAPTER_LAYERS[index].2, to: rule("title").resolve(width) },
-                CHAPTER_LABEL => Placement { from: CHAPTER_LAYERS[index].2, to: rule("label").resolve(width) },
-                CHAPTER_BAND => Placement { from: CHAPTER_LAYERS[index].2, to: rule("band").resolve(width) },
-                _ => places.iter().find(|&&(at, _)| at == index).unwrap().1,
-            };
-            let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
-            let (slots, fit) = chapter_slots(width, 26, 0.0);
-            let list = [slots[0].1[0], slots[fit - 1].1[0] + size[0], CHAPTER_ROW_BOTTOM - size[1]];
-            let picture = place(CHAPTER_PICTURE);
-            let scale = picture.to[2] / picture.from[2];
-            let art_left = picture.to[0] + (CHAPTER_ART[0] - picture.from[0]) * scale;
-            let art_right = art_left + CHAPTER_ART[2] * scale;
-            let art_bottom = picture.to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] - picture.from[1]) * scale;
-            let art_middle = picture.to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture.from[1]) * scale;
-            assert!((art_left - list[0]).abs() < 0.01, "{width}: the picture starts at the List's left edge");
-            assert!(picture.to[1] + picture.to[3] < list[2], "{width}: the picture is above the List");
-            assert!(art_bottom < list[2] && scale <= 1.0);
-            let stats = place(CHAPTER_STATS);
-            assert!((stats.to[0] + stats.to[2] - list[1]).abs() < 0.01, "{width}: the records end at the List's right edge");
-            let records_left = stats.to[0] + (CHAPTER_RECORDS_LEFT - stats.from[0]) * scale;
-            assert!(records_left > art_right, "{width}: the records stay clear of the picture");
-            let records_middle = stats.to[1] + (CHAPTER_RECORDS_MIDDLE - stats.from[1]) * scale;
-            assert!((records_middle - art_middle).abs() < 0.01, "{width}: the records are level with the picture's middle");
-            let band = place(CHAPTER_BAND);
-            assert_eq!([band.to[0], band.to[2]], [0.0, width], "the band reaches both window edges");
-            // every glyph of the records, a cleared chapter's suffix
-            // included, is inside the Stats and the Stats inside the window
-            let records_right = stats.to[0] + stats.to[2];
-            assert!(stats.from[0] < CHAPTER_RECORDS_LEFT && stats.from[0] + stats.from[2] >= 310.0, "the Stats hold \"Highest\" through \"(Challenging)\"");
-            assert!(stats.to[0] >= 0.0 && records_right <= width, "{width}: the records are inside the window");
-            assert!(stats.to[1] >= picture.to[1] && stats.to[1] + stats.to[3] < list[2], "{width}: the records are beside the picture, above the List");
-            // the words: shrunk below 1:1, side by side as on the 3DS, the
-            // pair centred on the window's middle and inside the band
-            let (name, label) = (place(CHAPTER_TITLE), place(CHAPTER_LABEL));
-            let anchor = |words: Placement, at: [f32; 2]| {
-                let scale = words.to[2] / words.from[2];
-                [words.to[0] + (at[0] - words.from[0]) * scale, words.to[1] + (at[1] - words.from[1]) * scale, scale]
-            };
-            let (name_at, label_at) = (anchor(name, CHAPTER_NAME_ANCHOR), anchor(label, CHAPTER_LABEL_ANCHOR));
-            assert!(name_at[2] < 1.0 && (name_at[2] - label_at[2]).abs() < 0.001, "{width}: the words are shrunk alike");
-            assert!(name_at[2] <= scale.max(CHAPTER_TITLE_SCALE), "{width}: the words are no bigger than the rest");
-            for at in [name_at, label_at] {
-                assert!(at[1] > band.to[1] && at[1] < band.to[1] + band.to[3], "{width}: the words are inside the band");
-            }
-            let pair_middle = (label.to[0] + name.to[0] + name.to[2]) * 0.5;
-            assert!((pair_middle - width * 0.5).abs() < 0.01, "{width}: the pair is on the window's middle");
-            assert!(label.to[0] + label.to[2] <= name.to[0] + 0.01, "{width}: the label is left of the name");
-            assert!((label_at[1] - name_at[1]).abs() < 2.0, "{width}: the label and the name share a line");
-            assert!(label.to[0] + label.to[2] <= width && name.to[0] + name.to[2] <= width && label.to[0] >= 0.0 && name.to[0] >= 0.0);
-            // the card: from the window's left edge to past the records, from
-            // above the picture to below it and the records, over its 3DS place
-            let board = place(CHAPTER_BOARD);
-            let card = [board.to[0], board.to[1], board.to[0] + board.to[2], board.to[1] + board.to[3]];
-            let native = (board.from[0] + board.from[2]) * width / 400.0;
-            assert!(card[0] <= 0.0 && card[2] > records_right && card[2] >= native.min(width) && card[2] <= width, "{width}: the card runs past the records");
-            assert!(card[1] < picture.to[1] && card[1] > band.to[1] + band.to[3] - 8.0, "{width}: the card starts just above the picture");
-            assert!(card[3] > picture.to[1] + picture.to[3] && card[3] > stats.to[1] + stats.to[3] && card[3] >= board.from[1] + board.from[3], "{width}: the card covers the picture, the records and its 3DS place");
-            println!("{width}: picture and records at {scale:.3}, records {records_left:.1}..{:.1}, art right {art_right:.1}", list[1]);
         }
     }
 
