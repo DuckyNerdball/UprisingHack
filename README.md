@@ -83,6 +83,8 @@ With [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your dump
 
 On Windows the zip is portable: settings, saves, save states, mods, the downloaded C compiler, the recompiled game and the shader cache all go in a `UserData` folder next to `UprisingHack.exe`, so moving the folder moves them. Delete `portable.txt` to use `%APPDATA%\UprisingHack\` instead. If the folder can't be written to, UprisingHack uses `%APPDATA%` on its own. Coming from v0.1.0, which kept everything in `%APPDATA%\UprisingHack\`? On its first start the portable copy offers to move your saves, save states, settings, mods, cheats and recompiled game into `UserData`, and to delete the old folders afterwards if you tick the box. Press **Start fresh** to leave them be, or delete `portable.txt` to keep using `%APPDATA%`. Started from [RecompLauncher](https://recomplauncher.com), all of it goes in the folder the launcher keeps with the game (`RECOMPLAUNCHER_DATA`) instead.
 
+The log, `UprisingHack.log` (and the last run's, `UprisingHack.previous.log`), is written to the data folder. Make a `logs` folder there and the logs go in it instead, which helps when that folder is a link to somewhere else, such as a synced folder.
+
 To build from source instead, see [docs/BUILDING.md](docs/BUILDING.md).
 
 Found a bug or want a change? [Open an issue](https://github.com/patricksmill/UprisingHack/issues/new/choose). To help out, see [CONTRIBUTING.md](CONTRIBUTING.md).
