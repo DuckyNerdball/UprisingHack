@@ -13,3 +13,7 @@ Otherwise fill in the short form below.
 ## What changes
 
 ## How it was tested
+
+## Changelog
+
+<!-- One line for CHANGELOG.md under Unreleased, or "none". -->

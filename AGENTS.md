@@ -32,6 +32,8 @@ GitHub Issues on `patricksmill/UprisingHack`. See `docs/agents/issue-tracker.md`
 
 Pick the body from `.github/PULL_REQUEST_TEMPLATE/`: `screen.md` (one Screen's look or input), `feature.md`, `bugfix.md` or `chore.md` (build, CI, docs, refactors, upstream merges). Pass it with `gh pr create --template <name>.md`, or fill its sections into `--body`.
 
+A PR that changes something a player can notice adds a line under **Unreleased** in `CHANGELOG.md`. Versioning, release branches and tagging are in `docs/RELEASING.md`.
+
 ### Triage labels
 
 Canonical 5-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.

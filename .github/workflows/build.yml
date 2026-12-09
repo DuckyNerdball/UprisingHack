@@ -1,8 +1,11 @@
 # Builds the port on Windows and Linux.
-# Every push and pull request that touches more than docs builds the workspace with debug
-# info and tests it; a v* tag skips the tests main already ran, builds without
-# debug info, then packs, smoke-launches and publishes a GitHub release. Tags with a hyphen (v0.1.0-pre) are published
-# as prereleases.
+# Every push to main or a release/* branch, and every pull request, that touches more than
+# docs builds the workspace with debug info and tests it. A v* tag first checks that it
+# matches Cargo.toml and has a CHANGELOG.md section, skips the tests its branch already
+# ran, builds without debug info, then packs, smoke-launches and creates a draft GitHub
+# release with checksums, whose notes are that CHANGELOG.md section: a maintainer
+# publishes it. Tags with a hyphen (v0.1.0-pre) are drafted as prereleases.
+# docs/RELEASING.md has the whole process.
 # A daily schedule (or a manual run on main) builds the same way and replaces
 # the files of the rolling `nightly` prerelease; the schedule skips days on
 # which main has not moved since the last nightly.
@@ -13,7 +16,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/*"]
     tags: ["v*"]
     paths-ignore: &docs ["**.md", "docs/**", "LICENSE*"]
   pull_request:
@@ -32,12 +35,29 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  # schedule only: skip the build when the nightly tag already points at main
+  # schedule: skip the build when the nightly tag already points at main.
+  # tag: fail before building if the tag doesn't match the version or has no changelog section.
   changed:
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.check.outputs.skip }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.ref_type == 'tag'
+        with:
+          sparse-checkout: |
+            Cargo.toml
+            CHANGELOG.md
+            kiu/packaging
+          sparse-checkout-cone-mode: false
+      - name: Check the tag against Cargo.toml and CHANGELOG.md
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "v$cargo" = "$TAG" ] || { echo "::error::tag $TAG doesn't match version $cargo in Cargo.toml"; exit 1; }
+          sh kiu/packaging/changelog-section.sh "$cargo" > /dev/null
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,7 +109,7 @@ jobs:
       - run: cargo build --release --locked -p zakuro
       # the whole workspace, kiutrace and funclist included. The iter profile skips
       # cross-crate LTO, which tests don't need, and compiles several times faster.
-      # A tag names a commit main already tested, so a release skips them.
+      # A tag names a commit its branch (main or release/*) already tested, so a release skips them.
       - name: Test
         if: github.ref_type != 'tag'
         env:
@@ -148,6 +168,7 @@ jobs:
           unzip -l dist/*.zip
           tar tzvf dist/*.tar.gz
 
+  # creates the release as a draft: a maintainer reads it and presses Publish
   release:
     needs: artifacts
     if: github.ref_type == 'tag'
@@ -155,24 +176,35 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+            kiu/packaging
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
           skip-decompress: true
-      - name: Publish
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cat > notes.md <<'NOTES'
-          On Windows, unzip the windows-x86_64 archive and run UprisingHack.exe. On Linux, extract the linux-x86_64 archive and run ./UprisingHack; it needs the ALSA library (libasound2 on Debian and Ubuntu). Linux builds are untested.
-
-          You need your own decrypted dump of Kid Icarus: Uprising (USA 0004000000030100, Europe 0004000000030200 or Japan 0004000000030000). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game. After an update that changes the recompiled code, it starts on the code it has and recompiles again in the background. A recompile takes about 10 minutes and needs a C compiler, which UprisingHack offers to download if you have none.
-          NOTES
+          {
+            sh kiu/packaging/changelog-section.sh "${TAG#v}"
+            echo
+            echo "### Install"
+            echo
+            cat kiu/packaging/install.md
+          } > notes.md
+          cat notes.md
           prerelease=
           case "$TAG" in *-*) prerelease=--prerelease ;; esac
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag $prerelease --title "$TAG" --notes-file notes.md --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft $prerelease --title "$TAG" --notes-file notes.md
 
   nightly:
     needs: artifacts
@@ -182,6 +214,12 @@ jobs:
       contents: write
     concurrency: nightly
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+            kiu/packaging
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -193,13 +231,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           short=${GITHUB_SHA::7}
-          cat > notes.md <<NOTES
-          **Nightly build of [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), $(date -u +%Y-%m-%d).** Built automatically from main and replaced whenever main changes: it may be broken. If it is, use the latest v0.x release instead, and name the commit above in bug reports.
-
-          On Windows, unzip the windows-x86_64 archive and run UprisingHack.exe. On Linux, extract the linux-x86_64 archive and run ./UprisingHack; it needs the ALSA library (libasound2 on Debian and Ubuntu). Linux builds are untested.
-
-          You need your own decrypted dump of Kid Icarus: Uprising (USA 0004000000030100, Europe 0004000000030200 or Japan 0004000000030000). Drop it on the window, or press Choose your dump: UprisingHack recompiles it and starts the game. After an update that changes the recompiled code, it starts on the code it has and recompiles again in the background. A recompile takes about 10 minutes and needs a C compiler, which UprisingHack offers to download if you have none.
-          NOTES
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          {
+            echo "**Nightly build of [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), $(date -u +%Y-%m-%d).** Built automatically from main and replaced whenever main changes: it may be broken. If it is, use the latest v0.x release instead, and name the commit above in bug reports."
+            echo
+            if unreleased=$(sh kiu/packaging/changelog-section.sh Unreleased 2>/dev/null); then
+              echo "### New since the last release"
+              echo
+              echo "$unreleased"
+              echo
+            fi
+            echo "### Install"
+            echo
+            cat kiu/packaging/install.md
+          } > notes.md
           if gh release view nightly >/dev/null 2>&1; then
             old=$(gh release view nightly --json assets --jq '.assets[].name')
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true

@@ -8,6 +8,10 @@
 
 ## How it was tested
 
+## Changelog
+
+<!-- One line for CHANGELOG.md, written for a player, or "none" if players won't notice. Add it under Unreleased in this PR. -->
+
 ## Checks
 
 - [ ] Off by default, or the default doesn't change existing play

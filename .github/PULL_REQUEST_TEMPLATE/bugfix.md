@@ -13,6 +13,10 @@
 
 ## Fix
 
+## Changelog
+
+<!-- One line for CHANGELOG.md, written for a player, or "none" if players won't notice. Add it under Unreleased in this PR. -->
+
 ## How it was tested
 
 - [ ] The steps above no longer reproduce the bug

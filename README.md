@@ -64,7 +64,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 
 ## Download
 
-Get [**v0.4.0**](https://github.com/patricksmill/UprisingHack/releases/tag/v0.4.0), the latest release, for Windows or Linux. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
+Get the [**latest release**](https://github.com/patricksmill/UprisingHack/releases/latest) for Windows or Linux; [CHANGELOG.md](CHANGELOG.md) lists what changed in each one. For the newest changes, the [nightly release](https://github.com/patricksmill/UprisingHack/releases/tag/nightly) is rebuilt from `main` each day, but it may be broken.
 
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, Europe, 0004000000030200, or Japan, 0004000000030000). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 

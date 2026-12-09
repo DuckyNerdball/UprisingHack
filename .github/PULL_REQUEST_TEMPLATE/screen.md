@@ -14,6 +14,10 @@
 | --- | --- |
 |  |  |
 
+## Changelog
+
+<!-- One line for CHANGELOG.md, written for a player, or "none" if players won't notice. Add it under Unreleased in this PR. -->
+
 ## Checks
 
 - [ ] Draw and hit-test share one Placement list (docs/agents/screen-transform.md)
