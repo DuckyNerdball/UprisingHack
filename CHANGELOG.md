@@ -10,6 +10,10 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+Dodge, Stereo 3D, new rows in the game's own menus built with Darkshade's art, Pause Options split into categories, Azahar's compressed dumps, a RecompLauncher Language setting, a rebuilt Chapter Select top screen, and fixes for the Japanese game, Chapter 9, Chapter 18 and profile creation.
+
 ### Added
 
 - **Dodge** in Land and Air Battles: tap Left Ctrl or the controller's south button, and rebind it under Controls → Movement. (#123)
@@ -20,6 +24,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Azahar's compressed dumps (`.zcci`, `.zcxi`, `.zcia`) are accepted. (#101)
 - RecompLauncher has a Language setting and asks for a USA, European or Japanese dump. (#99)
 - If the data folder has a `logs` folder, the logs are written there. (#135)
+- The Layout editor can preview other window widths (5:3, 16:9, 21:9, 32:9), check a menu at every width, and has an inspector, smart guides and align/distribute. (#112)
 
 ### Changed
 
@@ -62,7 +67,8 @@ See the [release notes](https://github.com/patricksmill/UprisingHack/releases/ta
 
 The first release. See the [release notes](https://github.com/patricksmill/UprisingHack/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/patricksmill/UprisingHack/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/patricksmill/UprisingHack/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/patricksmill/UprisingHack/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/patricksmill/UprisingHack/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/patricksmill/UprisingHack/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/patricksmill/UprisingHack/compare/v0.2.0...v0.3.0
