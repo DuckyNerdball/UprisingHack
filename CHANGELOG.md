@@ -14,9 +14,9 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 - **Dodge** in Land and Air Battles: tap Left Ctrl or the controller's south button, and rebind it under Controls → Movement. (#123)
 - **Stereo 3D** can be turned on again. With it off, the game draws only one eye, which saves work every frame. Menus stay flat, and battle overlays show in both eyes. (#115, #134)
-- New rows in the game's own menus, built from Darkshade's patch with permission: Darkshade's options, **Show FPS**, and toggles for each part of the battle display. (#121)
+- New rows in the game's own menus, built with Darkshade's art and permission: **Motion Control** (gyro), **Show FPS**, and toggles for each part of the battle display (**Health**, **Score**, **Battery**, **View**, **Autosave**, **Portraits**, **Special Orb** and **Powers**; Battery defaults off). (#121)
 - Solo Pause → Options opens to categories: Volume, Accessibility, Commentary, Controls and HUD. HUD has a **Hearts** row. (#127, #132)
-- Darkshade v406's timing updates for High Refresh Mode (weapon, item and enemy timings, idol viewer), a Wi-Fi icon toggle and idol-award fixes. (#131)
+- **Wi-Fi** icon toggle under Settings → Display → Battle display, plus Darkshade v406's timing updates for High Refresh Mode (weapon, item and enemy timings, audio Doppler, idol viewer). (#131)
 - Azahar's compressed dumps (`.zcci`, `.zcxi`, `.zcia`) are accepted. (#101)
 - RecompLauncher has a Language setting and asks for a USA, European or Japanese dump. (#99)
 - If the data folder has a `logs` folder, the logs are written there. (#135)
@@ -24,17 +24,18 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Changed
 
 - Subtitles follow the game's own Subtitles option (Options → Other), so the separate PC Subtitles checkbox is gone. (#105)
-- The Japanese game runs on its recompiled code instead of falling back. (#104)
 - Accented and Japanese letters are sharper in the stand-in font. (#103)
 - On Windows, the Setup Screen finds a compiler faster and offers LLVM-MinGW when only GCC or an old Zig is installed. (#100, #102)
 
 ### Fixed
 
+- The Japanese game now runs on its recompiled code instead of falling back to the interpreter. (#104)
 - The crosshair and mouse aim no longer disappear when a background recompile finishes during a stage. (#110)
 - Chapter 18: the camera turns again while playing as the girl, the dog or Magnus. (#124)
-- The white screen after Chapter 9, and the credits backdrop now fills a wide screen. (#125)
+- Fixed the white screen after Chapter 9, and widened the credits backdrop to fill wide windows. (#125)
 - Creating a profile no longer freezes on "Select a Mii", the new-file notices are skipped, and Delete Save on File Select works with a keyboard. (#128)
 - Special Orb and Powers stay hidden when turned off in single-screen mode, and the hearts panel no longer shows during chapter intros. (#127)
+- Fixed Together post-match idol-award stability when idol data is not ready yet. (#131)
 
 ## [0.4.0] - 2026-12-03
 

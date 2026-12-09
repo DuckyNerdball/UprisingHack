@@ -236,12 +236,12 @@ jobs:
             echo "**Nightly build of [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), $(date -u +%Y-%m-%d).** Built automatically from main and replaced whenever main changes: it may be broken. If it is, use the latest v0.x release instead, and name the commit above in bug reports."
             echo
             if unreleased=$(sh kiu/packaging/changelog-section.sh Unreleased 2>/dev/null); then
-              echo "### New since the last release"
+              echo "## New since the last release"
               echo
               echo "$unreleased"
               echo
             fi
-            echo "### Install"
+            echo "## Install"
             echo
             cat kiu/packaging/install.md
           } > notes.md

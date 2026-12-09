@@ -11,6 +11,7 @@ The port is pre-1.0, so the minor number carries features and the patch number c
 
 - **Minor** (`0.5.0`): anything new a player can turn on or use (an option, a control, a Screen layout, a supported dump), or anything that makes an existing install recompile or changes the format of settings, saves or save states.
 - **Patch** (`0.4.1`): fixes only. No new options, and no forced recompile unless the fix needs one; say so in the notes if it does.
+- **Prerelease** (`0.5.0-pre`): any tag containing a hyphen is drafted as a GitHub prerelease. Set `version` in `Cargo.toml` and the `CHANGELOG.md` heading to `X.Y.Z-pre` so they match the tag.
 
 ## Changelog
 
