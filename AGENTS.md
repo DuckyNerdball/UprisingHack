@@ -26,6 +26,7 @@ After code changes, rebuild the Windows release executable before reporting the 
 - Write a `NOTES.txt` beside it: branch, short commit, date, and one line on what to test.
 - Never put `portable.txt` in `builds\` (a portable copy grows a `UserData` folder with the recompiled game inside the synced folder), and never write into the sync folder's `states\` or `states-archive\`: those are the player's save states.
 - Remove `builds\<topic>` once its PR is merged.
+- Screenshots for Patrick to look at go in `C:\Users\Patri\UprisingHack-Sync\screenshots\<topic>\`.
 
 Verify the delivered executable matches the new build; report build or runtime-verification blockers explicitly. When that folder isn't reachable (not on PAT-PC), use `kiu/dist-<topic>/UprisingHack.exe` instead of the shared `kiu/dist`.
 

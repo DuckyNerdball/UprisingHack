@@ -108,8 +108,10 @@ fn device(message: &str) -> Option<String> {
     Some(format!("{renderer} (OpenGL)"))
 }
 
-/// writes the log to UprisingHack.log in the data folder from now on, starting w/ what was logged b4, the last run's stays as UprisingHack.previous.log
+/// writes the log to UprisingHack.log in the data folder from now on, starting w/ what was logged b4, the last run's stays as UprisingHack.previous.log.
+/// when the data folder has a `logs` folder (made by hand, or a link to a synced folder), the two logs go in there instead
 pub fn to_file(dir: &Path) {
+    let dir = &log_dir(dir);
     let path = dir.join("UprisingHack.log");
     let _ = std::fs::create_dir_all(dir);
     let _ = std::fs::rename(&path, dir.join("UprisingHack.previous.log"));
@@ -119,6 +121,12 @@ pub fn to_file(dir: &Path) {
         let _ = writeln!(file, "{line}");
     }
     sink.file = Some(file);
+}
+
+/// the folder the logs go in: `logs` in the data folder when there is one, else the data folder
+fn log_dir(data: &Path) -> std::path::PathBuf {
+    let logs = data.join("logs");
+    if logs.is_dir() { logs } else { data.to_path_buf() }
 }
 
 /// a report on a game, the fields the report channel asks for (the ones only the player knows left to fill in), then the end of the log
@@ -200,6 +208,17 @@ fn cpu() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_go_in_a_logs_folder_when_there_is_one() {
+        let data = std::env::temp_dir().join(format!("uprisinghack-log-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        assert_eq!(log_dir(&data), data);
+        std::fs::create_dir_all(data.join("logs")).unwrap();
+        assert_eq!(log_dir(&data), data.join("logs"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     #[test]
     fn presenters_name_the_gpu() {
