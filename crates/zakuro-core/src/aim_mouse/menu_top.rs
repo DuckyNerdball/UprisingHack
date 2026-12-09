@@ -1358,28 +1358,41 @@ const CHAPTER_LABEL: usize = 7;
 fn chapter_scenery(index: usize) -> bool {
     matches!(index, CHAPTER_BAND | CHAPTER_BOARD)
 }
-/// Chapter Select's top-screen Layers where the 3DS draws them, as rules
-/// the Layout editor can change, by key (`kiu/menu-layout.toml` holds
-/// them; `the_committed_layout_is_the_index_keyed_one_by_name` checks they
-/// are these). At 400 wide each sits on its 3DS place. The Band and the
-/// Board are scenery cut from the backdrop, so they Span across as the
-/// stretched backdrop does and stay on it at every width. The words, the
-/// Picture and the Stats keep their size (shrinking below 400) and their
-/// share of the room across and down, as an editor move does.
+/// The window width Patrick laid Chapter Select out at in the Layout
+/// editor (2026-12-09), and the boxes he gave its top-screen Layers there.
+const CHAPTER_EDITED_WIDTH: f32 = 456.6898;
+const CHAPTER_EDITED: [(&str, [f32; 4]); 4] = [
+    ("title", [180.2247, 28.64, 159.60492, 34.227947]),
+    ("picture", [36.087997, 86.11432, 187.35867, 60.39852]),
+    ("stats", [260.19458, 100.66642, 126.51662, 37.486404]),
+    ("label", [109.68089, 28.64, 66.26531, 34.227947]),
+];
+
+/// Chapter Select's top-screen Layers as rules the Layout editor can
+/// change, by key (`kiu/menu-layout.toml` holds them;
+/// `the_committed_layout_is_the_index_keyed_one_by_name` checks they are
+/// these). The label ("Chapter N" with its laurels) beside the title, the
+/// picture and the records sit where Patrick put them in the editor
+/// (CHAPTER_EDITED), each keeping its size (shrinking below 400), its
+/// place across from the window's middle, so they keep their arrangement
+/// and gaps at every width, and its share of the room down. The Band and
+/// the Board, scenery cut from the backdrop, are hidden: the stretched
+/// backdrop already shows them; shown again, they Span across on it.
 pub fn chapter_rules() -> [(&'static str, LayerRule); 6] {
     let at = |index: usize| CHAPTER_LAYERS[index].2;
-    let share = |from: [f32; 4]| {
-        let anchor = Anchor { h: Horizontal::Share(from[0] / (400.0 - from[2])), v: Vertical::Share(from[1] / (240.0 - from[3])) };
-        LayerRule::new(Role::Information, anchor, [0.0, 0.0], [from[2], from[3]], ScaleMode::Fit, true)
+    let edited = |key: &str| {
+        let [x, y, w, h] = CHAPTER_EDITED.iter().find(|&&(kept, _)| kept == key).expect("an edited Layer").1;
+        let anchor = Anchor { h: Horizontal::Centre, v: Vertical::Share(y / (240.0 - h)) };
+        LayerRule::new(Role::Information, anchor, [x - (CHAPTER_EDITED_WIDTH - w) * 0.5, 0.0], [w, h], ScaleMode::Fit, true)
     };
-    let span = |from: [f32; 4]| LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [from[0], from[1]], [from[2], from[3]], ScaleMode::Fixed, true);
+    let span = |from: [f32; 4]| LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [from[0], from[1]], [from[2], from[3]], ScaleMode::Fixed, false);
     [
-        ("title", share(at(CHAPTER_TITLE))),
-        ("picture", share(at(CHAPTER_PICTURE))),
-        ("stats", share(at(CHAPTER_STATS))),
+        ("title", edited("title")),
+        ("picture", edited("picture")),
+        ("stats", edited("stats")),
         ("band", span(at(CHAPTER_BAND))),
         ("board", span(at(CHAPTER_BOARD))),
-        ("label", share(at(CHAPTER_LABEL))),
+        ("label", edited("label")),
     ]
 }
 
@@ -4802,28 +4815,36 @@ mod tests {
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
     }
 
-    /// Chapter Select's top-screen Layers sit where the 3DS draws them at
-    /// 400; the Band and the Board stay on the stretched backdrop at every
-    /// width, and the rest keep their size and stay in the window.
+    /// Chapter Select's top-screen Layers sit where Patrick put them at the
+    /// width he edited at; the Band and the Board are hidden and stay on the
+    /// stretched backdrop; the rest keep their size and stay in the window.
     #[test]
-    fn chapter_top_is_the_3ds_layout() {
-        for &(at, place) in &chapter_top(400.0) {
-            assert!(place.from.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at}: {place:?}");
+    fn chapter_top_is_the_edited_layout() {
+        for (key, want) in CHAPTER_EDITED {
+            let rule = chapter_rules().into_iter().find(|&(kept, _)| kept == key).unwrap().1;
+            let got = rule.resolve(CHAPTER_EDITED_WIDTH);
+            assert!(want.iter().zip(got).all(|(a, b)| (a - b).abs() < 1e-3), "{key}: {want:?} {got:?}");
         }
         assert_eq!(chapter_top(400.0).len(), 6);
+        for (key, rule) in chapter_rules() { assert_eq!(rule.visible, !matches!(key, "band" | "board"), "{key}"); }
         for width in (320..=853).map(|width| width as f32) {
-            for (at, place) in chapter_top(width) {
+            let places = chapter_top(width);
+            for &(at, place) in &places {
                 let [x, y, w, h] = place.to;
                 if chapter_scenery(at) {
                     let stretch = width / 400.0;
                     let want = [place.from[0] * stretch, place.from[1], place.from[2] * stretch, place.from[3]];
                     assert!(want.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at} at {width}: on the backdrop");
                 } else {
-                    let scale = (width / 400.0).min(1.0);
-                    assert!((w - place.from[2] * scale).abs() < 1e-3 && (h - place.from[3] * scale).abs() < 1e-3, "{at} at {width}: its own size");
                     assert!(x >= -1e-3 && x + w <= width + 1e-3 && y >= -1e-3 && y + h <= 240.0 + 1e-3, "{at} at {width}: in the window");
                 }
             }
+            let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1.to;
+            let (label, title) = (place(CHAPTER_LABEL), place(CHAPTER_TITLE));
+            assert!(label[0] + label[2] <= title[0] + 1e-3, "{width}: the label is left of the name");
+            let (picture, stats) = (place(CHAPTER_PICTURE), place(CHAPTER_STATS));
+            assert!(picture[0] + picture[2] <= stats[0] + 1e-3, "{width}: the picture is left of the records");
+            assert!(place(CHAPTER_STATS)[1] + place(CHAPTER_STATS)[3] <= CHAPTER_ROW_BOTTOM - CHAPTER_ROW_SOURCE[1] * CHAPTER_ROW_SCALE, "{width}: the records are above the Rows");
         }
     }
 

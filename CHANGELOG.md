@@ -29,7 +29,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
-- **Chapter Select**: the top screen is back to the 3DS layout, each part (title, picture, records, band) a layer you can move in the Layout editor. (#137)
+- **Chapter Select**: a new top-screen layout: "Chapter N" beside the chapter name, the picture beside its records above the chapter row, and no grey card cropping the background. Each part is a layer you can move in the Layout editor. (#137)
 - The Japanese game now runs on its recompiled code instead of falling back to the interpreter. (#104)
 - The crosshair and mouse aim no longer disappear when a background recompile finishes during a stage. (#110)
 - Chapter 18: the camera turns again while playing as the girl, the dog or Magnus. (#124)
