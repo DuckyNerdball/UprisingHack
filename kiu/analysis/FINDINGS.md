@@ -3118,27 +3118,19 @@ are stacked, "Chapter XX" above the name, on the band.
 New layers (indices 5 and 6, after the existing five, so saved Back and Hint
 overrides keep theirs): **Band**, the backdrop cut at [40, 27, 320, 41]
 (rainbow and rule between the corner decorations) stretched to the window's
-width at y 18..68, and **Board**, the backdrop cut at [60, 76, 305, 102]
-(the grey, x 63..362 and y 79..175 on the 3DS, with its soft edge)
-widened from the window's left edge to the backdrop's cherub (x 373..400,
-y 138..182 on the 3DS, `CHAPTER_CHERUB_LEFT` = 372 of the stretched 400).
-The card first ran to the List's right edge and hid the cherub, which made
-the paper look zoomed in; the backdrop itself is drawn 1:1 at 5:3. The
-records end 4 px short of the card. The old cut [52, 70, 320, 112] carried
-10 px of paper that showed as a seam once the card stopped short of the
-window's edge. Both replay the backdrop's nodes and skip the
+width at y 18..68, and **Board**, the backdrop cut at [52, 70, 320, 112]
+widened from the window's left edge past the List's right edge and the
+board's own stretched place. Both replay the backdrop's nodes and skip the
 top text pass; both sort first among the top layers. A plain-paper patch
 over the board was tried first: its tone and hard edges showed.
 
 Picture and Stats share one scale, at most 1:1, from the room between the
 List's edges (`fit * pitch`, the right edge of the last Row that fits) and
 the room between the band and the List's top. 5:3 and 16:9 both fit five
-Rows (right edge 394.4); with the records stopping short of the cherub,
-5:3 gets 0.63, 16:9 0.67 and 21:9 (seven Rows) 0.89.
+Rows (right edge 394.4), so both get 0.75; 21:9 fits seven and gets 0.96, held by the room above the List.
 Checked at 5:3, 16:9 and 21:9: the band touches both edges, the words'
 middle is within 1 px of the window's middle, the picture's art starts at
-x 4, and the records' box ends at the List's right edge, or 4 px short of
-the cherub where that is first (5:3, 16:9 and 21:9 since the card stops there). The records' words
+x 4, and the records' box ends at the List's right edge. The records' words
 end where the score ends, left of that edge, since their values are
 left-aligned in the game.
 

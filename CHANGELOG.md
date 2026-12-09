@@ -29,7 +29,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
-- **Chapter Select**: "Chapter N" and the chapter name sit side by side in the rainbow band again, as on the 3DS, instead of stacked, and the grey card behind the picture and records no longer covers the background art: the figure on the right of the paper shows again. (#137)
+- **Chapter Select**: "Chapter N" and the chapter name sit side by side in the rainbow band again, as on the 3DS, instead of stacked. (#137)
 - The Japanese game now runs on its recompiled code instead of falling back to the interpreter. (#104)
 - The crosshair and mouse aim no longer disappear when a background recompile finishes during a stage. (#110)
 - Chapter 18: the camera turns again while playing as the girl, the dog or Magnus. (#124)

@@ -1334,9 +1334,8 @@ const BOARD_TEXT: &[&str] = &[
 /// screen's left edge, where its arrow starts. The Band is the rainbow and
 /// its dark rule between the corner decorations, stretched across the
 /// window behind the Title. The Board is the grey board the 3DS hides
-/// behind its picture with its soft edge and little of the paper around
-/// it, widened into a card
-/// behind the picture and records so that it covers its own 3DS place.
+/// behind its picture, widened into a card behind the picture and records
+/// so that it covers its own 3DS place.
 const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 8] = [
     ("Title", true, [110.0, 18.0, 233.15, 50.0]),
     ("Picture", true, [54.0, 68.0, 304.0, 98.0]),
@@ -1344,7 +1343,7 @@ const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 8] = [
     ("Back", false, [0.0, 190.0, 64.0, 50.0]),
     ("Hint strip", false, [200.0, 186.0, 90.0, 26.0]),
     ("Band", true, [40.0, 27.0, 320.0, 41.0]),
-    ("Board", true, [60.0, 76.0, 305.0, 102.0]),
+    ("Board", true, [52.0, 70.0, 320.0, 112.0]),
     ("Label", true, [13.2, 18.0, 96.8, 50.0]),
 ];
 const CHAPTER_TITLE: usize = 0;
@@ -1384,9 +1383,6 @@ const CHAPTER_WORDS_MIDDLE: f32 = (13.2 + 110.0 + 233.15) * 0.5;
 const CHAPTER_TITLE_SCALE: f32 = 0.8;
 /// The grey card's overhang past the picture and records.
 const CHAPTER_CARD_MARGIN: f32 = 4.0;
-/// Where the backdrop's cherub stands, right of the 3DS board, in top-screen
-/// pixels: the card ends here so that it stays in view.
-const CHAPTER_CHERUB_LEFT: f32 = 372.0;
 
 /// The rules the port's layout gives Chapter Select's band and words (ADR
 /// 0019, step 5), by key: the band across the window, its top and height
@@ -1414,10 +1410,9 @@ pub fn chapter_band_and_words() -> [(&'static str, LayerRule); 3] {
 
 /// Chapter Select's List Driver at `width`: the picture under the band from
 /// the List's left edge, and the records level with the picture's middle,
-/// ending at the List's right edge or short of the backdrop's cherub,
-/// whichever is first, sharing one scale, at most 1:1, that keeps them
-/// apart and the picture above the List; the grey card behind them, ending
-/// where the cherub begins so that it stays in view as on the 3DS. They follow how many Rows of the scrolling Row strip fit, which
+/// ending at the List's right edge, sharing one scale, at most 1:1, that
+/// keeps them apart and the picture above the List; the grey card behind
+/// them. They follow how many Rows of the scrolling Row strip fit, which
 /// no rule can say. The band and the words have rules
 /// (`chapter_band_and_words`).
 fn chapter_top(width: f32) -> [(usize, Placement); 3] {
@@ -1425,10 +1420,7 @@ fn chapter_top(width: f32) -> [(usize, Placement); 3] {
     let (picture, stats, board) = (at(CHAPTER_PICTURE), at(CHAPTER_STATS), at(CHAPTER_BOARD));
     let size = CHAPTER_ROW_SOURCE.map(|value| value * CHAPTER_ROW_SCALE);
     let fit = chapter_slots(width, 0, 0.0).1 as f32;
-    // The backdrop is stretched across the window: where its cherub stands
-    // there, which the card and the records stop short of.
-    let board_right = (CHAPTER_CHERUB_LEFT * width / 400.0).min(width);
-    let (left, right) = (CHAPTER_ROW_GAP, (fit * (size[0] + CHAPTER_ROW_GAP)).min(board_right - CHAPTER_CARD_MARGIN));
+    let (left, right) = (CHAPTER_ROW_GAP, fit * (size[0] + CHAPTER_ROW_GAP));
     let list_top = CHAPTER_ROW_BOTTOM - size[1];
     let band_bottom = CHAPTER_BAND_TO[0] + CHAPTER_BAND_TO[1];
     let records = stats[0] + stats[2] - CHAPTER_RECORDS_LEFT;
@@ -1438,15 +1430,14 @@ fn chapter_top(width: f32) -> [(usize, Placement); 3] {
     let picture_to = [left - (CHAPTER_ART[0] - picture[0]) * scale, band_bottom + (picture[1] - CHAPTER_ART[1]) * scale + 2.0, picture[2] * scale, picture[3] * scale];
     let middle = picture_to[1] + (CHAPTER_ART[1] + CHAPTER_ART[3] * 0.5 - picture[1]) * scale;
     let stats_to = [right - stats[2] * scale, middle - (CHAPTER_RECORDS_MIDDLE - stats[1]) * scale, stats[2] * scale, stats[3] * scale];
-    // The card runs from the window's left edge to the cherub, just past
-    // the records, and from just above the picture to just below
-    // it and the records. The 3DS board is part of the paper stretched
-    // behind everything, so the card covers that place, under the List
-    // where it reaches it, and no further: the cherub right of it shows.
+    // The card runs from the window's left edge to just past the records,
+    // and from just above the picture to just below it and the records. The
+    // 3DS board is part of the paper stretched behind everything, so the
+    // card also covers that place, under the List where it reaches it.
     let stats_bottom = stats_to[1] + stats_to[3];
     let card_top = picture_to[1] - CHAPTER_CARD_MARGIN;
     let card_bottom = (picture_to[1] + picture_to[3]).max(stats_bottom).max(board[1] + board[3]) + CHAPTER_CARD_MARGIN;
-    let card_right = board_right;
+    let card_right = (right + CHAPTER_CARD_MARGIN).max((board[0] + board[2]) * width / 400.0 + CHAPTER_CARD_MARGIN).min(width);
     let board_to = [0.0, card_top, card_right, card_bottom - card_top];
     [
         (CHAPTER_PICTURE, Placement { from: picture, to: picture_to }),
@@ -5002,10 +4993,7 @@ mod tests {
             assert!(picture.to[1] + picture.to[3] < list[2], "{width}: the picture is above the List");
             assert!(art_bottom < list[2] && scale <= 1.0);
             let stats = place(CHAPTER_STATS);
-            // where the backdrop's cherub stands on the stretched backdrop
-            let board_right = (CHAPTER_CHERUB_LEFT * width / 400.0).min(width);
-            let records_end = list[1].min(board_right - CHAPTER_CARD_MARGIN);
-            assert!((stats.to[0] + stats.to[2] - records_end).abs() < 0.01, "{width}: the records end at the List's right edge or short of the cherub");
+            assert!((stats.to[0] + stats.to[2] - list[1]).abs() < 0.01, "{width}: the records end at the List's right edge");
             let records_left = stats.to[0] + (CHAPTER_RECORDS_LEFT - stats.from[0]) * scale;
             assert!(records_left > art_right, "{width}: the records stay clear of the picture");
             let records_middle = stats.to[1] + (CHAPTER_RECORDS_MIDDLE - stats.from[1]) * scale;
@@ -5038,12 +5026,10 @@ mod tests {
             assert!(label.to[0] + label.to[2] <= width && name.to[0] + name.to[2] <= width && label.to[0] >= 0.0 && name.to[0] >= 0.0);
             // the card: from the window's left edge to past the records, from
             // above the picture to below it and the records, over its 3DS place
-            // and no further, so the cherub right of it shows
             let board = place(CHAPTER_BOARD);
             let card = [board.to[0], board.to[1], board.to[0] + board.to[2], board.to[1] + board.to[3]];
-            assert!(card[0] <= 0.0 && card[2] > records_right && card[2] <= width, "{width}: the card runs past the records");
-            assert!((card[2] - board_right).abs() < 0.01, "{width}: the card ends where the cherub begins");
-            assert!(card[2] >= (board.from[0] + board.from[2]) * width / 400.0, "{width}: the card covers the board's 3DS place");
+            let native = (board.from[0] + board.from[2]) * width / 400.0;
+            assert!(card[0] <= 0.0 && card[2] > records_right && card[2] >= native.min(width) && card[2] <= width, "{width}: the card runs past the records");
             assert!(card[1] < picture.to[1] && card[1] > band.to[1] + band.to[3] - 8.0, "{width}: the card starts just above the picture");
             assert!(card[3] > picture.to[1] + picture.to[3] && card[3] > stats.to[1] + stats.to[3] && card[3] >= board.from[1] + board.from[3], "{width}: the card covers the picture, the records and its 3DS place");
             println!("{width}: picture and records at {scale:.3}, records {records_left:.1}..{:.1}, art right {art_right:.1}", list[1]);
