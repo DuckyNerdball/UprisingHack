@@ -1347,7 +1347,9 @@ const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 8] = [
     ("Label", true, [13.2, 18.0, 96.8, 50.0]),
 ];
 const CHAPTER_TITLE: usize = 0;
+#[cfg(test)]
 const CHAPTER_PICTURE: usize = 1;
+#[cfg(test)]
 const CHAPTER_STATS: usize = 2;
 const CHAPTER_BAND: usize = 5;
 const CHAPTER_BOARD: usize = 6;
