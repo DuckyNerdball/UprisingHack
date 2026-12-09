@@ -4726,7 +4726,9 @@ mod tests {
                 }
                 // Chapter Select's band and board and the Armory's paper are
                 // scenery stretched across
-                let scenery = |at: usize, part: &Part| index == 1 && chapter_scenery(at)
+                // Patrick's editor layout squeezes Chapter Select's records
+                // across, which he chose, so they may change shape too
+                let scenery = |at: usize, part: &Part| index == 1 && (chapter_scenery(at) || at == CHAPTER_STATS)
                     || armory_wide(index).is_some() && part.model == Some("Paper background");
                 let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at, &part), part.place));
                 for (stretched, part) in std::iter::once((false, native)).chain(places) {
