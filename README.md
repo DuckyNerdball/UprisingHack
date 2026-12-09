@@ -30,6 +30,8 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - Starting a new file looks right on PC: the profile card shows its numeral and zodiac sign, the birthday picker sits beside the card where you can click it, and the How to Play video can be skipped.
 - Chapter Select and Fiend's Cauldron fit a PC screen, with full records, a corner hearts pouch and a clean Move Out! fade. The Armory and Treasure Hunt use the 3DS's two screens for now.
 - HUD, reticle and portrait size, camera distance and field of view settings. The dialogue line follows the game's own Subtitles option (Options > Other): Upper shows it, smaller, at the bottom of the top screen. Lower shows it on the bottom screen in Dual Screen Mode and nowhere on one screen. Off hides it. The voices always play.
+- Stereo 3D for the top screen: side by side or top and bottom, for 3D TVs and VR through a 3D desktop app, with a Depth slider. With it off, the game draws one eye only.
+- New rows in the game's own menus, built with Darkshade's art: **Motion Control**, **Show FPS**, and a toggle for each part of the battle display. Solo **Pause → Options** opens to categories: Volume, Accessibility, Commentary, Controls and HUD.
 - Sharp text: without a dumped system font, the stand-in font is drawn from outlines on the GPU, so it stays smooth when scaled up.
 
 ### Performance
@@ -42,6 +44,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 ### Games and Mods
 
 - USA, European and Japanese games, plus the homuhomu Undub. The European game plays in English, French, German, Italian or Spanish.
+- Plain or Azahar-compressed dumps (`.3ds`, `.cci`, `.cxi`, `.cia`, `.zcci`, `.zcxi`, `.zcia`).
 - 3DS Mods in the Luma3DS and Citra layout, with a Mod List to switch and order them, Citra and Azahar texture packs, and Citra cheats ([see below](#mods)).
 - Save states.
 - Portable on Windows: settings, saves, mods and the recompiled game stay in a folder next to the exe.
