@@ -4845,9 +4845,9 @@ mod tests {
             let part = keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer");
             assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_rules gives");
         }
-        // and the Armory's, placed by arrange_armory before it, too
+        // and the Armory's, placed by armory_rules, too
         let mut armory = 0;
-        for name in ["Armory — Powers", "Armory — Weapons", "Armory — Categories"] {
+        for name in ["Armory — Convert to Hearts", "Armory — Fuse Weapons", "Armory — Powers", "Armory — Weapons", "Armory — Categories"] {
             let screen = zakuro_core::aim_mouse::scripted_screen_named(name).expect("an Armory Screen");
             let keys = zakuro_core::aim_mouse::scripted_layer_keys(screen);
             for (key, rule) in zakuro_core::aim_mouse::armory_rules(screen) {

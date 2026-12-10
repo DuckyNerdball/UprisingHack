@@ -262,6 +262,7 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "band"
+visible = false
 role = "Decoration"
 anchor = "top-span"
 offset = [
@@ -273,10 +274,10 @@ size = [
     41.0,
 ]
 scale = "Fixed"
-visible = false
 
 [[screens.layers]]
 key = "board"
+visible = false
 role = "Decoration"
 anchor = "top-span"
 offset = [
@@ -288,7 +289,6 @@ size = [
     112.0,
 ]
 scale = "Fixed"
-visible = false
 
 [[screens.layers]]
 key = "label"
@@ -1487,6 +1487,1732 @@ size = [
     91.33796,
 ]
 scale = "Fit"
+
+[[screens]]
+screen = "Armory — Convert to Hearts"
+
+[[screens.layers]]
+key = "MenAltersoldBt0100"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0101"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0120"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    22.0,
+]
+size = [
+    320.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0124"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    22.0,
+]
+size = [
+    320.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0121"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    22.0,
+]
+size = [
+    320.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0125"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    22.0,
+]
+size = [
+    320.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0132"
+role = "Control"
+anchor = "top-left"
+offset = [
+    296.0,
+    22.0,
+]
+size = [
+    24.0,
+    170.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0123"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    22.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt9999"
+role = "Control"
+anchor = "bottom-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    36.0,
+    30.000002,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    192.0,
+    171.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldBt0130"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    285.0,
+]
+
+[[screens.layers]]
+key = "details-card"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0100"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenAltersoldUp0101"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0103"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0105"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0106"
+role = "Board"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens]]
+screen = "Armory — Fuse Weapons"
+
+[[screens.layers]]
+key = "MenAltermixBt0000:NN_B0002"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    56.0,
+    0.0,
+]
+size = [
+    264.0,
+    46.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0000:NN_B0003"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    26.0,
+]
+size = [
+    72.0,
+    214.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0000:NN_U0000"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    48.0,
+    30.0,
+]
+size = [
+    272.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0002:NN_B0000"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0002:MN_B0000_+MN_B0004+MN_B0005+NN_B0004"
+role = "Control"
+anchor = "top-left"
+offset = [
+    118.0,
+    44.0,
+]
+size = [
+    184.0,
+    12.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0002:MN_B0001_+MN_B0002+MN_B0003"
+role = "Control"
+anchor = "top-left"
+offset = [
+    70.0,
+    80.0,
+]
+size = [
+    14.0,
+    130.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0002:NN_B0005"
+role = "Control"
+anchor = "top-left"
+offset = [
+    8.0,
+    212.0,
+]
+size = [
+    48.0,
+    28.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0003"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0006"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    84.0,
+    0.0,
+]
+size = [
+    236.0,
+    214.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0007"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    56.0,
+]
+size = [
+    320.0,
+    158.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0008"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    86.0,
+    58.0,
+]
+size = [
+    234.0,
+    156.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0009"
+role = "Control"
+anchor = "top-left"
+offset = [
+    136.0,
+    214.0,
+]
+size = [
+    168.0,
+    26.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0001"
+role = "Control"
+anchor = "top-left"
+offset = [
+    86.0,
+    58.0,
+]
+size = [
+    234.0,
+    156.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0004"
+role = "Control"
+anchor = "top-left"
+offset = [
+    84.0,
+    0.0,
+]
+size = [
+    220.0,
+    44.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0005"
+role = "Control"
+anchor = "top-left"
+offset = [
+    0.0,
+    56.0,
+]
+size = [
+    72.0,
+    154.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixBt0010"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenCmnWindowBt0000"
+role = "Board"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.0,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    0.5,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    320.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "hint"
+role = "Hint"
+anchor = "top-left"
+offset = [
+    0.0,
+    210.0,
+]
+size = [
+    400.0,
+    30.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "details-card"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0000"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U01"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0003"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0005"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0009"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:MN_U0001+MN_U0002+MN_U0003+MN_U0004+MN_U0005+MN_U0006"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:MN_U0007+MN_U0008+MN_U0009+MN_U0010+MN_U0011+MN_U0012"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0008"
+role = "Hint"
+anchor = "top-left"
+offset = [
+    0.0,
+    210.0,
+]
+size = [
+    400.0,
+    30.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:cir+cir1"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:light+light1+light2+light3"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0001"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0002"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "PtcCmnMenuAlterMix"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
 
 [[screens]]
 screen = "Armory — Powers"
