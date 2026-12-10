@@ -21,32 +21,8 @@ Armory — Categories | Overlap: MenEquipBt0108, MenEquipBt0111 at 320–853 wid
 Armory — Categories | Overlap: MenEquipBt0109, MenEquipBt0110 at 320–853 wide
 Armory — Categories | Overlap: MenEquipBt0109, MenEquipBt0111 at 320–853 wide
 Armory — Categories | Overlap: MenEquipBt0110, MenEquipBt0111 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0120, MenAltersoldBt0121 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0120, MenAltersoldBt0124 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0120, MenAltersoldBt0125 at 320–853 wide
 Armory — Convert to Hearts | Overlap: MenAltersoldBt0120, MenAltersoldBt0132 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0120, MenAltersoldBt9999 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0121, MenAltersoldBt0125 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0121, MenAltersoldBt0132 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0121, MenAltersoldBt9999 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0124, MenAltersoldBt0121 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0124, MenAltersoldBt0125 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0124, MenAltersoldBt0132 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0124, MenAltersoldBt9999 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0125, MenAltersoldBt0132 at 320–853 wide
-Armory — Convert to Hearts | Overlap: MenAltersoldBt0125, MenAltersoldBt9999 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0002:MN_B0000_+MN_B0004+MN_B0005+NN_B0004, MenAltermixBt0006 at 320–853 wide
 Armory — Fuse Weapons | Overlap: MenAltermixBt0002:MN_B0001_+MN_B0002+MN_B0003, MenAltermixBt0005 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0002:MN_B0001_+MN_B0002+MN_B0003, MenAltermixBt0007 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0002:NN_B0005, MenAltermixBt0007 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0006, MenAltermixBt0001 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0006, MenAltermixBt0004 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0006, MenAltermixBt0007 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0006, MenAltermixBt0008 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0007, MenAltermixBt0001 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0007, MenAltermixBt0005 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0007, MenAltermixBt0008 at 320–853 wide
-Armory — Fuse Weapons | Overlap: MenAltermixBt0008, MenAltermixBt0001 at 320–853 wide
 Armory — Gear | Off-screen: MenEquipUp0000 at 320–853 wide
 Armory — Gear | Off-screen: MenEquipUp0000:NN_U0027 at 320–853 wide
 Armory — Gear | Off-screen: MenEquipUp0001:NN_U0000+NN_U0001 at 320–853 wide
@@ -59,8 +35,6 @@ Armory — Powers | Overlap: MenEquipBt0203, MenEquipBt0205 at 320–853 wide
 Armory — Powers | Overlap: MenEquipBt0203, MenEquipBt0211 at 320–853 wide
 Armory — Powers | Overlap: MenEquipBt0211, MenEquipBt0205 at 320–853 wide
 Armory — Redeem Hearts | Overlap: MenAlterbuyBt0120, MenAlterbuyBt0123 at 461–853 wide
-Armory — Redeem Hearts | Overlap: MenAlterbuyBt0120, MenAlterbuyBt0131 at 320–853 wide
-Armory — Redeem Hearts | Overlap: MenAlterbuyBt0131, MenAlterbuyBt0123 at 461–853 wide
 Arms Altar | Overlap: MenAlterBt0002, MenAlterBt9999 at 320–580 wide
 Arms Altar | Overlap: MenAlterBt0003, MenAlterBt0001 at 387–853 wide
 Controls | Overlap: MenOptionControlBt0001, MenOptionControlBt0004 at 320–853 wide

@@ -1544,7 +1544,7 @@ fn role_named(name: &str, otherwise: Role) -> Role {
     let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
     if has(&["background", "backdrop", "paper", "sky", "hall"]) { Role::Background }
     else if has(&["hint"]) { Role::Hint }
-    else if has(&["frame", "fade", "mask", "flash", "sparkle", "shadow", "ornament", "decoration", "flourish", "ribbon", "rays", "rings", "crest", "border", "rainbow", "ink wash"]) { Role::Decoration }
+    else if has(&["frame", "fade", "mask", "flash", "sparkle", "shadow", "ornament", "decoration", "flourish", "ribbon", "rays", "rings", "crest", "border", "rainbow", "ink wash", "cursor"]) { Role::Decoration }
     else if has(&["board"]) { Role::Board }
     else if has(&["title", "description", "counter", "message", "number", "badge", "card", "stats", "label", "total", "price", "value"]) { Role::Information }
     else { otherwise }
@@ -1584,6 +1584,9 @@ fn part_role(screen: usize, index: usize, part: &Part) -> Role {
         if label == "MenCmnUpHeart0000" { return Role::Information; }
         if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
         return role_named(label, Role::Decoration);
+    }
+    if matches!(label, "MenAltersoldBt0121" | "MenAltersoldBt0124" | "MenAltersoldBt0125" | "MenAlterbuyBt0131") {
+        return Role::Decoration;
     }
     if bottom_layers(screen).iter().any(|&(name, ..)| name == label) { return role_named(label, Role::Control); }
     Role::Control
@@ -1696,7 +1699,7 @@ fn seat_parts(screen: usize, width: f32, parts: &mut [Part], overrides: &[(usize
     }
     // the Armory Driver follows the card and Back wherever their rules put them
     if let Some(weapon) = armory_wide(screen) {
-        drive_armory(width, weapon, parts, |part| overrides.iter().any(|&(kept, at, _)| (kept, at) == (screen, part)));
+        drive_armory(screen, width, weapon, parts, |part| overrides.iter().any(|&(kept, at, _)| (kept, at) == (screen, part)));
     }
 }
 
@@ -1884,12 +1887,13 @@ fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     (native, parts)
 }
 
-/// The Armory Screens laid out across the window: Categories, Weapons and
-/// Powers, with the native top-screen box (in the 3DS top screen's pixels)
-/// that holds the weapon and its shadow, if the Screen shows one.
+/// The Armory Screens laid out across the window: Convert to Hearts, Fuse
+/// Weapons, Powers, Weapons and Categories, with the native top-screen box
+/// (in the 3DS top screen's pixels) that holds the weapon and its shadow, if
+/// the Screen places it through the Armory Driver.
 fn armory_wide(index: usize) -> Option<Option<[f32; 4]>> {
     match index {
-        18 => Some(None),
+        16 | 17 | 18 => Some(None),
         19 => Some(Some(ARMORY_WEAPON_LIST)),
         20 => Some(Some(ARMORY_WEAPON_CATEGORY)),
         _ => None,
@@ -1903,14 +1907,19 @@ const ARMORY_WEAPON_LIST: [f32; 4] = [0.0, 96.0, 220.0, 114.0];
 /// Room between the window's edges and the Armory's groups.
 const ARMORY_MARGIN: f32 = 6.0;
 
-/// whether a part is an Armory Screen's Back.
+/// whether a part is an Armory Screen's standalone Back button (Fuse Weapons'
+/// Back sits inside its Frame and stays with the Board).
 fn armory_back(part: &Part) -> bool {
-    part.model == Some("MenEquipBt9999")
+    matches!(part.model, Some("MenEquipBt9999" | "MenAltersoldBt9999"))
 }
 
 /// whether the Armory Driver places a top part: the weapon, its shadow and
-/// its flash on a Screen that shows one, and the hint.
-fn armory_driven(weapon: Option<[f32; 4]>, part: &Part) -> bool {
+/// its flash on a Screen that shows one, and the hint (except on Fuse Weapons,
+/// where the hint and Result bar have rules in the right-half Room).
+fn armory_driven(screen: usize, weapon: Option<[f32; 4]>, part: &Part) -> bool {
+    if screen == 17 {
+        return false;
+    }
     part.top && match part.model {
         Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon.is_some(),
         None => !part.backdrop,
@@ -1931,11 +1940,11 @@ fn room_height_for(room: f32, ratio: f32) -> f32 {
 /// laid out at 400 (`layout`): the paper spans the window. The Board's
 /// Controls keep their places among each other at one scale in the left
 /// half's Room, 6 pixels in from its edges, Fit both: as wide as the half,
-/// as tall as leaves room for Back, never past their own size. Back sits in
-/// the same Room's bottom-left corner, at most 0.6 of its size. The top
-/// screen's card and the words, cards and boards on it Grow across the right
-/// half's Room, from its top (or its middle, on Powers, which shows no
-/// weapon). The weapon and the hint are the Armory Driver's.
+/// as tall as leaves room for Back (when standalone), never past their own
+/// size. Standalone Back sits in the same Room's bottom-left corner, at most
+/// 0.6 of its size. The top screen's card and the words, cards and boards on
+/// it sit in the right half's Room. The weapon and the hint (where driven)
+/// are the Armory Driver's.
 fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: &[Part]) -> Vec<(usize, LayerRule)> {
     let margin = ARMORY_MARGIN;
     let column = |left: Edge, right: Edge, top: f32, size: [f32; 2]| Room { left, top: Edge { share: 0.0, px: top }, right, bottom: Edge { share: 1.0, px: -margin }, size };
@@ -1945,18 +1954,24 @@ fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: &[Part]) ->
         role => role,
     };
     let mut rules = Vec::new();
-    // the Board: every Control but Back, kept together at one scale
+    // the Board: every Control but standalone Back, kept together at one scale
     let board = |part: &Part| !part.top && !armory_back(part);
     let bounds = parts.iter().filter(|part| board(part)).fold(None, |bounds: Option<[f32; 4]>, part| {
         let [x, y, w, h] = part.place.from;
         Some(bounds.map_or([x, y, x + w, y + h], |[left, top, right, bottom]| [left.min(x), top.min(y), right.max(x + w), bottom.max(y + h)]))
     });
+    let has_back = parts.iter().any(|part| armory_back(part));
     let back = parts.iter().find(|part| armory_back(part)).map_or([0.0; 4], |part| part.place.from);
     let room_height = 240.0 - margin * 2.0;
     let (left_half, right_half) = (Edge { share: 0.5, px: -margin }, Edge { share: 0.5, px: margin });
     let (start, end) = (Edge { share: 0.0, px: margin }, Edge { share: 1.0, px: -margin });
     let [left, top, right, bottom] = bounds.unwrap_or([0.0, 0.0, 320.0, 240.0]);
-    let room = column(start, left_half, margin, [right - left, room_height_for(room_height, (240.0 - margin * 3.0 - back[3] * 0.6) / (bottom - top))]);
+    let board_room_height = if has_back {
+        room_height_for(room_height, (240.0 - margin * 3.0 - back[3] * 0.6) / (bottom - top))
+    } else {
+        bottom - top
+    };
+    let room = column(start, left_half, margin, [right - left, board_room_height]);
     for (index, part) in parts.iter().enumerate() {
         let [x, y, w, h] = part.place.from;
         let rule = if board(part) {
@@ -1968,8 +1983,19 @@ fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: &[Part]) ->
         } else if part.model == Some("Paper background") {
             let span = Anchor { h: Horizontal::Span, v: Vertical::Span };
             LayerRule::new(Role::Background, span, [0.0; 2], [400.0, 240.0], ScaleMode::Fit, true)
-        } else if armory_driven(weapon, part) {
+        } else if armory_driven(screen, weapon, part) {
             continue;
+        } else if screen == 17 {
+            // Fuse Weapons: top card (400×210) and Result bar/hint (400×30) fit together in the right half.
+            let right_room = column(right_half, end, margin, [400.0, 240.0]);
+            let is_hint = (part.model.is_none() && !part.backdrop)
+                || part.model.is_some_and(|name| super::screen_transform::HINT_BACKING.contains(&name));
+            let (offset, size) = if is_hint { ([0.0, 210.0], [400.0, 30.0]) } else { ([0.0, 0.0], [400.0, 210.0]) };
+            LayerRule::new(role(index, part), Anchor::TOP_LEFT, offset, size, ScaleMode::FitBoth, true).in_room(right_room)
+        } else if screen == 16 {
+            // Convert to Hearts: full 400×240 card fits inside the right half without overflowing at 32:9.
+            let right_room = column(right_half, end, margin, [400.0, 240.0]);
+            LayerRule::new(role(index, part), Anchor { h: Horizontal::Left, v: Vertical::Middle }, [0.0; 2], [400.0, 240.0], ScaleMode::FitBoth, true).in_room(right_room)
         } else {
             // the card and what is on it, from the card's source
             let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
@@ -1983,8 +2009,9 @@ fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: &[Part]) ->
     rules
 }
 
-/// An Armory Screen's Layers as rules, by key: Categories', Weapons' and
-/// Powers' (`armory_part_rules`); none for another Screen.
+/// An Armory Screen's Layers as rules, by key: Convert to Hearts', Fuse
+/// Weapons', Powers', Weapons' and Categories' (`armory_part_rules`); none for
+/// another Screen.
 pub fn armory_rules(screen: usize) -> Vec<(String, LayerRule)> {
     let Some(weapon) = armory_wide(screen) else { return Vec::new() };
     let keys = scripted_layer_keys(screen);
@@ -1998,16 +2025,18 @@ pub fn armory_rules(screen: usize) -> Vec<(String, LayerRule)> {
 fn arrange_armory(screen: usize, width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part]) -> Placement {
     let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
     for part in parts.iter_mut().filter(|part| part.top && part.model != Some("Paper background")) {
+        let is_hint_backing = part.model.is_some_and(|name| super::screen_transform::HINT_BACKING.contains(&name));
         part.place.from = match part.model {
             Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon.unwrap_or(body),
             None if !part.backdrop => part.place.from,
+            _ if is_hint_backing => part.place.from,
             _ => body,
         };
     }
     for (index, rule) in armory_part_rules(screen, weapon, parts) {
         parts[index].place.to = rule.resolve(width);
     }
-    drive_armory(width, weapon, parts, |_| false);
+    drive_armory(screen, width, weapon, parts, |_| false);
     let card = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, width, 240.0], |part| part.place.to);
     Placement { from: body, to: card }
 }
@@ -2018,13 +2047,13 @@ fn arrange_armory(screen: usize, width: f32, weapon: Option<[f32; 4]>, parts: &m
 /// right to the left half's edge. Where the card and Back are, whatever put
 /// them there; a part `ruled` says has its own rule is left where that put
 /// it.
-fn drive_armory(width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part], ruled: impl Fn(usize) -> bool) {
+fn drive_armory(screen: usize, width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part], ruled: impl Fn(usize) -> bool) {
     let margin = ARMORY_MARGIN;
     let Some(card) = parts.iter().find(|part| part.backdrop).map(|part| part.place.to) else { return };
     let back = parts.iter().find(|part| armory_back(part)).map_or([margin, 240.0 - margin, 0.0, 0.0], |part| part.place.to);
     let hint_left = back[0] + back[2] + margin;
     for (index, part) in parts.iter_mut().enumerate() {
-        if !armory_driven(weapon, part) || ruled(index) { continue; }
+        if !armory_driven(screen, weapon, part) || ruled(index) { continue; }
         let from = part.place.from;
         part.place.to = if part.model.is_some() {
             let top = card[1] + card[3] + margin;
@@ -4878,6 +4907,31 @@ mod tests {
         let named = |name: &str| parts.iter().find(|part| part.model == Some(name)).unwrap().place.to;
         let (stats, weapon) = (named("Stats card"), named("Weapon"));
         assert!(stats[1] < weapon[1] && weapon[1] + weapon[3] > 230.0 && weapon[0] + weapon[2] > 420.0);
+    }
+
+    #[test]
+    fn convert_and_fuse_armory_rules_fit_every_width() {
+        for index in [16, 17] {
+            let keys = scripted_layer_keys(index);
+            let rules = armory_rules(index);
+            assert_eq!(rules.len(), keys.len(), "screen {index}: every layer has a declared rule");
+            for width in [320.0, 400.0, 240.0 * 16.0 / 9.0, 560.0, 853.0] {
+                let (_, parts) = layout(index, width);
+                let named = |name: &str| parts.iter().find(|part| part.model == Some(name)).map(|part| part.place.to);
+                assert_eq!(named("Paper background"), Some([0.0, 0.0, width, 240.0]), "{index} at {width}: paper spans the window");
+                for (key, rule) in &rules {
+                    let [x, y, w, h] = rule.resolve(width);
+                    assert!(x >= -1e-3 && y >= -1e-3 && x + w <= width + 1e-3 && y + h <= 240.0 + 1e-3,
+                        "screen {index} {key} at {width}: out of bounds [{x}, {y}, {w}, {h}]");
+                }
+                if index == 17 {
+                    let hint = parts.iter().find(|part| part.top && part.model.is_none() && !part.backdrop).unwrap().place.to;
+                    let result_bar = named("Result bar").unwrap();
+                    assert!(hint.iter().zip(result_bar).all(|(a, b)| (a - b).abs() < 1e-3),
+                        "Fuse Weapons at {width}: Result bar {result_bar:?} matches hint {hint:?}");
+                }
+            }
+        }
     }
 
     #[test]
