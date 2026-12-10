@@ -4091,6 +4091,17 @@ impl App {
             let mouse = game.system.aim_mouse.as_ref()?;
             Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
         });
+        let memory_diag = self.game.as_ref().filter(|_| self.menus.memory_open).map(|game| {
+            let mem = game.system.memory.stats();
+            let gpu = game.system.gpu.memory_stats();
+            let partitions = game
+                .system
+                .aim_mouse
+                .as_ref()
+                .map(|m| m.partitions.clone())
+                .unwrap_or_default();
+            (mem, gpu, partitions)
+        });
         let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
@@ -4114,6 +4125,9 @@ impl App {
                 ));
                     if let Some(text) = &corner {
                         menus::corner(ui.ctx(), text);
+                    }
+                    if let Some((mem, gpu, partitions)) = &memory_diag {
+                        menus.memory_diagnostics(ui.ctx(), *mem, *gpu, partitions);
                     }
                 }
                 None => actions.extend(menus.setup(ui, settings, jobs, waiting, checking)),

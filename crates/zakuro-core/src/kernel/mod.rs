@@ -67,6 +67,61 @@ pub struct Kernel {
     pub pulsed: Vec<ObjectId>,
 }
 
+/// Format 1 save-state deserialization mirror for `Kernel`
+#[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+pub(crate) struct KernelV1 {
+    pub(crate) objects: object::v1::ObjectStoreV1,
+    pub(crate) handles: HandleTable,
+    pub(crate) threads: Vec<Thread>,
+    pub(crate) current_thread: Option<ThreadId>,
+    pub(crate) next_tls_slot: u32,
+    pub(crate) free_tls: std::collections::BTreeSet<VAddr>,
+    pub(crate) next_guest_id: u32,
+    pub(crate) process_id: u32,
+    pub(crate) program_id: u64,
+    pub(crate) memory_region: MemoryRegion,
+    pub(crate) heap_top: VAddr,
+    pub(crate) linear_top: VAddr,
+    pub(crate) linear_base: VAddr,
+    pub(crate) shared_device_memory: bool,
+    pub(crate) reschedule_pending: bool,
+    pub(crate) all_blocked: bool,
+    pub(crate) relief: bool,
+    pub(crate) thread_objects: zakuro_common::hash::IntMap<ThreadId, ObjectId>,
+    pub(crate) process_object: Option<ObjectId>,
+    pub(crate) timers: Vec<ObjectId>,
+    pub(crate) pulsed: Vec<ObjectId>,
+}
+
+impl From<KernelV1> for Kernel {
+    fn from(old: KernelV1) -> Self {
+        Kernel {
+            objects: old.objects.into(),
+            handles: old.handles,
+            threads: old.threads,
+            current_thread: old.current_thread,
+            next_tls_slot: old.next_tls_slot,
+            free_tls: old.free_tls,
+            next_guest_id: old.next_guest_id,
+            process_id: old.process_id,
+            program_id: old.program_id,
+            memory_region: old.memory_region,
+            heap_top: old.heap_top,
+            linear_top: old.linear_top,
+            linear_base: old.linear_base,
+            shared_device_memory: old.shared_device_memory,
+            reschedule_pending: old.reschedule_pending,
+            all_blocked: old.all_blocked,
+            relief: old.relief,
+            thread_objects: old.thread_objects,
+            process_object: old.process_object,
+            timers: old.timers,
+            pulsed: old.pulsed,
+        }
+    }
+}
+
 impl Kernel {
     pub fn new(program_id: u64, memory_region: MemoryRegion, linear_base: VAddr) -> Kernel {
         Kernel {

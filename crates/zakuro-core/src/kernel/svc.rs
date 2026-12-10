@@ -169,20 +169,24 @@ fn control_memory(system: &mut System) {
                 addr0
             };
             let region = system.kernel.memory_region;
-            let Some(block) = system.memory.phys.allocate_top(region, size) else {
+            let Some(blocks) = system.memory.phys.allocate_pages_top(region, size) else {
                 log::error!("out of heap memory allocating 0x{size:X}");
                 system.cpu.regs[0] = errors::OUT_OF_MEMORY.0;
                 return;
             };
-            system.memory.map(
-                base,
-                block.addr,
-                block.size,
-                perm | Permission::READ,
-                MemoryState::Private,
-            );
-            system.kernel.heap_top = system.kernel.heap_top.max(base + block.size);
-            log::debug!("heap alloc 0x{size:X} at 0x{base:08X}");
+            let mut cursor = base;
+            for block in &blocks {
+                system.memory.map(
+                    cursor,
+                    block.addr,
+                    block.size,
+                    perm | Permission::READ,
+                    MemoryState::Private,
+                );
+                cursor = cursor.wrapping_add(block.size);
+            }
+            system.kernel.heap_top = system.kernel.heap_top.max(cursor);
+            log::debug!("heap alloc 0x{size:X} at 0x{base:08X} ({} physical chunks)", blocks.len());
             system.cpu.regs[0] = 0;
             system.cpu.regs[1] = base;
         }
@@ -212,16 +216,8 @@ fn control_memory(system: &mut System) {
             system.cpu.regs[1] = addr0;
         }
         MEMOP_MAP => {
-            // mirror addr1's pages at addr0
-            if let Some(mapping) = system.memory.mapping_at(addr1).copied() {
-                let offset = addr1 - mapping.base;
-                system.memory.map(
-                    addr0,
-                    mapping.paddr + offset,
-                    size,
-                    perm | Permission::RW,
-                    MemoryState::Aliased,
-                );
+            // mirror addr1's pages at addr0 across any number of contiguous virtual mappings
+            if system.memory.mirror_with(addr0, addr1, size, perm | Permission::READ, MemoryState::Aliased) {
                 system.cpu.regs[0] = 0;
             } else {
                 log::warn!("svcControlMemory MAP of unmapped source 0x{addr1:08X}");
@@ -234,8 +230,15 @@ fn control_memory(system: &mut System) {
             system.cpu.regs[0] = 0;
             system.cpu.regs[1] = addr0;
         }
-        MEMOP_PROTECT | MEMOP_RESERVE => {
-            // nothing enforces permissions yet, so accepted as is
+        MEMOP_PROTECT => {
+            if !system.memory.protect(addr0, size, perm) {
+                log::debug!("svcControlMemory PROTECT on unmapped range 0x{addr0:08X}+0x{size:X}");
+            }
+            system.cpu.regs[0] = 0;
+            system.cpu.regs[1] = addr0;
+        }
+        MEMOP_RESERVE => {
+            system.memory.reserve(addr0, size);
             system.cpu.regs[0] = 0;
             system.cpu.regs[1] = addr0;
         }
@@ -322,6 +325,7 @@ fn create_memory_block(system: &mut System) {
             size,
             paddr,
             mapped_at: None,
+            owns_physical: addr == 0,
         }));
     let handle = system
         .kernel
@@ -396,8 +400,11 @@ fn unmap_memory_block(system: &mut System) {
     let handle = system.cpu.regs[0];
     let addr = system.cpu.regs[1];
     if let Some(object) = system.kernel.resolve(handle) {
-        if let Some(KObject::SharedMemory(block)) = system.kernel.objects.get(object) {
+        if let Some(KObject::SharedMemory(block)) = system.kernel.objects.get_mut(object) {
             let size = block.size;
+            if block.mapped_at == Some(addr) {
+                block.mapped_at = None;
+            }
             system.memory.unmap(addr, size);
         }
     }
@@ -893,10 +900,16 @@ fn wait_synchronization_n(system: &mut System) {
 
 fn close_handle(system: &mut System) {
     let handle = system.cpu.regs[0];
-    system
+    let (_, dropped) = system
         .kernel
         .handles
-        .close(&mut system.kernel.objects, handle);
+        .close_returning(&mut system.kernel.objects, handle);
+    if let Some(KObject::SharedMemory(block)) = dropped {
+        if block.owns_physical && !system.memory.is_paddr_mapped(block.paddr, block.size) {
+            let size = zakuro_common::bits::align_up(block.size, PAGE_SIZE);
+            system.memory.phys.free(crate::memory::PhysicalBlock { addr: block.paddr, size });
+        }
+    }
     system.cpu.regs[0] = 0;
 }
 
@@ -1234,5 +1247,64 @@ mod tests {
         // what went back is what the top gives next
         assert_eq!(control(&mut system, MEMOP_ALLOC, HEAP_VADDR + 0x2000, 0x2000).0, 0);
         assert_eq!(system.memory.mapping_at(HEAP_VADDR + 0x2000).unwrap().paddr, heap + 0x2000);
+    }
+
+    #[test]
+    fn closing_an_unmapped_owned_memory_block_frees_its_physical_pages() {
+        let mut system = System::new(crate::Config::default());
+        let before = system.memory.phys.region_used(crate::memory::MemoryRegion::Base);
+
+        // svcCreateMemoryBlock(addr=0, size=0x4000)
+        system.cpu.regs[..4].copy_from_slice(&[3, 0, 0x4000, 3]);
+        dispatch(&mut system, 0x1E);
+        assert_eq!(system.cpu.regs[0], 0);
+        let handle = system.cpu.regs[1];
+        assert_eq!(system.memory.phys.region_used(crate::memory::MemoryRegion::Base), before + 0x4000);
+
+        // map, write, unmap, then close
+        system.cpu.regs[..4].copy_from_slice(&[handle, 0x1000_0000, 3, 3]);
+        dispatch(&mut system, 0x1F);
+        assert_eq!(system.cpu.regs[0], 0);
+        system.memory.write32(0x1000_0000, 0x1234_5678);
+
+        system.cpu.regs[..2].copy_from_slice(&[handle, 0x1000_0000]);
+        dispatch(&mut system, 0x20);
+        assert_eq!(system.cpu.regs[0], 0);
+
+        system.cpu.regs[0] = handle;
+        dispatch(&mut system, 0x23);
+        assert_eq!(system.cpu.regs[0], 0);
+        assert_eq!(system.memory.phys.region_used(crate::memory::MemoryRegion::Base), before);
+    }
+
+    #[test]
+    fn memop_map_and_protect_work_across_multiple_mappings() {
+        let mut system = System::new(crate::Config::default());
+        // allocate two separate 4 KiB blocks contiguously in VA space
+        assert_eq!(control(&mut system, MEMOP_ALLOC, HEAP_VADDR, 0x1000).0, 0);
+        assert_eq!(control(&mut system, MEMOP_ALLOC, HEAP_VADDR + 0x1000, 0x1000).0, 0);
+        system.memory.write32(HEAP_VADDR, 0xAAAA_1111);
+        system.memory.write32(HEAP_VADDR + 0x1000, 0xBBBB_2222);
+
+        // MEMOP_MAP across both chunks into an alias VA, then MEMOP_PROTECT(0) the original (nn::os::MemoryBlock pattern)
+        system.cpu.regs[..5].copy_from_slice(&[MEMOP_MAP, 0x1000_0000, HEAP_VADDR, 0x2000, 3]);
+        dispatch(&mut system, 0x01);
+        assert_eq!(system.cpu.regs[0], 0);
+        assert_eq!(system.memory.read32(0x1000_0000), 0xAAAA_1111);
+        assert_eq!(system.memory.read32(0x1000_1000), 0xBBBB_2222);
+
+        system.cpu.regs[..5].copy_from_slice(&[MEMOP_PROTECT, HEAP_VADDR, 0, 0x2000, 0]);
+        dispatch(&mut system, 0x01);
+        assert_eq!(system.cpu.regs[0], 0);
+        assert!(!system.memory.is_readable(HEAP_VADDR, 0x2000));
+        // alias remains accessible and shares physical backing
+        system.memory.write32(0x1000_1000, 0xCCCC_3333);
+
+        // unmap alias and restore RW on original
+        system.cpu.regs[..5].copy_from_slice(&[MEMOP_UNMAP, 0x1000_0000, HEAP_VADDR, 0x2000, 3]);
+        dispatch(&mut system, 0x01);
+        system.cpu.regs[..5].copy_from_slice(&[MEMOP_PROTECT, HEAP_VADDR, 0, 0x2000, 3]);
+        dispatch(&mut system, 0x01);
+        assert_eq!(system.memory.read32(HEAP_VADDR + 0x1000), 0xCCCC_3333);
     }
 }

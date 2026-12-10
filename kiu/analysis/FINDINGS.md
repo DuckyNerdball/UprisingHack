@@ -3300,3 +3300,38 @@ laurels, `MN_U0000`, `MN_U0003`) are the only top models; the Title and
 Label replays already hide the backdrop's nodes. The harness command
 `portlayout`, after `menutop`, applies the committed rules: the band spans
 the window, and only the words and laurels sit on it.
+
+## Memory & heap expansion anchors (9 December)
+
+Kid Icarus: Uprising boots with `sys_mode = 0` (64 MiB Application FCRAM,
+Old3DS `kernel_version = 0x220`, linear base `0x1400_0000`). At startup:
+
+- `FUN_00100e9c`: reads `CONFIG_MEM + 0x40` (`app_bytes` via `FUN_00101e04`),
+  subtracts committed memory (`FUN_00100e48` / `svc 0x3A`), allocates a
+  `0xB4000` (720 KiB) regular heap at `0x0800_0000`, and allocates all
+  remaining Application FCRAM into the linear heap at `0x1400_0000`.
+- `FUN_0010452c`: creates the game's `MemoryCenter` partitions via
+  `FUN_0010f4d0(center, name, size, align1, align2, is_linear)` (USA
+  `0x0010_F4D0`, EUR `+28`, JPN `-36`), totaling 48.60 MiB on retail 64 MiB
+  FCRAM (~300 KiB spare):
+  - `InstancePartition`: `0x008F_FFFF` (9.00 MiB)
+  - `ResourcePartition`: `0x01C6_6665` (28.40 MiB)
+  - `VideoDevice`: `0x0039_1EB7` (3.57 MiB)
+- `FUN_00463634(policy, quota)` (USA `0x0046_3634`, EUR `+152`, JPN `-264`):
+  sets a child policy's byte quota (`policy + 0x8` points to the NUL-terminated
+  policy name string at `policy + 0x10`). Under `VideoDevice`, `commandVideo`
+  has a retail quota of `0x13_3333` (1.20 MiB).
+- `0x0010_18E8`: `mov r5, #0x4B000` (`E3A05A4B`), stored to `[sp, #0x34]` at
+  `0x0010_18F8` as the startup GPU command-list buffer size. Stopping at
+  `0x0010_18EC` (EUR `+28`, JPN `-36`) sets `r5 = 0x20_0000` (2 MiB).
+
+Booting KIU with 128 MiB FCRAM redistributed as 112 MiB Application / 8 MiB
+System / 8 MiB Base keeps all three regions (including `Base` / `SharedFont` at
+`0x1B80_2000`) strictly inside the 128 MiB Old3DS linear window
+(`0x1400_0000..0x1C00_0000`), so KIU's `osConvertVirtToPhys` and GSP linear
+address translation resolve `SharedFont` glyph sheets cleanly. Expanding
+`InstancePartition` (+4 MiB), `ResourcePartition` (+16 MiB), `VideoDevice`
+(+8 MiB), and `commandVideo` (+6 MiB) in
+`crates/zakuro-core/src/aim_mouse/port_arena.rs` allows both the enlarged
+`menuResource` (`0x2C_0000`) and both 2 MiB GPU command lists to allocate
+natively inside KIU's own heap with zero out-of-heap stand-in swapping.

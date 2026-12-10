@@ -20,6 +20,7 @@ use std::thread;
 
 use ash::vk;
 
+use super::alloc::{Allocation, GpuAllocator};
 use super::{BoundTexture, DepthMap, DrawnTexture, Pass, Screen, Wrap, TEXTURE_UNIT_BASES};
 use crate::blend::LogicOp;
 use crate::fog;
@@ -390,7 +391,7 @@ fn vk_error(what: &'static str) -> impl Fn(vk::Result) -> String {
 
 struct Buffer {
     buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    alloc: Allocation,
     size: u64,
     mapped: *mut u8,
     /// the host's view needs invalidating b4 it reads what the GPU wrote
@@ -399,7 +400,7 @@ struct Buffer {
 
 struct Image {
     image: vk::Image,
-    memory: vk::DeviceMemory,
+    alloc: Allocation,
     view: vk::ImageView,
 }
 
@@ -469,6 +470,8 @@ struct Surface {
     twin_generation: u64,
     /// the twin turned upright, as upright has the image
     twin_upright: Option<Upright>,
+    /// last batch that drew into, transferred, displayed, or sampled this surface
+    used: u64,
 }
 
 impl Surface {
@@ -999,7 +1002,7 @@ struct Compute {
 /// a buffer only the GPU uses
 struct Local {
     buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    alloc: Allocation,
     size: u64,
 }
 
@@ -1638,7 +1641,8 @@ pub struct Hardware {
     device: ash::Device,
     push: ash::khr::push_descriptor::Device,
     queue: vk::Queue,
-    memory_types: vk::PhysicalDeviceMemoryProperties,
+    allocator: Mutex<GpuAllocator>,
+    atom_size: u64,
     uniform_alignment: u64,
     storage_alignment: u64,
     pool: vk::CommandPool,
@@ -1875,7 +1879,7 @@ impl Hardware {
 
             let unmade = || Buffer {
                 buffer: vk::Buffer::null(),
-                memory: vk::DeviceMemory::null(),
+                alloc: Allocation::null(),
                 size: 0,
                 mapped: std::ptr::null_mut(),
                 incoherent: false,
@@ -1904,17 +1908,19 @@ impl Hardware {
             let compiler = Compiler::start(device.clone(), pipeline_cache, kept_pipelines.clone(), layout, [fragment_shader, depth_fragment_shader], dynamic, depth_format);
             let blend_state = dynamic.blend.then(|| ash::ext::extended_dynamic_state3::Device::new(&instance, &device));
             let logic_op_state = dynamic.logic_op.then(|| ash::ext::extended_dynamic_state2::Device::new(&instance, &device));
+            let atom_size = properties.limits.non_coherent_atom_size.max(1);
             let mut hardware = Hardware {
                 ring: unmade(),
                 in_flight: VecDeque::with_capacity(IN_FLIGHT),
                 free: spares.into_iter().map(|(commands, fence)| Frame { commands, fence, ring: unmade(), pending: None }).collect(),
-                blank: Image { image: vk::Image::null(), memory: vk::DeviceMemory::null(), view: vk::ImageView::null() },
+                blank: Image { image: vk::Image::null(), alloc: Allocation::null(), view: vk::ImageView::null() },
                 _shared: shared,
                 direct,
                 device,
                 push,
                 queue,
-                memory_types,
+                allocator: Mutex::new(GpuAllocator::new(memory_types, atom_size)),
+                atom_size,
                 uniform_alignment: properties.limits.min_uniform_buffer_offset_alignment.max(16),
                 storage_alignment: properties.limits.min_storage_buffer_offset_alignment.max(16),
                 pool,
@@ -1983,7 +1989,8 @@ impl Hardware {
                         _ => (local / 2).min(4 << 30),
                     }
                 },
-                replaced_most: (properties.limits.max_memory_allocation_count / 2).min(4096) as usize,
+                // pooled sub-allocator shares vkDeviceMemory across textures so driver allocation limits no longer cap count at 4096
+                replaced_most: 16384,
                 replacing: (std::time::Duration::ZERO, 0),
                 staged: Vec::new(),
                 waiting: HashMap::new(),
@@ -2084,6 +2091,32 @@ impl Hardware {
         self.scale
     }
 
+    pub(crate) fn memory_stats(&self) -> crate::GpuMemoryStats {
+        let stats = self.allocator.lock().unwrap_or_else(PoisonError::into_inner).stats();
+        crate::GpuMemoryStats {
+            vk_allocations: stats.vk_allocations,
+            pool_blocks: stats.pool_blocks,
+            pool_bytes: stats.pool_bytes,
+            pool_used_bytes: stats.pool_used_bytes,
+            dedicated_bytes: stats.dedicated_bytes,
+            peak_bytes: stats.peak_bytes,
+            surfaces: self.surfaces.len(),
+            textures: self.textures.len(),
+            copies: self.copies.len() + self.twin_copies.len(),
+            replaced: self.replaced.len(),
+            replaced_bytes: self.replaced_bytes,
+        }
+    }
+
+    fn invalidate_buffer(&self, buffer: &Buffer) -> Result<(), String> {
+        if !buffer.incoherent {
+            return Ok(());
+        }
+        let range = [buffer.alloc.mapped_range(self.atom_size)];
+        // safe bc the memory is persistently mapped and the GPU is done w/ it
+        unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))
+    }
+
     /// a host visible buffer, mapped for as long as it lives, one the host reads back from is cached since reading uncached memory is slow
     fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, readback: bool) -> Result<Buffer, String> {
         // safe bc it's plain object creation on our device
@@ -2098,56 +2131,49 @@ impl Hardware {
             let requirements = self.device.get_buffer_memory_requirements(buffer);
             let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
             let allocated = if readback {
-                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_CACHED)
-                    .or_else(|_| self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT))
+                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_CACHED, true, true)
+                    .or_else(|_| self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT, true, true))
             } else {
-                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT)
+                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT, true, true)
             };
             // what was made goes again when a later step fails
-            let (memory, flags) = match allocated {
-                Ok(allocated) => allocated,
+            let alloc = match allocated {
+                Ok(alloc) => alloc,
                 Err(error) => {
                     self.device.destroy_buffer(buffer, None);
                     return Err(error);
                 }
             };
-            let mapped = self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory")).and_then(|()| {
-                self.device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(vk_error("map memory"))
-            });
-            let mapped = match mapped {
-                Ok(mapped) => mapped as *mut u8,
-                Err(error) => {
-                    self.device.destroy_buffer(buffer, None);
-                    self.device.free_memory(memory, None);
-                    return Err(error);
-                }
-            };
-            let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
-            Ok(Buffer { buffer, memory, size, mapped, incoherent })
+            if let Err(error) = self.device.bind_buffer_memory(buffer, alloc.memory, alloc.offset).map_err(vk_error("bind buffer memory")) {
+                self.device.destroy_buffer(buffer, None);
+                self.free_alloc(alloc);
+                return Err(error);
+            }
+            let incoherent = alloc.incoherent();
+            let mapped = alloc.mapped;
+            Ok(Buffer { buffer, alloc, size, mapped, incoherent })
         }
     }
 
-    /// memory with at least flags, and the flags it really has
+    /// sub-allocates (or allocates dedicated) memory matching requirements and flags
     fn allocate(
         &self,
         requirements: vk::MemoryRequirements,
         flags: vk::MemoryPropertyFlags,
-    ) -> Result<(vk::DeviceMemory, vk::MemoryPropertyFlags), String> {
-        let types = &self.memory_types.memory_types[..self.memory_types.memory_type_count as usize];
-        let index = types
-            .iter()
-            .enumerate()
-            .position(|(i, t)| requirements.memory_type_bits & (1 << i) != 0 && t.property_flags.contains(flags))
-            .ok_or("no memory type fits")?;
-        // safe bc it's an allocation of a type the device reported
-        let memory = unsafe {
-            self.device.allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(index as u32),
-                None,
-            )
-        }
-        .map_err(vk_error("allocate memory"))?;
-        Ok((memory, types[index].property_flags))
+        linear: bool,
+        map: bool,
+    ) -> Result<Allocation, String> {
+        self.allocator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allocate(&self.device, requirements, flags, linear, map)
+    }
+
+    fn free_alloc(&self, alloc: Allocation) {
+        self.allocator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .free(&self.device, alloc);
     }
 
     /// an image in device memory, put in the general layout by the batch being recorded, it never leaves it
@@ -2186,15 +2212,15 @@ impl Hardware {
                 .map_err(vk_error("create an image"))?;
             let requirements = self.device.get_image_memory_requirements(image);
             // what was made goes again when a later step fails
-            let memory = match self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
-                Ok((memory, _)) => memory,
+            let alloc = match self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL, false, false) {
+                Ok(alloc) => alloc,
                 Err(error) => {
                     self.device.destroy_image(image, None);
                     return Err(error);
                 }
             };
             let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(levels).layer_count(1);
-            let view = self.device.bind_image_memory(image, memory, 0).map_err(vk_error("bind image memory")).and_then(|()| {
+            let view = self.device.bind_image_memory(image, alloc.memory, alloc.offset).map_err(vk_error("bind image memory")).and_then(|()| {
                 self.device
                     .create_image_view(
                         &vk::ImageViewCreateInfo::default()
@@ -2210,7 +2236,7 @@ impl Hardware {
                 Ok(view) => view,
                 Err(error) => {
                     self.device.destroy_image(image, None);
-                    self.device.free_memory(memory, None);
+                    self.free_alloc(alloc);
                     return Err(error);
                 }
             };
@@ -2223,7 +2249,7 @@ impl Hardware {
                 .image(image)
                 .subresource_range(range)];
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&barrier));
-            Ok(Image { image, memory, view })
+            Ok(Image { image, alloc, view })
         }
     }
 
@@ -2232,7 +2258,18 @@ impl Hardware {
         unsafe {
             self.device.destroy_image_view(image.view, None);
             self.device.destroy_image(image.image, None);
-            self.device.free_memory(image.memory, None);
+        }
+        self.free_alloc(image.alloc);
+    }
+
+    fn destroy_surface(&self, surface: &Surface) {
+        self.destroy_image(&surface.image);
+        let uprights = [&surface.upright, &surface.twin_upright].into_iter().flatten().map(|upright| &upright.image);
+        for image in [&surface.native, &surface.twin].into_iter().flatten().chain(uprights) {
+            self.destroy_image(image);
+        }
+        for capture in [&surface.capture, &surface.screen].into_iter().flatten() {
+            self.destroy_buffer(&capture.buffer);
         }
     }
 
@@ -2660,10 +2697,12 @@ impl Hardware {
                     twinned: false,
                     twin_generation: 0,
                     twin_upright: None,
+                    used: self.batch,
                 });
                 self.surfaces.len() - 1
             }
         };
+        self.surfaces[index].used = self.batch;
         if self.surfaces[index].checked {
             return Ok(index);
         }
@@ -2794,6 +2833,8 @@ impl Hardware {
         }
         self.unfenced = true;
         self.uploads = true;
+        self.surfaces[source].used = self.batch;
+        self.surfaces[target].used = self.batch;
         self.surfaces[source].relinquish(addr, size);
         self.surfaces[target].changed();
         self.surfaces[target].guard_writes(memory);
@@ -3211,8 +3252,8 @@ impl Hardware {
         // safe bc it's only called once the GPU is done w/ the buffer
         unsafe {
             self.device.destroy_buffer(buffer.buffer, None);
-            self.device.free_memory(buffer.memory, None);
         }
+        self.free_alloc(buffer.alloc);
     }
 
     /// a sampler for a unit
@@ -4017,6 +4058,7 @@ impl Hardware {
         // which moves when that happens but not what's drawn
         if self.used > RING_FLUSH {
             self.submit()?;
+            self.evict_idle_surfaces();
         }
         if self.arrays.len() > MOST_ARRAYS {
             self.arrays.retain(|_, seen| seen.at.is_some());
@@ -4543,7 +4585,9 @@ impl Hardware {
         let dirty = (0..self.surfaces.len()).filter(|&i| self.surfaces[i].dirty.is_some()).collect();
         self.write_back(memory, dirty, "full flush")?;
         self.submit()?;
-        self.wait()
+        self.wait()?;
+        self.evict_idle_surfaces();
+        Ok(())
     }
 
     /// drops what the GPU drew that guest memory lacks, memory having been put back like a save state had it,
@@ -4707,6 +4751,7 @@ impl Hardware {
             self.upright_image(target, true)?;
         }
         self.submit()?;
+        self.evict_idle_surfaces();
         Ok(true)
     }
 
@@ -4961,6 +5006,7 @@ impl Hardware {
     fn copy_texture(&mut self, texture: &DrawnTexture, bound: &BoundTexture, twin: bool, native: bool) -> Result<vk::ImageView, String> {
         self.mark(Work::Copy, false);
         let (source, row) = self.texture_source(texture).ok_or("the buffer a texture was drawn into is gone")?;
+        self.surfaces[source].used = self.batch;
         let twin = twin && self.surfaces[source].twinned;
         let generation = match twin {
             true => self.surfaces[source].twin_generation,
@@ -5315,16 +5361,10 @@ impl Hardware {
         self.submit()?;
         self.wait()?;
         // safe bc the GPU is done w/ the buffer, which is mapped and goes right after
-        unsafe {
-            if buffer.incoherent {
-                let range = [vk::MappedMemoryRange::default().memory(buffer.memory).offset(0).size(vk::WHOLE_SIZE)];
-                self.device.invalidate_mapped_memory_ranges(&range).map_err(vk_error("invalidate memory"))?;
-            }
-            let pixels = std::slice::from_raw_parts(buffer.mapped, (width * height * 4) as usize).to_vec();
-            self.device.destroy_buffer(buffer.buffer, None);
-            self.device.free_memory(buffer.memory, None);
-            Ok((pixels, width))
-        }
+        self.invalidate_buffer(&buffer)?;
+        let pixels = unsafe { std::slice::from_raw_parts(buffer.mapped, (width * height * 4) as usize).to_vec() };
+        self.destroy_buffer(&buffer);
+        Ok((pixels, width))
     }
 
     /// the image a screen's picture is upright in, for a presenter sharing the device,
@@ -5356,6 +5396,7 @@ impl Hardware {
             s.addr == screen.addr && s.width == row_pixels && s.height == rows && s.kind == Kind::Color(screen.format) && !s.tiled
         });
         let Some(index) = found else { return Ok(None) };
+        self.surfaces[index].used = self.batch;
         let upright = match twin {
             true => self.surfaces[index].twin_upright.as_ref(),
             false => self.surfaces[index].upright.as_ref(),
@@ -5397,6 +5438,7 @@ impl Hardware {
                 && (addr - s.addr) / row_bytes + height <= s.height
         })?;
         let s = &mut self.surfaces[found];
+        s.used = self.batch;
         let first = (addr - s.addr) / row_bytes;
         let shown = (first * row_bytes) as usize..((first + height) * row_bytes) as usize;
         if s.dirty.is_none() && !s.shadows(shown, guest) {
@@ -5432,6 +5474,7 @@ impl Hardware {
             capture.pictures.iter().find(|(batch, _)| *batch == screen.batch).map(|(_, image)| image.clone())
         };
         let Some(index) = find(&self.surfaces) else { return Ok(None) };
+        self.surfaces[index].used = self.batch;
         let scale = self.scale;
         let crop = |image: Arc<Vec<u8>>| Some((crop(image, screen, scale), scale));
         if let Some(image) = picture(&self.surfaces, index) {
@@ -5442,6 +5485,8 @@ impl Hardware {
             return Ok(None);
         }
         self.wait_for(screen.batch)?;
+        let Some(index) = find(&self.surfaces) else { return Ok(None) };
+        self.surfaces[index].used = self.batch;
         if let Some(image) = picture(&self.surfaces, index) {
             return Ok(crop(image));
         }
@@ -5452,13 +5497,10 @@ impl Hardware {
 
     /// reads the picture a finished batch left in a surface's screen buffer
     fn read_picture(&mut self, index: usize) -> Result<(), String> {
+        let Some(capture) = self.surfaces[index].screen.as_ref() else { return Ok(()) };
+        self.invalidate_buffer(&capture.buffer)?;
         let Some(capture) = self.surfaces[index].screen.as_mut() else { return Ok(()) };
         let buffer = &capture.buffer;
-        if buffer.incoherent {
-            let range = [vk::MappedMemoryRange::default().memory(buffer.memory).offset(0).size(vk::WHOLE_SIZE)];
-            // safe bc the memory is mapped and the GPU is done w/ it
-            unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))?;
-        }
         // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
         let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
         capture.pictures.push_back((capture.batch, Arc::new(data.to_vec())));
@@ -5572,8 +5614,8 @@ impl Hardware {
             // safe bc the GPU is done w/ everything that used it
             unsafe {
                 self.device.destroy_buffer(old.buffer, None);
-                self.device.free_memory(old.memory, None);
             }
+            self.free_alloc(old.alloc);
         }
         let size = size.next_power_of_two();
         // safe bc it's plain object creation on our device
@@ -5584,9 +5626,19 @@ impl Hardware {
                 .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
                 .map_err(vk_error("create a buffer"))?;
             let requirements = self.device.get_buffer_memory_requirements(buffer);
-            let (memory, _) = self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-            self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory"))?;
-            self.samples = Some(Local { buffer, memory, size });
+            let alloc = match self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL, true, false) {
+                Ok(alloc) => alloc,
+                Err(error) => {
+                    self.device.destroy_buffer(buffer, None);
+                    return Err(error);
+                }
+            };
+            if let Err(error) = self.device.bind_buffer_memory(buffer, alloc.memory, alloc.offset).map_err(vk_error("bind buffer memory")) {
+                self.device.destroy_buffer(buffer, None);
+                self.free_alloc(alloc);
+                return Err(error);
+            }
+            self.samples = Some(Local { buffer, alloc, size });
             Ok(buffer)
         }
     }
@@ -5653,6 +5705,29 @@ impl Hardware {
         self.replacing = (std::time::Duration::ZERO, 0);
         self.let_go_of_pictures();
         Ok(())
+    }
+
+    /// Evicts render surfaces idle for 600+ batches with no pending writeback, watched capture, or in-flight use.
+    /// Only called at top-level boundaries where no `usize` surface indices are live on the call stack.
+    fn evict_idle_surfaces(&mut self) {
+        if self.rendering.is_some() || !self.twin_draws.is_empty() {
+            return;
+        }
+        let batch = self.batch;
+        let oldest_in_flight = self.in_flight.front().and_then(|f| f.pending);
+        for index in (0..self.surfaces.len()).rev() {
+            let s = &self.surfaces[index];
+            let not_in_flight = oldest_in_flight.is_none_or(|oldest| s.used < oldest);
+            let idle = batch.saturating_sub(s.used) > 600
+                && not_in_flight
+                && s.dirty.is_none()
+                && s.capture.as_ref().is_none_or(|c| !c.watched)
+                && s.screen.as_ref().is_none_or(|c| !c.watched);
+            if idle {
+                let surface = self.surfaces.swap_remove(index);
+                self.destroy_surface(&surface);
+            }
+        }
     }
 
     /// do the pictures take most of the room they may, in bytes or in how many there are
@@ -5802,12 +5877,8 @@ impl Hardware {
             let batch = capture.batch;
             self.wait_for(batch)?;
             let Some(capture) = self.surfaces[i].captured() else { continue };
+            self.invalidate_buffer(&capture.buffer)?;
             let buffer = &capture.buffer;
-            if buffer.incoherent {
-                let range = [vk::MappedMemoryRange::default().memory(buffer.memory).offset(0).size(vk::WHOLE_SIZE)];
-                // safe bc the memory is mapped and the GPU is done w/ it
-                unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))?;
-            }
             // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
             let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
             self.store(memory, i, data);
@@ -5846,10 +5917,7 @@ impl Hardware {
         if total > self.readback.as_ref().map_or(0, |b| b.size) {
             if let Some(old) = self.readback.take() {
                 // safe bc the old buffer was last used by a batch already waited for
-                unsafe {
-                    self.device.destroy_buffer(old.buffer, None);
-                    self.device.free_memory(old.memory, None);
-                }
+                self.destroy_buffer(&old);
             }
             self.readback = Some(self.buffer(total.next_power_of_two(), vk::BufferUsageFlags::TRANSFER_DST, true)?);
         }
@@ -5900,11 +5968,7 @@ impl Hardware {
         self.submit()?;
         self.wait()?;
         let Some(readback) = self.readback.as_ref() else { return Ok(()) };
-        if readback.incoherent {
-            let range = [vk::MappedMemoryRange::default().memory(readback.memory).offset(0).size(vk::WHOLE_SIZE)];
-            // safe bc the memory is mapped and the GPU is done w/ it
-            unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))?;
-        }
+        self.invalidate_buffer(readback)?;
         let mapped = readback.mapped;
         for (&i, &offset) in dirty.iter().zip(&offsets) {
             // safe bc the GPU finished writing the buffer, and the range was sized for this surface
@@ -6070,19 +6134,13 @@ impl Drop for Hardware {
                 self.destroy_buffer(buffer);
             }
             for surface in &self.surfaces {
-                self.destroy_image(&surface.image);
-                let uprights = [&surface.upright, &surface.twin_upright].into_iter().flatten().map(|upright| &upright.image);
-                for image in [&surface.native, &surface.twin].into_iter().flatten().chain(uprights) {
-                    self.destroy_image(image);
-                }
+                self.destroy_surface(surface);
             }
             self.destroy_image(&self.blank);
-            let captures = self.surfaces.iter().flat_map(|s| [&s.capture, &s.screen]).filter_map(|c| c.as_ref().map(|c| &c.buffer));
             let rings = self.free.iter().chain(&self.in_flight).map(|frame| &frame.ring);
             let buffers = [Some(&self.ring), Some(&self.heap), self.readback.as_ref()].into_iter().flatten().chain(rings);
-            for buffer in buffers.chain(captures) {
-                self.device.destroy_buffer(buffer.buffer, None);
-                self.device.free_memory(buffer.memory, None);
+            for buffer in buffers {
+                self.destroy_buffer(buffer);
             }
             for compute in [&self.transfer, &self.depth, &self.upright, &self.upright_image].into_iter().flatten() {
                 self.device.destroy_pipeline(compute.pipeline, None);
@@ -6092,8 +6150,12 @@ impl Drop for Hardware {
             }
             if let Some(samples) = &self.samples {
                 self.device.destroy_buffer(samples.buffer, None);
-                self.device.free_memory(samples.memory, None);
+                self.free_alloc(samples.alloc);
             }
+            self.allocator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .destroy_all(&self.device);
             for &pipeline in self.pipelines.values().chain(&unclaimed) {
                 self.device.destroy_pipeline(pipeline, None);
             }
@@ -6411,7 +6473,7 @@ mod tests {
     }
 
     fn test_surface(addr: u32, width: u32, height: u32, kind: Kind) -> Surface {
-        let nothing = Image { image: vk::Image::null(), memory: vk::DeviceMemory::null(), view: vk::ImageView::null() };
+        let nothing = Image { image: vk::Image::null(), alloc: Allocation::null(), view: vk::ImageView::null() };
         Surface {
             image: nothing,
             addr,
@@ -6438,6 +6500,7 @@ mod tests {
             twinned: false,
             twin_generation: 0,
             twin_upright: None,
+            used: 0,
         }
     }
 
@@ -6543,13 +6606,8 @@ mod tests {
         gpu.submit().unwrap();
         gpu.wait().unwrap();
         // SAFETY: the GPU has finished writing the buffer; it remains mapped.
-        let pixels = unsafe {
-            if buffer.incoherent {
-                let ranges = [vk::MappedMemoryRange::default().memory(buffer.memory).size(vk::WHOLE_SIZE)];
-                gpu.device.invalidate_mapped_memory_ranges(&ranges).unwrap();
-            }
-            std::slice::from_raw_parts(buffer.mapped, buffer.size as usize).to_vec()
-        };
+        gpu.invalidate_buffer(&buffer).unwrap();
+        let pixels = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize).to_vec() };
         gpu.destroy_buffer(&buffer);
         pixels
     }
@@ -6915,5 +6973,34 @@ mod tests {
             let depth = f32::from_bits(bits);
             assert_eq!(shader(depth), d24_from_float(depth), "{depth:e}");
         }
+    }
+
+    #[test]
+    fn pooled_suballocator_shares_memory_and_evicts_idle_surfaces() {
+        let Ok(mut gpu) = Hardware::new() else { return };
+        let mut memory = AliasMemory { bytes: vec![0; 64 * 1024], stores: 0, guards: 0 };
+        let before = gpu.memory_stats();
+        gpu.begin().unwrap();
+        // Create 12 distinct small surfaces: all should fit inside pooled device blocks instead of 12 vkAllocateMemory calls.
+        for i in 0..12u32 {
+            let _ = gpu.surface(&mut memory, i * 4096, (16, 16), Kind::Color(ColorFormat::Rgba8), true).unwrap();
+        }
+        let after_create = gpu.memory_stats();
+        assert_eq!(after_create.surfaces, 12);
+        assert!(
+            after_create.vk_allocations <= before.vk_allocations + 2,
+            "expected pooled allocations, before={} after={}",
+            before.vk_allocations,
+            after_create.vk_allocations
+        );
+        assert!(after_create.pool_used_bytes > before.pool_used_bytes);
+
+        // Finish the batch that initialized those surfaces before advancing past the 600-batch idle window.
+        gpu.flush(&mut memory).unwrap();
+        gpu.batch += 601;
+        gpu.flush(&mut memory).unwrap();
+        let after_evict = gpu.memory_stats();
+        assert_eq!(after_evict.surfaces, 0);
+        assert_eq!(after_evict.pool_used_bytes, before.pool_used_bytes);
     }
 }

@@ -9,7 +9,23 @@ use zakuro_common::memory_map::*;
 use zakuro_common::VAddr;
 use zakuro_cpu::Bus;
 
-pub use physical::{MemoryRegion, PhysicalBlock, PhysicalMemory};
+pub use physical::{MemoryRegion, PhysicalBlock, PhysicalMemory, RegionStats};
+
+/// diagnostics snapshot of the virtual memory manager
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryStats {
+    pub fcram_total: u32,
+    pub app: RegionStats,
+    pub system: RegionStats,
+    pub base: RegionStats,
+    pub mappings: usize,
+    pub mapped_bytes: u64,
+    pub read_guards: usize,
+    pub write_guards: usize,
+    pub watched_pages: usize,
+    pub faults: u64,
+    pub faulted_pages: usize,
+}
 
 bitflags::bitflags! {
     /// page permissions as svcQueryMemory reports them
@@ -149,6 +165,36 @@ pub struct MapState {
 /// a page reading or writing nothing
 const NO_PAGE: u32 = u32::MAX;
 
+impl MapState {
+    /// validates that this saved map fits an FCRAM image of `fcram_bytes` before mutating live memory
+    pub fn validate_for(&self, fcram_bytes: usize) -> Result<(), String> {
+        if fcram_bytes == 0 || !fcram_bytes.is_multiple_of(PAGE_SIZE as usize) {
+            return Err("the state's FCRAM size is not page-aligned".into());
+        }
+        if self.allocated.len() != fcram_bytes / PAGE_SIZE as usize {
+            return Err("the state's allocation map does not match its FCRAM size".into());
+        }
+        for &(page, read, write) in &self.pages {
+            if page as usize >= PAGE_TABLE_ENTRIES {
+                return Err("a page of the state is past the memory map".into());
+            }
+            for paddr in [read, write] {
+                if paddr == NO_PAGE {
+                    continue;
+                }
+                let ok = (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr)
+                    || (DSP_RAM_PADDR..DSP_RAM_PADDR + DSP_RAM_SIZE).contains(&paddr)
+                    || (AXI_WRAM_PADDR..AXI_WRAM_PADDR + AXI_WRAM_SIZE).contains(&paddr)
+                    || (paddr >= FCRAM_PADDR && (paddr - FCRAM_PADDR) as usize + PAGE_SIZE as usize <= fcram_bytes);
+                if !ok {
+                    return Err(format!("the state maps a page to 0x{paddr:08X}, where there is no memory"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Memory {
     /// the memory map as a saved state keeps it
     pub fn save_map(&self) -> MapState {
@@ -163,7 +209,12 @@ impl Memory {
 
     /// the memory map as a saved state had it, nothing the GPU drew held back from the cpu
     pub fn load_map(&mut self, state: MapState) -> Result<(), String> {
-        if !self.phys.set_allocation(state.allocated, state.regions) {
+        self.load_map_with_fcram(state, self.phys.fcram.len())
+    }
+
+    /// loads a saved memory map, resizing FCRAM first if the state was recorded with a different size
+    pub fn load_map_with_fcram(&mut self, state: MapState, fcram_bytes: usize) -> Result<(), String> {
+        if !self.phys.set_allocation_resized(fcram_bytes, state.allocated, state.regions) {
             return Err("the console's memory is not the size the state has".into());
         }
         for table in [&mut self.read_table, &mut self.write_table, &mut self.cpu_read_table, &mut self.cpu_write_table] {
@@ -197,8 +248,16 @@ impl Memory {
     }
 
     pub fn new(new3ds: bool, app_bytes: u32) -> Memory {
+        Memory::from_physical(PhysicalMemory::new(new3ds, app_bytes))
+    }
+
+    pub fn new_with_regions(app_bytes: u32, system_bytes: u32, base_bytes: u32) -> Memory {
+        Memory::from_physical(PhysicalMemory::new_with_regions(app_bytes, system_bytes, base_bytes))
+    }
+
+    fn from_physical(phys: PhysicalMemory) -> Memory {
         Memory {
-            phys: PhysicalMemory::new(new3ds, app_bytes),
+            phys,
             read_table: vec![std::ptr::null_mut(); PAGE_TABLE_ENTRIES],
             write_table: vec![std::ptr::null_mut(); PAGE_TABLE_ENTRIES],
             cpu_read_table: vec![std::ptr::null_mut(); PAGE_TABLE_ENTRIES],
@@ -212,6 +271,23 @@ impl Memory {
             write_log: None,
             watched: zakuro_common::hash::IntMap::default(),
             watches: 0,
+        }
+    }
+
+    pub fn stats(&self) -> MemoryStats {
+        let mapped_bytes = self.mappings.values().map(|m| u64::from(m.size)).sum();
+        MemoryStats {
+            fcram_total: self.phys.fcram.len() as u32,
+            app: self.phys.region_stats(MemoryRegion::Application),
+            system: self.phys.region_stats(MemoryRegion::System),
+            base: self.phys.region_stats(MemoryRegion::Base),
+            mappings: self.mappings.len(),
+            mapped_bytes,
+            read_guards: self.guards.len(),
+            write_guards: self.write_guards.len(),
+            watched_pages: self.watched.len(),
+            faults: self.faulted,
+            faulted_pages: self.faults.len(),
         }
     }
 
@@ -361,13 +437,18 @@ impl Memory {
         permission: Permission,
         state: MemoryState,
     ) {
+        if size == 0 {
+            return;
+        }
         // services hand out blocks sized to their contents not to a page, so round up instead of refusing
         let vaddr = vaddr & !PAGE_MASK;
-        let size = (size + PAGE_MASK) & !PAGE_MASK;
+        let size = (size.saturating_add(PAGE_MASK)) & !PAGE_MASK;
+
+        trim_mappings(&mut self.mappings, vaddr, size);
 
         for page in 0..size / PAGE_SIZE {
-            let page_vaddr = vaddr + page * PAGE_SIZE;
-            let page_paddr = paddr + page * PAGE_SIZE;
+            let page_vaddr = vaddr.wrapping_add(page * PAGE_SIZE);
+            let page_paddr = paddr.wrapping_add(page * PAGE_SIZE);
             let Some(host) = self.phys.host_slice_mut(page_paddr, PAGE_SIZE) else {
                 log::error!("map: no physical memory at 0x{page_paddr:08X}");
                 continue;
@@ -376,15 +457,22 @@ impl Memory {
             let index = (page_vaddr >> PAGE_BITS) as usize;
             if permission.contains(Permission::READ) {
                 self.read_table[index] = ptr;
-                if !guarded_page(&self.guards, index) {
-                    self.cpu_read_table[index] = ptr;
-                }
+                self.cpu_read_table[index] = if guarded_page(&self.guards, index) { std::ptr::null_mut() } else { ptr };
+            } else {
+                self.read_table[index] = std::ptr::null_mut();
+                self.cpu_read_table[index] = std::ptr::null_mut();
             }
             if permission.contains(Permission::WRITE) {
                 self.write_table[index] = ptr;
-                if !guarded_page(&self.write_guards, index) && !self.watched.contains_key(&(page_paddr >> PAGE_BITS)) {
-                    self.cpu_write_table[index] = ptr;
-                }
+                self.cpu_write_table[index] =
+                    if guarded_page(&self.write_guards, index) || self.watched.contains_key(&(page_paddr >> PAGE_BITS)) {
+                        std::ptr::null_mut()
+                    } else {
+                        ptr
+                    };
+            } else {
+                self.write_table[index] = std::ptr::null_mut();
+                self.cpu_write_table[index] = std::ptr::null_mut();
             }
         }
 
@@ -400,52 +488,101 @@ impl Memory {
         );
     }
 
-    /// maps the physical pages behind source at destination too, so both addrs name the same memory
-    pub fn mirror(&mut self, destination: VAddr, source: VAddr, size: u32) -> bool {
-        let size = (size + PAGE_MASK) & !PAGE_MASK;
-        let mut done = 0;
-        while done < size {
-            let from = source + done;
-            let Some(mapping) = self.mapping_at(from).copied() else {
-                log::warn!("mirror: source 0x{from:08X} is not mapped");
-                return false;
-            };
-            let offset = from - mapping.base;
-            let chunk = (mapping.size - offset).min(size - done);
-            self.map(
-                destination + done,
-                mapping.paddr + offset,
-                chunk,
-                mapping.permission | Permission::RW,
-                MemoryState::Alias,
-            );
-            done += chunk;
+    /// reserves a virtual range with no physical backing so svcQueryMemory reports it as Reserved
+    pub fn reserve(&mut self, vaddr: VAddr, size: u32) {
+        if size == 0 {
+            return;
         }
-        true
-    }
-
-    pub fn unmap(&mut self, vaddr: VAddr, size: u32) {
+        let vaddr = vaddr & !PAGE_MASK;
+        let size = (size.saturating_add(PAGE_MASK)) & !PAGE_MASK;
         for page in 0..size / PAGE_SIZE {
-            let index = ((vaddr + page * PAGE_SIZE) >> PAGE_BITS) as usize;
+            let index = (vaddr.wrapping_add(page * PAGE_SIZE) >> PAGE_BITS) as usize;
             self.read_table[index] = std::ptr::null_mut();
             self.write_table[index] = std::ptr::null_mut();
             self.cpu_read_table[index] = std::ptr::null_mut();
             self.cpu_write_table[index] = std::ptr::null_mut();
         }
-        // a mapping the range only partly covers keeps the rest at the pages behind it, so freeing them later frees the right ones
+        remove_guard_range(&mut self.guards, vaddr, size);
+        remove_guard_range(&mut self.write_guards, vaddr, size);
+        trim_mappings(&mut self.mappings, vaddr, size);
+        self.mappings.insert(
+            vaddr,
+            Mapping {
+                base: vaddr,
+                size,
+                paddr: 0,
+                permission: Permission::empty(),
+                state: MemoryState::Reserved,
+            },
+        );
+    }
+
+    /// changes permissions on every mapped page inside [vaddr, vaddr + size)
+    pub fn protect(&mut self, vaddr: VAddr, size: u32, permission: Permission) -> bool {
+        if size == 0 {
+            return true;
+        }
+        let vaddr = vaddr & !PAGE_MASK;
+        let size = (size.saturating_add(PAGE_MASK)) & !PAGE_MASK;
         let end = vaddr as u64 + size as u64;
         let touched: Vec<Mapping> = self
             .mappings
             .values()
+            .filter(|m| m.state != MemoryState::Reserved)
             .filter(|m| (m.base as u64) < end && (vaddr as u64) < m.base as u64 + m.size as u64)
             .copied()
             .collect();
+        if touched.is_empty() {
+            return false;
+        }
         for m in touched {
             self.mappings.remove(&m.base);
             if m.base < vaddr {
                 self.mappings.insert(m.base, Mapping { size: vaddr - m.base, ..m });
             }
             let m_end = m.base as u64 + m.size as u64;
+            let mid_start = m.base.max(vaddr);
+            let mid_end = m_end.min(end);
+            let mid_size = (mid_end - mid_start as u64) as u32;
+            let mid_paddr = m.paddr.wrapping_add(mid_start - m.base);
+            self.mappings.insert(
+                mid_start,
+                Mapping {
+                    base: mid_start,
+                    size: mid_size,
+                    paddr: mid_paddr,
+                    permission,
+                    state: m.state,
+                },
+            );
+            for page in 0..mid_size / PAGE_SIZE {
+                let page_vaddr = mid_start.wrapping_add(page * PAGE_SIZE);
+                let page_paddr = mid_paddr.wrapping_add(page * PAGE_SIZE);
+                let index = (page_vaddr >> PAGE_BITS) as usize;
+                let ptr = self
+                    .phys
+                    .host_slice_mut(page_paddr, PAGE_SIZE)
+                    .map_or(std::ptr::null_mut(), |slice| slice.as_mut_ptr());
+                if permission.contains(Permission::READ) && !ptr.is_null() {
+                    self.read_table[index] = ptr;
+                    self.cpu_read_table[index] = if guarded_page(&self.guards, index) { std::ptr::null_mut() } else { ptr };
+                } else {
+                    self.read_table[index] = std::ptr::null_mut();
+                    self.cpu_read_table[index] = std::ptr::null_mut();
+                }
+                if permission.contains(Permission::WRITE) && !ptr.is_null() {
+                    self.write_table[index] = ptr;
+                    self.cpu_write_table[index] =
+                        if guarded_page(&self.write_guards, index) || self.watched.contains_key(&(page_paddr >> PAGE_BITS)) {
+                            std::ptr::null_mut()
+                        } else {
+                            ptr
+                        };
+                } else {
+                    self.write_table[index] = std::ptr::null_mut();
+                    self.cpu_write_table[index] = std::ptr::null_mut();
+                }
+            }
             if m_end > end {
                 let base = end as u32;
                 self.mappings.insert(
@@ -454,6 +591,78 @@ impl Memory {
                 );
             }
         }
+        true
+    }
+
+    /// maps the physical pages behind source at destination too, so both addrs name the same memory
+    pub fn mirror(&mut self, destination: VAddr, source: VAddr, size: u32) -> bool {
+        self.mirror_with(destination, source, size, Permission::RW, MemoryState::Alias)
+    }
+
+    /// maps the physical pages behind source at destination with explicit permissions and memory state
+    pub fn mirror_with(
+        &mut self,
+        destination: VAddr,
+        source: VAddr,
+        size: u32,
+        permission: Permission,
+        state: MemoryState,
+    ) -> bool {
+        if size == 0 {
+            return true;
+        }
+        let size = (size.saturating_add(PAGE_MASK)) & !PAGE_MASK;
+        let mut done = 0;
+        while done < size {
+            let from = source.wrapping_add(done);
+            let Some(mapping) = self.mapping_at(from).copied().filter(|m| m.state != MemoryState::Reserved) else {
+                log::warn!("mirror: source 0x{from:08X} is not mapped");
+                return false;
+            };
+            let offset = from - mapping.base;
+            let chunk = (mapping.size - offset).min(size - done);
+            self.map(
+                destination.wrapping_add(done),
+                mapping.paddr + offset,
+                chunk,
+                permission,
+                state,
+            );
+            done += chunk;
+        }
+        true
+    }
+
+    /// does any active non-reserved virtual mapping currently back any page in [paddr, paddr + size)
+    pub fn is_paddr_mapped(&self, paddr: u32, size: u32) -> bool {
+        if size == 0 {
+            return false;
+        }
+        let start = (paddr & !PAGE_MASK) as u64;
+        let last = paddr.saturating_add(size.saturating_sub(1)) & !PAGE_MASK;
+        let end = (last as u64) + PAGE_SIZE as u64;
+        self.mappings
+            .values()
+            .filter(|m| m.state != MemoryState::Reserved)
+            .any(|m| (m.paddr as u64) < end && start < m.paddr as u64 + m.size as u64)
+    }
+
+    pub fn unmap(&mut self, vaddr: VAddr, size: u32) {
+        if size == 0 {
+            return;
+        }
+        let vaddr = vaddr & !PAGE_MASK;
+        let size = (size.saturating_add(PAGE_MASK)) & !PAGE_MASK;
+        for page in 0..size / PAGE_SIZE {
+            let index = (vaddr.wrapping_add(page * PAGE_SIZE) >> PAGE_BITS) as usize;
+            self.read_table[index] = std::ptr::null_mut();
+            self.write_table[index] = std::ptr::null_mut();
+            self.cpu_read_table[index] = std::ptr::null_mut();
+            self.cpu_write_table[index] = std::ptr::null_mut();
+        }
+        remove_guard_range(&mut self.guards, vaddr, size);
+        remove_guard_range(&mut self.write_guards, vaddr, size);
+        trim_mappings(&mut self.mappings, vaddr, size);
     }
 
     pub fn mapping_at(&self, vaddr: VAddr) -> Option<&Mapping> {
@@ -543,18 +752,26 @@ impl Memory {
 
     /// is every page in the range mapped and readable
     pub fn is_readable(&self, vaddr: VAddr, size: u32) -> bool {
-        (0..size.div_ceil(PAGE_SIZE)).all(|page| {
-            let index = ((vaddr.wrapping_add(page * PAGE_SIZE)) >> PAGE_BITS) as usize;
-            !self.read_table[index].is_null()
-        })
+        if size == 0 {
+            return true;
+        }
+        let Some(last) = vaddr.checked_add(size - 1) else {
+            return false;
+        };
+        ((vaddr >> PAGE_BITS) as usize..=(last >> PAGE_BITS) as usize)
+            .all(|index| !self.read_table[index].is_null())
     }
 
     /// is every page in the range mapped and writable
     pub fn is_writable(&self, vaddr: VAddr, size: u32) -> bool {
-        (0..size.div_ceil(PAGE_SIZE)).all(|page| {
-            let index = ((vaddr.wrapping_add(page * PAGE_SIZE)) >> PAGE_BITS) as usize;
-            !self.write_table[index].is_null()
-        })
+        if size == 0 {
+            return true;
+        }
+        let Some(last) = vaddr.checked_add(size - 1) else {
+            return false;
+        };
+        ((vaddr >> PAGE_BITS) as usize..=(last >> PAGE_BITS) as usize)
+            .all(|index| !self.write_table[index].is_null())
     }
 
     // bulk access
@@ -834,12 +1051,62 @@ fn physical_pages(paddr: u32, len: u32) -> std::ops::RangeInclusive<u32> {
     (paddr >> PAGE_BITS)..=(paddr.saturating_add(len.max(1) - 1) >> PAGE_BITS)
 }
 
+/// trims or splits any existing mappings overlapping [vaddr, vaddr + size)
+fn trim_mappings(mappings: &mut BTreeMap<VAddr, Mapping>, vaddr: VAddr, size: u32) {
+    // a mapping the range only partly covers keeps the rest at the pages behind it, so freeing them later frees the right ones
+    let end = vaddr as u64 + size as u64;
+    let touched: Vec<Mapping> = mappings
+        .values()
+        .filter(|m| (m.base as u64) < end && (vaddr as u64) < m.base as u64 + m.size as u64)
+        .copied()
+        .collect();
+    for m in touched {
+        mappings.remove(&m.base);
+        if m.base < vaddr {
+            mappings.insert(m.base, Mapping { size: vaddr - m.base, ..m });
+        }
+        let m_end = m.base as u64 + m.size as u64;
+        if m_end > end {
+            let base = end as u32;
+            mappings.insert(
+                base,
+                Mapping {
+                    base,
+                    size: (m_end - end) as u32,
+                    paddr: if m.state == MemoryState::Reserved { 0 } else { m.paddr + (base - m.base) },
+                    ..m
+                },
+            );
+        }
+    }
+}
+
+/// removes or trims any guard ranges overlapping [vaddr, vaddr + size)
+fn remove_guard_range(guards: &mut BTreeMap<VAddr, VAddr>, vaddr: VAddr, size: u32) {
+    let start = vaddr;
+    let end = vaddr.saturating_add(size);
+    if start >= end {
+        return;
+    }
+    let hit: Vec<(VAddr, VAddr)> =
+        guards.range(..end).rev().take_while(|(_, &to)| to > start).map(|(&from, &to)| (from, to)).collect();
+    for (from, to) in hit {
+        guards.remove(&from);
+        if from < start {
+            guards.insert(from, start);
+        }
+        if to > end {
+            guards.insert(end, to);
+        }
+    }
+}
+
 /// virtual addrs of a physical page, one per mapping of it
 fn aliases(mappings: &BTreeMap<VAddr, Mapping>, page: u32) -> impl Iterator<Item = VAddr> + '_ {
     let paddr = page << PAGE_BITS;
     mappings
         .values()
-        .filter(move |mapping| paddr.wrapping_sub(mapping.paddr) < mapping.size)
+        .filter(move |mapping| mapping.state != MemoryState::Reserved && paddr.wrapping_sub(mapping.paddr) < mapping.size)
         .map(move |mapping| mapping.base + (paddr - mapping.paddr))
 }
 
@@ -1098,5 +1365,98 @@ mod tests {
             assert!(!memory.unchanged_physical(texture.0, texture.1, watch), "{what}");
             assert!(!memory.cpu_write_table[0x14001].is_null(), "{what}: the CPU writes the page fast again");
         }
+    }
+
+    #[test]
+    fn overlapping_map_splits_previous_mapping_cleanly() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let first = memory.phys.allocate(MemoryRegion::Application, 0x3000).unwrap();
+        let second = memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        memory.map(0x0800_0000, first.addr, 0x3000, Permission::RW, MemoryState::Private);
+        // remap the middle page read-only to a different physical block
+        memory.map(0x0800_1000, second.addr, 0x1000, Permission::READ, MemoryState::Shared);
+
+        let left = memory.mapping_at(0x0800_0000).unwrap();
+        assert_eq!((left.base, left.size, left.paddr), (0x0800_0000, 0x1000, first.addr));
+        let mid = memory.mapping_at(0x0800_1000).unwrap();
+        assert_eq!((mid.base, mid.size, mid.paddr, mid.permission), (0x0800_1000, 0x1000, second.addr, Permission::READ));
+        let right = memory.mapping_at(0x0800_2000).unwrap();
+        assert_eq!((right.base, right.size, right.paddr), (0x0800_2000, 0x1000, first.addr + 0x2000));
+        // middle page is no longer writable
+        assert!(memory.is_readable(0x0800_1000, 0x1000));
+        assert!(!memory.is_writable(0x0800_1000, 0x1000));
+    }
+
+    #[test]
+    fn is_readable_and_writable_check_all_pages_on_unaligned_spans() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        memory.map(0x0800_0000, block.addr, 0x1000, Permission::RW, MemoryState::Private);
+        assert!(memory.is_readable(0x0800_0FFC, 4));
+        assert!(memory.is_writable(0x0800_0FFC, 4));
+        // straddles into unmapped 0x0800_1000
+        assert!(!memory.is_readable(0x0800_0FFC, 8));
+        assert!(!memory.is_writable(0x0800_0FFC, 8));
+        assert!(memory.is_readable(0x0800_0FFC, 0));
+    }
+
+    #[test]
+    fn protect_enforces_and_restores_permissions() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x3000).unwrap();
+        memory.map(0x0800_0000, block.addr, 0x3000, Permission::RW, MemoryState::Private);
+        memory.write32(0x0800_1000, 0xDEAD_BEEF);
+
+        // strip permissions on the middle page (like nn::os::MemoryBlock guard)
+        assert!(memory.protect(0x0800_1000, 0x1000, Permission::empty()));
+        assert!(!memory.is_readable(0x0800_1000, 0x1000));
+        assert!(!memory.is_writable(0x0800_1000, 0x1000));
+        assert!(memory.is_writable(0x0800_0000, 0x1000));
+        assert!(memory.is_writable(0x0800_2000, 0x1000));
+        let faults_before = memory.faulted();
+        assert_eq!(memory.read32(0x0800_1000), 0);
+        assert_eq!(memory.faulted(), faults_before + 1);
+
+        // restore RW: original data is still intact
+        assert!(memory.protect(0x0800_1000, 0x1000, Permission::RW));
+        assert_eq!(memory.read32(0x0800_1000), 0xDEAD_BEEF);
+    }
+
+    #[test]
+    fn unmap_rounds_up_partial_page_and_clears_guards() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x2000).unwrap();
+        memory.map(0x1000_0000, block.addr, 0x1200, Permission::RW, MemoryState::Shared);
+        memory.guard_cpu_reads(0x1000_0000, 0x1200);
+        assert_eq!(memory.stats().read_guards, 1);
+
+        memory.unmap(0x1000_0000, 0x1200);
+        assert!(!memory.is_readable(0x1000_0000, 0x1000));
+        assert!(!memory.is_readable(0x1000_1000, 0x1000));
+        assert_eq!(memory.stats().read_guards, 0);
+    }
+
+    #[test]
+    fn reserve_marks_virtual_range_reserved_for_query() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        memory.reserve(0x0900_0000, 0x2000);
+        let info = memory.query(0x0900_1000);
+        assert_eq!(info.base, 0x0900_0000);
+        assert_eq!(info.size, 0x2000);
+        assert_eq!(info.state, MemoryState::Reserved as u32);
+        assert_eq!(info.permission, 0);
+        assert!(!memory.is_readable(0x0900_0000, 0x1000));
+    }
+
+    #[test]
+    fn is_paddr_mapped_checks_unaligned_page_straddling_ranges() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x2000).unwrap();
+        // map only the second physical page
+        memory.map(0x0800_0000, block.addr + 0x1000, 0x1000, Permission::RW, MemoryState::Private);
+        assert!(!memory.is_paddr_mapped(block.addr, 0x1000));
+        // straddles from the unmapped first page into the mapped second page
+        assert!(memory.is_paddr_mapped(block.addr + 0x0FFC, 8));
+        assert!(!memory.is_paddr_mapped(block.addr + 0x0FFC, 4));
     }
 }

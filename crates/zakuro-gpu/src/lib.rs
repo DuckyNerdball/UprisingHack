@@ -85,6 +85,32 @@ pub trait GpuMemory {
     }
 }
 
+/// live GPU memory and cache statistics for the hardware renderer
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuMemoryStats {
+    pub vk_allocations: usize,
+    pub pool_blocks: usize,
+    pub pool_bytes: u64,
+    pub pool_used_bytes: u64,
+    pub dedicated_bytes: u64,
+    pub peak_bytes: u64,
+    pub surfaces: usize,
+    pub textures: usize,
+    pub copies: usize,
+    pub replaced: usize,
+    pub replaced_bytes: u64,
+}
+
+impl GpuMemoryStats {
+    pub fn total_allocated_bytes(self) -> u64 {
+        self.pool_bytes + self.dedicated_bytes
+    }
+
+    pub fn total_used_bytes(self) -> u64 {
+        self.pool_used_bytes + self.dedicated_bytes
+    }
+}
+
 /// what one LCD controller holds
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct FramebufferConfig {
@@ -675,6 +701,16 @@ impl Gpu {
 
     /// draws on the host's GPU from now on instead of in software, and says which GPU that is
     /// scale is how many times the console's res it draws at, for sharper pictures
+    /// live Vulkan memory and cache statistics when the hardware renderer is active
+    pub fn memory_stats(&self) -> Option<GpuMemoryStats> {
+        #[cfg(feature = "vulkan")]
+        {
+            return self.resources.hardware.as_ref().map(|hw| hw.memory_stats());
+        }
+        #[cfg(not(feature = "vulkan"))]
+        None
+    }
+
     /// on the device of a Vulkan presenter (when it gives one) the screens get shown straight from the images drawn
     /// the compiled pipelines are kept for the next time the game w/ the given title id runs
     #[cfg(feature = "vulkan")]

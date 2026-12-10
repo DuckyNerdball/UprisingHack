@@ -323,6 +323,10 @@ mod tests {
             (0x00D4_86E8, 0x00D4_86E8, 0x00D4_86E8),
             (0x00EF_D508, 0x00EF_D508, 0x00EF_D508),
             (0x00D1_63A8, 0x00D1_6448, 0x00D1_6288),
+            // port_arena: CREATE_PARTITION (FUN_0010f4d0), CMDLIST_SIZE (0x0010_18EC), SET_QUOTA (FUN_00463634)
+            (0x0010_F4D0, 0x0010_F4EC, 0x0010_F4AC),
+            (0x0010_18EC, 0x0010_1908, 0x0010_18C8),
+            (0x0046_3634, 0x0046_36CC, 0x0046_352C),
         ] {
             assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
             assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");

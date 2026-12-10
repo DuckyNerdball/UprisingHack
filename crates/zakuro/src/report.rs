@@ -148,6 +148,38 @@ pub fn text(name: &str, system: &System) -> String {
     field("GPU", &gpu);
     field("UprisingHack version", concat!("v", env!("CARGO_PKG_VERSION")));
     field("Recompiled", if system.recompiled.is_some() { "yes" } else { "no" });
+    let mem = system.memory.stats();
+    let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+    field(
+        "FCRAM",
+        &format!(
+            "App {:.1}/{:.1} MiB, Sys {:.1}/{:.1} MiB, Base {:.1}/{:.1} MiB ({} maps, {} faults)",
+            mib(mem.app.used as u64),
+            mib(mem.app.total as u64),
+            mib(mem.system.used as u64),
+            mib(mem.system.total as u64),
+            mib(mem.base.used as u64),
+            mib(mem.base.total as u64),
+            mem.mappings,
+            mem.faults,
+        ),
+    );
+    if let Some(vram) = system.gpu.memory_stats() {
+        field(
+            "Vulkan memory",
+            &format!(
+                "{} allocs ({} blocks, {:.1}/{:.1} MiB pooled, {:.1} MiB dedicated, peak {:.1} MiB; {} surfaces, {} textures)",
+                vram.vk_allocations,
+                vram.pool_blocks,
+                mib(vram.pool_used_bytes),
+                mib(vram.pool_bytes),
+                mib(vram.dedicated_bytes),
+                mib(vram.peak_bytes),
+                vram.surfaces,
+                vram.textures,
+            ),
+        );
+    }
     field("Status", "");
     field("What happens", "");
     out.push_str("\n```\n");

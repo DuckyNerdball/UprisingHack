@@ -12,7 +12,7 @@
 //! through the linear heap window the GPU reads, before the game first
 //! clears each one. Save states keep the mapping and the allocation.
 
-use crate::memory::{MemoryRegion, MemoryState, Permission};
+use super::port_arena;
 use crate::System;
 
 /// the game's clear of the bound command list (`nngxClearCmdlist`): it
@@ -25,12 +25,13 @@ const BOUND_LIST: u32 = 0x9C;
 const LIST_BUFFER: u32 = 4;
 const LIST_SIZE: u32 = 8;
 /// the size the game gives each list.
-const NATIVE_SIZE: u32 = 0x4_B000;
+pub(super) const NATIVE_SIZE: u32 = 0x4_B000;
 /// the size the lists get: room for every layer of the busiest Screen,
-/// twice over for Stereo 3D's two eyes (ADR 0020), two of them in the
-/// 32 MiB SYSTEM region the game never uses. a save state keeps the size
-/// its lists were given.
-const ROOMY_SIZE: u32 = 0x20_0000;
+/// twice over for Stereo 3D's two eyes (ADR 0020). On expanded-heap boots
+/// `port_arena` sets this natively at startup (`0x0010_18EC`) in `VideoDevice`;
+/// on legacy 64 MiB boots/save-states `make_room` allocates through `port_arena`
+/// in `MemoryRegion::System`.
+pub(super) const ROOMY_SIZE: u32 = 0x20_0000;
 
 fn read_word(system: &mut System, at: u32) -> u32 {
     let mut word = [0; 4];
@@ -45,12 +46,10 @@ pub(super) fn make_room(system: &mut System) {
     if list == 0 || !system.memory.is_readable(list, LIST_SIZE + 4) || read_word(system, list + LIST_SIZE) != NATIVE_SIZE {
         return;
     }
-    let Some(block) = system.memory.phys.allocate(MemoryRegion::System, ROOMY_SIZE) else {
+    let Some(vaddr) = port_arena::alloc_command_list(system, ROOMY_SIZE) else {
         log::warn!("no room outside the game's memory for a roomier command list");
         return;
     };
-    let vaddr = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
-    system.memory.map(vaddr, block.addr, ROOMY_SIZE, Permission::RW, MemoryState::Continuous);
     system.memory.write_bytes(list + LIST_BUFFER, &vaddr.to_le_bytes());
     system.memory.write_bytes(list + LIST_SIZE, &ROOMY_SIZE.to_le_bytes());
     log::info!("command list {list:08X} has {ROOMY_SIZE:#X} bytes at {vaddr:08X}");

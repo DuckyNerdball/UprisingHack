@@ -287,6 +287,8 @@ pub struct Menus {
     pause_shown: bool,
     /// the developer layout editor over the game.
     pub editor_open: bool,
+    /// live guest FCRAM & Vulkan VRAM diagnostics overlay.
+    pub memory_open: bool,
     /// the selected Scripted Menu layer and whether its corner is dragged.
     pub editor_layer: Option<usize>,
     /// every selected layer, the primary one included; Ctrl or Shift adds.
@@ -891,6 +893,9 @@ impl Menus {
                     if look::button(ui, "Copy info for a report", wide, false).clicked() {
                         actions.push(Action::CopyReport);
                     }
+                    if look::button(ui, if menus.memory_open { "Hide memory diagnostics" } else { "Memory diagnostics" }, wide, false).clicked() {
+                        menus.memory_open = !menus.memory_open;
+                    }
                     if editor_enabled && look::button(ui, "Layout editor", wide, false).clicked() {
                         menus.editor_open = !menus.editor_open;
                     }
@@ -903,6 +908,70 @@ impl Menus {
         }
         self.layout_editor(&ctx, editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, &mut actions);
         actions
+    }
+
+    /// Lightweight non-blocking overlay showing live guest FCRAM, KIU partition scaling,
+    /// and Vulkan sub-allocator usage.
+    pub fn memory_diagnostics(
+        &self,
+        ctx: &egui::Context,
+        mem: zakuro_core::memory::MemoryStats,
+        gpu: Option<zakuro_gpu::GpuMemoryStats>,
+        partitions: &[zakuro_core::aim_mouse::PartitionInfo],
+    ) {
+        if !self.memory_open {
+            return;
+        }
+        let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+        egui::Area::new(egui::Id::new("memory_diagnostics"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-8.0, -8.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(RichText::new("Memory & VRAM").strong().monospace());
+                    ui.label(
+                        RichText::new(format!(
+                            "App  {:5.1} / {:5.1} MiB (max {:4.1}M)\nSys  {:5.1} / {:5.1} MiB\nBase {:5.1} / {:5.1} MiB ({} maps, {} flt)",
+                            mib(mem.app.used as u64),
+                            mib(mem.app.total as u64),
+                            mib(mem.app.largest_contiguous as u64),
+                            mib(mem.system.used as u64),
+                            mib(mem.system.total as u64),
+                            mib(mem.base.used as u64),
+                            mib(mem.base.total as u64),
+                            mem.mappings,
+                            mem.faults,
+                        ))
+                        .monospace(),
+                    );
+                    if !partitions.is_empty() {
+                        let scaled: Vec<String> = partitions
+                            .iter()
+                            .filter(|p| p.scaled_bytes > p.native_bytes)
+                            .map(|p| format!("{} {:.1}M", p.name.trim_end_matches("Partition"), mib(p.scaled_bytes as u64)))
+                            .collect();
+                        if !scaled.is_empty() {
+                            ui.label(RichText::new(format!("KIU  {}", scaled.join("  "))).monospace());
+                        }
+                    }
+                    if let Some(gpu) = gpu {
+                        ui.label(
+                            RichText::new(format!(
+                                "Vk   {} allocs ({} blks)\nPool {:5.1} / {:5.1} MiB  Ded {:5.1} MiB\nPeak {:5.1} MiB  Surf {}  Tex {}",
+                                gpu.vk_allocations,
+                                gpu.pool_blocks,
+                                mib(gpu.pool_used_bytes),
+                                mib(gpu.pool_bytes),
+                                mib(gpu.dedicated_bytes),
+                                mib(gpu.peak_bytes),
+                                gpu.surfaces,
+                                gpu.textures,
+                            ))
+                            .monospace(),
+                        );
+                    }
+                });
+            });
     }
 
     /// the dev-only layout editor: the edited Screen's layers on a canvas,

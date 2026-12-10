@@ -17,6 +17,15 @@ pub struct PhysicalBlock {
     pub size: u32,
 }
 
+/// usage summary for one FCRAM region, in bytes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionStats {
+    pub total: u32,
+    pub used: u32,
+    pub free: u32,
+    pub largest_contiguous: u32,
+}
+
 /// backing store for all physical memory the cpu can reach
 pub struct PhysicalMemory {
     pub fcram: Box<[u8]>,
@@ -39,6 +48,15 @@ impl PhysicalMemory {
         // retail old 3DS gives SYSTEM 32 MiB and BASE the rest, the new 3DS's extra 128 MiB all goes to the app region when the title asks
         let system = (total - app).min(32 * 1024 * 1024);
         let base = total - app - system;
+        PhysicalMemory::new_with_regions(app, system, base)
+    }
+
+    /// explicit FCRAM split for titles whose port gives them more application memory than retail hardware had
+    pub fn new_with_regions(app_bytes: u32, system_bytes: u32, base_bytes: u32) -> PhysicalMemory {
+        let app = align_up(app_bytes, PAGE_SIZE);
+        let system = align_up(system_bytes, PAGE_SIZE);
+        let base = align_up(base_bytes, PAGE_SIZE);
+        let total = app + system + base;
 
         let pages = (total / PAGE_SIZE) as usize;
         let app_pages = app / PAGE_SIZE;
@@ -94,6 +112,31 @@ impl PhysicalMemory {
 
     pub fn region_free(&self, region: MemoryRegion) -> u32 {
         self.region_size(region) - self.region_used(region)
+    }
+
+    pub fn region_stats(&self, region: MemoryRegion) -> RegionStats {
+        let (start, count) = self.region_pages(region);
+        let slice = &self.allocated[start as usize..(start + count) as usize];
+        let mut used = 0u32;
+        let mut run = 0u32;
+        let mut largest = 0u32;
+        for &taken in slice {
+            if taken {
+                used += 1;
+                run = 0;
+            } else {
+                run += 1;
+                largest = largest.max(run);
+            }
+        }
+        let total = count * PAGE_SIZE;
+        let used = used * PAGE_SIZE;
+        RegionStats {
+            total,
+            used,
+            free: total - used,
+            largest_contiguous: largest * PAGE_SIZE,
+        }
     }
 
     /// allocates size bytes of physically contiguous FCRAM
@@ -164,13 +207,76 @@ impl PhysicalMemory {
         None
     }
 
-    pub fn free(&mut self, block: PhysicalBlock) {
-        let first = ((block.addr - FCRAM_PADDR) / PAGE_SIZE) as usize;
-        let count = (block.size / PAGE_SIZE) as usize;
-        let end = (first + count).min(self.allocated.len());
-        for page in &mut self.allocated[first..end] {
-            *page = false;
+    /// allocates size bytes of FCRAM from the region's top, allowing non-contiguous physical runs
+    /// when fragmentation prevents one contiguous block (for non-linear MEMOP_ALLOC)
+    pub fn allocate_pages_top(&mut self, region: MemoryRegion, size: u32) -> Option<Vec<PhysicalBlock>> {
+        let needed = (align_up(size, PAGE_SIZE) / PAGE_SIZE) as usize;
+        if needed == 0 {
+            return Some(Vec::new());
         }
+        if let Some(block) = self.allocate_top(region, size) {
+            return Some(vec![block]);
+        }
+
+        let (start, count) = self.region_pages(region);
+        let (start, count) = (start as usize, count as usize);
+        let free_pages = self.allocated[start..start + count].iter().filter(|&&a| !a).count();
+        if free_pages < needed {
+            return None;
+        }
+
+        let mut blocks = Vec::new();
+        let mut remaining = needed;
+        let mut i = start + count;
+        while remaining > 0 && i > start {
+            i -= 1;
+            if self.allocated[i] {
+                continue;
+            }
+            let run_end = i + 1;
+            let mut run_start = i;
+            while remaining > run_end - run_start && run_start > start && !self.allocated[run_start - 1] {
+                run_start -= 1;
+            }
+            let take = run_end - run_start;
+            for page in &mut self.allocated[run_start..run_end] {
+                *page = true;
+            }
+            blocks.push(PhysicalBlock {
+                addr: FCRAM_PADDR + (run_start as u32 * PAGE_SIZE),
+                size: take as u32 * PAGE_SIZE,
+            });
+            remaining -= take;
+            i = run_start;
+        }
+        Some(blocks)
+    }
+
+    pub fn free(&mut self, block: PhysicalBlock) {
+        if block.size == 0 || block.addr < FCRAM_PADDR {
+            return;
+        }
+        let first = ((block.addr - FCRAM_PADDR) / PAGE_SIZE) as usize;
+        let count = (align_up(block.size, PAGE_SIZE) / PAGE_SIZE) as usize;
+        let end = (first.saturating_add(count)).min(self.allocated.len());
+        if first < end {
+            for page in &mut self.allocated[first..end] {
+                *page = false;
+            }
+        }
+    }
+
+    /// resizes FCRAM and sets its allocation bitmap and regions, for loading a state with a different FCRAM size
+    pub fn set_allocation_resized(&mut self, fcram_bytes: usize, allocated: Vec<bool>, regions: [(u32, u32); 3]) -> bool {
+        if fcram_bytes % PAGE_SIZE as usize != 0 || allocated.len() != fcram_bytes / PAGE_SIZE as usize {
+            return false;
+        }
+        if self.fcram.len() != fcram_bytes {
+            self.fcram = vec![0; fcram_bytes].into_boxed_slice();
+        }
+        self.allocated = allocated;
+        self.regions = regions;
+        true
     }
 
     /// the physical addr a host ptr into one of the memories stands for, like the page tables hold it
@@ -275,5 +381,29 @@ mod tests {
         assert_eq!(phys.region_size(MemoryRegion::Application), 64 << 20);
         assert_eq!(phys.region_size(MemoryRegion::System), 32 << 20);
         assert_eq!(phys.region_size(MemoryRegion::Base), 32 << 20);
+    }
+
+    #[test]
+    fn non_contiguous_top_allocation_handles_fragmentation() {
+        let mut phys = PhysicalMemory::new_with_regions(0x5000, 0x1000, 0x1000);
+        // allocate 5 separate pages, then free 0, 2, 4 -> 3 non-adjacent free pages
+        let mut pages = Vec::new();
+        for _ in 0..5 {
+            pages.push(phys.allocate(MemoryRegion::Application, 0x1000).unwrap());
+        }
+        phys.free(pages[0]);
+        phys.free(pages[2]);
+        phys.free(pages[4]);
+
+        // contiguous 3-page request fails, but non-contiguous succeeds with 3 blocks
+        assert!(phys.allocate_top(MemoryRegion::Application, 0x3000).is_none());
+        let stats = phys.region_stats(MemoryRegion::Application);
+        assert_eq!(stats.free, 0x3000);
+        assert_eq!(stats.largest_contiguous, 0x1000);
+
+        let blocks = phys.allocate_pages_top(MemoryRegion::Application, 0x3000).unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks.iter().map(|b| b.size).sum::<u32>(), 0x3000);
+        assert_eq!(phys.region_free(MemoryRegion::Application), 0);
     }
 }
