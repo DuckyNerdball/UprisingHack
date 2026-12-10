@@ -97,7 +97,16 @@ fn shared_font(system: &mut System) -> Option<(u32, u32)> {
         .phys
         .allocate(crate::memory::MemoryRegion::Base, size)?;
     // the font sits where the linear mapping puts its memory, among the system's, a title's linear heap reaches far but never there
-    let address = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
+    let linear_addr = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
+    let vram_end = zakuro_common::memory_map::VRAM_VADDR + zakuro_common::memory_map::VRAM_SIZE;
+    let address = if linear_addr < vram_end && linear_addr.saturating_add(size) > zakuro_common::memory_map::VRAM_VADDR {
+        log::warn!(
+            "shared font linear address 0x{linear_addr:08X} (+0x{size:X}) would overlap VRAM; placing in shared memory region"
+        );
+        zakuro_common::memory_map::SHARED_MEMORY_VADDR + 0x0100_0000
+    } else {
+        linear_addr
+    };
     let data = if generated { crate::services::shared_font::build(address, &system.prompts) } else { data };
 
     let object = system
@@ -110,6 +119,7 @@ fn shared_font(system: &mut System) -> Option<(u32, u32)> {
                 size,
                 paddr: block.addr,
                 mapped_at: None,
+                owns_physical: false,
             },
         ));
     let handle = system
@@ -538,6 +548,7 @@ fn capture_block(system: &mut System, size: u32) -> Option<ObjectId> {
         size,
         paddr: block.addr,
         mapped_at: None,
+        owns_physical: false,
     }));
     // APT holds onto it, a title closing every handle it got must not take it from the next applet
     system.kernel.objects.add_ref(object);

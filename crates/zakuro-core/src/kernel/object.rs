@@ -62,6 +62,9 @@ pub struct SharedMemory {
     /// physical addr behind it, so it can be mapped elsewhere
     pub paddr: u32,
     pub mapped_at: Option<VAddr>,
+    /// true when this object owns freshly allocated FCRAM pages that should be freed when its last handle closes
+    #[serde(default)]
+    pub owns_physical: bool,
 }
 
 /// the game's end of a connection to a service
@@ -123,15 +126,18 @@ impl ObjectStore {
         }
     }
 
-    /// counts one holder less, frees the object w/ the last
-    pub(crate) fn release(&mut self, id: ObjectId) {
+    /// counts one holder less, frees the object w/ the last and returns it
+    pub(crate) fn release(&mut self, id: ObjectId) -> Option<KObject> {
         let Some(Some(slot)) = self.slots.get_mut(id.0 as usize) else {
-            return;
+            return None;
         };
         slot.refcount = slot.refcount.saturating_sub(1);
         if slot.refcount == 0 {
-            self.slots[id.0 as usize] = None;
+            let removed = self.slots[id.0 as usize].take().map(|slot| slot.object);
             self.free.push(id.0);
+            removed
+        } else {
+            None
         }
     }
 
@@ -192,13 +198,16 @@ impl HandleTable {
     }
 
     pub fn close(&mut self, store: &mut ObjectStore, handle: Handle) -> bool {
+        self.close_returning(store, handle).0
+    }
+
+    pub(crate) fn close_returning(&mut self, store: &mut ObjectStore, handle: Handle) -> (bool, Option<KObject>) {
         match self.entries.remove(&handle) {
             Some(id) => {
                 self.labels.remove(&handle);
-                store.release(id);
-                true
+                (true, store.release(id))
             }
-            None => false,
+            None => (false, None),
         }
     }
 
@@ -216,5 +225,100 @@ impl HandleTable {
 
     pub fn iter(&self) -> impl Iterator<Item = (Handle, ObjectId)> + '_ {
         self.entries.iter().map(|(&h, &id)| (h, id))
+    }
+}
+
+/// Format 1 save-state deserialization mirror, before `SharedMemory::owns_physical` existed
+pub(crate) mod v1 {
+    use super::*;
+
+    #[derive(serde::Deserialize)]
+    #[cfg_attr(test, derive(serde::Serialize))]
+    pub(crate) struct SharedMemoryV1 {
+        pub name: String,
+        pub address: VAddr,
+        pub size: u32,
+        pub paddr: u32,
+        pub mapped_at: Option<VAddr>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[cfg_attr(test, derive(serde::Serialize))]
+    pub(crate) enum KObjectV1 {
+        Thread(ThreadId),
+        Event(Event),
+        Mutex(Mutex),
+        Semaphore(Semaphore),
+        Timer(Timer),
+        AddressArbiter(AddressArbiter),
+        SharedMemory(SharedMemoryV1),
+        ClientSession(ClientSession),
+        ClientPort(String),
+        Process,
+        ResourceLimit,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[cfg_attr(test, derive(serde::Serialize))]
+    struct SlotV1 {
+        object: KObjectV1,
+        refcount: u32,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[cfg_attr(test, derive(serde::Serialize))]
+    pub(crate) struct ObjectStoreV1 {
+        slots: Vec<Option<SlotV1>>,
+        free: Vec<u32>,
+    }
+
+    #[cfg(test)]
+    impl ObjectStoreV1 {
+        pub(crate) fn with_shared_memory(shm: SharedMemoryV1) -> Self {
+            ObjectStoreV1 {
+                slots: vec![Some(SlotV1 {
+                    object: KObjectV1::SharedMemory(shm),
+                    refcount: 1,
+                })],
+                free: Vec::new(),
+            }
+        }
+    }
+
+    impl From<ObjectStoreV1> for ObjectStore {
+        fn from(old: ObjectStoreV1) -> Self {
+            ObjectStore {
+                slots: old
+                    .slots
+                    .into_iter()
+                    .map(|slot| {
+                        slot.map(|slot| Slot {
+                            object: match slot.object {
+                                KObjectV1::Thread(id) => KObject::Thread(id),
+                                KObjectV1::Event(e) => KObject::Event(e),
+                                KObjectV1::Mutex(m) => KObject::Mutex(m),
+                                KObjectV1::Semaphore(s) => KObject::Semaphore(s),
+                                KObjectV1::Timer(t) => KObject::Timer(t),
+                                KObjectV1::AddressArbiter(a) => KObject::AddressArbiter(a),
+                                KObjectV1::SharedMemory(shm) => KObject::SharedMemory(SharedMemory {
+                                    name: shm.name,
+                                    address: shm.address,
+                                    size: shm.size,
+                                    paddr: shm.paddr,
+                                    mapped_at: shm.mapped_at,
+                                    owns_physical: false,
+                                }),
+                                KObjectV1::ClientSession(c) => KObject::ClientSession(c),
+                                KObjectV1::ClientPort(p) => KObject::ClientPort(p),
+                                KObjectV1::Process => KObject::Process,
+                                KObjectV1::ResourceLimit => KObject::ResourceLimit,
+                            },
+                            refcount: slot.refcount,
+                        })
+                    })
+                    .collect(),
+                free: old.free,
+            }
+        }
     }
 }

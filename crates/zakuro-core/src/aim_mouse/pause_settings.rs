@@ -239,6 +239,8 @@ pub(super) struct PauseSettings {
     titles_ready: bool,
     /// where each title is drawn in the atlas, found as the List opens
     places: [(f32, f32); TITLE_COUNT],
+    /// remaining title indices queued for drawing into the atlas
+    pending_titles: Vec<usize>,
     font: Option<FontCall>,
     restored_label: Option<(u32, [u8; 16])>,
 }
@@ -430,6 +432,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
         state.seen = None;
         if !options_open {
             state.titles_ready = false;
+            state.pending_titles.clear();
         }
         return;
     }
@@ -442,6 +445,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
     if state.owner != owner {
         state.owner = owner;
         state.titles_ready = false;
+        state.pending_titles.clear();
         state.page = Page::Categories;
         state.return_cursor = None;
         state.reset_viewport();
@@ -520,18 +524,24 @@ fn draw_title(system: &mut System, owner: u32, index: usize) {
     cpu.vfp.regs[..7].copy_from_slice(&[0.6, 0.6, x, y, title_width(row), TITLE_HEIGHT, 0.0].map(f32::to_bits));
 }
 
-/// Free boxes for the titles: first fit, top to bottom, around every box
-/// the native slots hold now and the help band.
-fn free_places(used: &[[f32; 4]]) -> Option<[(f32, f32); TITLE_COUNT]> {
-    // The font queue blends into the existing atlas, so titles on different
-    // pages also need their own boxes. Place the widest ones first.
-    let mut widths: Vec<_> = titles().map(title_width).enumerate().collect();
-    widths.sort_by_key(|&(_, width)| std::cmp::Reverse(width as u32));
+fn title_box(index: usize, place: (f32, f32)) -> [f32; 4] {
+    let row = titles().nth(index).unwrap();
+    [place.0, place.1, title_width(row), TITLE_HEIGHT]
+}
+
+fn boxes_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn pack_titles(taken: &mut Vec<[f32; 4]>, indices: &[usize]) -> Option<Vec<(usize, (f32, f32))>> {
+    let mut ordered: Vec<(usize, f32)> = indices
+        .iter()
+        .map(|&index| (index, title_width(titles().nth(index).unwrap())))
+        .collect();
+    ordered.sort_by_key(|&(_, width)| std::cmp::Reverse(width as u32));
     let height = TITLE_HEIGHT;
-    let mut taken: Vec<[f32; 4]> = used.to_vec();
-    taken.push(HELP_BAND);
-    let mut places = [(0.0, 0.0); TITLE_COUNT];
-    for (index, width) in widths {
+    let mut placed = Vec::with_capacity(ordered.len());
+    for (index, width) in ordered {
         let found = (0..=(ATLAS_SIZE.1 - height) as u32).find_map(|y| {
             (0..=(ATLAS_SIZE.0 - width) as u32).step_by(2).find_map(|x| {
                 let (x, y) = (x as f32, y as f32);
@@ -542,9 +552,57 @@ fn free_places(used: &[[f32; 4]]) -> Option<[(f32, f32); TITLE_COUNT]> {
             })
         })?;
         taken.push([found.0, found.1, width, height]);
-        places[index] = found;
+        placed.push((index, found));
+    }
+    Some(placed)
+}
+
+/// Free boxes for the titles: first fit, top to bottom, around every box
+/// the native slots hold now and the help band.
+fn free_places(used: &[[f32; 4]]) -> Option<[(f32, f32); TITLE_COUNT]> {
+    // The font queue blends into the existing atlas, so titles on different
+    // pages also need their own boxes. Place the widest ones first.
+    let mut taken: Vec<[f32; 4]> = used.to_vec();
+    taken.push(HELP_BAND);
+    let all: Vec<usize> = (0..TITLE_COUNT).collect();
+    let placed = pack_titles(&mut taken, &all)?;
+    let mut places = [(0.0, 0.0); TITLE_COUNT];
+    for (index, pos) in placed {
+        places[index] = pos;
     }
     Some(places)
+}
+
+/// Indices of placed titles that overlap any currently populated native atlas box.
+fn colliding_titles(used: &[[f32; 4]], places: &[(f32, f32); TITLE_COUNT]) -> Vec<usize> {
+    (0..TITLE_COUNT)
+        .filter(|&index| {
+            let title = title_box(index, places[index]);
+            used.iter().any(|&native| boxes_overlap(title, native))
+        })
+        .collect()
+}
+
+/// Repacks only the titles that collided with newly populated native atlas boxes,
+/// keeping non-colliding titles in place so they are never blended over themselves.
+fn repack_colliding(
+    used: &[[f32; 4]],
+    places: &[(f32, f32); TITLE_COUNT],
+    colliding: &[usize],
+) -> Option<[(f32, f32); TITLE_COUNT]> {
+    let mut taken: Vec<[f32; 4]> = used.to_vec();
+    taken.push(HELP_BAND);
+    for index in 0..TITLE_COUNT {
+        if !colliding.contains(&index) {
+            taken.push(title_box(index, places[index]));
+        }
+    }
+    let placed = pack_titles(&mut taken, colliding)?;
+    let mut updated = *places;
+    for (index, pos) in placed {
+        updated[index] = pos;
+    }
+    Some(updated)
 }
 
 fn used_boxes(system: &mut System, owner: u32) -> Vec<[f32; 4]> {
@@ -574,8 +632,8 @@ fn draw_list(system: &mut System) {
         system.cpu.vfp.fpscr = call.fpscr;
         let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
         state.titles[call.index] = uv;
-        if call.index + 1 < TITLE_COUNT {
-            draw_title(system, call.owner, call.index + 1);
+        if let Some(next) = state.pending_titles.pop() {
+            draw_title(system, call.owner, next);
             return;
         }
         state.titles_ready = true;
@@ -585,17 +643,44 @@ fn draw_list(system: &mut System) {
         return;
     }
     system.cpu.regs[3] = count(system, owner, page) as u32;
-    if native_rows(system, owner) >= 5
-        && !system.aim_mouse.as_ref().unwrap().pause_settings.titles_ready
-        && read_word(system, owner + 0x20) != 0
-    {
-        let used = used_boxes(system, owner);
-        let Some(places) = free_places(&used) else {
-            log::warn!("Pause More Controls: no room in the atlas for the added titles");
-            return;
-        };
-        system.aim_mouse.as_mut().unwrap().pause_settings.places = places;
-        draw_title(system, owner, 0);
+    if native_rows(system, owner) >= 5 && read_word(system, owner + 0x20) != 0 {
+        let titles_ready = system.aim_mouse.as_ref().unwrap().pause_settings.titles_ready;
+        if !titles_ready {
+            let used = used_boxes(system, owner);
+            let Some(places) = free_places(&used) else {
+                log::warn!("Pause More Controls: no room in the atlas for the added titles");
+                return;
+            };
+            let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+            state.places = places;
+            state.pending_titles = (1..TITLE_COUNT).rev().collect();
+            draw_title(system, owner, 0);
+        } else {
+            // Opening More Controls populates native atlas slots (y=89, y=109) that were
+            // empty when Categories first packed its titles. Repack and redraw any titles
+            // whose boxes were overwritten.
+            let used = used_boxes(system, owner);
+            let places = system.aim_mouse.as_ref().unwrap().pause_settings.places;
+            let colliding = colliding_titles(&used, &places);
+            if !colliding.is_empty() {
+                let (next_places, to_draw) = match repack_colliding(&used, &places, &colliding) {
+                    Some(updated) => (updated, colliding),
+                    None => match free_places(&used) {
+                        Some(updated) => (updated, (0..TITLE_COUNT).collect()),
+                        None => {
+                            log::warn!("Pause More Controls: no room in the atlas to repack collided titles");
+                            return;
+                        }
+                    },
+                };
+                let first = to_draw[0];
+                let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+                state.places = next_places;
+                state.titles_ready = false;
+                state.pending_titles = to_draw[1..].iter().copied().rev().collect();
+                draw_title(system, owner, first);
+            }
+        }
     }
 }
 
@@ -934,6 +1019,34 @@ mod tests {
             assert!(title[0] + title[2] <= ATLAS_SIZE.0 && title[1] + title[3] <= ATLAS_SIZE.1, "{title:?} inside");
             assert!(NATIVE.iter().chain([&HELP_BAND]).all(|&native| apart(title, native)), "{title:?} clear of the native boxes");
             assert!(boxes[i + 1..].iter().all(|&other| apart(title, other)), "{title:?} clear of the other titles");
+        }
+    }
+
+    #[test]
+    fn late_more_controls_native_boxes_trigger_repack_of_only_colliding_titles() {
+        // First visit to Options only has the y=1 and y=49 native slots populated; More Controls' y=89/y=109 slots are empty.
+        let options_only: Vec<[f32; 4]> = NATIVE.iter().copied().filter(|b| b[1] < 80.0).collect();
+        let initial = free_places(&options_only).expect("initial packing");
+
+        // Opening HUD/More Controls populates the rest of NATIVE (y=89, y=109), colliding with titles placed there.
+        let colliding = colliding_titles(&NATIVE, &initial);
+        assert!(!colliding.is_empty(), "expected initial packing to collide with late More Controls slots");
+
+        let repacked = repack_colliding(&NATIVE, &initial, &colliding).expect("repack colliding titles");
+        assert!(colliding_titles(&NATIVE, &repacked).is_empty(), "repacked titles must not overlap any native box");
+
+        // Non-colliding titles stay in their exact original boxes so they are never blended over themselves.
+        for index in 0..TITLE_COUNT {
+            if !colliding.contains(&index) {
+                assert_eq!(repacked[index], initial[index], "non-colliding title {index} moved");
+            }
+        }
+        let boxes: Vec<[f32; 4]> = repacked.iter().enumerate().map(|(i, &p)| title_box(i, p)).collect();
+        let apart = |a: [f32; 4], b: [f32; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
+        for (i, &title) in boxes.iter().enumerate() {
+            assert!(title[0] + title[2] <= ATLAS_SIZE.0 && title[1] + title[3] <= ATLAS_SIZE.1, "{title:?} inside");
+            assert!(NATIVE.iter().chain([&HELP_BAND]).all(|&native| apart(title, native)), "{title:?} clear of native");
+            assert!(boxes[i + 1..].iter().all(|&other| apart(title, other)), "{title:?} clear of other titles");
         }
     }
 

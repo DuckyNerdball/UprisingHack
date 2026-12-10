@@ -678,6 +678,70 @@ fn main() {
                     }
                 }
             }
+            "memstats" => {
+                let stats = system.memory.stats();
+                let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+                println!("guest FCRAM (total {:.2} MiB):", mib(stats.fcram_total as u64));
+                for (label, r) in [("Application", stats.app), ("System", stats.system), ("Base", stats.base)] {
+                    println!(
+                        "  {label:<11}: {:.2} / {:.2} MiB used ({:.2} MiB free, largest {:.2} MiB)",
+                        mib(r.used as u64),
+                        mib(r.total as u64),
+                        mib(r.free as u64),
+                        mib(r.largest_contiguous as u64),
+                    );
+                }
+                println!(
+                    "  mappings   : {} regions ({:.2} MiB), guards {} rw / {} w, faults {} ({} pages), expanded_kiu {}",
+                    stats.mappings,
+                    mib(stats.mapped_bytes),
+                    stats.read_guards,
+                    stats.write_guards,
+                    stats.faults,
+                    stats.faulted_pages,
+                    zakuro_core::aim_mouse::port_arena::expanded_heap(&system),
+                );
+                if let Some(mouse) = &system.aim_mouse {
+                    if !mouse.partitions.is_empty() {
+                        println!("KIU MemoryCenter partitions ({}):", mouse.partitions.len());
+                        for p in &mouse.partitions {
+                            let delta = p.scaled_bytes.saturating_sub(p.native_bytes);
+                            if delta > 0 {
+                                println!(
+                                    "  {:<26}: {:.2} MiB (native {:.2} MiB, +{:.2} MiB)",
+                                    p.name,
+                                    mib(p.scaled_bytes as u64),
+                                    mib(p.native_bytes as u64),
+                                    mib(delta as u64),
+                                );
+                            } else {
+                                println!("  {:<26}: {:.2} MiB", p.name, mib(p.scaled_bytes as u64));
+                            }
+                        }
+                    }
+                }
+                if let Some(gpu) = system.gpu.memory_stats() {
+                    println!(
+                        "Vulkan GPU  : {} vkDeviceMemory ({} pooled blocks = {:.2} MiB, {:.2} MiB used; {:.2} MiB dedicated; peak {:.2} MiB)",
+                        gpu.vk_allocations,
+                        gpu.pool_blocks,
+                        mib(gpu.pool_bytes),
+                        mib(gpu.pool_used_bytes),
+                        mib(gpu.dedicated_bytes),
+                        mib(gpu.peak_bytes),
+                    );
+                    println!(
+                        "  resources  : {} surfaces, {} textures, {} copies, {} replaced ({:.2} MiB)",
+                        gpu.surfaces,
+                        gpu.textures,
+                        gpu.copies,
+                        gpu.replaced,
+                        mib(gpu.replaced_bytes),
+                    );
+                } else {
+                    println!("Vulkan GPU  : inactive (software rasterizer)");
+                }
+            }
             "layers" => {
                 let mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 for (name, to) in mouse.editor_layers() {

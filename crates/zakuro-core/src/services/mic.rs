@@ -402,6 +402,7 @@ mod tests {
             size,
             paddr: block.addr,
             mapped_at: None,
+            owns_physical: false,
         }));
         let handle = system.kernel.handles.create(&mut system.kernel.objects, object, "mic");
         let request = move |system: &mut System, words: &[u32]| {

@@ -18,6 +18,8 @@ mod generated_rows;
 mod hud_display;
 mod idol_award;
 mod menu_memory;
+pub mod port_arena;
+pub use port_arena::PartitionInfo;
 pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
 mod screen_transform;
@@ -82,7 +84,7 @@ pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 211] = [
+pub const PLACES: [u32; 214] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -208,6 +210,7 @@ pub const PLACES: [u32; 211] = [
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
     menu_memory::PLACES[10],
+    port_arena::PLACES[0], port_arena::PLACES[1], port_arena::PLACES[2],
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -1758,6 +1761,8 @@ pub struct AimMouse {
     /// whether the pause menu and the dialogs over it are drawn on the top
     /// screen too.
     pub pause_on_top: bool,
+    /// KIU `MemoryCenter` partitions observed at boot, for memory diagnostics.
+    pub partitions: Vec<PartitionInfo>,
     /// the Screen Transform process: captured calls and drawn frames.
     transform: ScreenTransform,
     /// whether the dialogs' top pass under way draws the Midstage Loading.
@@ -1952,6 +1957,7 @@ impl Default for AimMouse {
             quit_seen: None,
             extras_pass: 0,
             pause_on_top: false,
+            partitions: Vec::new(),
             transform: ScreenTransform::default(),
             loading_pass: false,
             edges_drawn: None,
@@ -2777,6 +2783,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     hud_display::apply(system, pc);
     idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
+    port_arena::apply(system, pc);
     variable_step::apply_usa(system, pc);
     match pc {
         SOLO_CAMERA => {

@@ -70,7 +70,13 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
     let dlc = load_dlc(&title, &config.dlc);
 
     let exheader = &title.exheader;
-    let app_bytes = exheader.system_mode.application_memory();
+    let expanded_kiu = crate::aim_mouse::ported(title.program_id())
+        && crate::aim_mouse::port_arena::use_expanded_heap();
+    let app_bytes = if expanded_kiu {
+        crate::aim_mouse::port_arena::KIU_APP_BYTES
+    } else {
+        exheader.system_mode.application_memory()
+    };
     let region = match exheader.memory_type {
         MemoryType::Application => memory::MemoryRegion::Application,
         MemoryType::System => memory::MemoryRegion::System,
@@ -111,7 +117,15 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         log::info!("{} enhancements for this build, {build}, on: {}", enhancements.len(), if on.is_empty() { "none".to_owned() } else { on.join(", ") });
     }
     system.cheats.extend(enhancements);
-    system.memory = memory::Memory::new(system.config.new3ds, app_bytes);
+    system.memory = if expanded_kiu {
+        memory::Memory::new_with_regions(
+            crate::aim_mouse::port_arena::KIU_APP_BYTES,
+            crate::aim_mouse::port_arena::KIU_SYS_BYTES,
+            crate::aim_mouse::port_arena::KIU_BASE_BYTES,
+        )
+    } else {
+        memory::Memory::new(system.config.new3ds, app_bytes)
+    };
     system.kernel = crate::kernel::Kernel::new(
         title.program_id(),
         region,

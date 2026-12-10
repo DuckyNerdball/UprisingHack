@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use crate::cheats::Overwrote;
 use crate::cro::CroManager;
-use crate::kernel::Kernel;
+use crate::kernel::{Kernel, KernelV1};
 use crate::memory::MapState;
 use crate::services::fs::SavedFile;
 use crate::services::ServiceState;
@@ -25,7 +25,7 @@ const MAGIC: &[u8; 8] = b"ZAKUROST";
 /// Bump this when any type a state holds changes shape: a field added, removed, reordered or retyped, or an enum variant
 /// added or removed, anywhere under `Saved` (`Cpu`, `Kernel`, `ServiceState`, `GpuState`, ...). States saved before the
 /// bump then stop loading, with a message naming both formats.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// what a state's header names its format by
 const FORMAT_PREFIX: &str = "format ";
 /// the app version 0.1.0 wrote in place of a format, its states are format 1
@@ -68,7 +68,34 @@ struct Saved {
     console: Console,
 }
 
-/// the system's own, how far it ran and what it's due to do next
+/// Format 1 save layout, loaded and upgraded in place for backward compatibility with existing states
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+struct SavedV1 {
+    cpu: zakuro_cpu::Cpu,
+    kernel: KernelV1,
+    services: ServiceState,
+    files: Vec<(u32, SavedFile)>,
+    cro: CroManager,
+    gpu: zakuro_gpu::state::GpuState,
+    map: MapState,
+    console: Console,
+}
+
+impl From<SavedV1> for Saved {
+    fn from(old: SavedV1) -> Self {
+        Saved {
+            cpu: old.cpu,
+            kernel: old.kernel.into(),
+            services: old.services,
+            files: old.files,
+            cro: old.cro,
+            gpu: old.gpu,
+            map: old.map,
+            console: old.console,
+        }
+    }
+}
 #[derive(Serialize, Deserialize)]
 struct Console {
     exited: bool,
@@ -180,20 +207,25 @@ impl System {
         }
         let length = reader.u32()? as usize;
         let format = format_of(&String::from_utf8_lossy(reader.take(length)?))?;
-        if format != FORMAT {
-            return Err(format!("it uses save format {format}, and this build reads format {FORMAT}"));
+        if format == 0 || format > FORMAT {
+            return Err(format!("it uses save format {format}, and this build reads format 1 to {FORMAT}"));
         }
         if reader.u64()? != self.kernel.program_id {
             return Err("it was saved from another game".into());
         }
         let state = reader.section()?;
-        let saved: Saved = postcard::from_bytes(&state).map_err(|error| format!("the state could not be read, {error}"))?;
+        let saved: Saved = match format {
+            1 => postcard::from_bytes::<SavedV1>(&state).map(Saved::from),
+            _ => postcard::from_bytes::<Saved>(&state),
+        }
+        .map_err(|error| format!("the state could not be read, {error}"))?;
         let memories = [reader.section()?, reader.section()?, reader.section()?, reader.section()?];
         let phys = &self.memory.phys;
-        let sizes = [phys.fcram.len(), phys.vram.len(), phys.dsp_ram.len(), phys.axi_wram.len()];
-        if memories.iter().zip(sizes).any(|(memory, size)| memory.len() != size) {
+        let fixed_sizes = [phys.vram.len(), phys.dsp_ram.len(), phys.axi_wram.len()];
+        if memories[1..].iter().zip(fixed_sizes).any(|(memory, size)| memory.len() != size) {
             return Err("the console's memory is not the size the state has".into());
         }
+        saved.map.validate_for(memories[0].len())?;
         let (images, layers) = images(self);
         let mut files = std::collections::HashMap::new();
         for (handle, file) in saved.files {
@@ -201,7 +233,8 @@ impl System {
             files.insert(handle, file);
         }
 
-        // all of it read, the console takes it
+        // all of it read and validated: resize FCRAM & restore page table first so host pointers match the resized store
+        self.memory.load_map_with_fcram(saved.map, memories[0].len())?;
         let phys = &mut self.memory.phys;
         for (memory, store) in memories.iter().zip([&mut phys.fcram, &mut phys.vram, &mut phys.dsp_ram, &mut phys.axi_wram]) {
             store.copy_from_slice(memory);
@@ -210,7 +243,6 @@ impl System {
         // slider it was saved with; the console's stays where the player
         // has it, or Stereo 3D turned on before the load shows flat
         crate::memory::config::set_slider_3d(self.memory.phys.shared_page_mut(), self.config.slider_3d);
-        self.memory.load_map(saved.map)?;
         let overclock = self.cpu.overclock;
         self.cpu = saved.cpu;
         self.cpu.overclock = overclock;
@@ -452,5 +484,106 @@ mod tests {
         assert!(system.load_state(&state).is_err());
         assert!(system.load_state(b"nothing").is_err());
         assert_eq!(system.cpu.regs[0], 5);
+    }
+
+    #[test]
+    fn a_state_with_a_different_fcram_size_loads_cleanly() {
+        let (mut small, _) = system_with_thread();
+        let page = small.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        small.memory.map(0x0800_0000, page.addr, 0x1000, Permission::RW, MemoryState::Private);
+        small.memory.write_bytes(0x0800_0000, b"128M");
+        let saved = small.save_state().unwrap();
+
+        let (mut big, _) = system_with_thread();
+        big.memory = crate::memory::Memory::new_with_regions(112 << 20, 32 << 20, 32 << 20);
+        assert_eq!(big.memory.phys.fcram.len(), 176 << 20);
+
+        big.load_state(&saved).unwrap();
+        assert_eq!(big.memory.phys.fcram.len(), 128 << 20);
+        let mut out = [0u8; 4];
+        big.memory.read_bytes(0x0800_0000, &mut out);
+        assert_eq!(&out, b"128M");
+    }
+
+    #[test]
+    fn a_format_1_state_with_shared_memory_loads_into_format_2() {
+        use super::{section, SavedV1, MAGIC};
+        use crate::kernel::object::{KObject, ObjectId};
+        use crate::kernel::object::v1::{ObjectStoreV1, SharedMemoryV1};
+        use crate::kernel::KernelV1;
+
+        let (mut system, _) = system_with_thread();
+        let block = system.memory.phys.allocate(MemoryRegion::Base, 0x1000).unwrap();
+        let saved_v2 = system.save_state().unwrap();
+        // parse the Format 2 payload back into `Saved` so we can re-emit it as an exact Format 1 payload with SharedMemoryV1
+        let mut reader = super::Reader(&saved_v2);
+        let _ = reader.take(MAGIC.len()).unwrap();
+        let len = reader.u32().unwrap() as usize;
+        let _ = reader.take(len).unwrap();
+        let program_id = reader.u64().unwrap();
+        let raw_v2 = reader.section().unwrap();
+        let decoded: super::Saved = postcard::from_bytes(&raw_v2).unwrap();
+
+        let kernel_v1 = KernelV1 {
+            objects: ObjectStoreV1::with_shared_memory(SharedMemoryV1 {
+                name: "GSP".into(),
+                address: 0,
+                size: 0x1000,
+                paddr: block.addr,
+                mapped_at: Some(0x1000_0000),
+            }),
+            handles: decoded.kernel.handles,
+            threads: decoded.kernel.threads,
+            current_thread: decoded.kernel.current_thread,
+            next_tls_slot: 0,
+            free_tls: Default::default(),
+            next_guest_id: decoded.kernel.next_guest_id,
+            process_id: decoded.kernel.process_id,
+            program_id: decoded.kernel.program_id,
+            memory_region: decoded.kernel.memory_region,
+            heap_top: decoded.kernel.heap_top,
+            linear_top: decoded.kernel.linear_top,
+            linear_base: decoded.kernel.linear_base,
+            shared_device_memory: decoded.kernel.shared_device_memory,
+            reschedule_pending: decoded.kernel.reschedule_pending,
+            all_blocked: decoded.kernel.all_blocked,
+            relief: false,
+            thread_objects: Default::default(),
+            process_object: None,
+            timers: decoded.kernel.timers,
+            pulsed: decoded.kernel.pulsed,
+        };
+        let saved_v1 = SavedV1 {
+            cpu: decoded.cpu,
+            kernel: kernel_v1,
+            services: decoded.services,
+            files: decoded.files,
+            cro: decoded.cro,
+            gpu: decoded.gpu,
+            map: decoded.map,
+            console: decoded.console,
+        };
+        let state_bytes = postcard::to_allocvec(&saved_v1).unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        let header = "format 1";
+        out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        out.extend_from_slice(header.as_bytes());
+        out.extend_from_slice(&program_id.to_le_bytes());
+        section(&mut out, &state_bytes);
+        let phys = &system.memory.phys;
+        for mem in [&phys.fcram, &phys.vram, &phys.dsp_ram, &phys.axi_wram] {
+            section(&mut out, mem);
+        }
+
+        system.load_state(&out).unwrap();
+        match system.kernel.objects.get(ObjectId(0)) {
+            Some(KObject::SharedMemory(shm)) => {
+                assert_eq!(shm.name, "GSP");
+                assert_eq!(shm.paddr, block.addr);
+                assert!(!shm.owns_physical);
+            }
+            other => panic!("expected upgraded SharedMemory, got {other:?}"),
+        }
     }
 }

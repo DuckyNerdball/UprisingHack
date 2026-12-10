@@ -42,8 +42,8 @@
 //! both: `build_controls_memory_repair_v216.py` (blocks of 1 MiB) and
 //! `allocation_scroll244`, whose rule `moved` follows. The port has no
 //! resident patch taking room, so its blocks are larger.
+use super::port_arena;
 use super::*;
-use crate::memory::{MemoryRegion, MemoryState, Permission};
 
 /// the startup's `add r7, r7, #0xAF000`, the menuResource backing's size
 pub(super) const MENU_BACKING: u32 = 0x0010_54A8;
@@ -132,8 +132,13 @@ pub(super) fn apply(system: &mut System, pc: u32) {
                 system.cpu.regs[7] = system.cpu.regs[7].wrapping_add(EXTRA);
             }
         }
-        // the game allocates its native size as the stand-in
+        // On expanded-heap boots ResourcePartition has +16 MiB, so menuResource allocates
+        // its full BACKING natively from the game's heap without stand-in pointer swapping.
+        // Legacy 64 MiB boots/save-states fall back to PortArena in MemoryRegion::System.
         BACKING_CALL => {
+            if port_arena::expanded_heap(system) {
+                return;
+            }
             let ours = system.cpu.regs[0] == BACKING && read_word(system, region::game(system, BLOCK_SIZES)) == BLOCK;
             if ours && outside_the_heap(system).is_some() {
                 system.cpu.regs[0] = GAME_BACKING;
@@ -142,7 +147,7 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         BACKING_DONE => {
             if let Some(menus) = menus(system).filter(|_| system.cpu.regs[7] == BACKING && system.cpu.regs[0] != 0) {
                 let stand_in = system.cpu.regs[0];
-                write_word(system, menus + STAND_IN, stand_in);
+                write_stand_in(system, menus, stand_in, 0);
                 system.cpu.regs[0] = menus;
             }
         }
@@ -158,8 +163,12 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             if let Some(menus) = menus(system).filter(|_| size == BACKING && system.cpu.regs[0] != 0) {
                 let resource = system.cpu.regs[5] + FIRST_RESOURCE + system.cpu.regs[7] * (RESOURCE_SIZE / 5);
                 let stand_in = system.cpu.regs[0];
-                let note = if read_word(system, resource + RESOURCE_BACKING) == menus { NEXT_STAND_IN } else { STAND_IN };
-                write_word(system, menus + note, stand_in);
+                let (cur, _) = read_stand_in(system, menus);
+                if read_word(system, resource + RESOURCE_BACKING) == menus {
+                    write_stand_in(system, menus, cur, stand_in);
+                } else {
+                    write_stand_in(system, menus, stand_in, 0);
+                }
                 system.cpu.regs[0] = menus;
             }
         }
@@ -174,10 +183,9 @@ pub(super) fn apply(system: &mut System, pc: u32) {
             }
             let freed = system.cpu.regs[0];
             if let Some(menus) = menus(system).filter(|&menus| menus == freed) {
-                let stand_in = read_word(system, menus + STAND_IN);
-                let next = if pc == SETUP_FREE { read_word(system, menus + NEXT_STAND_IN) } else { 0 };
-                write_word(system, menus + STAND_IN, next);
-                write_word(system, menus + NEXT_STAND_IN, 0);
+                let (stand_in, next_saved) = read_stand_in(system, menus);
+                let next = if pc == SETUP_FREE { next_saved } else { 0 };
+                write_stand_in(system, menus, next, 0);
                 if stand_in != 0 {
                     system.cpu.regs[0] = stand_in;
                 } else {
@@ -209,36 +217,43 @@ fn write_word(system: &mut System, at: u32, value: u32) {
     system.memory.write_bytes(at, &value.to_le_bytes());
 }
 
-/// the start of the SYSTEM region in the linear heap window, past the
-/// game's 64 MiB: the startup's backing is the first block there
-fn system_start(system: &System) -> u32 {
-    system.kernel.linear_base + system.memory.phys.region_size(MemoryRegion::Application)
-}
-
-/// the menus' block and its notes in FCRAM outside the game's 64 MiB,
-/// through the linear heap window; None leaves the menus to the game's heap
+/// Allocates the menus' backing in `MemoryRegion::System` via `PortArena` for
+/// legacy 64 MiB boots; `None` leaves the menus to the game's heap.
 fn outside_the_heap(system: &mut System) -> Option<u32> {
-    let Some(block) = system.memory.phys.allocate(MemoryRegion::System, NOTES + 0x1000) else {
+    let Some(vaddr) = port_arena::alloc_menu_backing(system, BACKING) else {
         log::warn!("no room outside the game's memory for the menus; they take it from the game's heap");
         return None;
     };
-    let vaddr = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
-    if vaddr != system_start(system) {
-        log::warn!("the menus' block isn't first outside the game's memory; they take it from the game's heap");
-        return None;
-    }
-    system.memory.map(vaddr, block.addr, NOTES + 0x1000, Permission::RW, MemoryState::Continuous);
-    for (at, value) in [(NOTES, MAGIC), (STAND_IN, 0), (NEXT_STAND_IN, 0)] {
-        write_word(system, vaddr + at, value);
-    }
     log::info!("the menus have {BACKING:#X} bytes at {vaddr:08X}, outside the game's heap");
     Some(vaddr)
 }
 
-/// the menus' block outside the heap, when the startup put them there
+/// The menus' block outside the heap when running in legacy 64 MiB mode.
+/// Checks `PortArena` first, then falls back to the pre-`PortArena` save-state
+/// marker at `system_start + NOTES`.
 fn menus(system: &mut System) -> Option<u32> {
-    let menus = system_start(system);
-    (system.memory.is_readable(menus + NOTES, 4) && read_word(system, menus + NOTES) == MAGIC).then_some(menus)
+    if port_arena::expanded_heap(system) {
+        return None;
+    }
+    if let Some(addr) = port_arena::menu_backing(system) {
+        return Some(addr);
+    }
+    let legacy = port_arena::system_start(system);
+    (system.memory.is_readable(legacy + NOTES, 4) && read_word(system, legacy + NOTES) == MAGIC).then_some(legacy)
+}
+
+fn read_stand_in(system: &mut System, menus: u32) -> (u32, u32) {
+    if let Some(pair) = port_arena::menu_stand_in(system) {
+        return pair;
+    }
+    (read_word(system, menus + STAND_IN), read_word(system, menus + NEXT_STAND_IN))
+}
+
+fn write_stand_in(system: &mut System, menus: u32, stand_in: u32, next_stand_in: u32) {
+    if !port_arena::set_menu_stand_in(system, stand_in, next_stand_in) {
+        write_word(system, menus + STAND_IN, stand_in);
+        write_word(system, menus + NEXT_STAND_IN, next_stand_in);
+    }
 }
 
 /// a policy's quota and use
