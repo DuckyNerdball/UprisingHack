@@ -20,6 +20,8 @@ This repository is a fork of upstream Zakuro (`fearkov/zakuro`, remote `upstream
 
 ## Windows delivery
 
+For Patrick's laptop and desktop workflow, keep the checkout, worktrees, game dumps, and build caches in WSL. Put finished builds, screenshots, and other handoff artifacts in the local `UprisingHack-Sync` folder so Syncthing can share them. On this PC it is `C:\Users\Patrick\UprisingHack-Sync` (`/mnt/c/Users/Patrick/UprisingHack-Sync` in WSL). Use its `builds/`, `screenshots/`, and `patches/` directories.
+
 After code changes, rebuild the Windows release executable and replace `kiu/dist/UprisingHack.exe` before reporting the changes ready to use. Verify the distributed executable matches the new build; report build or runtime-verification blockers explicitly.
 
 ## Agent skills
