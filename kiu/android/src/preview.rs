@@ -228,15 +228,28 @@ pub extern "system" fn Java_io_github_patricksmill_uprising_PreviewActivity_rend
     let mut output = unsafe { File::from_raw_fd(pipe) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let path = format!("/proc/self/fd/{rom}");
+        let resolved_rom = std::fs::read_link(&path).ok();
         let mut config = zakuro_core::Config::default();
-        config.data_dir = std::fs::read_link(&path)
-            .ok()
+        config.data_dir = resolved_rom
+            .as_ref()
             .and_then(|p| p.parent().map(|dir| dir.join("Zakuro")));
         config.language = controls::setting(controls::key::LANGUAGE) as u8;
+        let imported_code = resolved_rom
+            .as_ref()
+            .and_then(|p| p.parent().map(|dir| dir.join(super::IMPORTED_LIBRARY)))
+            .filter(|p| p.is_file());
+        let (expected, library) = if let Some(code_path) = imported_code {
+            match super::inspect_library(&code_path) {
+                Ok(hash) => (hash, code_path),
+                Err(e) => return report(format!("Imported code check failed with status {e}")),
+            }
+        } else {
+            (super::expected_hash().to_owned(), Path::new(super::LIBRARY).to_path_buf())
+        };
         let mut system = match super::load_checked(
             Path::new(&path),
-            super::expected_hash(),
-            Path::new(super::LIBRARY),
+            &expected,
+            &library,
             config,
         ) {
             Ok((system, _)) => system,

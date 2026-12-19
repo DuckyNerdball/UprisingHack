@@ -58,9 +58,46 @@ fn expected_hash() -> &'static str {
 }
 
 const LIBRARY: &str = "libuprising_code.so";
+#[cfg(target_os = "android")]
+pub(crate) const IMPORTED_LIBRARY: &str = "code.so";
+
+/// Reads the 64-character hex dump SHA-256 embedded in an exported Android code library
+/// (`const char uprising_dump_sha256[65]`). Returns:
+/// - `Ok(hash)` when the library opened, its ABI generation is current, and it exports a valid 64-hex hash
+/// - `Err(7)` when the library could not be opened (`dlopen` failed / wrong arch)
+/// - `Err(9)` when the library's `recomp_abi` generation is older than this build
+/// - `Err(6)` when the library does not export a valid `uprising_dump_sha256`
+pub(crate) fn inspect_library(library: &Path) -> Result<String, i32> {
+    // SAFETY: loading a compiled recompiled-code shared library to inspect its exported metadata symbol.
+    let loaded = unsafe { libloading::Library::new(library) }.map_err(|_| 7)?;
+    let hash = unsafe {
+        let sym: libloading::Symbol<*const [u8; 65]> = loaded
+            .get(b"uprising_dump_sha256\0")
+            .map_err(|_| 6)?;
+        let bytes = &**sym;
+        std::str::from_utf8(&bytes[..64])
+            .ok()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|s| s.to_ascii_lowercase())
+            .ok_or(6)?
+    };
+    drop(loaded);
+    if zakuro_core::recompiled::outdated(library) {
+        return Err(9);
+    }
+    Ok(hash)
+}
 
 fn check_dump(path: &Path) -> i32 {
     inspect(path, expected_hash(), Path::new(LIBRARY))
+}
+
+fn check_code(rom: &Path, library: &Path) -> i32 {
+    let expected = match inspect_library(library) {
+        Ok(hash) => hash,
+        Err(code) => return code,
+    };
+    inspect(rom, &expected, library)
 }
 
 fn load_checked(
@@ -139,6 +176,23 @@ pub extern "system" fn Java_io_github_patricksmill_uprising_MainActivity_checkDu
     check_dump(Path::new(&format!("/proc/self/fd/{fd}")))
 }
 
+// Validates an imported compiled-code .so against an already-imported game dump.
+// Resolves /proc/self/fd/{code_fd} to its real path in app-private storage so Android's dlopen succeeds.
+#[no_mangle]
+pub extern "system" fn Java_io_github_patricksmill_uprising_MainActivity_checkCode(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    rom_fd: i32,
+    code_fd: i32,
+) -> i32 {
+    let code_link = format!("/proc/self/fd/{code_fd}");
+    let code_path = match std::fs::read_link(&code_link) {
+        Ok(path) => path,
+        Err(_) => return 7,
+    };
+    check_code(Path::new(&format!("/proc/self/fd/{rom_fd}")), &code_path)
+}
+
 #[test]
 fn validates_dump_before_import() {
     use zakuro_fs::testing::ncch;
@@ -167,6 +221,16 @@ fn validates_dump_before_import() {
         }
     }
     std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn check_code_rejects_missing_or_invalid_library() {
+    let dir = std::env::temp_dir();
+    let bad = dir.join(format!("uprising-bad-lib-{}.so", std::process::id()));
+    std::fs::write(&bad, b"not a shared library").unwrap();
+    assert_eq!(inspect_library(&bad), Err(7));
+    assert_eq!(inspect_library(&dir.join("uprising-nonexistent-lib.so")), Err(7));
+    let _ = std::fs::remove_file(bad);
 }
 
 #[test]

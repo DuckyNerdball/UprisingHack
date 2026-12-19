@@ -6,7 +6,17 @@ decrypted USA, European, Japanese or homuhomu Undub dump (3DS, CIA or
 CXI, up to 4 GiB). Check the edition shown after import. Allow space for a
 private copy alongside any previous import. The default APK checks the title
 ID and RomFS and prepares the process without executing game code.
-Choose **Start preview** to start a fresh session. Back ends
+To run precompiled code in the standard APK without baking game code into
+the package, export an ARM64 library on desktop with:
+
+```sh
+UprisingHack --export-android /path/to/dump.3ds --output UprisingHack-arm64.so
+```
+
+This embeds the dump's SHA-256 inside the `.so` (using `ANDROID_NDK_HOME` if
+set, or desktop's Zig / Clang+LLD with no NDK required). Copy the `.so` to
+your phone and choose **Import compiled code (.so)** after importing the
+matching dump. Choose **Start preview** to start a fresh session. Back ends
 the preview.
 
 ### Controls

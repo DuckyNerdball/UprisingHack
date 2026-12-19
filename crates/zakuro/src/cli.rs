@@ -30,6 +30,10 @@ pub struct Options {
     pub menu_editor: bool,
     /// recompile the game w/o a window and quit, printing how far it is for RecompLauncher's setup step
     pub recompile: bool,
+    /// cross-compile the game into an Android ARM64 .so for import into the Android app
+    pub export_android: bool,
+    /// output path for --export-android (default: <rom_stem>-android-arm64.so beside the ROM)
+    pub output: Option<String>,
     /// start in full screen, like F11
     pub fullscreen: bool,
     /// where the window opens, so full screen lands on that screen
@@ -79,6 +83,10 @@ options:
   --recompile                      recompile the game without a window and
                                    quit, printing progress lines (downloads
                                    the managed compiler first if needed)
+  --export-android                 compile the game into an Android ARM64 .so
+                                   to import into the Android app (no NDK
+                                   required if Zig or Clang+LLD is available)
+  --output <file>                  output path for --export-android
   --fullscreen                     start in full screen
   --at <x,y>                       open the window there, so full screen is on that screen
   --focus-pad                      controllers only play while the window is in front
@@ -113,6 +121,8 @@ pub fn parse() -> Result<Options, String> {
         mute: false,
         menu_editor: false,
         recompile: false,
+        export_android: false,
+        output: None,
         fullscreen: false,
         at: None,
         focus_pad: false,
@@ -165,6 +175,10 @@ pub fn parse() -> Result<Options, String> {
             "--mute" => options.mute = true,
             "--menu-editor" => options.menu_editor = true,
             "--recompile" => options.recompile = true,
+            "--export-android" => options.export_android = true,
+            "--output" => {
+                options.output = Some(args.next().ok_or("--output needs a path")?);
+            }
             "--fullscreen" => options.fullscreen = true,
             "--focus-pad" => options.focus_pad = true,
             "--state-save" => options.state_save = Some(args.next().ok_or("--state-save needs a file")?),
@@ -199,6 +213,10 @@ pub fn parse() -> Result<Options, String> {
     if options.recompile && options.rom.is_none() {
         print!("{USAGE}");
         return Err("--recompile needs a game".to_owned());
+    }
+    if options.export_android && options.rom.is_none() {
+        print!("{USAGE}");
+        return Err("--export-android needs a game".to_owned());
     }
     Ok(options)
 }

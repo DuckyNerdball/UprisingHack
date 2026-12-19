@@ -487,7 +487,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     // runs that don't open the Setup Screen never ask, and leave UserData w/o settings.toml so the window still comes
     app_dir::keep_code_and_caches_here();
     let fresh = move_data::fresh_portable();
-    let quiet = options.headless.is_some() || options.test_pattern || options.rom.is_some() || options.recompile;
+    let quiet = options.headless.is_some() || options.test_pattern || options.rom.is_some() || options.recompile || options.export_android;
     let offer = fresh
         .filter(|_| !quiet)
         .and_then(|root| Some(menus::MoveData::new(move_data::Plan::find(&move_data::Places::of_system())?, root.to_path_buf())));
@@ -518,6 +518,20 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             Ok(()) => std::process::exit(0),
             Err(error) => {
                 eprintln!("UprisingHack could not recompile {rom}: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // Cross-compile an Android ARM64 .so for import into the Android app
+    if let (true, Some(rom)) = (options.export_android, &options.rom) {
+        let output = options.output.as_deref().map(Path::new);
+        match recompile::export_android(Path::new(rom), output, data_dir.as_deref()) {
+            Ok(path) => {
+                println!("Exported Android ARM64 library: {}", path.display());
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("UprisingHack could not export Android library for {rom}: {error}");
                 std::process::exit(1);
             }
         }

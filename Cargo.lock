@@ -3958,6 +3958,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 name = "uprising-android"
 version = "0.5.0"
 dependencies = [
+ "libloading",
  "log",
  "raw-window-handle",
  "recomp3ds",
