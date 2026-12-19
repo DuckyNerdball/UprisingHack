@@ -580,6 +580,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             menus
         },
         jobs: Vec::new(),
+        android_export: None,
         waiting: Vec::new(),
         compiler_check: None,
         compiler_choice: CompilerChoice::Ask,
@@ -968,6 +969,8 @@ struct App {
     library: Library,
     menus: Menus,
     jobs: Vec<Job>,
+    /// active or recently finished Android ARM64 `.so` export
+    android_export: Option<recompile::AndroidExportJob>,
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
@@ -3215,6 +3218,38 @@ impl App {
                     self.choose_dump(path, true);
                 }
             }
+            Action::ExportAndroid => {
+                if self.android_export.as_ref().is_some_and(|job| !job.stage().finished()) {
+                    return;
+                }
+                let Some(rom) = self.settings.dump.clone() else {
+                    self.menus.message = Some("Choose your Kid Icarus: Uprising dump first.".to_owned());
+                    return;
+                };
+                let stem = rom
+                    .file_stem()
+                    .map_or_else(|| "UprisingHack".to_owned(), |s| s.to_string_lossy().into_owned());
+                let picked = rfd::FileDialog::new()
+                    .set_title("Save Android ARM64 library (.so)")
+                    .add_filter("Android shared library", &["so"])
+                    .set_file_name(format!("{stem}-android-arm64.so"))
+                    .save_file();
+                if let Some(output) = picked {
+                    self.android_export = Some(recompile::AndroidExportJob::start(
+                        rom,
+                        output,
+                        self.data_dir.clone(),
+                    ));
+                }
+            }
+            Action::CancelAndroidExport => {
+                if let Some(job) = &self.android_export {
+                    job.cancel();
+                }
+            }
+            Action::CloseAndroidExport => {
+                self.android_export = None;
+            }
             Action::Recompile(games) => self.recompile(games, CompilerChoice::Ask),
             Action::DownloadCompiler(games) => self.recompile(games, CompilerChoice::Download),
             Action::KeepCompiler(games) => self.recompile(games, CompilerChoice::Keep),
@@ -4116,7 +4151,13 @@ impl App {
                 .unwrap_or_default();
             (mem, gpu, partitions)
         });
-        let (menus, settings, jobs, waiting) = (&mut self.menus, &mut self.settings, &self.jobs, &self.waiting);
+        let (menus, settings, jobs, waiting, android_export) = (
+            &mut self.menus,
+            &mut self.settings,
+            &self.jobs,
+            &self.waiting,
+            self.android_export.as_ref(),
+        );
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
@@ -4161,6 +4202,7 @@ impl App {
                 actions.extend(menus.keyboard(ui.ctx(), request));
             }
             actions.extend(menus.compiler_offer(ui.ctx(), settings));
+            actions.extend(menus.android_export(ui.ctx(), android_export));
             menus.message(ui.ctx());
             if let Some(icon) = idol_icon { ui.ctx().set_cursor_icon(icon); }
         });

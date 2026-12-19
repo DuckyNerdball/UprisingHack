@@ -455,9 +455,117 @@ impl AndroidCompiler {
     }
 }
 
+/// Live state of an asynchronous Android ARM64 `.so` export started from the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AndroidExportStage {
+    Downloading(f32),
+    Generating(String),
+    Compiling { done: usize, total: usize },
+    Linking,
+    Done(PathBuf),
+    Failed(String),
+}
+
+impl AndroidExportStage {
+    pub fn finished(&self) -> bool {
+        matches!(self, Self::Done(_) | Self::Failed(_))
+    }
+
+    pub fn fraction(&self) -> f32 {
+        match self {
+            Self::Downloading(f) => *f,
+            Self::Generating(_) => 0.05,
+            Self::Compiling { done, total } => 0.05 + 0.90 * *done as f32 / (*total).max(1) as f32,
+            Self::Linking => 0.96,
+            Self::Done(_) | Self::Failed(_) => 1.0,
+        }
+    }
+}
+
+struct AndroidExportState {
+    stage: AndroidExportStage,
+    finished_at: Option<Instant>,
+}
+
+pub struct AndroidExportJob {
+    started: Instant,
+    state: Arc<Mutex<AndroidExportState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl AndroidExportJob {
+    pub fn start(rom: PathBuf, output: PathBuf, data_dir: Option<PathBuf>) -> Self {
+        let state = Arc::new(Mutex::new(AndroidExportState {
+            stage: AndroidExportStage::Generating("Preparing".to_owned()),
+            finished_at: None,
+        }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = state.clone();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let update = |stage: AndroidExportStage| {
+                if let Ok(mut guard) = progress.lock() {
+                    guard.stage = stage;
+                }
+            };
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                export_android_inner(&rom, Some(&output), data_dir.as_deref(), &stop, &update)
+            }));
+            let final_stage = match result {
+                Ok(Ok(path)) => AndroidExportStage::Done(path),
+                Ok(Err(error)) => AndroidExportStage::Failed(error),
+                Err(_) => AndroidExportStage::Failed("Android export panicked".to_owned()),
+            };
+            if let Ok(mut guard) = progress.lock() {
+                guard.stage = final_stage;
+                guard.finished_at = Some(Instant::now());
+            }
+        });
+        Self { started: Instant::now(), state, cancel }
+    }
+
+    pub fn stage(&self) -> AndroidExportStage {
+        self.state
+            .lock()
+            .map(|s| s.stage.clone())
+            .unwrap_or_else(|_| AndroidExportStage::Failed("lost track".to_owned()))
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        let finished = self.state.lock().ok().and_then(|s| s.finished_at);
+        finished.unwrap_or_else(Instant::now) - self.started
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Cross-compiles a decrypted 3DS game dump into a standalone Android ARM64 `.so`
 /// with the dump's SHA-256 embedded in `uprising_dump_sha256` for verification by the Android app.
 pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let cancel = AtomicBool::new(false);
+    export_android_inner(rom, output, data_dir, &cancel, &|stage| {
+        let line = match &stage {
+            AndroidExportStage::Downloading(f) => format!("progress {:.3} Downloading compiler, {:.0}%", stage.fraction(), f * 100.0),
+            AndroidExportStage::Generating(desc) => format!("progress {:.3} Finding the code ({desc})", stage.fraction()),
+            AndroidExportStage::Compiling { done, total } => format!("progress {:.3} Compiling {done} of {total}", stage.fraction()),
+            AndroidExportStage::Linking => format!("progress {:.3} Linking Android ARM64 library", stage.fraction()),
+            AndroidExportStage::Done(path) => format!("progress 1.000 Exported {}", path.display()),
+            AndroidExportStage::Failed(_) => return,
+        };
+        println!("{line}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    })
+}
+
+fn export_android_inner(
+    rom: &Path,
+    output: Option<&Path>,
+    data_dir: Option<&Path>,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(AndroidExportStage) + Sync),
+) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
 
     let readable = zakuro_fs::z3ds::readable(rom)
@@ -483,9 +591,11 @@ pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>
             if let Some(tools_dir) = tools.as_deref().filter(|_| {
                 crate::compiler::download_size().is_some() && crate::compiler::can_download()
             }) {
-                println!("progress 0.000 Downloading compiler for Android export");
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-                crate::compiler::download(tools_dir, &|_| {}, &AtomicBool::new(false))?;
+                progress(AndroidExportStage::Downloading(0.0));
+                crate::compiler::download(tools_dir, &|f| progress(AndroidExportStage::Downloading(f)), cancel)?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("cancelled".to_owned());
+                }
                 AndroidCompiler::find(Some(tools_dir))
                     .ok_or_else(|| "downloaded compiler could not target Android ARM64".to_owned())?
             } else {
@@ -496,8 +606,7 @@ pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>
         }
     };
     log::info!("exporting Android ARM64 library with {}", toolchain.describe());
-    println!("progress 0.050 Finding the code ({})", toolchain.describe());
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    progress(AndroidExportStage::Generating(toolchain.describe()));
 
     let work_root = data_dir
         .map(|d| d.join("android-export"))
@@ -528,6 +637,9 @@ pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>
         mods,
         &|_| {},
     )?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".to_owned());
+    }
 
     // Embed the dump's SHA-256 directly in the .so so Android only needs one file on import.
     let meta_source = format!(
@@ -559,16 +671,16 @@ pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>
         &generated.dir,
         &sources,
         &|done, total| {
-            let frac = 0.05 + 0.90 * done as f32 / total.max(1) as f32;
-            println!("progress {frac:.3} Compiling {done} of {total}");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            true
+            progress(AndroidExportStage::Compiling { done, total });
+            !cancel.load(Ordering::Relaxed)
         },
         Pace::Full,
     )?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".to_owned());
+    }
 
-    println!("progress 0.960 Linking Android ARM64 library");
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    progress(AndroidExportStage::Linking);
     toolchain.link(&objects, &work_root, &output)?;
 
     // Confirm the dump was not modified mid-export.
@@ -580,8 +692,7 @@ pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>
         return Err("input dump changed during Android export".to_owned());
     }
 
-    println!("progress 1.000 Exported {}", output.display());
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    progress(AndroidExportStage::Done(output.clone()));
     Ok(output)
 }
 

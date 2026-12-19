@@ -266,6 +266,14 @@ impl Menus {
                                         if ui.link("Choose another dump…").clicked() {
                                             actions.push(Action::ChooseDump);
                                         }
+                                        ui.label(RichText::new("·").color(SOFT));
+                                        if ui
+                                            .link("Export for Android…")
+                                            .on_hover_text("Compile an Android ARM64 .so from your dump to import into the Android app.")
+                                            .clicked()
+                                        {
+                                            actions.push(Action::ExportAndroid);
+                                        }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui
                                                 .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")

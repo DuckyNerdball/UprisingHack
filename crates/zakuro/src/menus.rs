@@ -70,6 +70,12 @@ pub enum Action {
     Play(PathBuf),
     /// pick the Kid Icarus dump to remember and boot
     ChooseDump,
+    /// cross-compile the remembered dump into an Android ARM64 .so
+    ExportAndroid,
+    /// cancel the in-progress Android ARM64 export
+    CancelAndroidExport,
+    /// dismiss the finished Android ARM64 export dialog
+    CloseAndroidExport,
     /// copy the data the Move Data Window found into UserData
     MoveData,
     /// stop that copy, leaving everything as it was
@@ -2297,6 +2303,14 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
         if ui.button("Choose…").clicked() {
             actions.push(Action::ChooseDump);
         }
+        if settings.dump.is_some()
+            && ui
+                .button("Export for Android…")
+                .on_hover_text("Compile an Android ARM64 .so from your dump to import into the Android app.")
+                .clicked()
+        {
+            actions.push(Action::ExportAndroid);
+        }
     });
     ui.checkbox(&mut settings.recompile_on_startup, "Automatically recompile on startup")
         .on_hover_text("When off, startup uses a compatible build or opens the Setup Screen, where you can recompile manually.");
@@ -2662,6 +2676,71 @@ impl Menus {
                 });
             });
         actions
+    }
+
+    /// shows live progress while exporting an Android ARM64 `.so`
+    pub fn android_export(
+        &mut self,
+        ctx: &egui::Context,
+        job: Option<&crate::recompile::AndroidExportJob>,
+    ) -> Option<Action> {
+        let job = job?;
+        let stage = job.stage();
+        let elapsed = job.elapsed().as_secs();
+        let mut action = None;
+        egui::Window::new("Export for Android")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(360.0);
+                match &stage {
+                    crate::recompile::AndroidExportStage::Done(path) => {
+                        ui.label("Android ARM64 library exported.");
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(path.display().to_string()).monospace());
+                        ui.add_space(6.0);
+                        ui.label("Copy this .so file to your phone and tap \"Import compiled code (.so)\" in the Android app.");
+                        ui.add_space(8.0);
+                        if ui.button("OK").clicked() {
+                            action = Some(Action::CloseAndroidExport);
+                        }
+                    }
+                    crate::recompile::AndroidExportStage::Failed(error) => {
+                        ui.label(RichText::new("Android export failed").strong().color(look::PROBLEM));
+                        ui.add_space(4.0);
+                        ui.label(error.as_str());
+                        ui.add_space(8.0);
+                        if ui.button("OK").clicked() {
+                            action = Some(Action::CloseAndroidExport);
+                        }
+                    }
+                    _ => {
+                        let text = match &stage {
+                            crate::recompile::AndroidExportStage::Downloading(f) => {
+                                format!("Downloading compiler, {:.0}%", f * 100.0)
+                            }
+                            crate::recompile::AndroidExportStage::Generating(desc) => {
+                                format!("Finding the game's code ({desc})")
+                            }
+                            crate::recompile::AndroidExportStage::Compiling { done, total } => {
+                                format!("Compiling {done} of {total}")
+                            }
+                            crate::recompile::AndroidExportStage::Linking => {
+                                "Linking Android ARM64 library".to_owned()
+                            }
+                            _ => String::new(),
+                        };
+                        let label = format!("{text} · {}:{:02}", elapsed / 60, elapsed % 60);
+                        look::progress(ui, stage.fraction(), &label);
+                        ui.add_space(8.0);
+                        if ui.button("Cancel").clicked() {
+                            action = Some(Action::CancelAndroidExport);
+                        }
+                    }
+                }
+            });
+        action
     }
 
     pub fn message(&mut self, ctx: &egui::Context) {
