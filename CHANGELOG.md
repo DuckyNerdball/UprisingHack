@@ -35,6 +35,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Hades now appears after Continue in Chapter 25 at high refresh rates.
+
 - Fixed garbled row labels in Solo Pause → Options / HUD on the first visit when opening a sub-page overwrote custom title boxes in the native font atlas. (#140)
 - Fixed emulator memory-mapping edge cases and shared-memory leaks that could cause crashes or gradual memory exhaustion over long sessions. (#140)
 

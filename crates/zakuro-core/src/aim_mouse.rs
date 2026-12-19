@@ -121,7 +121,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 214] = [
+pub const PLACES: [u32; 216] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -238,6 +238,7 @@ pub const PLACES: [u32; 214] = [
     variable_step::PLACES[0], variable_step::PLACES[1], variable_step::PLACES[2], variable_step::PLACES[3],
     variable_step::PLACES[4], variable_step::PLACES[5], variable_step::PLACES[6], variable_step::PLACES[7],
     variable_step::PLACES[8], variable_step::PLACES[9], variable_step::PLACES[10], variable_step::PLACES[11],
+    variable_step::PLACES[12], variable_step::PLACES[13],
     generated_rows::BODY_FOUND, generated_rows::REDRAWN,
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],

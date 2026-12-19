@@ -78,8 +78,15 @@ pub(crate) const SIXTY_FPS_HOOKS: [u32; 5] = [
     0x0057_A98C,
 ];
 
+// Continue sets the suppression flag after the first script dispatch.
+// Short steps can split that dispatch across multiple updates.
+const CHECKPOINT_SET: u32 = 0x006E_28CC;
+const EVENT_FILTER: u32 = 0x0075_6ED8;
+
 /// All hook sites owned by variable_step, for `aim_mouse::PLACES`.
-pub(crate) const PLACES: [u32; 12] = [
+pub(crate) const PLACES: [u32; 14] = [
+    CHECKPOINT_SET,
+    EVENT_FILTER,
     UPDATES,
     STEP,
     SECONDS,
@@ -225,6 +232,8 @@ pub struct VariableStep {
     pub(crate) used: Option<u64>,
     /// the step the coming update covers, in console frames
     pub(crate) step: f32,
+    /// Portion of the initial checkpoint dispatch still open, measured in 60 Hz frames.
+    pub(crate) checkpoint_remaining: f32,
     /// the vblank the seconds after the last present ran up to
     pub(crate) seconds_used: Option<u64>,
     /// whether it wrote the 60 FPS patch's words, to put back when it goes off
@@ -239,6 +248,7 @@ impl VariableStep {
     /// clears transient per-session timing state after loading a save state.
     pub(crate) fn reset_for_load(&mut self) {
         self.used = None;
+        self.checkpoint_remaining = 0.0;
         self.seconds_used = None;
         self.passive_items.clear();
         self.item_dt_restore = None;
@@ -282,7 +292,20 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
 /// dispatches a USA hook address for variable_step.
 pub(crate) fn apply_usa(system: &mut System, pc: u32) {
     match pc {
-        0x0048_A7E4 | 0x0048_A7EC | 0x0091_041C | 0x0082_8E8C | 0x0057_A98C => apply_sixty_fps(system, pc),
+        // The first dispatch precedes this store. Keep the rest of its two-frame
+        // interval eligible, even if loading and gameplay took different steps.
+        // Leave the manager flag intact for other users and later events.
+        CHECKPOINT_SET => {
+            if let Some(state) = &mut system.variable_step {
+                state.checkpoint_remaining = 2.0;
+            }
+        }
+        // cmp r0, #0 after reading the suppression flag at manager + 0xac4.
+        EVENT_FILTER => {
+            if system.variable_step.as_ref().is_some_and(|s| s.checkpoint_remaining > 0.0) {
+                system.cpu.regs[0] = 0;
+            }
+        }
         UPDATES => count_updates(system),
         STEP => set_step(system),
         SECONDS => set_seconds(system),
@@ -301,11 +324,11 @@ pub(crate) fn apply_usa(system: &mut System, pc: u32) {
 
 /// runs the 5 patched instructions of the 60 FPS patch natively inside recompiled code
 /// when `variable_step` wrote the patch (so those functions stay recompiled).
-fn apply_sixty_fps(system: &mut System, pc: u32) {
+pub(crate) fn apply_sixty_fps(system: &mut System, address: u32) {
     if !system.variable_step.as_ref().is_some_and(|state| state.wrote_sixty_fps) {
         return;
     }
-    match pc {
+    match region::usa(system, address) {
         // mov r0, #60
         0x0048_A7E4 => system.cpu.regs[0] = 60,
         // mov r0, #1
@@ -556,6 +579,7 @@ pub(super) fn count_updates(system: &mut System) {
     // began it, the step was a refresh late, and motion juddered whenever refreshes changed length
     let vblank = shown_at(system);
     let Some(state) = &mut system.variable_step else { return };
+    state.checkpoint_remaining = (state.checkpoint_remaining - state.step).max(0.0);
     state.step = frames_between(state.used, vblank);
     state.used = Some(vblank);
     system.cpu.regs[6] = 1;
@@ -597,6 +621,43 @@ mod tests {
             system.memory.write_bytes(word.0, &words(word).to_le_bytes());
         }
         system
+    }
+
+    #[test]
+    fn checkpoint_events_share_the_first_console_update_only() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_variable_step(true);
+        for hz in [60, 90, 120, 144, 240] {
+            let period = CYCLES_PER_FRAME * 60 / hz;
+            let state = system.variable_step.as_mut().unwrap();
+            state.used = Some(0);
+            state.step = frames_between(Some(0), 2 * period);
+            apply_usa(&mut system, CHECKPOINT_SET);
+            for n in 1..=10 {
+                system.next_frame_boundary = period * n;
+                count_updates(&mut system);
+                system.cpu.regs[0] = 1;
+                apply_usa(&mut system, EVENT_FILTER);
+                assert_eq!(system.cpu.regs[0], u32::from((n + 1) * period >= 2 * CYCLES_PER_FRAME), "{hz} Hz at {n}");
+                assert_eq!(system.variable_step.as_ref().unwrap().step, frames_between(Some(0), period));
+            }
+        }
+        apply_usa(&mut system, CHECKPOINT_SET);
+        system.variable_step.as_mut().unwrap().reset_for_load();
+        system.cpu.regs[0] = 1;
+        apply_usa(&mut system, EVENT_FILTER);
+        assert_eq!(system.cpu.regs[0], 1);
+    }
+
+    #[test]
+    fn interpreted_patch_does_not_skip_the_adjacent_update_hook() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_variable_step(true);
+        system.cpu.regs[15] = UPDATES - 4;
+        apply(&mut system, UPDATES - 4);
+        assert_eq!(system.cpu.regs[15], UPDATES - 4);
+        apply_sixty_fps(&mut system, UPDATES - 4);
+        assert_eq!(system.cpu.regs[15], UPDATES);
     }
 
     #[test]

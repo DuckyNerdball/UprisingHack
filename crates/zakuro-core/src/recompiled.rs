@@ -423,6 +423,9 @@ unsafe extern "C" fn hook(ctx: *mut Context, address: u32) {
         let system = &mut *machine.system;
         load(ctx, &mut system.cpu);
         system.cpu.regs[15] = address;
+        // Only native code needs to emulate patched instructions. The interpreter
+        // reads the patched word and must visit the hook immediately after it.
+        crate::aim_mouse::variable_step::apply_sixty_fps(system, address);
         if system.aim_mouse.is_some() {
             let start = system.host_timings.as_ref().map(|_| std::time::Instant::now());
             crate::aim_mouse::apply(system, address);

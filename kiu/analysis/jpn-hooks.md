@@ -27,6 +27,8 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x004E375C | 0x004E3654 | 17/17 | in | code | AIR_RETURN | `crates/zakuro-core/src/aim_mouse/dodge.rs:11` |
 | 0x004E3AE4 | 0x004E39DC | 17/17 | in | code | AIR_INPUT | `crates/zakuro-core/src/aim_mouse/dodge.rs:9` |
 | 0x0060FEF0 | 0x0060FDF0 | 17/17 | in | code | LAND_FLICK | `crates/zakuro-core/src/aim_mouse/dodge.rs:8` |
+| 0x006E28CC | 0x006E27CC | 15/17 | exact words | code | CHECKPOINT_SET | `crates/zakuro-core/src/aim_mouse/variable_step.rs` |
+| 0x00756ED8 | 0x00756D50 | 16/17 | exact words | code | EVENT_FILTER | `crates/zakuro-core/src/aim_mouse/variable_step.rs` |
 | 0x00A150F4 | 0x00A1509C | 9/17, misses explained | in | code | DRAW_QUIT | `crates/zakuro-core/src/aim_mouse.rs:1384` (+1) |
 | 0x00A18440 | 0x00A1852C | 17/17 | in | code | QUIT_SITE | `crates/zakuro-core/src/aim_mouse.rs:1382` (+1) |
 | --- | --- | --- | --- | --- | --- | --- |
