@@ -2750,7 +2750,7 @@ impl App {
     /// toggled is saved, and otherwise the Rows show what the settings say
     fn sync_row_settings(&mut self) {
         let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
-        let mut changed = false;
+        let (mut changed, mut apply) = (false, false);
         if let Some(enabled) = mouse.take_changed_flick_to_dash() {
             if self.settings.pc.movement.flick_to_dash != enabled {
                 self.settings.pc.movement.flick_to_dash = enabled;
@@ -2784,6 +2784,46 @@ impl App {
                         changed = true;
                     }
                 }
+                let movement = &mut self.settings.pc.movement;
+                let aim = &mut self.settings.pc.aim;
+                for (setting, row) in [
+                    (&mut movement.walk_by_default, rows.walk_by_default), (&mut aim.mouse_invert_x, rows.mouse_invert_x),
+                    (&mut aim.mouse_invert_y, rows.mouse_invert_y), (&mut aim.stick_invert_y, rows.stick_invert_y),
+                    (&mut aim.gyro_invert_y, rows.gyro_invert_y),
+                ] {
+                    if *setting != row {
+                        *setting = row;
+                        changed = true;
+                    }
+                }
+                // the Rows that change the window or the sound put the
+                // settings to use as the app's own window does
+                if self.settings.mute != rows.mute {
+                    self.settings.mute = rows.mute;
+                    apply = true;
+                }
+                if self.settings.high_refresh_mode != rows.high_refresh {
+                    self.settings.high_refresh_mode = rows.high_refresh;
+                    apply = true;
+                }
+                if self.settings.dual_screen != rows.dual_screen {
+                    self.settings.dual_screen = rows.dual_screen;
+                    self.settings.layout = match (rows.dual_screen, self.settings.layout) {
+                        (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+                        (false, _) => Screens::TopOnly,
+                        (true, both) => both,
+                    };
+                    apply = true;
+                }
+                if self.active.integer_scale != rows.integer_scale {
+                    // this game's own Integer Scale, when it has one
+                    let own = self.program_id().and_then(|id| self.settings.per_game.get_mut(&settings::game_key(id)));
+                    match own.and_then(|own| own.integer_scale.as_mut()) {
+                        Some(own) => *own = rows.integer_scale,
+                        None => self.settings.integer_scale = rows.integer_scale,
+                    }
+                    apply = true;
+                }
             }
             None => {
                 mouse.row_settings.show_fps = self.settings.show_fps;
@@ -2799,9 +2839,23 @@ impl App {
                 mouse.row_settings.special_orb = shown.show_special_orb;
                 mouse.row_settings.powers = shown.show_powers;
                 mouse.row_settings.hearts = shown.show_hearts;
+                let (aim, movement) = (&self.settings.pc.aim, &self.settings.pc.movement);
+                mouse.row_settings.walk_by_default = movement.walk_by_default;
+                mouse.row_settings.mouse_invert_x = aim.mouse_invert_x;
+                mouse.row_settings.mouse_invert_y = aim.mouse_invert_y;
+                mouse.row_settings.stick_invert_y = aim.stick_invert_y;
+                mouse.row_settings.gyro_invert_y = aim.gyro_invert_y;
+                mouse.row_settings.mute = self.settings.mute;
+                mouse.row_settings.high_refresh = self.settings.high_refresh_mode;
+                mouse.row_settings.dual_screen = self.settings.dual_screen;
+                mouse.row_settings.integer_scale = self.active.integer_scale;
             }
         }
-        if changed { self.save_settings(); }
+        if apply {
+            self.apply_settings();
+        } else if changed {
+            self.save_settings();
+        }
     }
 
     fn sync_scripted_layout(&mut self) {

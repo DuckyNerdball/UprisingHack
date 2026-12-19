@@ -185,6 +185,18 @@ pub struct RowSettings {
     pub special_orb: bool,
     pub powers: bool,
     pub hearts: bool,
+    /// the Solo pause menu's PC rows, each as its setting says: Walk by
+    /// default, the aim inversions, the PC's mute and the window's
+    /// Dual Screen, Integer Scale and High Refresh Mode
+    pub walk_by_default: bool,
+    pub mouse_invert_x: bool,
+    pub mouse_invert_y: bool,
+    pub stick_invert_y: bool,
+    pub gyro_invert_y: bool,
+    pub mute: bool,
+    pub dual_screen: bool,
+    pub integer_scale: bool,
+    pub high_refresh: bool,
 }
 
 impl Default for RowSettings {
@@ -194,6 +206,8 @@ impl Default for RowSettings {
         RowSettings {
             show_fps: false, motion_control: false, health: true, score: true, battery: false, wifi: true, view: true, autosave: true,
             portraits: true, special_orb: true, powers: true, hearts: true,
+            walk_by_default: false, mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false,
+            mute: false, dual_screen: false, integer_scale: false, high_refresh: false,
         }
     }
 }
@@ -214,6 +228,15 @@ impl RowSettings {
             "specialorb" => self.special_orb,
             "powers" => self.powers,
             "hearts" => self.hearts,
+            "walk" => self.walk_by_default,
+            "mousex" => self.mouse_invert_x,
+            "mousey" => self.mouse_invert_y,
+            "sticky" => self.stick_invert_y,
+            "gyroy" => self.gyro_invert_y,
+            "mute" => self.mute,
+            "dualscreen" => self.dual_screen,
+            "integer" => self.integer_scale,
+            "highrefresh" => self.high_refresh,
             _ => return None,
         })
     }
@@ -232,6 +255,15 @@ impl RowSettings {
             "specialorb" => &mut self.special_orb,
             "powers" => &mut self.powers,
             "hearts" => &mut self.hearts,
+            "walk" => &mut self.walk_by_default,
+            "mousex" => &mut self.mouse_invert_x,
+            "mousey" => &mut self.mouse_invert_y,
+            "sticky" => &mut self.stick_invert_y,
+            "gyroy" => &mut self.gyro_invert_y,
+            "mute" => &mut self.mute,
+            "dualscreen" => &mut self.dual_screen,
+            "integer" => &mut self.integer_scale,
+            "highrefresh" => &mut self.high_refresh,
             _ => return,
         };
         *value = on;
