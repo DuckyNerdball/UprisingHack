@@ -187,7 +187,7 @@ pub struct RowSettings {
     pub hearts: bool,
     /// the Solo pause menu's PC rows, each as its setting says: Walk by
     /// default, the aim inversions, the PC's mute and the window's
-    /// Dual Screen, Integer Scale and High Refresh Mode
+    /// Dual Screen and Integer Scale
     pub walk_by_default: bool,
     pub mouse_invert_x: bool,
     pub mouse_invert_y: bool,
@@ -196,7 +196,6 @@ pub struct RowSettings {
     pub mute: bool,
     pub dual_screen: bool,
     pub integer_scale: bool,
-    pub high_refresh: bool,
 }
 
 impl Default for RowSettings {
@@ -207,7 +206,7 @@ impl Default for RowSettings {
             show_fps: false, motion_control: false, health: true, score: true, battery: false, wifi: true, view: true, autosave: true,
             portraits: true, special_orb: true, powers: true, hearts: true,
             walk_by_default: false, mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false,
-            mute: false, dual_screen: false, integer_scale: false, high_refresh: false,
+            mute: false, dual_screen: false, integer_scale: false,
         }
     }
 }
@@ -236,7 +235,6 @@ impl RowSettings {
             "mute" => self.mute,
             "dualscreen" => self.dual_screen,
             "integer" => self.integer_scale,
-            "highrefresh" => self.high_refresh,
             _ => return None,
         })
     }
@@ -263,7 +261,6 @@ impl RowSettings {
             "mute" => &mut self.mute,
             "dualscreen" => &mut self.dual_screen,
             "integer" => &mut self.integer_scale,
-            "highrefresh" => &mut self.high_refresh,
             _ => return,
         };
         *value = on;

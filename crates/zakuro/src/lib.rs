@@ -2802,10 +2802,6 @@ impl App {
                     self.settings.mute = rows.mute;
                     apply = true;
                 }
-                if self.settings.high_refresh_mode != rows.high_refresh {
-                    self.settings.high_refresh_mode = rows.high_refresh;
-                    apply = true;
-                }
                 if self.settings.dual_screen != rows.dual_screen {
                     self.settings.dual_screen = rows.dual_screen;
                     self.settings.layout = match (rows.dual_screen, self.settings.layout) {
@@ -2846,7 +2842,6 @@ impl App {
                 mouse.row_settings.stick_invert_y = aim.stick_invert_y;
                 mouse.row_settings.gyro_invert_y = aim.gyro_invert_y;
                 mouse.row_settings.mute = self.settings.mute;
-                mouse.row_settings.high_refresh = self.settings.high_refresh_mode;
                 mouse.row_settings.dual_screen = self.settings.dual_screen;
                 mouse.row_settings.integer_scale = self.active.integer_scale;
             }

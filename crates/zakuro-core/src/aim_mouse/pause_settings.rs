@@ -216,10 +216,6 @@ impl Page {
                     action: Action::Toggle("integer"),
                 },
                 Row {
-                    title: "High Refresh Mode",
-                    action: Action::Toggle("highrefresh"),
-                },
-                Row {
                     title: "Mute",
                     action: Action::Toggle("mute"),
                 },
@@ -1209,7 +1205,7 @@ mod tests {
             show_fps: false, motion_control: false, health: false, score: false, battery: false, wifi: false, view: false,
             autosave: false, portraits: false, special_orb: false, powers: false, hearts: false, walk_by_default: false,
             mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false, mute: false,
-            dual_screen: false, integer_scale: false, high_refresh: false,
+            dual_screen: false, integer_scale: false,
         });
         assert!(Page::System.rows().iter().all(|row| matches!(row.action, Action::Toggle(_))));
     }
