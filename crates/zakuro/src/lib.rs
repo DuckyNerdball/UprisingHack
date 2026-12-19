@@ -4160,7 +4160,7 @@ impl App {
             if let Some(request) = &keyboard {
                 actions.extend(menus.keyboard(ui.ctx(), request));
             }
-            actions.extend(menus.compiler_offer(ui.ctx()));
+            actions.extend(menus.compiler_offer(ui.ctx(), settings));
             menus.message(ui.ctx());
             if let Some(icon) = idol_icon { ui.ctx().set_cursor_icon(icon); }
         });

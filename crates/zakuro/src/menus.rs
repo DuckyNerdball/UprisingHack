@@ -2619,11 +2619,11 @@ impl Menus {
     }
 
     /// asks whether to download a compiler, since there's none to recompile w/, or only a slower one
-    pub fn compiler_offer(&mut self, ctx: &egui::Context) -> Option<Action> {
-        let (games, instead) = self.compiler_offer.clone()?;
+    pub fn compiler_offer(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {
+        let Some((games, instead)) = self.compiler_offer.clone() else { return Vec::new() };
         let compiler = crate::compiler::download_name();
         let size = crate::compiler::download_size().map_or_else(String::new, |size| format!(" ({} MB download)", size / 1_000_000));
-        let mut action = None;
+        let mut actions = Vec::new();
         egui::Window::new("Recompile")
             .collapsible(false)
             .resizable(false)
@@ -2637,15 +2637,22 @@ impl Menus {
                         "UprisingHack can download {compiler}{size} into its own tools folder to recompile the game."
                     )),
                 };
+                if ui
+                    .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
+                    .on_hover_text("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.")
+                    .changed()
+                {
+                    actions.push(Action::Settings);
+                }
                 ui.horizontal(|ui| {
                     let download = if instead.is_some() { format!("Download {compiler} and recompile") } else { "Download it and recompile".to_owned() };
                     if ui.button(download).clicked() {
-                        action = Some(Action::DownloadCompiler(games.clone()));
+                        actions.push(Action::DownloadCompiler(games.clone()));
                         self.compiler_offer = None;
                     }
                     if let Some(found) = &instead {
                         if ui.button(format!("Use {found}")).clicked() {
-                            action = Some(Action::KeepCompiler(games));
+                            actions.push(Action::KeepCompiler(games));
                             self.compiler_offer = None;
                         }
                     }
@@ -2654,7 +2661,7 @@ impl Menus {
                     }
                 });
             });
-        action
+        actions
     }
 
     pub fn message(&mut self, ctx: &egui::Context) {
