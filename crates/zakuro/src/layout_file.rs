@@ -14,7 +14,30 @@ use zakuro_core::aim_mouse::{
     LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, Room, RuledLayers, ScaleMode,
 };
 
-use crate::menus::{EditorFolder, EditorName};
+/// a name the editor gave one Screen's layer, in place of the one the
+/// port lists it by.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EditorName {
+    pub screen: usize,
+    /// the layer's index, as the editor lists it.
+    pub part: usize,
+    pub name: String,
+}
+
+/// a named group of one Screen's editor layers. Linked, picking any member
+/// picks them all, so they move, scale and nudge together.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EditorFolder {
+    pub screen: usize,
+    pub name: String,
+    /// layer indices, as the editor lists them.
+    pub parts: Vec<usize>,
+    #[serde(default)]
+    pub linked: bool,
+    /// its members are left out of the list.
+    #[serde(default)]
+    pub collapsed: bool,
+}
 
 /// one Scripted Menu's layout: in the port's file all of it, in the data
 /// folder's only what was changed over the port's.

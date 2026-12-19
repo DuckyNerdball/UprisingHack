@@ -15,6 +15,7 @@ pub struct SharedDevice {
     pub(crate) queue: vk::Queue,
     /// does the device do logic ops, and count pipeline statistics
     pub(crate) logic_ops: bool,
+    pub(crate) push_descriptors: bool,
     pub(crate) statistics: bool,
     /// the blend state draws set as they go
     pub(crate) dynamic: crate::raster::hardware::Dynamic,

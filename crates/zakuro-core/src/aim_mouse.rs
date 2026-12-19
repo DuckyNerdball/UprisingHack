@@ -2570,6 +2570,12 @@ impl AimMouse {
         self.transform.real_frames_only(frame)
     }
 
+    /// the local player's aim controller, whose byte at +0x81 is set on the
+    /// ground, None before a battle has set it
+    pub fn local_aim(&self) -> Option<u32> {
+        self.local_aim
+    }
+
     /// whether a battle is being played, not paused, frame as for
     /// pause_menu_shown.
     pub fn in_battle(&self, frame: u64) -> bool {

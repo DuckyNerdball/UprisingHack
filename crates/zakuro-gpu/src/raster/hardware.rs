@@ -37,9 +37,11 @@ use crate::GpuMemory;
 use hasher::{QuickMap, QuickSet};
 
 mod hasher;
+mod descriptors;
 
 const SHADE_SPIRV: &[u8] = include_bytes!("../../shaders/shade.vert.spv");
 const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster.vert.spv");
+const PORTABLE_VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster-portable.vert.spv");
 const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
 const SPRITE_SPIRV: &[u8] = include_bytes!("../../shaders/sprite.geom.spv");
 /// raster.frag built w/ WRITES_DEPTH, for the draws whose depth the rasterizer can't work out
@@ -1197,6 +1199,7 @@ const WRITES_DEPTH: u32 = 4;
 /// up to a third of a second
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Dynamic {
+    depth_clamp: bool,
     /// blending on or off, its equation, and the color write mask
     pub(crate) blend: bool,
     /// the logic op on or off, and which
@@ -1568,7 +1571,7 @@ fn compile_pipeline(
     // depth comes from the fragment shader, what the CPU sends it was clipped already, what the GPU shades has z clipped to 0..w
     // the images run bottom up, so a triangle wound counterclockwise w/ y up is wound clockwise to Vulkan, which culls per draw
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
-        .depth_clamp_enable(key.vertex == VertexStage::Placed)
+        .depth_clamp_enable(dynamic.depth_clamp && key.vertex == VertexStage::Placed)
         .polygon_mode(vk::PolygonMode::FILL)
         .cull_mode(vk::CullModeFlags::NONE)
         .front_face(vk::FrontFace::CLOCKWISE)
@@ -1651,7 +1654,7 @@ pub struct Hardware {
     /// does the presenter share the device and show screens straight from the images the GPU turns them upright into
     direct: bool,
     device: ash::Device,
-    push: ash::khr::push_descriptor::Device,
+    descriptors: descriptors::Descriptors,
     queue: vk::Queue,
     allocator: Mutex<GpuAllocator>,
     atom_size: u64,
@@ -1823,8 +1826,11 @@ impl Hardware {
         let (logic_ops, statistics, mut dynamic) = (shared.logic_ops, shared.statistics, shared.dynamic);
         // safe bc the physical device came from this instance
         let properties = unsafe { instance.get_physical_device_properties(physical) };
+        #[cfg(not(target_os = "android"))]
         let name = properties.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let push = ash::khr::push_descriptor::Device::new(&instance, &device);
+        #[cfg(target_os = "android")]
+        let name = crate::instance::android_device(&instance, physical);
+        let descriptors = descriptors::Descriptors::new(&shared);
 
         // safe bc everything below is made from the device just created, w/ create infos that live as long as each call
         unsafe {
@@ -1870,7 +1876,7 @@ impl Hardware {
             let set_layout = device
                 .create_descriptor_set_layout(
                     &vk::DescriptorSetLayoutCreateInfo::default()
-                        .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
+                        .flags(descriptors.flags())
                         .bindings(&bindings),
                     None,
                 )
@@ -1885,7 +1891,7 @@ impl Hardware {
                     .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
                     .map_err(vk_error("create a shader module"))
             };
-            let vertex_shader = module(VERTEX_SPIRV)?;
+            let vertex_shader = module(if dynamic.depth_clamp { VERTEX_SPIRV } else { PORTABLE_VERTEX_SPIRV })?;
             let fragment_shader = module(FRAGMENT_SPIRV)?;
             let depth_fragment_shader = module(FRAGMENT_DEPTH_SPIRV)?;
             let shade_shader = module(SHADE_SPIRV)?;
@@ -1933,7 +1939,7 @@ impl Hardware {
                 _shared: shared,
                 direct,
                 device,
-                push,
+                descriptors,
                 queue,
                 allocator: Mutex::new(GpuAllocator::new(memory_types, atom_size)),
                 atom_size,
@@ -2307,6 +2313,7 @@ impl Hardware {
                     )
                     .map_err(vk_error("begin a command buffer"))?;
             }
+            self.descriptors.begin();
             self.recording = true;
             self.set = Set::default();
             self.pushed = [None; BINDINGS];
@@ -2541,7 +2548,10 @@ impl Hardware {
                 self.begin_rendering_into(recorded.color, color, depth);
                 into = Some(buffers);
             }
-            self.record(recorded);
+            if let Err(error) = self.record(recorded) {
+                log::error!("Could not record twin draw: {error}");
+                break;
+            }
         }
         if into.is_some() {
             // safe bc it's begun above in this command buffer
@@ -4447,7 +4457,7 @@ impl Hardware {
             topology,
         };
         if real {
-            self.record(&recorded);
+            self.record(&recorded)?;
         }
         if twin {
             self.twin_draws.push(Recorded { views: twin_views, ..recorded });
@@ -4456,7 +4466,7 @@ impl Hardware {
     }
 
     /// records a draw inside the rendering into its buffers or their twins
-    fn record(&mut self, recorded: &Recorded) {
+    fn record(&mut self, recorded: &Recorded) -> Result<(), String> {
         let r = recorded;
         let image_infos: [[vk::DescriptorImageInfo; 1]; 3] = std::array::from_fn(|unit| {
             [vk::DescriptorImageInfo::default()
@@ -4491,7 +4501,7 @@ impl Hardware {
         let mut writes = [vk::WriteDescriptorSet::default(); BINDINGS];
         let mut count = 0;
         for (binding, (key, pushed)) in bound.into_iter().zip(self.pushed.iter_mut()).enumerate() {
-            if key.is_none() || key == *pushed {
+            if key.is_none() || (self.descriptors.pushes() && key == *pushed) {
                 continue;
             }
             *pushed = key;
@@ -4505,7 +4515,7 @@ impl Hardware {
             };
             count += 1;
         }
-        let writes = &writes[..count];
+        let writes = &mut writes[..count];
         let commands = self.commands;
         let face = vk::StencilFaceFlags::FRONT_AND_BACK;
         let (test, op) = r.stencil;
@@ -4583,7 +4593,7 @@ impl Hardware {
                 }
             }
             if !writes.is_empty() {
-                self.push.cmd_push_descriptor_set(commands, vk::PipelineBindPoint::GRAPHICS, self.layout, 0, writes);
+                self.descriptors.bind(device, commands, vk::PipelineBindPoint::GRAPHICS, self.layout, self.set_layout, writes)?;
             }
             self.draws += 1;
             match vertex_infos {
@@ -4601,6 +4611,7 @@ impl Hardware {
                 }
             }
         }
+        Ok(())
     }
 
     fn begin_rendering(&mut self, color: usize, depth: Option<usize>) {
@@ -4928,7 +4939,7 @@ impl Hardware {
     /// records the transfer shader going over size pixels, from one image to another, like the constants say
     fn dispatch_transfer(&mut self, (source, target): (vk::ImageView, vk::ImageView), constants: [i32; 12], size: (u32, u32)) -> Result<(), String> {
         self.mark(Work::Transfer, false);
-        let (layout, pipeline) = self.transfer_pipeline()?;
+        let (layout, pipeline, set_layout) = self.transfer_pipeline()?;
         self.end_rendering();
         self.barrier();
         let infos = [source, target].map(|view| [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::GENERAL)]);
@@ -4949,7 +4960,7 @@ impl Hardware {
         // safe bc we're recording, outside rendering, on images in the general layout made for storage
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
+            self.descriptors.bind(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, set_layout, &mut { writes })?;
             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes);
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, size.0.div_ceil(8), size.1.div_ceil(8), 1);
@@ -5178,7 +5189,7 @@ impl Hardware {
         let (width, height) = (self.surfaces[source].width * n, self.surfaces[source].height * n);
         let pixels = (width * height) as u64;
         let samples = self.samples(pixels * 5)?;
-        let (layout, pipeline) = self.depth_pipeline()?;
+        let (layout, pipeline, set_layout) = self.depth_pipeline()?;
         self.end_rendering();
         self.barrier();
         let extent = vk::Extent3D { width, height, depth: 1 };
@@ -5223,7 +5234,7 @@ impl Hardware {
             self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
             self.barrier();
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
+            self.descriptors.bind(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, set_layout, &mut { writes })?;
             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, texture_width.div_ceil(8), texture_height.div_ceil(8), 1);
@@ -5283,7 +5294,7 @@ impl Hardware {
             let buffer = self.buffer(size, vk::BufferUsageFlags::STORAGE_BUFFER, true)?;
             self.surfaces[index].screen = Some(Capture { buffer, batch: 0, current: false, watched: false, pictures: VecDeque::new() });
         }
-        let (layout, pipeline) = self.upright_pipeline()?;
+        let (layout, pipeline, set_layout) = self.upright_pipeline()?;
         self.end_rendering();
         self.barrier();
         let batch = self.batch;
@@ -5313,7 +5324,7 @@ impl Hardware {
         // the host only reads it once this batch is done
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
+            self.descriptors.bind(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, set_layout, &mut { writes })?;
             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
@@ -5344,7 +5355,7 @@ impl Hardware {
                 false => self.surfaces[index].upright = upright,
             }
         }
-        let (layout, pipeline) = self.upright_image_pipeline()?;
+        let (layout, pipeline, set_layout) = self.upright_image_pipeline()?;
         self.end_rendering();
         self.barrier();
         let batch = self.batch;
@@ -5375,7 +5386,7 @@ impl Hardware {
         // the presenter only reads the target in a later submission, behind a barrier of its own
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
+            self.descriptors.bind(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, set_layout, &mut { writes })?;
             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
@@ -5569,43 +5580,43 @@ impl Hardware {
     }
 
     /// the pipeline display transfers run on, made the first time
-    fn transfer_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
+    fn transfer_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline, vk::DescriptorSetLayout), String> {
         if self.transfer.is_none() {
             let images = [vk::DescriptorType::STORAGE_IMAGE; 2];
             self.transfer = Some(self.compute(TRANSFER_SPIRV, &images, 12 * 4)?);
         }
         let transfer = self.transfer.as_ref().expect("made above");
-        Ok((transfer.layout, transfer.pipeline))
+        Ok((transfer.layout, transfer.pipeline, transfer.set_layout))
     }
 
     /// the pipeline screens get turned upright into an image w/, for a presenter sharing the device, made the first time
-    fn upright_image_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
+    fn upright_image_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline, vk::DescriptorSetLayout), String> {
         if self.upright_image.is_none() {
             let bindings = [vk::DescriptorType::STORAGE_IMAGE; 2];
             self.upright_image = Some(self.compute(UPRIGHT_IMAGE_SPIRV, &bindings, 2 * 4)?);
         }
         let upright = self.upright_image.as_ref().expect("made above");
-        Ok((upright.layout, upright.pipeline))
+        Ok((upright.layout, upright.pipeline, upright.set_layout))
     }
 
     /// the pipeline scaled screens get turned upright w/, made the first time
-    fn upright_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
+    fn upright_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline, vk::DescriptorSetLayout), String> {
         if self.upright.is_none() {
             let bindings = [vk::DescriptorType::STORAGE_IMAGE, vk::DescriptorType::STORAGE_BUFFER];
             self.upright = Some(self.compute(UPRIGHT_SPIRV, &bindings, 2 * 4)?);
         }
         let upright = self.upright.as_ref().expect("made above");
-        Ok((upright.layout, upright.pipeline))
+        Ok((upright.layout, upright.pipeline, upright.set_layout))
     }
 
     /// the pipeline textures get read out of depth buffers w/, made the first time
-    fn depth_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
+    fn depth_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline, vk::DescriptorSetLayout), String> {
         if self.depth.is_none() {
             let bindings = [vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_IMAGE];
             self.depth = Some(self.compute(DEPTH_SPIRV, &bindings, 7 * 4)?);
         }
         let depth = self.depth.as_ref().expect("made above");
-        Ok((depth.layout, depth.pipeline))
+        Ok((depth.layout, depth.pipeline, depth.set_layout))
     }
 
     /// a compute pipeline running spirv, w/ a pushed descriptor per binding and push constants of push bytes
@@ -5632,7 +5643,7 @@ impl Hardware {
                 .device
                 .create_descriptor_set_layout(
                     &vk::DescriptorSetLayoutCreateInfo::default()
-                        .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
+                        .flags(self.descriptors.flags())
                         .bindings(&bindings),
                     None,
                 )
@@ -6235,6 +6246,7 @@ impl Drop for Hardware {
         // safe bc this waits for the GPU b4 anything it uses goes
         unsafe {
             let _ = self.device.device_wait_idle();
+            self.descriptors.destroy(&self.device);
             if let Some(path) = &self.kept_pipelines {
                 save_pipeline_cache(&self.device, self.pipeline_cache, path);
             }
@@ -6392,21 +6404,12 @@ fn d24_from_float(depth: f32) -> u32 {
     (depth as f64 * 16_777_215.0 + 0.5).floor().clamp(0.0, 16_777_215.0) as u32
 }
 
-/// can the renderer draw on a GPU, Vulkan 1.3, push descriptors, depth clamping and a depth format, see depth_format
+/// Vulkan 1.3 with a supported depth format. Depth clamping is optional.
 fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
-    // safe bc these are queries on a GPU of the instance
-    let (properties, features, extensions) = unsafe {
-        (
-            instance.get_physical_device_properties(device),
-            instance.get_physical_device_features(device),
-            instance.enumerate_device_extension_properties(device).unwrap_or_default(),
-        )
-    };
-    let push = extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::push_descriptor::NAME));
+    // SAFETY: the device was enumerated from this instance.
+    let properties = unsafe { instance.get_physical_device_properties(device) };
     properties.api_version >= vk::API_VERSION_1_3
-        && features.depth_clamp == vk::TRUE
         && depth_format(instance, device).is_some()
-        && push
 }
 
 /// the format a GPU draws depth buffers into, DEPTH_FORMAT (the console's 24 bits) or where it can't, FLOAT_DEPTH_FORMAT
@@ -6444,13 +6447,21 @@ pub(crate) fn render_device(
 ) -> Result<SharedDevice, String> {
     let priorities = [1.0];
     let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
-    let mut extensions = vec![ash::khr::push_descriptor::NAME.as_ptr()];
+    // SAFETY: physical belongs to this instance. Tests can force the portable path.
+    let available = unsafe { instance.enumerate_device_extension_properties(physical) }.unwrap_or_default();
+    let push_descriptors = std::env::var_os("ZAKURO_DESCRIPTOR_SETS").is_none()
+        && available.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::push_descriptor::NAME));
+    let mut extensions = Vec::new();
+    if push_descriptors {
+        extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
+    }
     extensions.extend_from_slice(extra);
     extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
     // safe bc the physical device came from this instance
     let supported = unsafe { instance.get_physical_device_features(physical) };
     let logic_ops = supported.logic_op == vk::TRUE;
     let mut dynamic = dynamic_state(instance, physical, logic_ops);
+    dynamic.depth_clamp = supported.depth_clamp == vk::TRUE && std::env::var_os("ZAKURO_PORTABLE_DEPTH").is_none();
     dynamic.geometry = supported.geometry_shader == vk::TRUE;
     if dynamic.blend {
         extensions.push(ash::ext::extended_dynamic_state3::NAME.as_ptr());
@@ -6467,7 +6478,7 @@ pub(crate) fn render_device(
     // what the GPU shades counted along w/ its times
     let statistics = std::env::var_os("ZAKURO_GPU_TIMES").is_some() && supported.pipeline_statistics_query == vk::TRUE;
     let features = vk::PhysicalDeviceFeatures::default()
-        .depth_clamp(true)
+        .depth_clamp(dynamic.depth_clamp)
         .geometry_shader(dynamic.geometry)
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics);
@@ -6492,7 +6503,7 @@ pub(crate) fn render_device(
     // safe bc it's a queue the device was made w/
     let queue = unsafe { device.get_device_queue(family, 0) };
     let (_entry, instance) = (entry.clone(), instance.clone());
-    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, statistics, dynamic })
+    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic })
 }
 
 /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two
@@ -6547,12 +6558,20 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
     // safe bc these are queries on an instance we own
     let devices = unsafe { instance.enumerate_physical_devices() }.map_err(vk_error("list the GPUs"))?;
     let mut best: Option<(u32, vk::PhysicalDevice, u32)> = None;
+    let mut reason = "No Vulkan graphics and compute queue".to_string();
     for device in devices {
         // safe for the same reason
         let (properties, families) =
             unsafe { (instance.get_physical_device_properties(device), instance.get_physical_device_queue_family_properties(device)) };
-        let Some(family) = families.iter().position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS)) else { continue };
+        let Some(family) = families.iter().position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)) else { continue };
         if !renders_on(instance, device) {
+            let name = properties.device_name_as_c_str().map(|s| s.to_string_lossy()).unwrap_or_default();
+            let api = properties.api_version;
+            reason = if api < vk::API_VERSION_1_3 {
+                format!("{name} exposes Vulkan {}.{} (requires 1.3)", vk::api_version_major(api), vk::api_version_minor(api))
+            } else {
+                format!("{name} lacks a supported depth format")
+            };
             continue;
         }
         let rank = match properties.device_type {
@@ -6565,7 +6584,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
         }
     }
     best.map(|(_, device, family)| (device, family))
-        .ok_or_else(|| "no GPU with Vulkan 1.3, push descriptors and a D24S8 depth format".to_owned())
+        .ok_or(reason)
 }
 
 #[cfg(test)]

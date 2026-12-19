@@ -9,6 +9,7 @@ members = [
     "crates/zakuro",
     "kiu/tools/kiutrace",
     "kiu/tools/funclist",
+    "kiu/android",
 ]
 
 [workspace.package]

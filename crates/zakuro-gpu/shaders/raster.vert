@@ -20,7 +20,13 @@ layout(location = 5) out vec4 out_view;
 void main() {
     // the mapped depth on the rasterizer's side too, for draws whose
     // fragment shader leaves depth alone
-    gl_Position = vec4(position.xy, texcoord2_depth.z * position.w, position.w);
+    float z = texcoord2_depth.z;
+#ifdef PORTABLE_DEPTH
+    // Keep CPU-clipped triangles inside the Vulkan depth clip volume.
+    // The fragment shader still receives the original mapped depth.
+    z = clamp(z, 0.0, 1.0);
+#endif
+    gl_Position = vec4(position.xy, z * position.w, position.w);
     out_color = color;
     out_texcoords01 = texcoords01;
     out_texcoord2 = texcoord2_depth.xy;

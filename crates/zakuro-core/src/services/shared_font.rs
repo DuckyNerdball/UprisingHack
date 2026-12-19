@@ -506,8 +506,17 @@ fn font_candidates() -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// where Android keeps Noto's Japanese fonts, the variable one on newer releases
+#[cfg(target_os = "android")]
+fn font_candidates() -> Vec<std::path::PathBuf> {
+    ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSerifCJK-Regular.ttc", "/system/fonts/DroidSansFallbackFull.ttf", "/system/fonts/DroidSansJapanese.ttf"]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect()
+}
+
 /// where Linux distros put Noto's Japanese fonts, the medium weight closest to the console's, or else whatever fontconfig picks
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn font_candidates() -> Vec<std::path::PathBuf> {
     let folders = ["/usr/share/fonts/noto-cjk", "/usr/share/fonts/opentype/noto", "/usr/share/fonts/google-noto-cjk", "/usr/share/fonts/noto"];
     let mut paths: Vec<std::path::PathBuf> = ["NotoSansCJK-Medium.ttc", "NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc"]

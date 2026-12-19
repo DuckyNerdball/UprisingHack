@@ -7,6 +7,8 @@ pub mod blend;
 mod device;
 #[cfg(feature = "vulkan")]
 mod instance;
+#[cfg(all(feature = "vulkan", target_os = "android"))]
+pub use instance::install_android_loader;
 mod pattern;
 pub mod proctex;
 pub mod dynamic;

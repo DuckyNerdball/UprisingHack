@@ -159,30 +159,7 @@ pub enum Action {
     CheckWidths,
 }
 
-/// a name the editor gave one Screen's layer, in place of the one the
-/// port lists it by.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct EditorName {
-    pub screen: usize,
-    /// the layer's index, as the editor lists it.
-    pub part: usize,
-    pub name: String,
-}
-
-/// a named group of one Screen's editor layers. Linked, picking any member
-/// picks them all, so they move, scale and nudge together.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct EditorFolder {
-    pub screen: usize,
-    pub name: String,
-    /// layer indices, as the editor lists them.
-    pub parts: Vec<usize>,
-    #[serde(default)]
-    pub linked: bool,
-    /// its members are left out of the list.
-    #[serde(default)]
-    pub collapsed: bool,
-}
+pub use crate::layout_file::{EditorFolder, EditorName};
 
 /// the edited Screen as it was before one edit: every layer's box and
 /// visibility, and its folders.

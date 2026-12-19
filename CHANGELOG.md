@@ -12,6 +12,18 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.
+- Private Android builds can run recompiled code for the exact dump used to build them.
+- Android previews play stereo game audio and remember the Game sound setting.
+- Android adds gamepad support, touch controls, optional phone gyro aiming and saved button and stick settings.
+- Android follows phone rotation during play and shows both panels side by side in landscape when both are enabled.
+- Android skips hidden panel transfers, avoids repeated Vulkan surface rebuilds after rotation and adds a performance overlay and 1× to 3× rendering options.
+- Vulkan 3D now supports GPUs without hardware depth clamping. Android shows why it switched to software 3D.
+- A separate Android ARM64 test build can load Mesa Turnip for Adreno devices without changing the system driver.
+- Android adds widescreen choices, the PC single-screen menu layout, variable frame rates up to 120 FPS and a vertical gyro inversion switch that defaults on.
+- Android automatically sends the top screen to a connected presentation display. On one display, choose the single-screen layout or stack both screens.
+- Android can display both screens directly through Vulkan. Vulkan 1.3 devices without push descriptors can also use the 3D renderer. Sound and controls are still pending.
+
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
 
 ### Changed
