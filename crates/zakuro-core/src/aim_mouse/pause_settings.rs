@@ -71,13 +71,15 @@ pub(super) const PLACES: [u32; 14] = [
 
 pub(super) const TARGETS: [u32; 3] = [LIST_MISS, ROW_TOUCHED, ACTIVATE_ALLOWED];
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Categories,
     Accessibility,
     Commentary,
     Controls,
+    Behavior,
+    Camera,
     Hud,
     System,
 }
@@ -128,6 +130,16 @@ impl Page {
             Self::Accessibility | Self::Commentary => &[],
             Self::Controls => &[
                 Row {
+                    title: "Behavior",
+                    action: Action::Open(Self::Behavior),
+                },
+                Row {
+                    title: "Camera",
+                    action: Action::Open(Self::Camera),
+                },
+            ],
+            Self::Behavior => &[
+                Row {
                     title: "Motion Control",
                     action: Action::Toggle("motion"),
                 },
@@ -138,6 +150,12 @@ impl Page {
                 Row {
                     title: "Walk by Default",
                     action: Action::Toggle("walk"),
+                },
+            ],
+            Self::Camera => &[
+                Row {
+                    title: "Reticle/Camera",
+                    action: Action::NativePage(CAMERA),
                 },
                 Row {
                     title: "Invert Mouse X",
@@ -154,10 +172,6 @@ impl Page {
                 Row {
                     title: "Invert Gyro Y",
                     action: Action::Toggle("gyroy"),
-                },
-                Row {
-                    title: "Reticle/Camera",
-                    action: Action::NativePage(CAMERA),
                 },
             ],
             Self::Hud => &[
@@ -238,18 +252,40 @@ impl Page {
         if native < 5 { &[] } else { self.rows() }
     }
 
+    /// the page whose row opens this one: a category's is Categories
+    fn parent(self) -> Page {
+        match self {
+            Self::Behavior | Self::Camera => Self::Controls,
+            _ => Self::Categories,
+        }
+    }
+
+    /// the cursor on the parent page that sits on the row opening this one
     fn category_cursor(self) -> u32 {
-        Self::Categories
+        self.parent()
             .rows()
             .iter()
             .position(|row| matches!(row.action, Action::Open(page) if page == self))
             .map_or(1, |index| index as u32 + 1)
     }
+
+    /// the cursor on this page that sits on the row opening a native page
+    fn native_cursor(self, native: u32) -> Option<u32> {
+        let index = self.rows().iter().position(|row| matches!(row.action, Action::NativePage(page) if page == native))?;
+        Some(index as u32 + 1)
+    }
 }
 
-const TITLE_PAGES: [Page; 4] = [Page::Categories, Page::Controls, Page::Hud, Page::System];
-const TITLE_COUNT: usize =
-    Page::Categories.rows().len() + Page::Controls.rows().len() + Page::Hud.rows().len() + Page::System.rows().len();
+const TITLE_PAGES: [Page; 6] = [Page::Categories, Page::Controls, Page::Behavior, Page::Camera, Page::Hud, Page::System];
+const TITLE_COUNT: usize = {
+    let mut count = 0;
+    let mut page = 0;
+    while page < TITLE_PAGES.len() {
+        count += TITLE_PAGES[page].rows().len();
+        page += 1;
+    }
+    count
+};
 
 fn titles() -> impl Iterator<Item = &'static Row> {
     TITLE_PAGES.into_iter().flat_map(Page::rows)
@@ -886,12 +922,19 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             if native >= 5 {
                 if r1 == OPTIONS {
+                    let page = state.page;
                     state.return_cursor = match from {
-                        MORE_CONTROLS => Some(state.page.category_cursor()),
-                        VOLUME => Some(1),
-                        CAMERA if state.owner == r0 && state.page == Page::Controls => {
+                        // Back from a sub-page goes up to the page that opened it
+                        MORE_CONTROLS if page.parent() != Page::Categories => {
                             system.cpu.regs[1] = MORE_CONTROLS;
-                            Some(Page::Controls.rows().len() as u32)
+                            state.page = page.parent();
+                            Some(page.category_cursor())
+                        }
+                        MORE_CONTROLS => Some(page.category_cursor()),
+                        VOLUME => Some(1),
+                        CAMERA if state.owner == r0 && page.native_cursor(CAMERA).is_some() => {
+                            system.cpu.regs[1] = MORE_CONTROLS;
+                            page.native_cursor(CAMERA)
                         }
                         _ => None,
                     };
@@ -1082,7 +1125,7 @@ mod tests {
         let categories = wanted_titles(Page::Categories);
         let (mut places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &categories).unwrap();
         let mut drawn = still_drawn(&places, &[], &to_draw);
-        for page in [Page::Controls, Page::Hud, Page::System, Page::Controls] {
+        for page in [Page::Controls, Page::Behavior, Page::Camera, Page::Hud, Page::System, Page::Camera] {
             let wanted = wanted_titles(page);
             let before = places;
             let (next, to_draw) = plan_titles(&NATIVE, &places, &drawn, &wanted).expect("room for the page");
@@ -1167,6 +1210,33 @@ mod tests {
     }
 
     #[test]
+    fn back_from_a_controls_page_returns_to_controls_then_options() {
+        let mut system = System::new(crate::Config::default());
+        let owner = 0x1400_0000;
+        system.memory.map(owner, 0x2000_0000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        // a Solo pause: five native More Controls rows
+        write(&mut system, owner, 0);
+        let mut mouse = AimMouse::default();
+        mouse.pause_settings.owner = owner;
+        mouse.pause_settings.page = Page::Camera;
+        system.aim_mouse = Some(mouse);
+        let back = |system: &mut System, from: u32| {
+            write(system, owner + OPTIONS_PAGE, from);
+            system.cpu.regs[..2].copy_from_slice(&[owner, OPTIONS]);
+            assert!(apply(system, CHANGE_PAGE));
+            let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+            (system.cpu.regs[1], state.page, state.return_cursor.take())
+        };
+        // Camera's Back goes to Controls, on the Camera row
+        assert_eq!(back(&mut system, MORE_CONTROLS), (MORE_CONTROLS, Page::Controls, Some(2)));
+        // Controls' Back goes to Options, on the Controls row
+        assert_eq!(back(&mut system, MORE_CONTROLS), (OPTIONS, Page::Controls, Some(4)));
+        // the native Reticle/Camera page goes back to Camera, on its row
+        system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Camera;
+        assert_eq!(back(&mut system, CAMERA), (MORE_CONTROLS, Page::Camera, Some(1)));
+    }
+
+    #[test]
     fn flick_to_dash_row_updates_the_live_setting_and_reports_the_change_once() {
         let mut system = System::new(crate::Config::default());
         let owner = 0x1400_0000;
@@ -1179,7 +1249,7 @@ mod tests {
         );
         let mut mouse = AimMouse::default();
         mouse.pause_settings.owner = owner;
-        mouse.pause_settings.page = Page::Controls;
+        mouse.pause_settings.page = Page::Behavior;
         assert!(mouse.flick_to_dash);
         system.aim_mouse = Some(mouse);
 
@@ -1194,7 +1264,7 @@ mod tests {
     #[test]
     fn each_row_shares_a_generated_rows_setting() {
         let mut settings = super::super::RowSettings::default();
-        for row in Page::Controls.rows().iter().chain(Page::Hud.rows()).chain(Page::System.rows()) {
+        for row in TITLE_PAGES.into_iter().flat_map(Page::rows) {
             if let Action::Toggle(body) = row.action {
                 assert!(settings.value(body).is_some(), "{body}");
                 settings.set_value(body, false);
