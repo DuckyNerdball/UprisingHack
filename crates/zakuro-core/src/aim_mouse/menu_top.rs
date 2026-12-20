@@ -547,6 +547,11 @@ fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: b
 
 /// the names of the bottom scene's models, back to front
 fn bottom_model_names(system: &mut System, bottom: u32) -> Vec<String> {
+    bottom_models(system, bottom).into_iter().map(|(name, _)| name).collect()
+}
+
+/// the bottom screen's models, each by name and where it is
+fn bottom_models(system: &mut System, bottom: u32) -> Vec<(String, u32)> {
     let scene = read_word(system, bottom + 0x40);
     let layers = read_word(system, scene + SCENE_LAYERS);
     let mut names = Vec::new();
@@ -557,7 +562,7 @@ fn bottom_model_names(system: &mut System, bottom: u32) -> Vec<String> {
         if end >= start && end - start <= 0x1000 {
             for at in (start..end).step_by(4) {
                 let model = read_word(system, at);
-                names.push(model_name(system, model));
+                names.push((model_name(system, model), model));
             }
         }
     }
@@ -593,7 +598,7 @@ fn touch_point(point: (f32, f32)) -> (f32, f32) {
 const BACK: u32 = 0x9A07E025;
 const OPTIONS_BACK: u32 = 0x928BEAA4;
 
-fn button_hash(model: &str) -> Option<u32> {
+pub(super) fn button_hash(model: &str) -> Option<u32> {
     Some(match model {
         "MenSelfileBt0000" => FILE_PARTS[0], "MenSelfileBt0001" => FILE_PARTS[1],
         "MenSelfileBt0002" => FILE_PARTS[2], "MenSelfileBt0003" => FILE_PARTS[3],
@@ -663,7 +668,6 @@ pub(super) fn name_hash(name: &str) -> u32 {
 /// source's page, after its source.
 #[derive(Clone)]
 pub(super) struct GeneratedRow {
-    pub screen: usize,
     pub model: &'static str,
     /// its body in the menu's json; the game knows the part by its hash
     pub body: &'static str,
@@ -675,39 +679,40 @@ pub(super) struct GeneratedRow {
     pub below_body: &'static str,
 }
 
-/// The generated Rows. Each is also in its Screen's group table, after
-/// the native parts, with its native box: parked below the screen (moved
-/// five Rows down, `kiu_menu.py add-row --toward lead --by 5`), so that
-/// the game's hit test finds it apart from its source. Motion Control is
-/// Darkshade's (his KIU v355 handoff, used with his permission), after
-/// Autofire as in his order, with his art (`generated_rows::darkshade`).
+macro_rules! generated_slot {
+    ($model:literal, $body:literal) => {
+        GeneratedRow { model: $model, body: $body, source: "MenOptionControlBt0003", source_body: "auto", below_body: "test" }
+    };
+}
+
+/// The generated parts. Each is also in its Screen's group table, after
+/// the native parts, with its native box: parked below the screen, so that
+/// the game's hit test finds it apart from its source. First the Rows the
+/// More Controls page's submenus share, whose settings and art come and go
+/// with the submenu (`generated_rows::submenus`), then the buttons that
+/// open the HUD and System submenus.
 pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0010", body: "pcrow", source: "MenOptionControlBt0004",
-        source_body: "guide", below_body: "lead" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0011", body: "motion", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    // and his battle HUD display toggles (`hud_display`), in his order
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0012", body: "autosave", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0013", body: "health", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0014", body: "score", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0015", body: "battery", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0016", body: "view", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    // and the port's bottom screen battle UI toggles (`hud_display`),
-    // copied as his are, labeled by `generated_rows::lettering`
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0017", body: "portraits", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0018", body: "specialorb", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0019", body: "powers", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
-    GeneratedRow { screen: 5, model: "MenOptionControlBt0020", body: "hearts", source: "MenOptionControlBt0003",
-        source_body: "auto", below_body: "test" },
+    generated_slot!("MenOptionControlBt0010", "kiurow01"),
+    generated_slot!("MenOptionControlBt0011", "kiurow02"),
+    generated_slot!("MenOptionControlBt0012", "kiurow03"),
+    generated_slot!("MenOptionControlBt0013", "kiurow04"),
+    generated_slot!("MenOptionControlBt0014", "kiurow05"),
+    generated_slot!("MenOptionControlBt0015", "kiurow06"),
+    generated_slot!("MenOptionControlBt0016", "kiurow07"),
+    generated_slot!("MenOptionControlBt0017", "kiurow08"),
+    generated_slot!("MenOptionControlBt0018", "kiurow09"),
+    generated_slot!("MenOptionControlBt0019", "kiurow10"),
+    generated_slot!("MenOptionControlBt0020", "kiurow11"),
+    GeneratedRow { model: "MenOptionControlBt0021", body: "system", source: "MenOptionControlBt0002",
+        source_body: "touch", below_body: "opt" },
+    GeneratedRow { model: "MenOptionControlBt0022", body: "hud", source: "MenOptionControlBt0002",
+        source_body: "touch", below_body: "opt" },
 ];
+
+/// the generated Rows the submenus share, in order
+pub(super) fn generated_slots() -> impl Iterator<Item = &'static GeneratedRow> {
+    GENERATED_ROWS.iter().filter(|row| !generated_rows::submenus::button(row.body))
+}
 
 fn generated_row(model: &str) -> Option<&'static GeneratedRow> {
     GENERATED_ROWS.iter().find(|row| row.model == model)
@@ -798,24 +803,20 @@ impl ControlsList {
     }
 
     /// The four native slots form the window. Each visible Row keeps its
-    /// own source box, so the replay and hit test move together.
-    fn place(&mut self, parts: &mut [Part], generated: &[GeneratedRow], present: impl Fn(&str) -> bool, outlined: u32) {
+    /// own source box, so the replay and hit test move together. `rows` are
+    /// the open submenu's, in order; the page's others are not shown.
+    fn place(&mut self, parts: &mut [Part], rows: &[&'static str], outlined: u32) {
         let native = MORE_CONTROLS_ROWS.map(|model| {
             parts.iter().position(|part| part.model == Some(model)).expect("More Controls slot")
         });
-        let slots = native.map(|at| parts[at].place.to);
+        let slots = native.map(|at| parts[at].place);
+        let generated = |model: &str| generated_slots().any(|row| row.model == model);
         for part in parts.iter_mut() {
-            if part.model.is_some_and(|model| generated.iter().any(|row| row.model == model) && !present(model)) {
+            if part.model.is_some_and(|model| (generated(model) || MORE_CONTROLS_ROWS.contains(&model)) && !rows.contains(&model)) {
                 part.visible = false;
             }
         }
-        let mut rows = Vec::new();
-        for (model, at) in MORE_CONTROLS_ROWS.into_iter().zip(native) {
-            rows.push(at);
-            for row in generated.iter().filter(|row| row.screen == 5 && row.source == model && present(row.model)) {
-                rows.extend(parts.iter().position(|part| part.model == Some(row.model)));
-            }
-        }
+        let rows: Vec<usize> = rows.iter().filter_map(|&row| parts.iter().position(|part| part.model == Some(row))).collect();
         self.rows = rows.iter().filter_map(|&at| parts[at].model).collect();
         let last = self.last();
         self.offset = self.offset.min(last);
@@ -829,20 +830,53 @@ impl ControlsList {
             }
         }
         self.shown = self.offset;
-        if last == 0 {
-            self.track = None;
-            return;
+        self.track = None;
+        if rows == native { return; }
+        if last > 0 {
+            let right = slots.iter().map(|slot| slot.to[0] + slot.to[2]).fold(f32::NEG_INFINITY, f32::max);
+            let top = slots.iter().map(|slot| slot.to[1]).fold(f32::INFINITY, f32::min);
+            let bottom = slots.iter().map(|slot| slot.to[1] + slot.to[3]).fold(f32::NEG_INFINITY, f32::max);
+            self.track = Some([right + 4.0, top, 12.0, bottom - top]);
         }
-        let right = slots.iter().map(|&[x, _, w, _]| x + w).fold(f32::NEG_INFINITY, f32::max);
-        let top = slots.iter().map(|slot| slot[1]).fold(f32::INFINITY, f32::min);
-        let bottom = slots.iter().map(|&[_, y, _, h]| y + h).fold(f32::NEG_INFINITY, f32::max);
-        self.track = Some([right + 4.0, top, 12.0, bottom - top]);
-        let natives = native.map(|at| parts[at].place);
-        for (&at, slot) in rows[self.shown..].iter().zip(natives) {
+        for (&at, slot) in rows[self.shown..].iter().zip(slots) {
             parts[at].place = in_slot(parts[at].place.from, slot);
         }
     }
 }
+
+/// The part Up or Down goes to on the Controls Screen, whose generated
+/// parts the game's own graph does not know where the port draws: down the
+/// list shown, then Back, or the Rows' Try It!, and round. None leaves the
+/// step to the game.
+fn controls_step(list: &[u32], end: u32, others: &[u32], from: u32, direction: NavigationDirection) -> Option<u32> {
+    let at = list.iter().position(|&hash| hash == from);
+    match (direction, at) {
+        (NavigationDirection::Up, Some(0)) => Some(end),
+        (NavigationDirection::Up, Some(at)) => Some(list[at - 1]),
+        (NavigationDirection::Down, Some(at)) => Some(list.get(at + 1).copied().unwrap_or(end)),
+        (NavigationDirection::Up, None) if from == end || others.contains(&from) => list.last().copied(),
+        (NavigationDirection::Down, None) if from == end || others.contains(&from) => list.first().copied(),
+        _ => None,
+    }
+}
+
+impl MenuTop {
+    fn step_controls(&self, from: u32, direction: NavigationDirection) -> Option<u32> {
+        if self.controls_more {
+            let rows: Vec<u32> = self.controls_list.rows.iter().filter_map(|model| button_hash(model)).collect();
+            return controls_step(&rows, name_hash("test"), &[name_hash("returnAdd")], from, direction);
+        }
+        let buttons: Vec<u32> = CONTROLS_BUTTONS.into_iter()
+            .filter(|&model| self.parts.iter().any(|part| part.visible && part.model == Some(model)))
+            .filter_map(button_hash).collect();
+        controls_step(&buttons, name_hash("return"), &[], from, direction)
+    }
+}
+
+/// Controls' first page, from its top
+const CONTROLS_BUTTONS: [&str; 5] = [
+    "MenOptionControlBt0001", "MenOptionControlBt0002", "MenOptionControlBt0006", "MenOptionControlBt0022", "MenOptionControlBt0021",
+];
 
 fn hint_of(index: usize) -> Option<[f32; 4]> {
     match index.checked_sub(ScreenTransform::scripted_len()) {
@@ -1106,6 +1140,29 @@ fn material_texture(system: &mut System, material: u32) -> Option<(String, u32, 
     let size = read_word(system, mtob + MTOB_SIZE);
     let physical = read_word(system, mtob + MTOB_ADDRESS).wrapping_mul(8);
     Some((name, physical, read_word(system, mtob + MTOB_FORMAT), (size >> 16) & 0x7FF, size & 0x7FF))
+}
+
+/// The materials of an Options button or On/Off Row that draw its label
+/// atlas: the label and frame art, and the On and Off outlined.
+const LABEL_MATERIALS: [&str; 2] = ["lm013", "lm014"];
+
+/// Where a Row's label materials bind their atlas: the address command in
+/// the runtime copy of each, which draws, and the atlas' own physical
+/// address, from the menu's file.
+pub(super) fn label_addresses(system: &mut System, model: u32) -> Vec<(u32, u32)> {
+    if read_code(system, model) != 0x00D14AF4 { return Vec::new(); }
+    let (start, end) = (read_word(system, model + 0x164), read_word(system, model + 0x168));
+    if start == 0 || end < start || end - start > 128 * 4 || !system.memory.is_readable(start, end - start) { return Vec::new(); }
+    let mut found = Vec::new();
+    for at in (start..end).step_by(4) {
+        let material = read_word(system, at);
+        if !material_texture(system, material).is_some_and(|(name, ..)| LABEL_MATERIALS.contains(&name.as_str())) { continue; }
+        let (file, runtime) = (read_word(system, material + 8), read_word(system, material + 0x14));
+        if file == 0 || runtime == 0 || file == runtime || !system.memory.is_readable(file, MTOB_ADDRESS + 4) { continue; }
+        if read_word(system, file + MTOB_SAMPLER_HEADER) != SAMPLER_HEADER { continue; }
+        found.push((runtime + MTOB_ADDRESS, read_word(system, file + MTOB_ADDRESS).wrapping_mul(8)));
+    }
+    found
 }
 
 /// The textures Scripted Menu layer `index` (of `editor_layers`) draws
@@ -2467,12 +2524,19 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
             mouse.menu_top.enabled(part)
         };
         let Some(from) = mouse.menu_top.parts.iter().position(|part|
-            available(part) && !part.top && part.model.and_then(button_hash) == Some(hash)) else { return };
-        let Some(link) = mouse.navigation_links.iter().find(|link|
-            link.screen == screen && link.from == from && link.direction == direction) else { return };
-        let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| available(part))
-            .and_then(|part| part.model).and_then(button_hash) else { return };
-        target
+            available(part) && !part.top && part.model.and_then(button_hash) == Some(hash)).or((screen == 5).then_some(usize::MAX)) else { return };
+        match mouse.navigation_links.iter().find(|link|
+            link.screen == screen && link.from == from && link.direction == direction) {
+            Some(link) => {
+                let Some(target) = mouse.menu_top.parts.get(link.to).filter(|part| available(part))
+                    .and_then(|part| part.model).and_then(button_hash) else { return };
+                target
+            }
+            None => {
+                let Some(target) = (screen == 5).then(|| mouse.menu_top.step_controls(hash, direction)).flatten() else { return };
+                target
+            }
+        }
     } else {
         // The generated Rows are parked below the native bottom screen, so
         // Up and Down step over a copy to its source or the Row below it.
@@ -3097,7 +3161,7 @@ impl AimMouse {
         let width = 400.0 * self.widen;
         // a scrolled More Controls row saves as the slot it shows in
         let list = &self.menu_top.controls_list;
-        let index = list.track.and_then(|_| {
+        let index = (!list.rows.is_empty()).then_some(()).and_then(|_| {
             let model = self.menu_top.parts.get(index)?.model?;
             let row = list.rows.iter().position(|&row| row == model)?;
             let slot = MORE_CONTROLS_ROWS.get(row.checked_sub(list.shown)?)?;
@@ -3373,11 +3437,20 @@ pub(super) fn begin(system: &mut System) -> bool {
         }
     }
     let previous_offset = mouse.menu_top.controls_list.shown;
-    if controls_more {
-        let names = bottom_model_names(system, bottom);
-        let outlined = read_word(system, object + BUTTONS_OUTLINED);
-        let present = |model: &str| names.iter().any(|name| name == model);
-        system.aim_mouse.as_mut().unwrap().menu_top.controls_list.place(&mut parts, GENERATED_ROWS, present, outlined);
+    if index == 5 {
+        let models = bottom_models(system, bottom);
+        // a menu without them (a Mod's, or with no art for the buttons)
+        for part in parts.iter_mut() {
+            if part.model.and_then(generated_row).is_some_and(|row| !models.iter().any(|(name, _)| name == row.model)) { part.visible = false; }
+        }
+        if object != 0 { generated_rows::submenus::draw(system, object, &models, controls_more); }
+        if controls_more {
+            let outlined = read_word(system, object + BUTTONS_OUTLINED);
+            let mouse = system.aim_mouse.as_mut().unwrap();
+            let native = if mouse.submenus.submenu() == generated_rows::submenus::Submenu::MoreControls { &MORE_CONTROLS_ROWS[..] } else { &[] };
+            let rows: Vec<&'static str> = native.iter().copied().chain(mouse.submenus.models()).collect();
+            mouse.menu_top.controls_list.place(&mut parts, &rows, outlined);
+        }
     }
     let mouse = system.aim_mouse.as_mut().unwrap();
     if !controls_more {
@@ -4532,61 +4605,32 @@ mod tests {
         for (name, hash) in [("guide", 0x8D79_D12E), ("book_02", 0xA70D_5C64), ("return", 0x928B_EAA4), ("lead", 0x4998_C4E7)] {
             assert_eq!(name_hash(name), hash, "{name}");
         }
-        assert_eq!(button_hash("MenOptionControlBt0010"), Some(name_hash("pcrow")));
-        assert_eq!(button_hash("MenOptionControlBt0011"), Some(name_hash("motion")));
+        assert_eq!(button_hash("MenOptionControlBt0010"), Some(name_hash("kiurow01")));
+        assert_eq!((name_hash("hud"), name_hash("system")), (0xFB57_CC45, 0xB45B_642F));
         for (name, hash) in [("auto", 0x4A0F_894B), ("test", 0x49B8_FADA)] {
             assert_eq!(name_hash(name), hash, "{name}");
         }
     }
 
-    #[test]
-    fn darkshades_rows_follow_autofire_in_his_order() {
-        let (_, before) = layout(5, 400.0);
-        let mut parts = before.clone();
-        let mut list = ControlsList::default();
-        list.place(&mut parts, GENERATED_ROWS, |_| true, button_hash(MORE_CONTROLS_ROWS[3]).unwrap());
-        let mut expected = vec![MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model,
-            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3]];
-        expected.extend(GENERATED_ROWS[1..].iter().map(|row| row.model));
-        assert_eq!(list.rows, expected);
-        let bodies: Vec<_> = GENERATED_ROWS[1..].iter().map(|row| row.body).collect();
-        assert_eq!(bodies, ["motion", "autosave", "health", "score", "battery", "view", "portraits", "specialorb", "powers", "hearts"]);
-        // Autofire selected: the window ends at it, Motion Control below
-        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
-        assert_eq!(visible, list.rows[1..5]);
-        let motion = button_hash(GENERATED_ROWS[1].model).unwrap();
-        parts.clone_from(&before);
-        list.place(&mut parts, GENERATED_ROWS, |_| true, motion);
-        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
-        assert_eq!(visible, list.rows[2..6]);
-        // Hearts, the last, ends the window
-        let view = button_hash(GENERATED_ROWS[GENERATED_ROWS.len() - 1].model).unwrap();
-        parts.clone_from(&before);
-        list.place(&mut parts, GENERATED_ROWS, |_| true, view);
-        let visible: Vec<_> = list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect();
-        assert_eq!(visible, list.rows[list.rows.len() - 4..]);
+    /// More Controls' Rows with `generated` of the shared ones after them
+    fn more_rows(generated: usize) -> Vec<&'static str> {
+        MORE_CONTROLS_ROWS.into_iter().chain(generated_slots().take(generated).map(|row| row.model)).collect()
+    }
+
+    fn visible(list: &ControlsList) -> Vec<&'static str> {
+        list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect()
     }
 
     #[test]
     fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
-        let extra = "MenOptionControlBt0099";
-        let mut generated = GENERATED_ROWS[..1].to_vec();
-        generated.push(GeneratedRow { screen: 5, model: extra, body: "extra", source: MORE_CONTROLS_ROWS[0],
-            source_body: "guide", below_body: "lead" });
-        let mut before = before;
-        let copy = before.iter().find(|part| part.model == Some(GENERATED_ROWS[0].model)).unwrap().clone();
-        let mut extra_part = copy.clone();
-        extra_part.model = Some(extra);
-        before.push(extra_part);
+        let rows = more_rows(7);
         let mut list = ControlsList::default();
         let mut parts = before.clone();
         let guide = button_hash(MORE_CONTROLS_ROWS[0]).unwrap();
-        list.place(&mut parts, &generated, |_| true, guide);
-        assert_eq!(list.rows, [MORE_CONTROLS_ROWS[0], GENERATED_ROWS[0].model, extra,
-            MORE_CONTROLS_ROWS[1], MORE_CONTROLS_ROWS[2], MORE_CONTROLS_ROWS[3]]);
-        let visible = |list: &ControlsList| list.rows.iter().copied().filter(|row| !list.offscreen(row)).collect::<Vec<_>>();
-        assert_eq!(visible(&list), list.rows[..4]);
+        list.place(&mut parts, &rows, guide);
+        assert_eq!(list.rows, rows);
+        assert_eq!(visible(&list), rows[..4]);
         let [track, thumb] = list.scrollbar().unwrap();
         assert_eq!(thumb[1], track[1]);
 
@@ -4594,13 +4638,13 @@ mod tests {
         assert_eq!(list.offset, 0);
         list.scroll(0.5);
         parts.clone_from(&before);
-        list.place(&mut parts, &generated, |_| true, guide);
-        assert_eq!(visible(&list), list.rows[1..5]);
+        list.place(&mut parts, &rows, guide);
+        assert_eq!(visible(&list), rows[1..5]);
 
-        let auto = button_hash(MORE_CONTROLS_ROWS[3]).unwrap();
+        let end = button_hash(rows[10]).unwrap();
         parts.clone_from(&before);
-        list.place(&mut parts, &generated, |_| true, auto);
-        assert_eq!(visible(&list), list.rows[2..]);
+        list.place(&mut parts, &rows, end);
+        assert_eq!(visible(&list), rows[7..]);
         let [track, thumb] = list.scrollbar().unwrap();
         assert!((thumb[1] + thumb[3] - track[1] - track[3]).abs() < 0.01);
 
@@ -4608,11 +4652,67 @@ mod tests {
         list.drag(track[1] - 30.0, false, track, thumb);
         list.grabbed = None;
         parts.clone_from(&before);
-        list.place(&mut parts, &generated, |_| true, auto);
-        assert_eq!(visible(&list), list.rows[..4]);
+        list.place(&mut parts, &rows, end);
+        assert_eq!(visible(&list), rows[..4]);
         let try_it = |parts: &[Part]| parts.iter().find(|part| part.model == Some("MenOptionControlBt0005")).unwrap().place.to;
         assert_eq!(try_it(&parts), try_it(&before));
-        assert!(copy.place.from[1] >= 240.0);
+        assert!(generated_slots().all(|row| before.iter().any(|part| part.model == Some(row.model) && part.place.from[1] >= 240.0)));
+    }
+
+    #[test]
+    fn a_submenu_of_its_own_rows_takes_the_native_ones_slots() {
+        let (_, before) = layout(5, 400.0);
+        let find = |parts: &[Part], model: &str| parts.iter().find(|part| part.model == Some(model)).unwrap().clone();
+        // System's three: no scroll bar, in the first three slots
+        let rows: Vec<_> = generated_slots().take(3).map(|row| row.model).collect();
+        let mut parts = before.clone();
+        let mut list = ControlsList::default();
+        list.place(&mut parts, &rows, button_hash(rows[0]).unwrap());
+        assert!(list.scrollbar().is_none());
+        assert_eq!(visible(&list), rows);
+        for (row, slot) in rows.iter().zip(MORE_CONTROLS_ROWS) {
+            assert!(find(&parts, row).visible && !find(&parts, slot).visible);
+            let (row, slot) = (find(&parts, row).place, find(&before, slot).place);
+            assert!((row.to[0] - slot.to[0]).abs() < 0.01 && (row.to[2] - slot.to[2]).abs() < 0.01);
+        }
+        assert!(!find(&parts, "MenOptionControlBt0013").visible);
+        // HUD's eleven scroll
+        let rows: Vec<_> = generated_slots().map(|row| row.model).collect();
+        let mut parts = before.clone();
+        list.place(&mut parts, &rows, button_hash(rows[10]).unwrap());
+        assert!(list.scrollbar().is_some());
+        assert_eq!(visible(&list), rows[7..]);
+    }
+
+    #[test]
+    fn up_and_down_go_through_the_list_shown_and_round() {
+        use NavigationDirection::{Down, Left, Up};
+        let (list, end, back) = ([1, 2, 3], 9, 8);
+        let step = |from, direction| controls_step(&list, end, &[back], from, direction);
+        assert_eq!([step(1, Down), step(2, Down), step(3, Down), step(end, Down)], [Some(2), Some(3), Some(end), Some(1)]);
+        assert_eq!([step(1, Up), step(3, Up), step(end, Up), step(back, Up)], [Some(end), Some(2), Some(3), Some(3)]);
+        assert_eq!(step(back, Down), Some(1));
+        assert_eq!((step(1, Left), step(77, Down)), (None, None));
+    }
+
+    #[test]
+    fn page_ones_five_buttons_stand_clear_of_back() {
+        let layout: toml::Table = toml::from_str(include_str!("../../../../kiu/menu-layout.toml")).unwrap();
+        let screens = layout["screens"].as_array().unwrap();
+        let layers: Vec<_> = screens.iter().filter(|screen| screen["screen"].as_str() == Some("Controls"))
+            .flat_map(|screen| screen["layers"].as_array().unwrap()).collect();
+        let top = |key: &str| {
+            let layer = layers.iter().find(|layer| layer["key"].as_str() == Some(key)).expect(key);
+            let anchor = layer["anchor"].as_str().unwrap().split('-').next().unwrap();
+            let height = layer["size"][1].as_float().unwrap();
+            (anchor.strip_prefix("share:").unwrap().parse::<f64>().unwrap() * (240.0 - height), height)
+        };
+        let mut bottom = 0.0;
+        for key in CONTROLS_BUTTONS.into_iter().chain(["MenOptionControlBt9999"]) {
+            let (y, height) = top(key);
+            assert!(y >= bottom - 0.5, "{key} at {y} over {bottom}");
+            bottom = y + height;
+        }
     }
 
     #[test]
@@ -4620,32 +4720,29 @@ mod tests {
         let (_, before) = layout(5, 400.0);
         let mut parts = before.clone();
         let mut list = ControlsList::default();
-        list.place(&mut parts, GENERATED_ROWS, |_| true, button_hash(MORE_CONTROLS_ROWS[0]).unwrap());
+        let rows = more_rows(1);
+        list.place(&mut parts, &rows, button_hash(rows[4]).unwrap());
         let find = |parts: &[Part], model: &str| parts.iter().find(|part| part.model == Some(model)).unwrap().place;
-        let copy = find(&parts, GENERATED_ROWS[0].model);
-        let slot = find(&before, MORE_CONTROLS_ROWS[1]);
+        let copy = find(&parts, rows[4]);
+        let slot = find(&before, MORE_CONTROLS_ROWS[3]);
         let scale = slot.to[2] / slot.from[2];
         assert!((copy.to[2] - slot.to[2]).abs() < 0.01);
         assert!((copy.to[0] - slot.to[0]).abs() < 0.01);
         assert!((copy.to[1] - slot.to[1]).abs() < 0.01);
         assert!((copy.to[3] / copy.from[3] - scale).abs() < 0.001);
         assert!((copy.to[2] / copy.from[2] - scale).abs() < 0.001);
-        // Guide Arrow, in its own slot, keeps its art where it was
-        let guide = find(&parts, MORE_CONTROLS_ROWS[0]);
-        let native = find(&before, MORE_CONTROLS_ROWS[0]);
-        assert_eq!(guide.map_point([guide.from[0], guide.from[1]]), native.map_point([guide.from[0], guide.from[1]]));
     }
 
     #[test]
-    fn an_unpatched_menu_keeps_its_layout_and_hides_the_row() {
+    fn an_unpatched_menu_keeps_its_layout_and_hides_the_rows() {
         let (_, before) = layout(5, 400.0);
         let mut parts = before.clone();
         let mut list = ControlsList::default();
-        list.place(&mut parts, GENERATED_ROWS, |_| false, 0);
+        list.place(&mut parts, &MORE_CONTROLS_ROWS, 0);
         assert!(list.scrollbar().is_none());
         for (a, b) in parts.iter().zip(&before) {
             assert_eq!(a.place.to, b.place.to);
-            assert_eq!(a.visible, !b.model.is_some_and(|model| GENERATED_ROWS.iter().any(|row| row.model == model)));
+            assert_eq!(a.visible, !b.model.is_some_and(|model| generated_slots().any(|row| row.model == model)));
         }
     }
 

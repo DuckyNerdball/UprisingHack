@@ -1,6 +1,4 @@
-//! The generated Rows' labels (Show FPS, Portraits, Special Orb, Powers,
-//! Hearts)
-//! in the game's own lettering, put together at launch from the player's
+//! The generated Rows' and buttons' labels in the game's own lettering, put together at launch from the player's
 //! dump: the port ships none of the game's art.
 //!
 //! The More Controls label atlas has most of the small capitals (Shot
@@ -10,6 +8,8 @@
 //! Together mode titles (Free-For-All, `280.zrc`), How to Play (`040.zrc`),
 //! both black inside a white outline, whose dark insides are taken, and
 //! the Options title (`170.zrc`), each scaled to the atlas' capital height.
+//! The submenus' labels are spelled a letter at a time (`letter`), with
+//! more letters from Options' other pages and the Together titles.
 //! Every source is checked against a hash of the USA English art first, so
 //! another language or a Mod's art keeps Show FPS's plain label and leaves
 //! the other Rows out.
@@ -190,6 +190,10 @@ pub(super) enum Word {
     SpecialOrb,
     Powers,
     Hearts,
+    /// a Row's label, spelled from `letter`s
+    Text(&'static str),
+    /// a page 1 button's, after More Controls' plus
+    Button(&'static str),
 }
 
 /// the More Controls label atlas
@@ -201,6 +205,9 @@ const ATLAS: &str = "MenOptionSousaBt_Lang00000";
 pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let region = path.split('/').next()?;
     if region != "us" && region != "eu" { return None; }
+    if let Word::Text(text) | Word::Button(text) = word {
+        return spelled(text, matches!(word, Word::Button(_)), region, controls, stock);
+    }
     let atlas = sheet(controls, ATLAS, false)?;
     let other = |archive: &str, texture: &str, inside: bool| sheet(&stock(&format!("{region}/menu/{archive}.zrc"))?, texture, inside);
     // the atlas' small capitals, each 28 tall from 2 under the capitals'
@@ -240,6 +247,7 @@ pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str
         let mut label = Label(vec![0.0; WIDTH * HEIGHT]);
         let mut x = start;
         match word {
+            Word::Text(_) | Word::Button(_) => return None,
             Word::ShowFps => {
                 let (shot, arrow) = (shot()?, arrow()?);
                 x = small(&mut label, &shot, [0, 15], x)?;
@@ -306,6 +314,134 @@ pub(super) fn label(word: Word, path: &str, controls: &[u8], stock: &dyn Fn(&str
     Some(label.l4())
 }
 
+/// Where a letter is drawn in the dump's menus: the archive and texture
+/// (the More Controls atlas is 190's), whether it is the dark inside of an
+/// outline, its box and the hash of that. A neighbour reaching into the box
+/// from its lower right is cleared from `clear` on.
+struct Source {
+    archive: &'static str,
+    texture: &'static str,
+    inside: bool,
+    area: [usize; 4],
+    clear: Option<[usize; 2]>,
+    hash: u64,
+}
+
+const fn from(archive: &'static str, texture: &'static str, area: [usize; 4], hash: u64) -> Source {
+    Source { archive, texture, inside: false, area, clear: None, hash }
+}
+
+/// the source of a letter: capitals, and lower case for small capitals
+fn letter(letter: char) -> Option<Source> {
+    let atlas = |area, hash| from("190", ATLAS, area, hash);
+    let outlined = |archive, texture, area, hash| Source { inside: true, ..from(archive, texture, area, hash) };
+    Some(match letter {
+        'H' => atlas([76, 195, 91, 223], 0x3d8e_128f_828c_6ecb),
+        'S' => atlas([28, 195, 43, 223], 0xffbe_d965_ef6b_5c9b),
+        'G' => atlas([27, 131, 42, 159], 0x8132_78c4_2b69_1f27),
+        'M' => atlas([41, 67, 59, 95], 0x418a_2e99_db28_f4fa),
+        'I' => atlas([52, 227, 63, 255], 0xdcd9_517c_9b2d_f7fb),
+        'U' => from("230", "MenOptCptBt_Lang0000", [28, 8, 45, 36], 0x7f46_3a93_1b31_883b),
+        'D' => from("240", "MenOptExtraBt_Lang0000", [45, 2, 58, 30], 0x2712_6f81_e72c_b3a6),
+        'W' => Source { clear: Some([15, 13]), ..from("280", "MenOnlineSelgmUp_Lang0004", [59, 62, 78, 96], 0x1e27_1e3f_615f_e0d0) },
+        'F' => outlined("280", "MenOnlineSelgmUp_Lang0003", [2, 10, 29, 58], 0x399a_dc62_3da5_cdf6),
+        'Y' => outlined("040", "MenTopUp_Lang0001", [201, 10, 217, 40], 0x3101_fb24_6d33_debe),
+        'X' => from("210", "MenOptionSoundBt_Lang00000", [233, 487, 246, 511], 0x3be9_03db_af2b_a182),
+        'v' => Source { clear: Some([19, 10]), ..from("170", "MenOptionTopBt_Lang00000", [10, 44, 33, 84], 0xa626_98a7_f004_4641) },
+        'k' => outlined("040", "MenTopUp_Lang0001", [148, 92, 166, 124], 0x60ec_ffaf_1324_a737),
+        '-' => outlined("280", "MenOnlineSelgmUp_Lang0003", [95, 28, 106, 38], 0xad2f_a621_f1bc_3fbe),
+        'b' => from("220", "MenOptionOthersBt_Lang0001", [104, 56, 116, 78], 0xf4af_be7b_187d_9640),
+        'o' => atlas([116, 72, 127, 94], 0xd03f_48c0_3b2d_5902),
+        'n' => atlas([127, 72, 138, 94], 0x7d56_71de_156b_5ca7),
+        't' => atlas([138, 72, 149, 94], 0x404b_83e4_25ff_df24),
+        'r' => atlas([149, 72, 160, 94], 0x5a7a_4c65_0935_40cf),
+        'l' => atlas([171, 72, 182, 94], 0x6af4_a925_5aa6_9969),
+        's' => atlas([182, 72, 193, 94], 0xbceb_0376_0200_0e6b),
+        'c' => atlas([90, 42, 101, 62], 0xc5f2_696c_49b5_d9e1),
+        'a' => atlas([160, 42, 171, 62], 0xb592_a02b_3248_6dc4),
+        'm' => atlas([171, 42, 181, 62], 0x97a6_1257_4e66_deb9),
+        'i' => atlas([87, 105, 96, 126], 0x7248_14fa_99af_eae7),
+        'e' => atlas([107, 105, 119, 126], 0x5d13_c974_b81d_7086),
+        'u' => atlas([43, 105, 54, 126], 0xaa62_4c14_9776_6cf9),
+        'f' => atlas([76, 105, 88, 126], 0x5714_8a49_0360_0543),
+        'h' => atlas([43, 202, 54, 222], 0x57ea_5c3c_4634_6cc5),
+        'y' => atlas([36, 232, 47, 254], 0x6d61_ec1a_c53f_beeb),
+        'g' => atlas([132, 202, 142, 222], 0x3e7c_dc7b_d472_3197),
+        _ => return None,
+    })
+}
+
+/// More Controls' plus, and where it and the words after it start
+const PLUS: ([usize; 4], u64) = ([8, 68, 30, 93], 0xd228_d1d3_6e1b_556d);
+const PLUS_AT: usize = 8;
+const WORDS_AT: usize = 41;
+
+/// a letter as tall as its kind is in the atlas, whose own are left as
+/// they are, a row of soft edge more or less
+fn sized(letter: Sheet, height: usize, squeeze: f32) -> Option<Sheet> {
+    let letter = letter.crop(letter.inked(0.35)?)?;
+    if letter.height.abs_diff(height) <= 1 && squeeze == 1.0 { return Some(letter); }
+    let width = ((letter.width * height) as f32 / letter.height as f32 * squeeze).round().max(1.0) as usize;
+    let mut letter = letter.resized(width, height);
+    for ink in &mut letter.ink {
+        *ink = if *ink > 0.8 { 1.0 } else if *ink < 0.12 { 0.0 } else { *ink };
+    }
+    Some(letter)
+}
+
+/// `text` in the atlas' face. One longer than Autofire's band shows starts
+/// further left, as `label`'s do, and past that is condensed, as
+/// Darkshade's longest are.
+fn spelled(text: &str, button: bool, region: &str, controls: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    const LEAST: usize = 6;
+    let mut sheets: Vec<(&str, &str, Sheet)> = Vec::new();
+    let mut letters: Vec<(Sheet, usize)> = Vec::new();
+    let mut x = 0;
+    for character in text.chars() {
+        if character == ' ' { x += 5; continue; }
+        let from = letter(character)?;
+        if !sheets.iter().any(|&(archive, texture, _)| (archive, texture) == (from.archive, from.texture)) {
+            let archive = if from.archive == "190" { None } else { Some(stock(&format!("{region}/menu/{}.zrc", from.archive))?) };
+            sheets.push((from.archive, from.texture, sheet(archive.as_deref().unwrap_or(controls), from.texture, from.inside)?));
+        }
+        let (_, _, art) = sheets.iter().find(|&&(archive, texture, _)| (archive, texture) == (from.archive, from.texture))?;
+        let mut art = source(art, from.area, from.hash)?;
+        if let Some([left, top]) = from.clear {
+            for y in top..art.height {
+                for x in left..art.width { art.ink[y * art.width + x] = 0.0; }
+            }
+        }
+        let capital = character.is_ascii_uppercase();
+        // the titles' and other pages' capitals are wider than the atlas'
+        let squeeze = if matches!(character, 'W' | 'F' | 'Y' | 'X' | 'U') { 0.85 } else { 1.0 };
+        let art = sized(art, if capital { CAPITAL } else if character == '-' { 3 } else { SMALL }, squeeze)?;
+        let width = art.width;
+        letters.push((art, x));
+        x += width + usize::from(capital);
+    }
+    let mut label = Label(vec![0.0; WIDTH * HEIGHT]);
+    let mut line = Sheet { width: x, height: HEIGHT, ink: vec![0.0; x * HEIGHT] };
+    for ((art, at), character) in letters.iter().zip(text.chars().filter(|&character| character != ' ')) {
+        let top = BASELINE - art.height - if character == '-' { 6 } else { 0 };
+        for y in 0..art.height {
+            for dx in 0..art.width.min(line.width - at) {
+                let to = &mut line.ink[(top + y) * x + at + dx];
+                *to = to.max(art.at(dx, y));
+            }
+        }
+    }
+    if button {
+        let plus = source(&sheet(controls, ATLAS, false)?, PLUS.0, PLUS.1)?;
+        label.stamp(&plus, PLUS_AT, PLUS.0[3] - 2 * HEIGHT);
+        if WORDS_AT + line.width > WIDTH { return None; }
+        label.stamp(&line, WORDS_AT, HEIGHT);
+    } else {
+        if line.width > ROOM - LEAST { line = line.resized(ROOM - LEAST, HEIGHT); }
+        label.stamp(&line, START.min(ROOM - line.width), HEIGHT);
+    }
+    Some(label.l4())
+}
+
 /// how far Autofire's band shows a label, its On drawn over it from there
 const ROOM: usize = 144;
 
@@ -357,6 +493,23 @@ mod tests {
         }
         for (word, name) in [(Word::Portraits, "portraits"), (Word::SpecialOrb, "special-orb"), (Word::Powers, "powers"), (Word::Hearts, "hearts")] {
             let label = label(word, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
+            std::fs::write(format!("{dir}/{name}.a4"), &label).unwrap();
+        }
+        let submenus: Vec<(Word, &str)> = super::super::submenus::SETTINGS.iter().filter_map(|setting| match setting.art {
+            super::super::submenus::Art::Lettered(word @ Word::Text(_)) => Some((word, setting.key)),
+            _ => None,
+        }).chain([(Word::Button("HUD"), "hud"), (Word::Button("System"), "system")]).collect();
+        for (word, _) in &submenus {
+            let (Word::Text(text) | Word::Button(text)) = word else { unreachable!() };
+            for character in text.chars().filter(|&character| character != ' ') {
+                let from = letter(character).expect("a source");
+                let archive = read(&format!("us/menu/{}.zrc", from.archive)).unwrap();
+                println!("{character} {:#018x}", sheet(&archive, from.texture, from.inside).unwrap().crop(from.area).unwrap().hash());
+            }
+        }
+        println!("+ {:#018x}", atlas.crop(PLUS.0).unwrap().hash());
+        for (word, name) in submenus {
+            let label = super::label(word, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
             std::fs::write(format!("{dir}/{name}.a4"), &label).unwrap();
         }
         let label = label(Word::ShowFps, "us/menu/190.zrc", &controls, &|path| read(path)).expect("lettering");
