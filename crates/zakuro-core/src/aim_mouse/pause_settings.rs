@@ -47,6 +47,14 @@ const SLOTS: u32 = 81;
 const ATLAS_SIZE: (f32, f32) = (512.0, 128.0);
 /// the box the help line may fill, two lines of the widest help
 const HELP_BAND: [f32; 4] = [0.0, 0.0, 366.0, 32.0];
+/// the native boxes More Controls fills only once it opens, after Options
+/// has packed its titles (USA Solo Pause): kept free from the start, so a
+/// title never has to move off them, which blanks it for a frame
+const LATE_NATIVE: [[f32; 4]; 10] = [
+    [1.0, 89.0, 75.0, 15.0], [77.0, 89.0, 78.6, 15.0], [157.0, 89.0, 63.6, 15.0], [222.0, 89.0, 48.6, 15.0],
+    [272.0, 89.0, 54.6, 15.0], [328.0, 89.0, 53.4, 15.0], [382.0, 89.0, 17.1, 14.75], [400.0, 89.0, 18.9, 14.75],
+    [420.0, 89.0, 36.6, 14.75], [1.0, 109.0, 36.6, 14.75],
+];
 /// an added title's box in the atlas
 const TITLE_HEIGHT: f32 = 17.0;
 const LABEL_SLOT: u32 = 9;
@@ -679,9 +687,12 @@ fn plan_titles(
     drawn: &[usize],
     wanted: &[usize],
 ) -> Option<([(f32, f32); TITLE_COUNT], Vec<usize>)> {
-    let attempt = |kept: &[usize]| {
+    let attempt = |kept: &[usize], reserve: bool| {
         let mut taken: Vec<[f32; 4]> = used.to_vec();
         taken.push(HELP_BAND);
+        if reserve {
+            taken.extend(LATE_NATIVE);
+        }
         taken.extend(kept.iter().map(|&index| title_box(index, places[index])));
         let missing: Vec<usize> = wanted.iter().copied().filter(|index| !kept.contains(index)).collect();
         let placed = pack_titles(&mut taken, &missing)?;
@@ -697,7 +708,10 @@ fn plan_titles(
         .filter(|index| drawn.contains(index))
         .filter(|&index| !used.iter().any(|&native| boxes_overlap(title_box(index, places[index]), native)))
         .collect();
-    attempt(&kept).or_else(|| attempt(&[]))
+    attempt(&kept, true)
+        .or_else(|| attempt(&kept, false))
+        .or_else(|| attempt(&[], true))
+        .or_else(|| attempt(&[], false))
 }
 
 /// The titles still whole in the atlas once `to_draw` goes into its boxes:
@@ -1191,28 +1205,36 @@ mod tests {
     }
 
     #[test]
-    fn late_more_controls_native_boxes_redraw_only_the_covered_titles() {
+    fn late_more_controls_native_boxes_never_cover_an_options_title() {
         // First visit to Options only has the y=1 and y=49 native slots populated; More Controls' y=89/y=109 slots are empty.
         let options_only: Vec<[f32; 4]> = NATIVE.iter().copied().filter(|b| b[1] < 80.0).collect();
-        let wanted = wanted_titles(Page::Hud);
-        let (initial, to_draw) = plan_titles(&options_only, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).expect("initial packing");
-        let drawn = still_drawn(&initial, &[], &to_draw);
+        for page in TITLE_PAGES {
+            let wanted = wanted_titles(page);
+            let (initial, to_draw) = plan_titles(&options_only, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).expect("initial packing");
+            let drawn = still_drawn(&initial, &[], &to_draw);
+            // More Controls then fills the rest of NATIVE (y=89, y=109): nothing moves
+            let (repacked, to_draw) = plan_titles(&NATIVE, &initial, &drawn, &wanted).expect("repack");
+            assert!(to_draw.is_empty(), "{page:?} redraws {to_draw:?}");
+            assert_eq!(repacked, initial);
+        }
+    }
 
-        // Opening HUD/More Controls populates the rest of NATIVE (y=89, y=109).
-        let covered: Vec<usize> = wanted
-            .iter()
-            .copied()
-            .filter(|&index| NATIVE.iter().any(|&native| boxes_overlap(title_box(index, initial[index]), native)))
-            .collect();
-        assert!(!covered.is_empty(), "expected initial packing to collide with late More Controls slots");
-        let (repacked, to_draw) = plan_titles(&NATIVE, &initial, &drawn, &wanted).expect("repack");
-        assert_eq!(to_draw, covered);
+    #[test]
+    fn a_native_box_over_a_title_redraws_only_that_title() {
+        let wanted = wanted_titles(Page::Hud);
+        let (initial, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).unwrap();
+        let drawn = still_drawn(&initial, &[], &to_draw);
+        let covered = wanted[3];
+        let mut used = NATIVE.to_vec();
+        used.push(title_box(covered, initial[covered]));
+        let (repacked, to_draw) = plan_titles(&used, &initial, &drawn, &wanted).expect("repack");
+        assert_eq!(to_draw, vec![covered]);
         for &index in &wanted {
-            if !covered.contains(&index) {
+            if index != covered {
                 assert_eq!(repacked[index], initial[index], "uncovered title {index} moved");
             }
         }
-        assert_apart(&repacked, &wanted, &NATIVE);
+        assert_apart(&repacked, &wanted, &used);
     }
 
     #[test]
