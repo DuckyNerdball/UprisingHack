@@ -12,6 +12,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- The 4:3 top screen extends the view above and below the original picture. Chapter Select keeps the artwork and records together above the scrolling list.
+
 - The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.
 - Private Android builds can run recompiled code for the exact dump used to build them.
 - Android previews play stereo game audio and remember the Game sound setting.

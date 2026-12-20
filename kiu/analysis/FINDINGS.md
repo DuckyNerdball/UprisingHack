@@ -3127,6 +3127,13 @@ cannot be hidden on its own. Mesh 1 (node 0) is the dark rule under the band.
 Hiding `PN_U0000` or `PN_U0001` changed nothing visible on this save.
 `PN_U0002` is the picture (`Dynamic_00`).
 
+The native Details pass keeps the paper's baked picture shadow and the
+picture under the same transform. The outer paper passes replay only
+`NL_U0000` from strips outside the shadow and clip to the area outside
+the native Details, with a one-pixel overlap for viewport rounding. The title's same-color offset copy is suppressed by
+the placed Chapter Select font hook.
+
+
 The title words are centred text. In the font hook, the record at `r0+0x24`
 holds the scale (+0x24, +0x28), the anchor x and y (+0x2C, +0x30), and at
 +0x5C the alignment: 0x111 centred, 0x122 right (the records' labels), 0x100

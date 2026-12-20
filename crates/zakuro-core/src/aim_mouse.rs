@@ -28,7 +28,7 @@ pub mod single_view;
 pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
-pub use menu_top::{armory_rules, chapter_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture,
+pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture,
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, Edge, LayerRule, Role, Room, RuledLayers, ScaleMode};
@@ -2437,6 +2437,19 @@ impl AimMouse {
         }
     }
 
+    pub fn set_top_size(&mut self, size: zakuro_gpu::TopSize) {
+        if size != self.top_size() {
+            self.invalidate_scripted_placement();
+            self.cancel_menu_touch();
+        }
+        self.widen = size.width / 400.0;
+        self.transform.set_top_height(size.height);
+    }
+
+    fn top_size(&self) -> zakuro_gpu::TopSize {
+        self.transform.top_size(self.widen)
+    }
+
     /// the window a Rust-placed Screen's rules are laid out for.
     fn ruled_design(which: Ruled) -> [f32; 2] {
         match which {
@@ -2449,13 +2462,11 @@ impl AimMouse {
 
     /// every Layer's box on a top screen `width` wide, as drawn now: the
     /// Cauldron's panel and dial on the bar at the pot's value.
-    fn ruled_placed(&self, which: Ruled, width: f32) -> Vec<[f32; 4]> {
-        match which {
-            Ruled::Loading => self.loading_rules().placed(width),
-            Ruled::Dialog => self.dialog_rules().placed(width),
-            Ruled::Pause => self.pause_rules().placed(width),
-            Ruled::Cauldron => self.cauldron_rules().placed_at(width, self.transform.cauldron_seat().1.unwrap_or(0.0)),
+    fn ruled_placed(&self, which: Ruled, size: zakuro_gpu::TopSize) -> Vec<[f32; 4]> {
+        if which == Ruled::Cauldron {
+            return self.cauldron_rules().placed_on(size, self.transform.cauldron_seat().1.unwrap_or(0.0));
         }
+        self.ruled_rules(which).iter().map(|rule| rule.resolve_in(size.bounds(), Self::ruled_design(which))).collect()
     }
 
     /// a Rust-placed Screen's rules, by index.
@@ -2509,7 +2520,7 @@ impl AimMouse {
     /// page now drawn leaves out lies off the canvas, so it covers nothing
     /// there.
     pub(crate) fn ruled_editor_layers(&self, which: Ruled) -> Vec<(String, [f32; 4])> {
-        let placed = self.ruled_placed(which, 400.0 * self.widen);
+        let placed = self.ruled_placed(which, self.top_size());
         Self::ruled_layers(which).iter().zip(placed).enumerate().map(|(index, (&(_, label), to))| {
             let absent = if self.ruled_drawn(which, index) == RuledDrawn::Absent { " (not on this page)" } else { "" };
             (format!("{label} #{index}{absent}"), self.ruled_shown(which, index, to))
@@ -2520,7 +2531,7 @@ impl AimMouse {
     /// each of `widths`, for the onion skin.
     pub(crate) fn ruled_at_widths(&self, which: Ruled, index: usize, widths: &[f32]) -> Vec<(f32, [f32; 4])> {
         if index >= Self::ruled_layers(which).len() || self.ruled_drawn(which, index) == RuledDrawn::Absent { return Vec::new(); }
-        widths.iter().map(|&width| (width, self.ruled_shown(which, index, self.ruled_placed(which, width)[index]))).collect()
+        widths.iter().map(|&width| (width, self.ruled_shown(which, index, self.ruled_placed(which, width.into())[index]))).collect()
     }
 
     /// moves one of a Rust-placed Screen's Layers so what it draws lies at
@@ -2533,7 +2544,7 @@ impl AimMouse {
             RuledDrawn::Part(from, part) if part[2] > 0.0 && part[3] > 0.0 => Placement { from: part, to }.to_box(from),
             _ => return,
         };
-        let mut moved = rule.moved_to_in(placed, [0.0, 0.0, 400.0 * self.widen, layer_rule::DESIGN_HEIGHT], Self::ruled_design(which));
+        let mut moved = rule.moved_to_in(placed, self.top_size().bounds(), Self::ruled_design(which));
         if which == Ruled::Cauldron && CauldronRole::ALL.get(index).is_some_and(|&role| role.rides_the_bar()) {
             // the Driver keeps the panel and the dial on the bar across
             (moved.anchor.h, moved.offset[0]) = (rule.anchor.h, rule.offset[0]);
@@ -2596,7 +2607,10 @@ impl AimMouse {
     fn quit_touch(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         if !self.mirror_bottom { return None; }
         let mirrored = &MIRRORED[QUIT];
-        let place = |[x, y]: [f32; 2]| mirrored_point(mirrored.from, mirrored.to, mirrored.below, mirrored.size, self.hud_scale, self.widen, x, y);
+        let place = |[x, y]: [f32; 2]| {
+            let (x, y) = mirrored_point(mirrored.from, mirrored.to, mirrored.below, mirrored.size, self.hud_scale, self.widen, x, y);
+            (x, edge_y(self.top_size(), y, mirrored.to[1]))
+        };
         let (left, top) = place(QUIT_BOX.min);
         let (right, bottom) = place(QUIT_BOX.max);
         ((left..right).contains(&x) && (top..bottom).contains(&y)).then_some(QUIT_TOUCH)
@@ -2680,6 +2694,8 @@ impl AimMouse {
     /// pause_menu_shown, pressed whether the mouse's button is held. none
     /// off the Screen's Controls.
     pub fn top_screen_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
+        // Placed Scripted Menus use layout pixels. Pause and the Cauldron
+        // use the guest-space Placements shared by their drawing and input.
         if self.quit_shown(frame) {
             self.quit_touch(x, y)
         } else if self.pause_menu_shown(frame) && !self.pause_on_top {
@@ -2690,7 +2706,7 @@ impl AimMouse {
         } else if self.cauldron_on_top_shown(frame) {
             self.cauldron_touch(frame, x, y, pressed)
         } else {
-            self.menus_top_touch(frame, x, y, pressed)
+            self.menus_top_touch(frame, x, self.top_size().layout_y(y), pressed)
         }
     }
 
@@ -3129,7 +3145,9 @@ fn widen_view(system: &mut System) {
         return;
     }
     let bottom_lens = (given - 4.0 / 3.0).abs() < 0.01;
-    let wanted = if bottom_lens { given } else { given * aim_mouse.widen };
+    let top_lens = (given - TOP_ASPECT).abs() < 0.01;
+    let stretch = if top_lens { aim_mouse.top_size().stretch() } else { 1.0 };
+    let wanted = if bottom_lens { given } else { given * aim_mouse.widen / stretch };
     // Chapter 9's false credits roll over a plane as wide as 5:3 (see zakuro_gpu::backdrop)
     zakuro_gpu::backdrop::set_widen(aim_mouse.widen);
     // the field of view applies to the top screen's lenses in a battle
@@ -3139,8 +3157,8 @@ fn widen_view(system: &mut System) {
     // tolerance: missing it left the opening at the game's view until the
     // HUD's camera took over.
     let battle = aim_mouse.battle_drawn.is_some_and(|drawn| system.frames <= drawn + 3);
-    let scale = if battle { aim_mouse.field_of_view } else { 1.0 };
-    let wanted_fovy = match (given - TOP_ASPECT).abs() < 0.01 && scale != 1.0 && scale.is_finite() && scale > 0.0 {
+    let scale = if battle { aim_mouse.field_of_view } else { 1.0 } * stretch;
+    let wanted_fovy = match top_lens && scale != 1.0 && scale.is_finite() && scale > 0.0 {
         true => 2.0 * ((given_fovy * 0.5).tan() * scale).atan(),
         false => given_fovy,
     };
@@ -3286,6 +3304,7 @@ fn add_delta(system: &mut System) {
     }
     let [dx, dy] = std::mem::take(&mut aim_mouse.pending);
     let (widen, half_width) = (aim_mouse.widen, aim_mouse.half_width);
+    let stretch = aim_mouse.top_size().stretch();
     let mut ground = [0u8];
     system.memory.read_bytes(aim + 0x81, &mut ground);
     let ground = ground[0] != 0;
@@ -3300,7 +3319,15 @@ fn add_delta(system: &mut System) {
         (false, true) => dx * half_width.atan() / (half_width * widen).atan(),
         (false, false) => dx / widen,
     };
-    let (dx, dy) = (widened(dx * sensitivity), dy * sensitivity);
+    let vertical = |dy: f32| match (stretch == 1.0, ground) {
+        (true, _) => dy,
+        (false, true) => {
+            let half_height = half_width / TOP_ASPECT;
+            dy * half_height.atan() / (half_height * stretch).atan()
+        }
+        (false, false) => dy / stretch,
+    };
+    let (dx, dy) = (widened(dx * sensitivity), vertical(dy * sensitivity));
     let dt = f32::from_bits(system.cpu.vfp.regs[16]);
     if dt <= 0.0 {
         return;
@@ -3309,7 +3336,7 @@ fn add_delta(system: &mut System) {
     let mut delta = [0u8; 8];
     system.memory.read_bytes(out, &mut delta);
     let x = f32::from_le_bytes(delta[0..4].try_into().unwrap()) + dx / dt + widened(turn_x);
-    let y = f32::from_le_bytes(delta[4..8].try_into().unwrap()) + dy / dt + turn_y;
+    let y = f32::from_le_bytes(delta[4..8].try_into().unwrap()) + dy / dt + vertical(turn_y);
     delta[0..4].copy_from_slice(&x.to_le_bytes());
     delta[4..8].copy_from_slice(&y.to_le_bytes());
     system.memory.write_bytes(out, &delta);
@@ -4316,7 +4343,17 @@ fn cropped_projection(system: &mut System, camera: u32, from: [f32; 4], size: [f
     // share over the other's (measured with crops of a known part)
     let across = 1.0 - (x + width * 0.5) * 2.0 / screen_width;
     let up = 1.0 - (y + height * 0.5) * 2.0 / screen_height;
-    let (high, wide) = (height / screen_height, width / screen_width / widen);
+    let lens = read_word(system, camera + 4);
+    let stretch = if top {
+        system.aim_mouse.as_ref().filter(|mouse| mouse.lenses.iter().any(|&(address, original, ..)| {
+            lens == address && (original - TOP_ASPECT).abs() < 0.01
+        })).map_or(1.0, |mouse| mouse.top_size().stretch())
+    } else {
+        1.0
+    };
+    let widen = widen * stretch;
+    let (high, wide) = (height / screen_height / stretch, width / screen_width / widen);
+    let up = up / stretch;
     let rows = match top {
         false => [(up, high), (across / widen, wide)],
         true => [(-across / widen * high / wide, high), (up * wide / high, wide)],
@@ -4464,9 +4501,12 @@ fn cauldron_scenes(system: &mut System, top: u32) -> Option<(ScreenLayout, u32)>
 /// from the screen's right and bottom edges, and a wider top screen is
 /// squeezed into it.
 fn viewport_bytes(system: &mut System, top: u32, view: [f32; 4]) -> Vec<u8> {
-    let widen = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.widen);
-    let [x, y, width, height] = view;
-    let (x, width) = (x / widen, width / widen);
+    let size = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
+    let [x, y, width, height] = size.guest_rect(view);
+    scene_viewport_bytes(system, top, [x, y, width, height])
+}
+
+fn scene_viewport_bytes(system: &mut System, top: u32, [x, y, width, height]: [f32; 4]) -> Vec<u8> {
     let screen = [0x44, 0x48, 0x4C, 0x50].map(|at| read_word(system, top + at) as i32 as f32);
     let viewport = [screen[0] + screen[2] - x - width, screen[1] + screen[3] - y - height, width, height];
     viewport.iter().flat_map(|value| (value.round() as i32).to_le_bytes()).collect()
@@ -4475,9 +4515,7 @@ fn viewport_bytes(system: &mut System, top: u32, view: [f32; 4]) -> Vec<u8> {
 /// viewport_bytes for a box of the Cauldron's placements, which are in
 /// the top screen's 400 pixels across rather than as shown.
 fn cauldron_viewport(system: &mut System, top: u32, view: [f32; 4]) -> Vec<u8> {
-    let widen = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.widen);
-    let [x, y, width, height] = view;
-    viewport_bytes(system, top, [x * widen, y, width * widen, height])
+    scene_viewport_bytes(system, top, view)
 }
 
 /// before the top's scene drawing, r4, sets its viewport and draws its 3D:
@@ -5069,7 +5107,11 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     let apart = mirrored.last.as_ref().filter(|_| caller == TOP_UI_AFTER_HUD);
     let (from, to) = apart.map_or((mirrored.from, mirrored.to), |apart| (apart.from, apart.to));
     let (below, size) = apart.map_or((mirrored.below, mirrored.size), |apart| (apart.below, apart.size));
-    let place = |x: f32, y: f32| mirrored_point(from, to, below, size, scale, widen, x, y);
+    let top = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
+    let place = |x: f32, y: f32| {
+        let (x, y) = mirrored_point(from, to, below, size, scale, widen, x, y);
+        (x, edge_y(top, y, to[1]))
+    };
     for quad in (0..quads.len()).step_by(0x60) {
         let middle = (0..4).map(|corner| get(&quads, quad + corner * 0x18 + 4)).sum::<f32>() / 4.0;
         let moved = match mirrored.swap_rows {
@@ -5086,6 +5128,11 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     if !hide {
         place_scissor(system, place);
     }
+}
+
+/// Map a native HUD point to the framebuffer, following a top or bottom edge.
+fn edge_y(size: zakuro_gpu::TopSize, y: f32, anchor: f32) -> f32 {
+    anchor + (y - anchor) / size.stretch()
 }
 
 /// where a mirrored element's bottom screen point goes on the top screen,
@@ -5315,6 +5362,7 @@ fn place_pause_top(system: &mut System, widen: f32) -> bool {
 /// in the bottom left corner, one on the right in the bottom right.
 fn place_portraits(system: &mut System, widen: f32) {
     let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.portrait_scale);
+    let top = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
     let Some((at, mut quads)) = flushed_quads(system) else { return };
     for quad in (0..quads.len()).step_by(0x60) {
         let middle = (0..4).map(|corner| get(&quads, quad + corner * 0x18)).sum::<f32>() / 4.0;
@@ -5325,7 +5373,7 @@ fn place_portraits(system: &mut System, widen: f32) {
         let (from, to) = if middle < 160.0 { (0.0, 0.0) } else { (320.0, 400.0) };
         for corner in (quad..quad + 0x60).step_by(0x18) {
             let x = to + (get(&quads, corner) - from) * scale / widen;
-            let y = 240.0 + (get(&quads, corner + 4) - 240.0) * scale;
+            let y = edge_y(top, 240.0 + (get(&quads, corner + 4) - 240.0) * scale, 240.0);
             set(&mut quads, corner, x);
             set(&mut quads, corner + 4, y);
         }
@@ -5388,6 +5436,16 @@ fn shrink_hud(system: &mut System) {
         }
     }
     let widen = widening(system);
+    let recorded = drawing(system);
+    let batch = system.cpu.regs[0];
+    let size = system.aim_mouse.as_ref().filter(|mouse| {
+        mouse.screens.contains(&(batch, 0)) || recorded == Some(Drawing::Narration)
+    }).map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
+    let stretch = if matches!(recorded, Some(Drawing::MenuTop(_) | Drawing::Cauldron(_))) {
+        1.0
+    } else {
+        size.stretch()
+    };
     if drawing(system).is_none() && (place_loading(system, widen) || place_pause_top(system, widen)) {
         return;
     }
@@ -5413,7 +5471,7 @@ fn shrink_hud(system: &mut System) {
     // the rest of the top screen's 2D only narrower, on a wider one
     let hud = top_hud(system, region::usa(system, system.cpu.regs[14]));
     let scale = if hud { system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.hud_scale) } else { 1.0 };
-    if scale == 1.0 && widen == 1.0 {
+    if scale == 1.0 && widen == 1.0 && stretch == 1.0 {
         return;
     }
     let batch = system.cpu.regs[0];
@@ -5444,19 +5502,22 @@ fn shrink_hud(system: &mut System) {
     // on enemies say, each get narrower about their own middle
     let narration = drawing(system) == Some(Drawing::Narration);
     if !narration && (max[0] - min[0] > 300.0 || max[1] - min[1] > 200.0) {
-        if widen == 1.0 {
+        if widen == 1.0 && stretch == 1.0 {
             return;
         }
-        for quad in (0..quads.len()).step_by(0x60) {
-            let xs = (0..4).map(|corner| get(&quads, quad + corner * 0x18));
-            let (left, right) = xs.fold((f32::MAX, f32::MIN), |(left, right), x| (left.min(x), right.max(x)));
-            if right - left >= 390.0 {
+        for quad in quads.chunks_exact_mut(0x60) {
+            let [left, top, right, bottom] = quad_bounds(quad);
+            if right - left >= 390.0 && bottom - top >= 230.0 {
                 continue;
             }
-            let middle = (left + right) * 0.5;
-            for corner in (quad..quad + 0x60).step_by(0x18) {
-                let x = get(&quads, corner);
-                set(&mut quads, corner, middle + (x - middle) / widen);
+            let middle = [(left + right) * 0.5, (top + bottom) * 0.5];
+            for corner in (0..0x60).step_by(0x18) {
+                let x = get(quad, corner);
+                let y = get(quad, corner + 4);
+                if right - left < 390.0 {
+                    set(quad, corner, middle[0] + (x - middle[0]) / widen);
+                }
+                set(quad, corner + 4, middle[1] + (y - middle[1]) / stretch);
             }
         }
         system.memory.write_bytes(end - count * 0x60, &quads);
@@ -5474,11 +5535,16 @@ fn shrink_hud(system: &mut System) {
     // the narration's line shrinks toward the middle of the bottom edge,
     // where it is put
     let anchor = if narration { [200.0, 240.0] } else { [anchor(min[0], max[0], 400.0), anchor(min[1], max[1], 240.0)] };
-    let scales = [scale / widen, scale];
+    let scales = [scale / widen, scale / stretch];
     for at in corners {
         for axis in 0..2 {
             let value = get(&quads, at + axis * 4);
-            let scaled = anchor[axis] + (value - anchor[axis]) * scales[axis];
+            let pivot = if axis == 1 && !hud && !narration { 120.0 } else { anchor[axis] };
+            let scaled = if axis == 1 && !hud && !narration && stretch == 1.0 {
+                value
+            } else {
+                pivot + (value - pivot) * scales[axis]
+            };
             quads[at + axis * 4..at + axis * 4 + 4].copy_from_slice(&scaled.to_le_bytes());
         }
     }
@@ -6433,6 +6499,32 @@ mod tests {
         system.aim_mouse = Some(AimMouse { field_of_view: 1.2, battle_drawn: Some(system.frames), ..AimMouse::default() });
         widen_view(&mut system);
         assert_eq!(fovy(&mut system), 0.785);
+    }
+
+    #[test]
+    fn four_three_lens_preserves_horizontal_field_of_view() {
+        let mut system = armory_test_system();
+        let (camera, lens) = (0x1400_0000, 0x1400_0100);
+        let native_fovy = 0.785_f32;
+        for (at, value) in [(camera + 4, lens), (camera + 8, 0x77), (lens, PERSPECTIVE_LENS),
+            (lens + LENS_FOVY, native_fovy.to_bits()), (lens + LENS_ASPECT, TOP_ASPECT.to_bits())] {
+            system.memory.write_bytes(at, &value.to_le_bytes());
+        }
+        system.aim_mouse = Some(AimMouse::default());
+        system.cpu.regs[0] = camera;
+        system.aim_mouse.as_mut().unwrap().set_top_size(zakuro_gpu::TopSize::FOUR_THREE);
+        widen_view(&mut system);
+        widen_view(&mut system);
+        let aspect = f32::from_bits(read_word(&mut system, lens + LENS_ASPECT));
+        let fovy = f32::from_bits(read_word(&mut system, lens + LENS_FOVY));
+        assert!((aspect - 4.0 / 3.0).abs() < 0.00001);
+        assert!(fovy > native_fovy);
+        assert!(((fovy * 0.5).tan() * aspect - (native_fovy * 0.5).tan() * TOP_ASPECT).abs() < 0.00001);
+
+        system.aim_mouse.as_mut().unwrap().set_top_size(zakuro_gpu::TopSize::NATIVE);
+        widen_view(&mut system);
+        assert_eq!(read_word(&mut system, lens + LENS_FOVY), native_fovy.to_bits());
+        assert_eq!(read_word(&mut system, lens + LENS_ASPECT), TOP_ASPECT.to_bits());
     }
 
     #[test]

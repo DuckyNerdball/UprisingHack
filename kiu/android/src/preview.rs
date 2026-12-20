@@ -501,7 +501,7 @@ pub extern "system" fn Java_io_github_patricksmill_uprising_PreviewActivity_rend
                 };
                 report(format!("Phone layout {layout:?}, top {top_width:.1}x240"));
                 if let Some(display) = &mut presenter {
-                    display.set_top_width(top_width);
+                    display.set_top_size(top_width.into());
                     display.set_layout(layout);
                 }
             }

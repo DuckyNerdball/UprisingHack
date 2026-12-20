@@ -150,20 +150,66 @@ impl ScreenFilter {
 }
 
 impl ScreenLayout {
-    /// the size the screens take up together at the console's res, w/ the top screen top_width wide
-    pub fn size(self, top_width: f32) -> (u32, u32) {
-        let (width, height) = self.size_f(top_width);
-        (width.ceil() as u32, height as u32)
+    /// The unrotated size of the selected arrangement in logical pixels.
+    pub fn size(self, top: impl Into<TopSize>) -> (u32, u32) {
+        let (width, height) = self.size_f(top.into());
+        (width.round() as u32, height.round() as u32)
     }
 
-    fn size_f(self, top_width: f32) -> (f32, f32) {
+    fn size_f(self, top: TopSize) -> (f32, f32) {
         match self {
-            ScreenLayout::Stacked => (top_width.max(320.0), 480.0),
-            ScreenLayout::SideBySide => (top_width + 320.0, 240.0),
-            ScreenLayout::TopOnly => (top_width, 240.0),
+            ScreenLayout::Stacked => (top.width.max(320.0), top.height + 240.0),
+            ScreenLayout::SideBySide => (top.width + 320.0, top.height.max(240.0)),
+            ScreenLayout::TopOnly => (top.width, top.height),
             ScreenLayout::BottomOnly => (320.0, 240.0),
-            ScreenLayout::LargeTop => (top_width + LARGE_TOP_BOTTOM.0 as f32, 240.0),
+            ScreenLayout::LargeTop => (top.width + LARGE_TOP_BOTTOM.0 as f32, top.height),
         }
+    }
+}
+
+/// Logical top-screen dimensions. The guest framebuffer remains 400 by 240.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TopSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl TopSize {
+    pub const NATIVE: Self = Self { width: 400.0, height: 240.0 };
+    pub const FOUR_THREE: Self = Self { width: 400.0, height: 300.0 };
+
+    pub fn stretch(self) -> f32 {
+        self.height / Self::NATIVE.height
+    }
+
+    /// Top-screen layout coordinates keep the original design centered.
+    pub fn bounds(self) -> [f32; 4] {
+        [0.0, (Self::NATIVE.height - self.height) * 0.5, self.width, self.height]
+    }
+
+    pub fn guest_y(self, y: f32) -> f32 {
+        if self.height == Self::NATIVE.height {
+            return y;
+        }
+        120.0 + (y - 120.0) / self.stretch()
+    }
+
+    pub fn layout_y(self, y: f32) -> f32 {
+        if self.height == Self::NATIVE.height {
+            return y;
+        }
+        120.0 + (y - 120.0) * self.stretch()
+    }
+
+    pub fn guest_rect(self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        let widen = self.width / Self::NATIVE.width;
+        [x / widen, self.guest_y(y), width / widen, height / self.stretch()]
+    }
+}
+
+impl From<f32> for TopSize {
+    fn from(width: f32) -> Self {
+        Self { width, ..Self::NATIVE }
     }
 }
 
@@ -174,11 +220,12 @@ pub const TOP_WIDTH: f32 = 400.0;
 /// the bottom screen's size next to the big top one, half the console's
 const LARGE_TOP_BOTTOM: (u32, u32) = (160, 120);
 
-/// figures out where the screens go in a window, keeping the 3DS's aspect ratio (or the top screen top_w wide),
+/// Figures out where the screens go in a window, keeping their configured shapes,
 /// rotating and centering them, scaled by a whole number when integer asks and the window has room
 /// a screen that doesn't show has no place
-pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_w: f32, integer: bool) -> (Option<Viewport>, Option<Viewport>) {
-    let (layout_width, layout_height) = arrangement.size_f(top_w);
+pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_size: impl Into<TopSize>, integer: bool) -> (Option<Viewport>, Option<Viewport>) {
+    let top_size = top_size.into();
+    let (layout_width, layout_height) = arrangement.size_f(top_size);
     let (total_width, total_height) = if matches!(orientation, ScreenOrientation::East | ScreenOrientation::West) {
         (layout_height, layout_width)
     } else {
@@ -193,19 +240,19 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, 
     let top = (arrangement != ScreenLayout::BottomOnly).then_some(Viewport {
         x: 0.0,
         y: 0.0,
-        width: top_w * scale,
-        height: 240.0 * scale,
+        width: top_size.width * scale,
+        height: top_size.height * scale,
     });
     let bottom = match arrangement {
         // the bottom screen is narrower, so it's centered under the top one
         ScreenLayout::Stacked => Some(Viewport {
             x: (layout_width - 320.0) / 2.0 * scale,
-            y: 240.0 * scale,
+            y: top_size.height * scale,
             width: 320.0 * scale,
             height: 240.0 * scale,
         }),
         ScreenLayout::SideBySide => Some(Viewport {
-            x: top_w * scale,
+            x: top_size.width * scale,
             y: 0.0,
             width: 320.0 * scale,
             height: 240.0 * scale,
@@ -216,8 +263,8 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, 
             let half = (LARGE_TOP_BOTTOM.0 as f32 / 320.0) * scale;
             let small = if integer && half >= 1.0 { half.floor() } else { half };
             Some(Viewport {
-                x: top_w * scale,
-                y: 240.0 * scale - 240.0 * small,
+                x: top_size.width * scale,
+                y: top_size.height * scale - 240.0 * small,
                 width: 320.0 * small,
                 height: 240.0 * small,
             })
@@ -321,7 +368,8 @@ pub enum Shown {
 /// the screens a frame draws, where and from which picture
 /// the 3D shows when the title drew a picture for the right eye,
 /// side by side shows the left one's twice otherwise so a 3D TV keeps its halves
-pub fn place(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_width: f32, integer: bool, stereo: Stereo, right: bool) -> Vec<(Viewport, Shown)> {
+pub fn place(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_size: impl Into<TopSize>, integer: bool, stereo: Stereo, right: bool) -> Vec<(Viewport, Shown)> {
+    let top_size = top_size.into();
     let screens = |(top, bottom): (Option<Viewport>, Option<Viewport>), eye: Shown| {
         top.map(|viewport| (viewport, eye)).into_iter().chain(bottom.map(|viewport| (viewport, Shown::Bottom)))
     };
@@ -331,21 +379,21 @@ pub fn place(window_width: u32, window_height: u32, arrangement: ScreenLayout, o
         (true, true) => (Shown::Right, Shown::Top),
     };
     match stereo.mode {
-        StereoMode::Off => screens(layout(window_width, window_height, arrangement, orientation, top_width, integer), Shown::Top).collect(),
+        StereoMode::Off => screens(layout(window_width, window_height, arrangement, orientation, top_size, integer), Shown::Top).collect(),
         StereoMode::Anaglyph | StereoMode::Interlaced => {
             let top = if right { Shown::Both } else { Shown::Top };
-            screens(layout(window_width, window_height, arrangement, orientation, top_width, integer), top).collect()
+            screens(layout(window_width, window_height, arrangement, orientation, top_size, integer), top).collect()
         }
         StereoMode::SideBySide => {
             // each half a window of its own
             let half = window_width / 2;
-            let places = layout(half, window_height, arrangement, orientation, top_width, integer);
+            let places = layout(half, window_height, arrangement, orientation, top_size, integer);
             let moved = |(viewport, shown): (Viewport, Shown)| (Viewport { x: viewport.x + half as f32, ..viewport }, shown);
             screens(places, first).chain(screens(places, second).map(moved)).collect()
         }
         StereoMode::HalfSideBySide => {
             // the whole window's places, squeezed into each half
-            let places = layout(window_width, window_height, arrangement, orientation, top_width, integer);
+            let places = layout(window_width, window_height, arrangement, orientation, top_size, integer);
             let half = window_width as f32 / 2.0;
             let squeezed = |by: f32| move |(viewport, shown): (Viewport, Shown)| {
                 (Viewport { x: viewport.x / 2.0 + by, width: viewport.width / 2.0, ..viewport }, shown)
@@ -355,13 +403,13 @@ pub fn place(window_width: u32, window_height: u32, arrangement: ScreenLayout, o
         StereoMode::TopAndBottom => {
             // each half a window of its own, the left eye's on top
             let half = window_height / 2;
-            let places = layout(window_width, half, arrangement, orientation, top_width, integer);
+            let places = layout(window_width, half, arrangement, orientation, top_size, integer);
             let moved = |(viewport, shown): (Viewport, Shown)| (Viewport { y: viewport.y + half as f32, ..viewport }, shown);
             screens(places, first).chain(screens(places, second).map(moved)).collect()
         }
         StereoMode::HalfTopAndBottom => {
             // the whole window's places, squeezed into each half
-            let places = layout(window_width, window_height, arrangement, orientation, top_width, integer);
+            let places = layout(window_width, window_height, arrangement, orientation, top_size, integer);
             let half = window_height as f32 / 2.0;
             let squeezed = |by: f32| move |(viewport, shown): (Viewport, Shown)| {
                 (Viewport { y: viewport.y / 2.0 + by, height: viewport.height / 2.0, ..viewport }, shown)
@@ -415,7 +463,7 @@ pub trait Presenter {
     fn set_orientation(&mut self, orientation: ScreenOrientation);
 
     /// how wide the top screen shows, TOP_WIDTH for the console's shape
-    fn set_top_width(&mut self, width: f32);
+    fn set_top_size(&mut self, size: TopSize);
 
     /// how the screens are filtered, and if they're scaled by whole numbers, from the next frame on
     fn set_scaling(&mut self, filter: ScreenFilter, integer: bool);
@@ -430,6 +478,18 @@ mod tests {
 
     fn bounds(viewport: Viewport) -> (f32, f32, f32, f32) {
         (viewport.x, viewport.y, viewport.width, viewport.height)
+    }
+
+    #[test]
+    fn four_three_preserves_both_screens_at_integer_scale() {
+        let (top, bottom) = layout(800, 1080, ScreenLayout::Stacked, ScreenOrientation::North, TopSize::FOUR_THREE, true);
+        assert_eq!(bounds(top.unwrap()), (0.0, 0.0, 800.0, 600.0));
+        assert_eq!(bounds(bottom.unwrap()), (80.0, 600.0, 640.0, 480.0));
+
+        let stereo = Stereo { mode: StereoMode::SideBySide, swap: false };
+        let eyes = place(600, 400, ScreenLayout::TopOnly, ScreenOrientation::East, TopSize::FOUR_THREE, true, stereo, true);
+        assert_eq!(bounds(eyes[0].0), (0.0, 0.0, 300.0, 400.0));
+        assert_eq!(bounds(eyes[1].0), (300.0, 0.0, 300.0, 400.0));
     }
 
     #[test]

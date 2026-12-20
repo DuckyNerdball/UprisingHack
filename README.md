@@ -25,7 +25,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 ### Screens
 
 - One screen: the battle HUD, dialogue, pause menu and scripted menus are moved from the bottom screen onto the main view.
-- Widescreen. 16:9 is recommended for menus; ultrawide works in battle.
+- Top-screen shapes in Settings → Display. 4:3 keeps the console’s full width and expands the view vertically. Fit the window also expands vertically when the layout has room. For widescreen, 16:9 is recommended for menus; ultrawide works in battle.
 - Dual screen mode for the 3DS's two screens, in a choice of arrangements ([see below](#original-layout)).
 - Starting a new file looks right on PC: the profile card shows its numeral and zodiac sign, the birthday picker sits beside the card where you can click it, and the How to Play video can be skipped.
 - Chapter Select and Fiend's Cauldron fit a PC screen, with full records, a corner hearts pouch and a clean Move Out! fade. The Armory and Treasure Hunt use the 3DS's two screens for now.

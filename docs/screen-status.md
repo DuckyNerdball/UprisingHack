@@ -28,9 +28,9 @@ touch screen beside the large top screen at the lower right. Launch with
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Stereo | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pause | ✅ | ✅ | ✅ | ? | ☐ | Solo Options lists Volume, Accessibility, Commentary, Controls and HUD in that order. Controls includes Motion Control, Flick to Dash and Reticle/Camera. Its Reticle/Camera page returns to Controls, and Back and B return from each category to its Row in Options. HUD shows six Rows at a time with a fixed Back Control and scrollbar. Pause Layers are available in the Layout Editor. Battle HUD Rows apply to both screen modes. Hearts also follows the game's HUD visibility. Upper subtitles draw once with Score Display on or off. |
-| Retreat Dialog | ✅ | ✅ | ✅ | ? | ☐ | Its own `DialogRules`, two Layers with rules (ADR 0019 step 5); moved No click checked on `trace/s5.state`. |
-| Midstage Loading | ✅ | — | — | ✅ | ☐ | No Controls. Four Layers with rules (ADR 0019 step 5), apart by default; Midstage Progress 4 px off the left edge below 418 wide. |
+| Pause | ✅ | ✅ | ✅ | ? | ☐ | Solo More Controls opens Controls, Menu Visibility and Presentation. Controls keeps the native Rows and Motion Control. The display Rows share their values with the title-screen More Controls. Back returns to the selected category. The List shows up to six Rows and keeps Back fixed. Pause Layers, including the scrollbar, are available in the Layout Editor. Battle HUD Rows apply to both screen modes. Hearts also follows the game's HUD visibility. Upper subtitles draw once with Score Display on or off. Its Layer rules follow the taller 4:3 canvas. Remove Display follows the bottom edge. |
+| Retreat Dialog | ✅ | ✅ | ✅ | ? | ☐ | Its own `DialogRules`, two Layers with rules (ADR 0019 step 5); moved No click checked on `trace/s5.state`. The dimming spans the taller 4:3 canvas and the panel stays centered. |
+| Midstage Loading | ✅ | — | — | ✅ | ☐ | No Controls. Four Layers with rules (ADR 0019 step 5), apart by default; Midstage Progress 4 px off the left edge below 418 wide. Layer rules follow the taller 4:3 canvas. |
 | Control Configuration | ☐ | ? | ◐ | ☐ | ☐ | No `ScreenId`; Step 1 has input hooks only. |
 
 ## Scripted Menus
@@ -38,7 +38,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Screen | Layerized | Controller | Mouse | Rearranged | Stereo | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | ☐ | Board and backdrop are separate layers. Delete Data Dialog (`MenCmnWindowBt0000`) and controller chord overlay (`MenSelfileBt0100`) render cleanly on top; keyboard `Delete` on an outlined populated book opens `"Delete this file?"` directly. |
-| Chapter Select | ✅ | ✅ | ✅ | ✅ | ☐ | The keyboard or controller binding shown in the Gear Hint strip opens Armory — Gear. Rows in one row; wheel glides it; keys pull it back to the Outline. #53. The top-screen Layers are Layer rules from Patrick's editor layout: label beside title, picture beside records above the Rows; band and board hidden over the stretched backdrop. Checked with cleared and uncleared chapters at 5:3, 16:9 and 700x240. With the generated shared font, the GPU draws its glyph outlines at four times the texture resolution. |
+| Chapter Select | ✅ | ✅ | ✅ | ✅ | ☐ | Native title, chapter number, picture and records display together above the horizontal List. The outer paper fills the window and the picture’s baked shadow stays in the native composition. The Gear Hint strip opens Armory — Gear. The List scrolls by wheel and follows the controller Outline. |
 | Main Menu | ✅ | ✅ | ✅ | ? | ☐ | Page title and Silhouette follow the Cursor across the main Controls. StreetPass, Together and AR destinations are out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | ☐ | |
 | Other | ✅ | ✅ | ✅ | ? | ☐ | Labels are baked textures. |
@@ -71,7 +71,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Offering | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. |
 | Records | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 31. A click picks a Row; the wheel scrolls the List. |
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
-| Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | ☐ | Ten Layers with rules laid out for 427 (ADR 0019 step 5), the panel and dial a Driver on the bar; edited in the one Menu editor window. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. |
+| Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | ☐ | Ten Layers with rules laid out for 427 (ADR 0019 step 5), the panel and dial a Driver on the bar; edited in the one Menu editor window. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. The same 4:3 Placements drive the panel, dial and pointer. |
 
 ## Battle Overlays
 

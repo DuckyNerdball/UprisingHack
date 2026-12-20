@@ -144,10 +144,10 @@ impl Backend {
         }
     }
 
-    pub fn set_top_width(&mut self, width: f32) {
+    pub fn set_top_size(&mut self, size: zakuro_gpu::TopSize) {
         match self {
-            Backend::OpenGl { presenter, .. } => presenter.set_top_width(width),
-            Backend::Vulkan(presenter) => presenter.set_top_width(width),
+            Backend::OpenGl { presenter, .. } => presenter.set_top_size(size),
+            Backend::Vulkan(presenter) => presenter.set_top_size(size),
             Backend::None => {}
         }
     }
