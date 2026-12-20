@@ -482,13 +482,23 @@ def moved(blob, other, by):
     """blob with each float that differs from other's moved by `by` times
     the difference: two Rows of one Screen are the same model but for where
     they stand (bone translations and animation keys), so a Row can be put
-    a fraction or a multiple of the way to another"""
+    a fraction or a multiple of the way to another. Much smaller differences
+    are how a label sits in its frame, which stays blob's (menu.rs)"""
     assert len(blob) == len(other), "the Rows' models differ in size"
     out = bytearray(blob)
+    differing = []
     for o in range(0, len(blob) - 3, 4):
         a = struct.unpack_from("<f", blob, o)[0]; b = struct.unpack_from("<f", other, o)[0]
         if a != b and abs(a) < 1000 and abs(b) < 1000 and (a == 0 or abs(a) > 1e-6) and (b == 0 or abs(b) > 1e-6):
-            struct.pack_into("<f", out, o, a + by * (b - a))
+            differing.append((o, a, b - a))
+    step = max((abs(d) for _, _, d in differing), default=0)
+    small = [abs(d) for _, _, d in differing if abs(d) < step / 2]
+    for o, a, d in differing:
+        if abs(d) < step / 2:
+            continue
+        if any(abs(abs(d) + s - step) < 1e-3 for s in small):
+            d = step if d > 0 else -step
+        struct.pack_into("<f", out, o, a + by * d)
     return bytes(out)
 
 
