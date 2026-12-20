@@ -330,6 +330,9 @@ pub(super) struct PauseSettings {
     drawn: Vec<usize>,
     /// the frame titles were queued for drawing, and those titles
     fresh: Option<(u64, Vec<usize>)>,
+    /// the box each title was last painted into, while no other title
+    /// has been painted over it: drawing it there again changes nothing
+    painted: [Option<(f32, f32)>; TITLE_COUNT],
     /// where each title is drawn in the atlas, found as the List opens
     places: [(f32, f32); TITLE_COUNT],
     /// remaining title indices queued for drawing into the atlas
@@ -538,6 +541,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
     if state.owner != owner {
         state.owner = owner;
         state.drawn.clear();
+        state.painted = [None; TITLE_COUNT];
         state.pending_titles.clear();
         state.page = Page::Categories;
         state.return_cursor = None;
@@ -763,7 +767,21 @@ fn draw_list(system: &mut System) {
         if let Some((&first, rest)) = to_draw.split_first() {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             state.drawn = still_drawn(&places, &state.drawn, &to_draw);
-            state.fresh = Some((frame, to_draw.clone()));
+            // only a title new to its box shows unfinished this frame; the
+            // game asks for its titles again every frame while Options opens
+            let fresh: Vec<usize> = to_draw.iter().copied().filter(|&index| state.painted[index] != Some(places[index])).collect();
+            for &index in &fresh {
+                let new = title_box(index, places[index]);
+                for other in 0..TITLE_COUNT {
+                    if state.painted[other].is_some_and(|place| boxes_overlap(title_box(other, place), new)) {
+                        state.painted[other] = None;
+                    }
+                }
+            }
+            for &index in &to_draw {
+                state.painted[index] = Some(places[index]);
+            }
+            state.fresh = Some((frame, fresh));
             state.places = places;
             state.pending_titles = rest.iter().copied().rev().collect();
             draw_title(system, owner, first);
@@ -925,6 +943,14 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 }
             } else if page == OPTIONS && (1..=OPTIONS_ROWS).contains(&r1) {
                 system.cpu.regs[1] = r1 + HIDDEN_OPTIONS_ROWS;
+            } else if page == CAMERA && r1 == 0 && native_rows(system, r0) >= 5 {
+                // Reticle/Camera's OK leaves Options for the pause menu
+                // (0x00A02970) without a page change; opened from a page
+                // of ours, it goes back there as Back (9) does
+                let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+                if state.owner == r0 && state.page.native_cursor(CAMERA).is_some() {
+                    system.cpu.regs[1] = 9;
+                }
             }
         }
         CHANGE_PAGE => {
