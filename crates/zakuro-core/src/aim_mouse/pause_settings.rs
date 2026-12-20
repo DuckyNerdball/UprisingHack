@@ -370,6 +370,19 @@ impl PauseSettings {
         };
     }
 
+    /// a new pause object starts on Categories with an atlas of its own
+    fn adopt(&mut self, owner: u32) {
+        if self.owner != owner {
+            self.owner = owner;
+            self.drawn.clear();
+            self.painted = [None; TITLE_COUNT];
+            self.pending_titles.clear();
+            self.page = Page::Categories;
+            self.return_cursor = None;
+            self.reset_viewport();
+        }
+    }
+
     fn reset_viewport(&mut self) {
         self.first = 0;
         self.wheel = 0.0;
@@ -546,15 +559,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
     let previous_count = read_word(system, owner + ROW_COUNT);
     let cursor = read_word(system, owner + PAUSE_CURSOR) as i32;
     let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-    if state.owner != owner {
-        state.owner = owner;
-        state.drawn.clear();
-        state.painted = [None; TITLE_COUNT];
-        state.pending_titles.clear();
-        state.page = Page::Categories;
-        state.return_cursor = None;
-        state.reset_viewport();
-    }
+    state.adopt(owner);
     let cursor_override = state.return_cursor.take().or_else(|| {
         if page == OPTIONS && native < 5 && (3..=NATIVE_OPTIONS_ROWS).contains(&previous_count) && cursor > 0 {
             Some((cursor as u32).saturating_sub(previous_count - OPTIONS_ROWS).max(1))
@@ -771,6 +776,9 @@ fn draw_list(system: &mut System) {
         // y=109) that were empty when Categories first packed its titles,
         // asks for titles the atlas doesn't hold whole: draw those.
         let frame = system.frames;
+        // Options draws while it opens, before update() sees the pause
+        // object: take it here, so its first titles aren't redrawn later
+        system.aim_mouse.as_mut().unwrap().pause_settings.adopt(owner);
         let wanted = wanted_titles(list_page(system, owner, page));
         let used = used_boxes(system, owner);
         let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
