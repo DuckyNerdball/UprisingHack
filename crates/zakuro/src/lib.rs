@@ -104,7 +104,7 @@ fn legacy_layer_index(screen: usize, part: usize) -> Option<usize> {
     }
     match part {
         3 | 4 => Some(part - 3),
-        8.. => Some(part - 6),
+        8.. => Some(part - 3),
         _ => None,
     }
 }

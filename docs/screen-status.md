@@ -37,7 +37,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Screen | Layerized | Controller | Mouse | Rearranged | Notes |
 | --- | --- | --- | --- | --- | --- |
 | File Select | ✅ | ✅ | ✅ | ✅ | Board and backdrop are separate layers. Delete Data Dialog (`MenCmnWindowBt0000`) and controller chord overlay (`MenSelfileBt0100`) render cleanly on top; keyboard `Delete` on an outlined populated book opens `"Delete this file?"` directly. |
-| Chapter Select | ✅ | ✅ | ✅ | ✅ | Native title, chapter number, picture and records display together above the horizontal List. The Gear Hint strip opens Armory — Gear. The List scrolls by wheel and follows the controller Outline. |
+| Chapter Select | ✅ | ✅ | ✅ | ✅ | Native title, chapter number, picture and records display together above the horizontal List. The outer paper fills the window and the picture’s baked shadow stays in the native composition. The Gear Hint strip opens Armory — Gear. The List scrolls by wheel and follows the controller Outline. |
 | Main Menu | ✅ | ✅ | ✅ | ? | Page title and Silhouette follow the Cursor across the main Controls. StreetPass, Together and AR destinations are out of scope. |
 | Options | ✅ | ✅ | ✅ | ? | |
 | Other | ✅ | ✅ | ✅ | ? | Labels are baked textures. |
