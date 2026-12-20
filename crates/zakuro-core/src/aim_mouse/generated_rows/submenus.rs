@@ -127,6 +127,13 @@ pub(super) fn button_atlas(body: &str) -> usize {
 /// The Controls A handler, where it compares the selected part with More
 /// Controls' button.
 pub(in super::super) const OPEN: u32 = 0x0031_8A24;
+/// Where it compares the selected part, r0, with Back's hash `return`, to
+/// leave Controls, and then, r0 read again, with `returnAdd`, to go to the
+/// first page. No part has that name: both pages' Back is `return`, which
+/// A, unlike B, leaves by from either.
+pub(in super::super) const LEAVE: u32 = 0x0031_8830;
+pub(in super::super) const PAGE_BACK: u32 = 0x0031_8888;
+const RETURN_ADD: u32 = 0x1D0;
 /// More Controls' hash in the handler's table (r5)
 const OPT: u32 = 0x228;
 /// The hint's lookup, where the name it looks up is ready: its copy in r7,
@@ -207,6 +214,15 @@ pub(super) fn set_up(system: &mut System, object: u32) {
     let from_try_it = menus != 0 && read_word(system, menus + CONTROLS_REMEMBERED) == CONTROLS_TRY_IT;
     let submenu = system.aim_mouse.as_ref().filter(|_| from_try_it).map_or(Submenu::MoreControls, |mouse| mouse.submenus.last);
     set_submenu(system, object, submenu);
+}
+
+/// A on Back while the More Controls page is open: the first page's, as B
+/// goes there, and not out of Controls.
+pub(super) fn back(system: &mut System, pc: u32) {
+    let (object, pressed, table) = (system.cpu.regs[4], system.cpu.regs[0], system.cpu.regs[5]);
+    let more = read_word(system, object + CONTROLS_QUEUED + 4) & 0x100 != 0;
+    if !more || pressed != menu_top::name_hash("return") { return; }
+    system.cpu.regs[0] = if pc == PAGE_BACK { read_word(system, table + RETURN_ADD) } else { 0 };
 }
 
 pub(super) fn open(system: &mut System) {

@@ -2425,6 +2425,11 @@ are those of these states, not constants.
   game queues the page's first part at `+0x9C` with `+0x118`'s low byte
   set: `guide`, seen queued for one update; `opt` on the way back, queued
   and outlined in one update.
+- Back: one part, `return`, on both pages. B (`0x002E19D0`) goes to the
+  first page when `+0x11D` bit 0 is set. A leaves Controls from either
+  (`0x00318830`); its other case, `returnAdd` at `0x00318888`, goes to the
+  first page but no part has that name, so the port's stops there make it
+  do as B does.
 - `object + 0x11E` is not read or written by the Controls code
   (`0x0024235C`, `0x002E1300`-`0x002E1D00`, `0x003181C0`-`0x00319100`); the
   port keeps the open submenu there.

@@ -864,7 +864,7 @@ impl MenuTop {
     fn step_controls(&self, from: u32, direction: NavigationDirection) -> Option<u32> {
         if self.controls_more {
             let rows: Vec<u32> = self.controls_list.rows.iter().filter_map(|model| button_hash(model)).collect();
-            return controls_step(&rows, name_hash("test"), &[name_hash("returnAdd")], from, direction);
+            return controls_step(&rows, name_hash("test"), &[name_hash("return")], from, direction);
         }
         let buttons: Vec<u32> = CONTROLS_BUTTONS.into_iter()
             .filter(|&model| self.parts.iter().any(|part| part.visible && part.model == Some(model)))

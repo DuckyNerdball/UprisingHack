@@ -4950,8 +4950,8 @@ mod tests {
             }
         }
         let mut moved = Vec::new();
-        // Controls gained 11 generated rows (MenOptionControlBt0010..=0020) after its 9 native Controls (0..9).
-        let shift = |screen, part| if screen == 5 && part >= 9 { part + 11 } else { part };
+        // Controls gained 13 generated parts (MenOptionControlBt0010..=0022) after its 9 native Controls (0..9).
+        let shift = |screen, part| if screen == 5 && part >= 9 { part + 13 } else { part };
         for layer in &old.layers {
             let part = shift(layer.screen, layer.part);
             let &(.., rule) = scripted.overrides.iter().find(|&&(screen, kept, _)| (screen, kept) == (layer.screen, part))
@@ -4988,7 +4988,12 @@ mod tests {
                 armory += 1;
             }
         }
-        assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len() + armory);
+        // and Controls' HUD and System buttons, added since
+        let added = ["MenOptionControlBt0021", "MenOptionControlBt0022"].map(|key| {
+            let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
+            assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
+        });
+        assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len() + armory + added.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         // and Chapter Select's band and board, which Patrick hid in the
         // editor, are hidden too
@@ -5011,7 +5016,7 @@ mod tests {
         for folder in &old.folders { assert!(scripted.folders.contains(folder), "{folder:?}"); }
         assert_eq!(scripted.folders.len(), old.folders.len());
         for name in &old.names { assert!(scripted.names.contains(name), "{name:?}"); }
-        assert_eq!(scripted.names.len(), old.names.len());
+        assert_eq!(scripted.names.len(), old.names.len() + added.len());
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));

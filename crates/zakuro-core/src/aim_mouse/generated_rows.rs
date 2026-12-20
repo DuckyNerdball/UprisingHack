@@ -317,6 +317,7 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         REDRAWN => redrawn(system),
         submenus::OPEN => submenus::open(system),
         submenus::HINT => submenus::hint(system),
+        submenus::LEAVE | submenus::PAGE_BACK => submenus::back(system, pc),
         _ => {}
     }
 }
