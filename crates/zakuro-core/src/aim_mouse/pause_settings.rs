@@ -328,6 +328,8 @@ pub(super) struct PauseSettings {
     titles: [[u8; 16]; TITLE_COUNT],
     /// the titles whole in the atlas, each in its box in `places`
     drawn: Vec<usize>,
+    /// the frame titles were queued for drawing, and those titles
+    fresh: Option<(u64, Vec<usize>)>,
     /// where each title is drawn in the atlas, found as the List opens
     places: [(f32, f32); TITLE_COUNT],
     /// remaining title indices queued for drawing into the atlas
@@ -653,9 +655,12 @@ fn pack_titles(taken: &mut Vec<[f32; 4]>, indices: &[usize]) -> Option<Vec<(usiz
 /// every page's titles.
 fn wanted_titles(page: Page) -> Vec<usize> {
     let mut wanted: Vec<usize> = (0..Page::Categories.rows().len()).collect();
-    if page != Page::Categories && TITLE_PAGES.contains(&page) {
-        let first = title_index(page, 0);
-        wanted.extend(first..first + page.rows().len());
+    // a sub-page keeps its parent's titles too, so Back shows them at once
+    for page in [page.parent(), page] {
+        if page != Page::Categories && TITLE_PAGES.contains(&page) && !wanted.contains(&title_index(page, 0)) {
+            let first = title_index(page, 0);
+            wanted.extend(first..first + page.rows().len());
+        }
     }
     wanted
 }
@@ -747,6 +752,7 @@ fn draw_list(system: &mut System) {
         // Opening a page, or More Controls filling native slots (y=89,
         // y=109) that were empty when Categories first packed its titles,
         // asks for titles the atlas doesn't hold whole: draw those.
+        let frame = system.frames;
         let wanted = wanted_titles(list_page(system, owner, page));
         let used = used_boxes(system, owner);
         let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
@@ -757,6 +763,7 @@ fn draw_list(system: &mut System) {
         if let Some((&first, rest)) = to_draw.split_first() {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             state.drawn = still_drawn(&places, &state.drawn, &to_draw);
+            state.fresh = Some((frame, to_draw.clone()));
             state.places = places;
             state.pending_titles = rest.iter().copied().rev().collect();
             draw_title(system, owner, first);
@@ -809,8 +816,12 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 let mut old = [0; 16];
                 system.memory.read_bytes(addr, &mut old);
                 let title = title_index(list_page(system, owner, page), index);
+                let frame = system.frames;
                 let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-                system.memory.write_bytes(addr, &state.titles[title]);
+                // a title queued this frame isn't in the atlas until the
+                // queue runs: an empty box draws no label meanwhile
+                let fresh = state.fresh.as_ref().is_some_and(|(at, titles)| *at == frame && titles.contains(&title));
+                system.memory.write_bytes(addr, if fresh { &[0; 16] } else { &state.titles[title] });
                 state.restored_label = Some((addr, old));
                 system.cpu.regs[2] = LABEL_SLOT;
             }
@@ -1139,6 +1150,17 @@ mod tests {
             assert_apart(&places, &wanted, &NATIVE);
             // nothing to draw on the next frame
             assert!(plan_titles(&NATIVE, &places, &drawn, &wanted).unwrap().1.is_empty());
+        }
+    }
+
+    #[test]
+    fn back_from_a_sub_page_needs_no_redraw() {
+        for sub in [Page::Behavior, Page::Camera] {
+            let wanted = wanted_titles(sub);
+            let (places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).unwrap();
+            let drawn = still_drawn(&places, &[], &to_draw);
+            let back = plan_titles(&NATIVE, &places, &drawn, &wanted_titles(sub.parent())).unwrap();
+            assert!(back.1.is_empty(), "{sub:?} back redraws {:?}", back.1);
         }
     }
 
