@@ -227,6 +227,7 @@ public final class SettingsActivity extends Activity {
         check(main, "stats", false, "Show the frame rate", "With the renderer and timings, over the game.");
         heading("About");
         note("The UprisingHack icon is \"Winged arrow\" by Lorc (game-icons.net), CC BY 3.0, recolored.");
+        note("Game text uses M PLUS 1p, Copyright 2016 The M+ Project Authors, under the SIL Open Font License 1.1 (scripts.sil.org/OFL).");
     }
 
     // ---- the pieces each tab is made of ----

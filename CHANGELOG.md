@@ -24,6 +24,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - A separate Android ARM64 test build can load Mesa Turnip for Adreno devices without changing the system driver.
 - Android adds widescreen choices, the PC single-screen menu layout, variable frame rates up to 120 FPS and a vertical gyro inversion switch that defaults on.
 - Android automatically sends the top screen to a connected presentation display. On one display, choose the single-screen layout or stack both screens.
+- Android draws the game's system text in the bundled M PLUS 1p font, closer to the console's, with the phone's own font for rarer kanji.
 - Android can display both screens directly through Vulkan. Vulkan 1.3 devices without push descriptors can also use the 3D renderer. Sound and controls are still pending.
 
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)

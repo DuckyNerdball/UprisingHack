@@ -19,8 +19,8 @@ android {
         manifestPlaceholders = [appClass: 'io.github.patricksmill.uprising.TurnipApp',
                                 appLabel: dump.present ? 'UprisingHack' : 'UprisingHack Core Probe']
         targetSdk 35
-        versionCode 38
-        versionName '0.38'
+        versionCode 39
+        versionName '0.39'
         if (emulator) applicationIdSuffix '.preview'
         if (dump.present) {
             if (!emulator) applicationIdSuffix '.local'
