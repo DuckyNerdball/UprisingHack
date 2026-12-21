@@ -2,6 +2,7 @@
 //! plus the loop that drives the emulated console one frame at a time
 
 mod app_dir;
+pub mod archive;
 mod audio;
 mod bindings;
 mod camera;
@@ -15,6 +16,7 @@ mod layout_file;
 mod library;
 mod menu_pad;
 mod menus;
+pub mod mod_import;
 mod move_data;
 mod preferences;
 mod microphone;
