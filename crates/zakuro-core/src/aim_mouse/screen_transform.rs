@@ -52,6 +52,7 @@ pub enum Screen {
     Records,
     ImFinished,
     BirthdayEntry,
+    Together,
     FiendsCauldron,
     Pause,
     RetreatDialog,
@@ -97,6 +98,7 @@ impl Screen {
             Records => "Records",
             ImFinished => "I'm Finished!",
             BirthdayEntry => "Birthday Entry",
+            Together => "Together",
             FiendsCauldron => "Fiend's Cauldron",
             Pause => "Pause",
             RetreatDialog => "Retreat Dialog",
@@ -1023,11 +1025,27 @@ impl ScreenSpec {
 
 /// the update function of each Scripted Menu, in registry order. Kept
 /// separately so `PLACES` can read it in a const context.
-pub(super) const SCRIPTED_UPDATES: [u32; 34] = [
+/// Together (`MENUID_ONLINE_TOP`, MENUID 15): top-screen artwork and stats card.
+const TOGETHER_TOP: &[TopLayer] = &[
+    ("Paper background", "MenOnlineTopUp0000", &[]),
+    ("Silhouette", "MenOnlineTopUp0001", &[]),
+    ("Page title", "MenOnlineTopUp8888", &[]),
+    ("Stats card", "MenOnlineTopUp9999", &[]),
+];
+/// Together (`MENUID_ONLINE_TOP`, MENUID 15): Far Away, Nearby, Gear, Show/Hide Stats, Back.
+const TOGETHER: &[(&str, [f32; 4])] = &[
+    ("MenOnlineTopBt0001", [0.0, 14.0, 285.0, 112.0]),
+    ("MenOnlineTopBt0002", [25.0, 90.0, 285.0, 112.0]),
+    ("MenOnlineTopBt0003", [164.0, 180.0, 154.0, 60.0]),
+    ("MenOnlineTopBt0004", [146.0, 0.0, 174.0, 32.0]),
+    ("CmnBack0000", [3.0, 198.0, 48.0, 42.0]),
+];
+
+pub(super) const SCRIPTED_UPDATES: [u32; 35] = [
     0x002A3EC4, 0x002A3FCC, 0x002A3F9C, 0x00224BA0, 0x001ECB4C, 0x00224C18, 0x001B4C74, 0x001ECBBC, 0x00224BD4,
     0x001ECBF4, 0x0016756C, 0x002A4070, 0x002ECCF4, 0x002A1FD8, 0x002B6DB8, 0x00238CBC, 0x001C9734, 0x00230B5C,
     0x002BB14C, 0x0019CDC8, 0x0019BDC4, 0x0023A9FC, 0x001B4D58, 0x0018AF44, 0x00224B80, 0x001B4D4C, 0x001B4D70,
-    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4, 0x00167410, 0x001ED480,
+    0x0018AEB8, 0x00260868, 0x001B4D28, 0x001B4DC4, 0x001B4CB4, 0x00167410, 0x001ED480, 0x002609A4,
 ];
 
 pub(super) const SCRIPTED_COUNT: usize = SCRIPTED_UPDATES.len();
@@ -1099,6 +1117,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     // Profile Yes/No's class (MENUID_SELNAME) with its own object: its
     // Controls cut from the bottom beside the file card, a click a touch
     scripted!(33, BirthdayEntry, 0x00CA046C, outline_none, Activate::Touch, LayoutKind::Group { group: BIRTHDAY, hint: HINT_BOTTOM, details: false, heart: false, top_layers: PROFILE_CHOICE_TOP }),
+    scripted!(34, Together, 0x00CEECCC, outline_none, Activate::Touch, LayoutKind::Group { group: TOGETHER, hint: HINT_BOTTOM, details: false, heart: false, top_layers: TOGETHER_TOP }),
     ScreenSpec {
         id: Screen::FiendsCauldron,
         family: Family::Cauldron,
@@ -2727,7 +2746,7 @@ mod tests {
 
     #[test]
     fn scripted_rows_keep_their_order() {
-        assert_eq!(SCRIPTED_COUNT, 34);
+        assert_eq!(SCRIPTED_COUNT, 35);
         for (index, update) in SCRIPTED_UPDATES.iter().enumerate() {
             assert_eq!(SCREENS[index].update(), Some(*update));
         }

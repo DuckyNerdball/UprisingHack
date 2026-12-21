@@ -6517,3 +6517,99 @@ size = [
     131.61113,
 ]
 scale = "Fixed"
+
+[[screens]]
+screen = "Together"
+order = [
+    "MenOnlineTopUp0000",
+    "MenOnlineTopUp0001",
+    "MenOnlineTopUp8888",
+    "MenOnlineTopUp9999",
+    "top-screen",
+    "hint",
+    "MenOnlineTopBt0004",
+    "MenOnlineTopBt0001",
+    "MenOnlineTopBt0002",
+    "MenOnlineTopBt0003",
+    "CmnBack0000",
+]
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopBt0004"
+role = "Control"
+anchor = "top-right"
+offset = [-8.0, 6.0]
+size = [132.0, 24.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopBt0001"
+role = "Control"
+anchor = "top-right"
+offset = [-10.0, 34.0]
+size = [180.0, 66.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopBt0002"
+role = "Control"
+anchor = "top-right"
+offset = [-10.0, 104.0]
+size = [180.0, 66.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopBt0003"
+role = "Control"
+anchor = "bottom-right"
+offset = [-10.0, -24.0]
+size = [110.0, 42.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "CmnBack0000"
+role = "Control"
+anchor = "bottom-left"
+offset = [6.0, -24.0]
+size = [40.0, 34.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "hint"
+role = "Hint"
+anchor = "bottom-centre"
+offset = [0.0, -2.0]
+size = [260.0, 18.0]
+scale = "Fit"

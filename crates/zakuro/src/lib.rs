@@ -5502,10 +5502,14 @@ mod tests {
             let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory + 1 + added.len());
+        // and Together (Screen 34), added since the index-keyed snapshot
+        let together = zakuro_core::aim_mouse::scripted_screen_named("Together").expect("Together");
+        let together_layers = scripted.overrides.iter().filter(|&&(screen, _, _)| screen == together).count();
+        assert!(together_layers > 0, "Together has committed layout rules");
+        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory + 1 + added.len() + together_layers);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).collect()));
-        let mut orders = scripted.orders.clone();
+        let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
             .map(|order| {
                 let mut parts: Vec<_> = order.parts.iter().filter_map(|&p| shift(order.screen, p)).collect();
