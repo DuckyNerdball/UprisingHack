@@ -2,6 +2,7 @@
 //! plus the loop that drives the emulated console one frame at a time
 
 mod app_dir;
+pub mod archive;
 mod audio;
 mod bindings;
 mod camera;
@@ -15,6 +16,7 @@ mod layout_file;
 mod library;
 mod menu_pad;
 mod menus;
+pub mod mod_import;
 mod move_data;
 mod preferences;
 mod microphone;
@@ -1529,11 +1531,13 @@ impl ApplicationHandler for App {
                 if self.idol_panning { self.idol_pan(true); }
                 self.tilt();
             }
-            WindowEvent::HoveredFile(_) => self.menus.setup.dropping = self.game.is_none(),
+            WindowEvent::HoveredFile(_) => self.menus.setup.dropping = self.game.is_none() && self.menus.mod_list.is_none(),
             WindowEvent::HoveredFileCancelled => self.menus.setup.dropping = false,
             WindowEvent::DroppedFile(path) => {
                 self.menus.setup.dropping = false;
-                if self.game.is_none() && self.menus.move_data.is_none() {
+                if let Some(wanted) = self.menus.mod_list.as_ref().map(|list| list.wanted.clone()) {
+                    self.preview_mod_import(&wanted, &path);
+                } else if self.game.is_none() && self.menus.move_data.is_none() {
                     self.choose_dump(path, true);
                 }
             }
@@ -3431,6 +3435,53 @@ impl App {
                     }
                 }
             }
+            Action::ImportModPickZip(wanted) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Choose a Mod ZIP archive")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file();
+                if let Some(path) = picked {
+                    self.preview_mod_import(&wanted, &path);
+                }
+            }
+            Action::ImportModPickFolder(wanted) => {
+                if let Some(path) = rfd::FileDialog::new().set_title("Choose a Mod folder").pick_folder() {
+                    self.preview_mod_import(&wanted, &path);
+                }
+            }
+            Action::ConfirmModImport(wanted, preview, choice) => {
+                let Some(data_dir) = self.data_dir.clone() else {
+                    self.menus.message = Some("Mods need a data folder.".to_owned());
+                    return;
+                };
+                match mod_import::install_mod(&preview, &choice, &data_dir, wanted.program_id) {
+                    Ok(report) => {
+                        self.act(Action::Mods(wanted.clone()), event_loop);
+                        let modded = zakuro_core::mods::present(&data_dir, wanted.program_id);
+                        for game in self.library.games.iter_mut().filter(|game| game.program_id == wanted.program_id) {
+                            game.modded = modded;
+                        }
+                        if report.reload_textures {
+                            if let Some(game) = &mut self.game {
+                                if game.system.title.as_ref().map(|t| t.program_id()) == Some(wanted.program_id)
+                                    && game.system.config.texture_packs
+                                {
+                                    let dirs = zakuro_core::mods::texture_packs(&data_dir, wanted.program_id);
+                                    let pack = zakuro_gpu::pack::Pack::stack(&dirs).map(std::sync::Arc::new);
+                                    if game.system.gpu.set_texture_pack(pack) {
+                                        self.menus.toast = Some((format!("Imported {} — texture pack reloaded", report.mod_name), Instant::now()));
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        self.menus.toast = Some((format!("Imported {}", report.mod_name), Instant::now()));
+                    }
+                    Err(error) => {
+                        self.menus.message = Some(format!("Could not import Mod: {error}"));
+                    }
+                }
+            }
             Action::CancelRecompile(program_id) => {
                 self.waiting.retain(|waiting| waiting.program_id != program_id);
                 for job in self.jobs.iter().filter(|job| job.program_id == program_id) {
@@ -4136,6 +4187,24 @@ impl App {
     fn state_path(&self, slot: u8) -> Option<PathBuf> {
         let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
         Some(self.data_dir.as_ref()?.join("states").join(format!("{program_id:016X}")).join(format!("{slot}.state")))
+    }
+
+    /// inspects a local Mod folder or ZIP and opens the inline preview inside the Mod List
+    fn preview_mod_import(&mut self, wanted: &recompile::Wanted, source: &Path) {
+        let Some(data_dir) = &self.data_dir else {
+            self.menus.message = Some("Mods need a data folder.".to_owned());
+            return;
+        };
+        match mod_import::preview_import(source, data_dir, wanted.program_id) {
+            Ok(preview) => {
+                if let Some(list) = self.menus.mod_list.as_mut().filter(|list| list.wanted.program_id == wanted.program_id) {
+                    list.pending_import = Some(menus::PendingModImport::new(preview));
+                }
+            }
+            Err(error) => {
+                self.menus.message = Some(format!("Could not read Mod: {error}"));
+            }
+        }
     }
 
     /// saves the running game's state to the slot chosen
