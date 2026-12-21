@@ -12,6 +12,9 @@ const NATIVE_OPTIONS_ROWS: u32 = 4;
 const OPTIONS_ROWS: u32 = 2;
 const HIDDEN_OPTIONS_ROWS: u32 = NATIVE_OPTIONS_ROWS - OPTIONS_ROWS;
 const MORE_CONTROLS: u32 = 1;
+// The native slide orders its three list slots by number. Keep the live
+// settings in slot 1 and use the adjacent slot for the departing list.
+const BACK_SOURCE: u32 = 2;
 const CAMERA: u32 = super::CAMERA_PAGE;
 const VOLUME: u32 = super::VOLUME_PAGE;
 const ROW_COUNT: u32 = 0x680;
@@ -47,6 +50,14 @@ const SLOTS: u32 = 81;
 const ATLAS_SIZE: (f32, f32) = (512.0, 128.0);
 /// the box the help line may fill, two lines of the widest help
 const HELP_BAND: [f32; 4] = [0.0, 0.0, 366.0, 32.0];
+/// the native boxes More Controls fills only once it opens, after Options
+/// has packed its titles (USA Solo Pause): kept free from the start, so a
+/// title never has to move off them, which blanks it for a frame
+const LATE_NATIVE: [[f32; 4]; 10] = [
+    [1.0, 89.0, 75.0, 15.0], [77.0, 89.0, 78.6, 15.0], [157.0, 89.0, 63.6, 15.0], [222.0, 89.0, 48.6, 15.0],
+    [272.0, 89.0, 54.6, 15.0], [328.0, 89.0, 53.4, 15.0], [382.0, 89.0, 17.1, 14.75], [400.0, 89.0, 18.9, 14.75],
+    [420.0, 89.0, 36.6, 14.75], [1.0, 109.0, 36.6, 14.75],
+];
 /// an added title's box in the atlas
 const TITLE_HEIGHT: f32 = 17.0;
 const LABEL_SLOT: u32 = 9;
@@ -71,14 +82,17 @@ pub(super) const PLACES: [u32; 14] = [
 
 pub(super) const TARGETS: [u32; 3] = [LIST_MISS, ROW_TOUCHED, ACTIVATE_ALLOWED];
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Categories,
     Accessibility,
     Commentary,
     Controls,
+    Behavior,
+    Camera,
     Hud,
+    System,
 }
 
 #[derive(Clone, Copy)]
@@ -119,9 +133,23 @@ impl Page {
                     title: "HUD",
                     action: Action::Open(Self::Hud),
                 },
+                Row {
+                    title: "System",
+                    action: Action::Open(Self::System),
+                },
             ],
             Self::Accessibility | Self::Commentary => &[],
             Self::Controls => &[
+                Row {
+                    title: "Behavior",
+                    action: Action::Open(Self::Behavior),
+                },
+                Row {
+                    title: "Camera",
+                    action: Action::Open(Self::Camera),
+                },
+            ],
+            Self::Behavior => &[
                 Row {
                     title: "Motion Control",
                     action: Action::Toggle("motion"),
@@ -131,8 +159,30 @@ impl Page {
                     action: Action::FlickToDash,
                 },
                 Row {
+                    title: "Walk by Default",
+                    action: Action::Toggle("walk"),
+                },
+            ],
+            Self::Camera => &[
+                Row {
                     title: "Reticle/Camera",
                     action: Action::NativePage(CAMERA),
+                },
+                Row {
+                    title: "Invert Mouse X",
+                    action: Action::Toggle("mousex"),
+                },
+                Row {
+                    title: "Invert Mouse Y",
+                    action: Action::Toggle("mousey"),
+                },
+                Row {
+                    title: "Invert Stick Y",
+                    action: Action::Toggle("sticky"),
+                },
+                Row {
+                    title: "Invert Gyro Y",
+                    action: Action::Toggle("gyroy"),
                 },
             ],
             Self::Hud => &[
@@ -168,6 +218,32 @@ impl Page {
                     title: "Hearts",
                     action: Action::Toggle("hearts"),
                 },
+                Row {
+                    title: "Wi-Fi Icon",
+                    action: Action::Toggle("wifi"),
+                },
+                Row {
+                    title: "Autosave Icon",
+                    action: Action::Toggle("autosave"),
+                },
+                Row {
+                    title: "Show FPS",
+                    action: Action::Toggle("pcrow"),
+                },
+            ],
+            Self::System => &[
+                Row {
+                    title: "Dual Screen",
+                    action: Action::Toggle("dualscreen"),
+                },
+                Row {
+                    title: "Integer Scale",
+                    action: Action::Toggle("integer"),
+                },
+                Row {
+                    title: "Mute",
+                    action: Action::Toggle("mute"),
+                },
             ],
         }
     }
@@ -187,17 +263,40 @@ impl Page {
         if native < 5 { &[] } else { self.rows() }
     }
 
+    /// the page whose row opens this one: a category's is Categories
+    fn parent(self) -> Page {
+        match self {
+            Self::Behavior | Self::Camera => Self::Controls,
+            _ => Self::Categories,
+        }
+    }
+
+    /// the cursor on the parent page that sits on the row opening this one
     fn category_cursor(self) -> u32 {
-        Self::Categories
+        self.parent()
             .rows()
             .iter()
             .position(|row| matches!(row.action, Action::Open(page) if page == self))
             .map_or(1, |index| index as u32 + 1)
     }
+
+    /// the cursor on this page that sits on the row opening a native page
+    fn native_cursor(self, native: u32) -> Option<u32> {
+        let index = self.rows().iter().position(|row| matches!(row.action, Action::NativePage(page) if page == native))?;
+        Some(index as u32 + 1)
+    }
 }
 
-const TITLE_PAGES: [Page; 3] = [Page::Categories, Page::Controls, Page::Hud];
-const TITLE_COUNT: usize = Page::Categories.rows().len() + Page::Controls.rows().len() + Page::Hud.rows().len();
+const TITLE_PAGES: [Page; 6] = [Page::Categories, Page::Controls, Page::Behavior, Page::Camera, Page::Hud, Page::System];
+const TITLE_COUNT: usize = {
+    let mut count = 0;
+    let mut page = 0;
+    while page < TITLE_PAGES.len() {
+        count += TITLE_PAGES[page].rows().len();
+        page += 1;
+    }
+    count
+};
 
 fn titles() -> impl Iterator<Item = &'static Row> {
     TITLE_PAGES.into_iter().flat_map(Page::rows)
@@ -228,6 +327,7 @@ pub(super) struct PauseSettings {
     count: usize,
     seen: Option<u64>,
     page: Page,
+    outgoing: Option<(u32, Page)>,
     flick_to_dash_changed: bool,
     ignore_held_touch: bool,
     return_cursor: Option<u32>,
@@ -238,7 +338,13 @@ pub(super) struct PauseSettings {
     draw_scrollbar: bool,
     pub(super) drawing_slot: Option<usize>,
     titles: [[u8; 16]; TITLE_COUNT],
-    titles_ready: bool,
+    /// the titles whole in the atlas, each in its box in `places`
+    drawn: Vec<usize>,
+    /// the frame titles were queued for drawing, and those titles
+    fresh: Option<(u64, Vec<usize>)>,
+    /// the box each title was last painted into, while no other title
+    /// has been painted over it: drawing it there again changes nothing
+    painted: [Option<(f32, f32)>; TITLE_COUNT],
     /// where each title is drawn in the atlas, found as the List opens
     places: [(f32, f32); TITLE_COUNT],
     /// remaining title indices queued for drawing into the atlas
@@ -266,6 +372,20 @@ impl PauseSettings {
             flick_to_dash_changed: self.flick_to_dash_changed,
             ..Self::default()
         };
+    }
+
+    /// a new pause object starts on Categories with an atlas of its own
+    fn adopt(&mut self, owner: u32) {
+        if self.owner != owner {
+            self.owner = owner;
+            self.drawn.clear();
+            self.painted = [None; TITLE_COUNT];
+            self.pending_titles.clear();
+            self.page = Page::Categories;
+            self.outgoing = None;
+            self.return_cursor = None;
+            self.reset_viewport();
+        }
     }
 
     fn reset_viewport(&mut self) {
@@ -387,6 +507,11 @@ fn native_rows(system: &mut System, owner: u32) -> usize {
 
 fn list_page(system: &System, owner: u32, native_page: u32) -> Page {
     let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+    if let Some((slot, page)) = state.outgoing {
+        if state.owner == owner && slot == native_page {
+            return page;
+        }
+    }
     if native_page == OPTIONS {
         Page::Categories
     } else if state.owner == owner && state.page != Page::Categories {
@@ -413,7 +538,14 @@ fn count(system: &mut System, owner: u32, native_page: u32) -> usize {
 }
 
 fn custom_list(system: &mut System, owner: u32, page: u32) -> bool {
-    page == MORE_CONTROLS || (page == OPTIONS && native_rows(system, owner) >= 5)
+    page == MORE_CONTROLS
+        || (page == OPTIONS && native_rows(system, owner) >= 5)
+        || (page == BACK_SOURCE && list_page_is_outgoing(system, owner, page))
+}
+
+fn list_page_is_outgoing(system: &System, owner: u32, page: u32) -> bool {
+    let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+    state.owner == owner && state.outgoing.is_some_and(|(slot, _)| slot == page)
 }
 
 /// Translate a displayed zero-based index at the native label/value lookup.
@@ -433,7 +565,8 @@ pub(super) fn update(system: &mut System, owner: u32) {
         let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
         state.seen = None;
         if !options_open {
-            state.titles_ready = false;
+            state.outgoing = None;
+            state.drawn.clear();
             state.pending_titles.clear();
         }
         return;
@@ -444,14 +577,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
     let previous_count = read_word(system, owner + ROW_COUNT);
     let cursor = read_word(system, owner + PAUSE_CURSOR) as i32;
     let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-    if state.owner != owner {
-        state.owner = owner;
-        state.titles_ready = false;
-        state.pending_titles.clear();
-        state.page = Page::Categories;
-        state.return_cursor = None;
-        state.reset_viewport();
-    }
+    state.adopt(owner);
     let cursor_override = state.return_cursor.take().or_else(|| {
         if page == OPTIONS && native < 5 && (3..=NATIVE_OPTIONS_ROWS).contains(&previous_count) && cursor > 0 {
             Some((cursor as u32).saturating_sub(previous_count - OPTIONS_ROWS).max(1))
@@ -559,52 +685,71 @@ fn pack_titles(taken: &mut Vec<[f32; 4]>, indices: &[usize]) -> Option<Vec<(usiz
     Some(placed)
 }
 
-/// Free boxes for the titles: first fit, top to bottom, around every box
-/// the native slots hold now and the help band.
-fn free_places(used: &[[f32; 4]]) -> Option<[(f32, f32); TITLE_COUNT]> {
-    // The font queue blends into the existing atlas, so titles on different
-    // pages also need their own boxes. Place the widest ones first.
-    let mut taken: Vec<[f32; 4]> = used.to_vec();
-    taken.push(HELP_BAND);
-    let all: Vec<usize> = (0..TITLE_COUNT).collect();
-    let placed = pack_titles(&mut taken, &all)?;
-    let mut places = [(0.0, 0.0); TITLE_COUNT];
-    for (index, pos) in placed {
-        places[index] = pos;
-    }
-    Some(places)
-}
-
-/// Indices of placed titles that overlap any currently populated native atlas box.
-fn colliding_titles(used: &[[f32; 4]], places: &[(f32, f32); TITLE_COUNT]) -> Vec<usize> {
-    (0..TITLE_COUNT)
-        .filter(|&index| {
-            let title = title_box(index, places[index]);
-            used.iter().any(|&native| boxes_overlap(title, native))
-        })
-        .collect()
-}
-
-/// Repacks only the titles that collided with newly populated native atlas boxes,
-/// keeping non-colliding titles in place so they are never blended over themselves.
-fn repack_colliding(
-    used: &[[f32; 4]],
-    places: &[(f32, f32); TITLE_COUNT],
-    colliding: &[usize],
-) -> Option<[(f32, f32); TITLE_COUNT]> {
-    let mut taken: Vec<[f32; 4]> = used.to_vec();
-    taken.push(HELP_BAND);
-    for index in 0..TITLE_COUNT {
-        if !colliding.contains(&index) {
-            taken.push(title_box(index, places[index]));
+/// The titles a page shows: the categories, which stay drawn, and the open
+/// page's own. Only these need boxes at once, as the atlas has no room for
+/// every page's titles.
+fn wanted_titles(page: Page) -> Vec<usize> {
+    let mut wanted: Vec<usize> = (0..Page::Categories.rows().len()).collect();
+    // a sub-page keeps its parent's titles too, so Back shows them at once
+    for page in [page.parent(), page] {
+        if page != Page::Categories && TITLE_PAGES.contains(&page) && !wanted.contains(&title_index(page, 0)) {
+            let first = title_index(page, 0);
+            wanted.extend(first..first + page.rows().len());
         }
     }
-    let placed = pack_titles(&mut taken, colliding)?;
-    let mut updated = *places;
-    for (index, pos) in placed {
-        updated[index] = pos;
-    }
-    Some(updated)
+    wanted
+}
+
+/// Where the wanted titles go, and which of them to draw. A drawn title
+/// that no native box covers now keeps its box, so it is never drawn over
+/// itself; the rest get free boxes around those, or, with no room left,
+/// every wanted title is packed afresh.
+fn plan_titles(
+    used: &[[f32; 4]],
+    places: &[(f32, f32); TITLE_COUNT],
+    drawn: &[usize],
+    wanted: &[usize],
+) -> Option<([(f32, f32); TITLE_COUNT], Vec<usize>)> {
+    let attempt = |kept: &[usize], reserve: bool| {
+        let mut taken: Vec<[f32; 4]> = used.to_vec();
+        taken.push(HELP_BAND);
+        if reserve {
+            taken.extend(LATE_NATIVE);
+        }
+        taken.extend(kept.iter().map(|&index| title_box(index, places[index])));
+        let missing: Vec<usize> = wanted.iter().copied().filter(|index| !kept.contains(index)).collect();
+        let placed = pack_titles(&mut taken, &missing)?;
+        let mut updated = *places;
+        for (index, pos) in placed {
+            updated[index] = pos;
+        }
+        Some((updated, missing))
+    };
+    let kept: Vec<usize> = wanted
+        .iter()
+        .copied()
+        .filter(|index| drawn.contains(index))
+        .filter(|&index| !used.iter().any(|&native| boxes_overlap(title_box(index, places[index]), native)))
+        .collect();
+    attempt(&kept, true)
+        .or_else(|| attempt(&kept, false))
+        .or_else(|| attempt(&[], true))
+        .or_else(|| attempt(&[], false))
+}
+
+/// The titles still whole in the atlas once `to_draw` goes into its boxes:
+/// those drawn, and the new ones, less any a new box covers.
+fn still_drawn(places: &[(f32, f32); TITLE_COUNT], drawn: &[usize], to_draw: &[usize]) -> Vec<usize> {
+    let mut kept: Vec<usize> = drawn
+        .iter()
+        .copied()
+        .filter(|index| !to_draw.contains(index))
+        .filter(|&index| {
+            !to_draw.iter().any(|&new| boxes_overlap(title_box(index, places[index]), title_box(new, places[new])))
+        })
+        .collect();
+    kept.extend_from_slice(to_draw);
+    kept
 }
 
 fn used_boxes(system: &mut System, owner: u32) -> Vec<[f32; 4]> {
@@ -638,50 +783,48 @@ fn draw_list(system: &mut System) {
             draw_title(system, call.owner, next);
             return;
         }
-        state.titles_ready = true;
     }
     let [owner, _, page, _] = system.cpu.regs[..4].try_into().unwrap();
-    if !matches!(page, OPTIONS | MORE_CONTROLS) {
+    if !matches!(page, OPTIONS | MORE_CONTROLS) && !list_page_is_outgoing(system, owner, page) {
         return;
     }
     system.cpu.regs[3] = count(system, owner, page) as u32;
     if native_rows(system, owner) >= 5 && read_word(system, owner + 0x20) != 0 {
-        let titles_ready = system.aim_mouse.as_ref().unwrap().pause_settings.titles_ready;
-        if !titles_ready {
-            let used = used_boxes(system, owner);
-            let Some(places) = free_places(&used) else {
-                log::warn!("Pause More Controls: no room in the atlas for the added titles");
-                return;
-            };
+        // Opening a page, or More Controls filling native slots (y=89,
+        // y=109) that were empty when Categories first packed its titles,
+        // asks for titles the atlas doesn't hold whole: draw those.
+        let frame = system.frames;
+        // Options draws while it opens, before update() sees the pause
+        // object: take it here, so its first titles aren't redrawn later
+        system.aim_mouse.as_mut().unwrap().pause_settings.adopt(owner);
+        let wanted = wanted_titles(list_page(system, owner, page));
+        let used = used_boxes(system, owner);
+        let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+        let Some((places, to_draw)) = plan_titles(&used, &state.places, &state.drawn, &wanted) else {
+            log::warn!("Pause More Controls: no room in the atlas for the added titles");
+            return;
+        };
+        if let Some((&first, rest)) = to_draw.split_first() {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-            state.places = places;
-            state.pending_titles = (1..TITLE_COUNT).rev().collect();
-            draw_title(system, owner, 0);
-        } else {
-            // Opening More Controls populates native atlas slots (y=89, y=109) that were
-            // empty when Categories first packed its titles. Repack and redraw any titles
-            // whose boxes were overwritten.
-            let used = used_boxes(system, owner);
-            let places = system.aim_mouse.as_ref().unwrap().pause_settings.places;
-            let colliding = colliding_titles(&used, &places);
-            if !colliding.is_empty() {
-                let (next_places, to_draw) = match repack_colliding(&used, &places, &colliding) {
-                    Some(updated) => (updated, colliding),
-                    None => match free_places(&used) {
-                        Some(updated) => (updated, (0..TITLE_COUNT).collect()),
-                        None => {
-                            log::warn!("Pause More Controls: no room in the atlas to repack collided titles");
-                            return;
-                        }
-                    },
-                };
-                let first = to_draw[0];
-                let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-                state.places = next_places;
-                state.titles_ready = false;
-                state.pending_titles = to_draw[1..].iter().copied().rev().collect();
-                draw_title(system, owner, first);
+            state.drawn = still_drawn(&places, &state.drawn, &to_draw);
+            // only a title new to its box shows unfinished this frame; the
+            // game asks for its titles again every frame while Options opens
+            let fresh: Vec<usize> = to_draw.iter().copied().filter(|&index| state.painted[index] != Some(places[index])).collect();
+            for &index in &fresh {
+                let new = title_box(index, places[index]);
+                for other in 0..TITLE_COUNT {
+                    if state.painted[other].is_some_and(|place| boxes_overlap(title_box(other, place), new)) {
+                        state.painted[other] = None;
+                    }
+                }
             }
+            for &index in &to_draw {
+                state.painted[index] = Some(places[index]);
+            }
+            state.fresh = Some((frame, fresh));
+            state.places = places;
+            state.pending_titles = rest.iter().copied().rev().collect();
+            draw_title(system, owner, first);
         }
     }
 }
@@ -693,11 +836,9 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
     };
     match pc {
         LIST_BACKGROUND => {
-            let count = match r2 {
-                OPTIONS | MORE_CONTROLS => count(system, r0, r2),
-                _ => r3 as usize,
-            };
-            if matches!(r2, OPTIONS | MORE_CONTROLS) {
+            let list = matches!(r2, OPTIONS | MORE_CONTROLS) || list_page_is_outgoing(system, r0, r2);
+            let count = if list { count(system, r0, r2) } else { r3 as usize };
+            if list {
                 system.cpu.regs[3] = count.min(VISIBLE) as u32;
             }
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
@@ -731,8 +872,12 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 let mut old = [0; 16];
                 system.memory.read_bytes(addr, &mut old);
                 let title = title_index(list_page(system, owner, page), index);
+                let frame = system.frames;
                 let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-                system.memory.write_bytes(addr, &state.titles[title]);
+                // a title queued this frame isn't in the atlas until the
+                // queue runs: an empty box draws no label meanwhile
+                let fresh = state.fresh.as_ref().is_some_and(|(at, titles)| *at == frame && titles.contains(&title));
+                system.memory.write_bytes(addr, if fresh { &[0; 16] } else { &state.titles[title] });
                 state.restored_label = Some((addr, old));
                 system.cpu.regs[2] = LABEL_SLOT;
             }
@@ -836,6 +981,14 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 }
             } else if page == OPTIONS && (1..=OPTIONS_ROWS).contains(&r1) {
                 system.cpu.regs[1] = r1 + HIDDEN_OPTIONS_ROWS;
+            } else if page == CAMERA && r1 == 0 && native_rows(system, r0) >= 5 {
+                // Reticle/Camera's OK leaves Options for the pause menu
+                // (0x00A02970) without a page change; opened from a page
+                // of ours, it goes back there as Back (9) does
+                let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+                if state.owner == r0 && state.page.native_cursor(CAMERA).is_some() {
+                    system.cpu.regs[1] = 9;
+                }
             }
         }
         CHANGE_PAGE => {
@@ -843,18 +996,35 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             let native = native_rows(system, r0);
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             if native >= 5 {
+                state.outgoing = None;
+                if from == MORE_CONTROLS && r1 == MORE_CONTROLS {
+                    state.outgoing = Some((OPTIONS, state.page.parent()));
+                }
                 if r1 == OPTIONS {
+                    let page = state.page;
                     state.return_cursor = match from {
-                        MORE_CONTROLS => Some(state.page.category_cursor()),
-                        VOLUME => Some(1),
-                        CAMERA if state.owner == r0 && state.page == Page::Controls => {
+                        // Back from a sub-page goes up to the page that opened it
+                        MORE_CONTROLS if page.parent() != Page::Categories => {
                             system.cpu.regs[1] = MORE_CONTROLS;
-                            Some(Page::Controls.rows().len() as u32)
+                            state.outgoing = Some((BACK_SOURCE, page));
+                            state.page = page.parent();
+                            Some(page.category_cursor())
+                        }
+                        MORE_CONTROLS => Some(page.category_cursor()),
+                        VOLUME => Some(1),
+                        CAMERA if state.owner == r0 && page.native_cursor(CAMERA).is_some() => {
+                            system.cpu.regs[1] = MORE_CONTROLS;
+                            page.native_cursor(CAMERA)
                         }
                         _ => None,
                     };
                 }
                 state.reset_viewport();
+                // CHANGE_PAGE copies the current slot, count and cursor into
+                // the outgoing snapshot before setting up the destination.
+                if let Some((slot, _)) = state.outgoing {
+                    write(system, r0 + OPTIONS_PAGE, slot);
+                }
             }
         }
         ROW_ACTIVATE => {
@@ -1012,44 +1182,93 @@ mod tests {
         [400.0, 89.0, 18.9, 14.75], [420.0, 89.0, 36.6, 14.75], [1.0, 109.0, 36.6, 14.75], [9.0, 1.0, 226.2, 29.4],
     ];
 
-    #[test]
-    fn every_title_has_its_own_free_box_in_the_atlas() {
-        let places = free_places(&NATIVE).expect("room for every title");
-        let boxes: Vec<[f32; 4]> = places.iter().zip(titles()).map(|(&(x, y), row)| [x, y, title_width(row), TITLE_HEIGHT]).collect();
+    fn assert_apart(places: &[(f32, f32); TITLE_COUNT], titles: &[usize], native: &[[f32; 4]]) {
         let apart = |a: [f32; 4], b: [f32; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
-        for (i, &title) in boxes.iter().enumerate() {
+        for (i, &index) in titles.iter().enumerate() {
+            let title = title_box(index, places[index]);
             assert!(title[0] + title[2] <= ATLAS_SIZE.0 && title[1] + title[3] <= ATLAS_SIZE.1, "{title:?} inside");
-            assert!(NATIVE.iter().chain([&HELP_BAND]).all(|&native| apart(title, native)), "{title:?} clear of the native boxes");
-            assert!(boxes[i + 1..].iter().all(|&other| apart(title, other)), "{title:?} clear of the other titles");
+            assert!(native.iter().chain([&HELP_BAND]).all(|&native| apart(title, native)), "{title:?} clear of the native boxes");
+            assert!(
+                titles[i + 1..].iter().all(|&other| apart(title, title_box(other, places[other]))),
+                "{title:?} clear of the other titles"
+            );
         }
     }
 
     #[test]
-    fn late_more_controls_native_boxes_trigger_repack_of_only_colliding_titles() {
+    fn every_page_fits_beside_the_categories_in_the_atlas() {
+        for page in TITLE_PAGES {
+            let wanted = wanted_titles(page);
+            let (places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).expect("room for the page");
+            assert_eq!(to_draw, wanted);
+            assert_apart(&places, &wanted, &NATIVE);
+        }
+    }
+
+    #[test]
+    fn opening_a_page_keeps_the_categories_where_they_are() {
+        let categories = wanted_titles(Page::Categories);
+        let (mut places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &categories).unwrap();
+        let mut drawn = still_drawn(&places, &[], &to_draw);
+        for page in [Page::Controls, Page::Behavior, Page::Camera, Page::Hud, Page::System, Page::Camera] {
+            let wanted = wanted_titles(page);
+            let before = places;
+            let (next, to_draw) = plan_titles(&NATIVE, &places, &drawn, &wanted).expect("room for the page");
+            assert!(to_draw.iter().all(|index| !categories.contains(index)), "{to_draw:?} redraws a category");
+            for &index in &categories {
+                assert_eq!(next[index], before[index], "category {index} moved");
+            }
+            drawn = still_drawn(&next, &drawn, &to_draw);
+            places = next;
+            assert!(wanted.iter().all(|index| drawn.contains(index)));
+            assert_apart(&places, &wanted, &NATIVE);
+            // nothing to draw on the next frame
+            assert!(plan_titles(&NATIVE, &places, &drawn, &wanted).unwrap().1.is_empty());
+        }
+    }
+
+    #[test]
+    fn back_from_a_sub_page_needs_no_redraw() {
+        for sub in [Page::Behavior, Page::Camera] {
+            let wanted = wanted_titles(sub);
+            let (places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).unwrap();
+            let drawn = still_drawn(&places, &[], &to_draw);
+            let back = plan_titles(&NATIVE, &places, &drawn, &wanted_titles(sub.parent())).unwrap();
+            assert!(back.1.is_empty(), "{sub:?} back redraws {:?}", back.1);
+        }
+    }
+
+    #[test]
+    fn late_more_controls_native_boxes_never_cover_an_options_title() {
         // First visit to Options only has the y=1 and y=49 native slots populated; More Controls' y=89/y=109 slots are empty.
         let options_only: Vec<[f32; 4]> = NATIVE.iter().copied().filter(|b| b[1] < 80.0).collect();
-        let initial = free_places(&options_only).expect("initial packing");
+        for page in TITLE_PAGES {
+            let wanted = wanted_titles(page);
+            let (initial, to_draw) = plan_titles(&options_only, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).expect("initial packing");
+            let drawn = still_drawn(&initial, &[], &to_draw);
+            // More Controls then fills the rest of NATIVE (y=89, y=109): nothing moves
+            let (repacked, to_draw) = plan_titles(&NATIVE, &initial, &drawn, &wanted).expect("repack");
+            assert!(to_draw.is_empty(), "{page:?} redraws {to_draw:?}");
+            assert_eq!(repacked, initial);
+        }
+    }
 
-        // Opening HUD/More Controls populates the rest of NATIVE (y=89, y=109), colliding with titles placed there.
-        let colliding = colliding_titles(&NATIVE, &initial);
-        assert!(!colliding.is_empty(), "expected initial packing to collide with late More Controls slots");
-
-        let repacked = repack_colliding(&NATIVE, &initial, &colliding).expect("repack colliding titles");
-        assert!(colliding_titles(&NATIVE, &repacked).is_empty(), "repacked titles must not overlap any native box");
-
-        // Non-colliding titles stay in their exact original boxes so they are never blended over themselves.
-        for index in 0..TITLE_COUNT {
-            if !colliding.contains(&index) {
-                assert_eq!(repacked[index], initial[index], "non-colliding title {index} moved");
+    #[test]
+    fn a_native_box_over_a_title_redraws_only_that_title() {
+        let wanted = wanted_titles(Page::Hud);
+        let (initial, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TITLE_COUNT], &[], &wanted).unwrap();
+        let drawn = still_drawn(&initial, &[], &to_draw);
+        let covered = wanted[3];
+        let mut used = NATIVE.to_vec();
+        used.push(title_box(covered, initial[covered]));
+        let (repacked, to_draw) = plan_titles(&used, &initial, &drawn, &wanted).expect("repack");
+        assert_eq!(to_draw, vec![covered]);
+        for &index in &wanted {
+            if index != covered {
+                assert_eq!(repacked[index], initial[index], "uncovered title {index} moved");
             }
         }
-        let boxes: Vec<[f32; 4]> = repacked.iter().enumerate().map(|(i, &p)| title_box(i, p)).collect();
-        let apart = |a: [f32; 4], b: [f32; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
-        for (i, &title) in boxes.iter().enumerate() {
-            assert!(title[0] + title[2] <= ATLAS_SIZE.0 && title[1] + title[3] <= ATLAS_SIZE.1, "{title:?} inside");
-            assert!(NATIVE.iter().chain([&HELP_BAND]).all(|&native| apart(title, native)), "{title:?} clear of native");
-            assert!(boxes[i + 1..].iter().all(|&other| apart(title, other)), "{title:?} clear of other titles");
-        }
+        assert_apart(&repacked, &wanted, &used);
     }
 
     #[test]
@@ -1095,6 +1314,53 @@ mod tests {
     }
 
     #[test]
+    fn back_from_a_controls_page_returns_to_controls_then_options() {
+        let mut system = System::new(crate::Config::default());
+        let owner = 0x1400_0000;
+        system.memory.map(owner, 0x2000_0000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        // a Solo pause: five native More Controls rows
+        write(&mut system, owner, 0);
+        let mut mouse = AimMouse::default();
+        mouse.pause_settings.owner = owner;
+        mouse.pause_settings.page = Page::Camera;
+        system.aim_mouse = Some(mouse);
+        let back = |system: &mut System, from: u32| {
+            write(system, owner + OPTIONS_PAGE, from);
+            system.cpu.regs[..2].copy_from_slice(&[owner, OPTIONS]);
+            assert!(apply(system, CHANGE_PAGE));
+            let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+            (system.cpu.regs[1], state.page, state.return_cursor.take())
+        };
+        for (cursor, child) in [(1, Page::Behavior), (2, Page::Camera)] {
+            system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Controls;
+            write(&mut system, owner + OPTIONS_PAGE, MORE_CONTROLS);
+            system.cpu.regs[..2].copy_from_slice(&[owner, cursor]);
+            assert!(apply(&mut system, OPTIONS_ACTIVATE));
+            assert_eq!(system.cpu.regs[1], MORE_CONTROLS);
+            assert!(apply(&mut system, CHANGE_PAGE));
+            let source = read_word(&mut system, owner + OPTIONS_PAGE);
+            assert!(source < system.cpu.regs[1]);
+            assert_eq!(list_page(&system, owner, source), Page::Controls);
+            assert_eq!(list_page(&system, owner, MORE_CONTROLS), child);
+
+            assert_eq!(back(&mut system, MORE_CONTROLS), (MORE_CONTROLS, Page::Controls, Some(cursor)));
+            let source = read_word(&mut system, owner + OPTIONS_PAGE);
+            assert!(source > system.cpu.regs[1]);
+            assert!(custom_list(&mut system, owner, source));
+            assert_eq!(count(&mut system, owner, source), child.rows().len());
+            assert_eq!(list_page(&system, owner, source), child);
+            assert_eq!(list_page(&system, owner, MORE_CONTROLS), Page::Controls);
+        }
+        // Controls' Back goes to Options, on the Controls row
+        assert_eq!(back(&mut system, MORE_CONTROLS), (OPTIONS, Page::Controls, Some(4)));
+        assert_eq!(list_page(&system, owner, OPTIONS), Page::Categories);
+        assert!(!custom_list(&mut system, owner, BACK_SOURCE));
+        // the native Reticle/Camera page goes back to Camera, on its row
+        system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Camera;
+        assert_eq!(back(&mut system, CAMERA), (MORE_CONTROLS, Page::Camera, Some(1)));
+    }
+
+    #[test]
     fn flick_to_dash_row_updates_the_live_setting_and_reports_the_change_once() {
         let mut system = System::new(crate::Config::default());
         let owner = 0x1400_0000;
@@ -1107,7 +1373,7 @@ mod tests {
         );
         let mut mouse = AimMouse::default();
         mouse.pause_settings.owner = owner;
-        mouse.pause_settings.page = Page::Controls;
+        mouse.pause_settings.page = Page::Behavior;
         assert!(mouse.flick_to_dash);
         system.aim_mouse = Some(mouse);
 
@@ -1122,12 +1388,19 @@ mod tests {
     #[test]
     fn each_row_shares_a_generated_rows_setting() {
         let mut settings = super::super::RowSettings::default();
-        for row in Page::Controls.rows().iter().chain(Page::Hud.rows()) {
+        for row in TITLE_PAGES.into_iter().flat_map(Page::rows) {
             if let Action::Toggle(body) = row.action {
                 assert!(settings.value(body).is_some(), "{body}");
                 settings.set_value(body, false);
             }
         }
-        assert!(!settings.health && !settings.score && !settings.powers && settings.autosave && !settings.show_fps);
+        // every setting has its Row, so none is left on
+        assert_eq!(settings, super::super::RowSettings {
+            show_fps: false, motion_control: false, health: false, score: false, battery: false, wifi: false, view: false,
+            autosave: false, portraits: false, special_orb: false, powers: false, hearts: false, walk_by_default: false,
+            mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false, mute: false,
+            dual_screen: false, integer_scale: false,
+        });
+        assert!(Page::System.rows().iter().all(|row| matches!(row.action, Action::Toggle(_))));
     }
 }

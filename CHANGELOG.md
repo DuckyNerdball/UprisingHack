@@ -13,6 +13,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Added
 
 - **Debug window** for testing, on F7 once **Developer tools** is on in Settings → Sound & interface: warp to any part of any chapter (Air, Land, boss), invincibility, full health and setting hearts. It also lets the Fiend's Cauldron start any chapter. (#142)
+- More settings in Solo **Pause → Options**: Controls splits into **Behavior** (Motion Control, Flick to Dash, Walk by Default) and **Camera** (Reticle/Camera and mouse, stick and gyro inversion); HUD has Wi-Fi Icon, Autosave Icon and Show FPS; a new **System** page has Dual Screen, Integer Scale and Mute. Behavior and Camera slide in and out like Controls. (#146)
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
 
 ### Changed
