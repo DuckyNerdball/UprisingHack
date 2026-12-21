@@ -1,0 +1,25 @@
+# Default repeatable simulation-time input sequence for timing_baseline.ps1
+# Format: <at_sec> <duration_sec> <action> [args...]
+#
+# Because timestamps and durations are in guest simulation seconds, the exact
+# same gameplay timeline runs across 30, 60, 120, and 144 Hz.
+
+# Initial firing burst + gentle right/up aim pan
+0.50 0.40 hold L
+0.50 0.60 aim 90.0 -30.0
+
+# Strafe right + Dodge tap
+1.20 0.60 circle 1.0 0.0
+1.45 0.05 dodge
+
+# Counter-pan left + firing burst
+2.10 0.70 aim -120.0 20.0
+2.20 0.50 hold L
+
+# Strafe left + Use Power tap
+3.10 0.50 circle -1.0 0.0
+3.35 0.05 power
+
+# Final aim sweep + confirm tap
+4.00 0.50 aim 60.0 15.0
+4.30 0.15 hold A

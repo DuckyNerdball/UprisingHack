@@ -519,6 +519,7 @@ impl System {
         let hz = if hz.is_finite() && hz > 0.0 { hz } else { CONSOLE_REFRESH_HZ };
         self.cycles_per_frame = ((kernel::thread::CPU_CLOCK_HZ as f64 / hz).round() as u64).max(1);
         self.refresh_cycles = self.cycles_per_frame;
+        self.next_frame_boundary = (self.vblank_cycle + self.cycles_per_frame).max(self.cpu.cycles + 1);
     }
 
     /// the next frame, the one run_frame runs next, lasts this many cycles, and the ones after it too until changed.

@@ -283,7 +283,11 @@ impl System {
         self.lcd_force_black = console.lcd_force_black;
         self.frames = console.frames;
         self.boot_clock = console.boot_clock;
-        self.next_frame_boundary = console.next_frame_boundary;
+        self.next_frame_boundary = if self.cycles_per_frame == crate::CYCLES_PER_FRAME {
+            console.next_frame_boundary
+        } else {
+            self.cpu.cycles + self.cycles_per_frame
+        };
         // the variable step starts over from the loaded state's next vblank
         self.vblank_cycle = self.cpu.cycles;
         if let Some(state) = &mut self.variable_step {
@@ -585,5 +589,22 @@ mod tests {
             }
             other => panic!("expected upgraded SharedMemory, got {other:?}"),
         }
+    }
+
+    /// loading a 60 Hz save state while running at a custom refresh rate keeps the configured frame boundary on the first frame
+    #[test]
+    fn load_state_keeps_configured_refresh_boundary() {
+        let (mut system, _) = system_with_thread();
+        system.cpu.cycles = 1_000_000;
+        system.next_frame_boundary = system.cpu.cycles + crate::CYCLES_PER_FRAME;
+        let saved = system.save_state().unwrap();
+
+        system.set_refresh_hz(120.0);
+        let expected_cycles = system.cycles_per_frame();
+        assert_ne!(expected_cycles, crate::CYCLES_PER_FRAME);
+
+        system.load_state(&saved).unwrap();
+        assert_eq!(system.cycles_per_frame(), expected_cycles);
+        assert_eq!(system.next_frame_boundary, 1_000_000 + expected_cycles);
     }
 }
