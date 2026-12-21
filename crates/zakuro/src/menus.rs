@@ -139,12 +139,24 @@ pub enum Action {
     SavePickImportFolder(u64),
     /// pick one or more save files to preview for import
     SavePickImportFiles(u64),
+    /// pick a ZIP archive of saves to preview for import
+    SavePickImportZip(u64),
     /// confirm importing the currently previewed saves
     SaveConfirmImport(u64),
     /// export current saves to a chosen folder
     SaveExport(u64),
     /// restore a previously created save backup
     SaveRestoreBackup(u64, PathBuf),
+    /// pick a local ZIP archive to install as a voice pack
+    VoicePackPickZip,
+    /// pick a local folder to install as a voice pack
+    VoicePackPickFolder,
+    /// remove an installed voice pack by name
+    VoicePackRemove(String),
+    /// check GitHub Releases for a newer standalone build
+    CheckForUpdates,
+    /// roll back a previously staged standalone update
+    RollbackUpdate,
     /// open the Mod List of this game of the library
     Mods(Wanted),
     /// show the mods folder of the game w/ this program id
@@ -456,6 +468,17 @@ pub struct Menus {
     background: Background,
     /// the Setup Screen, shown while no game runs
     pub setup: Setup,
+    /// installed local voice packs for the Settings Window Voice language Control
+    pub voice_packs: Vec<crate::voice_pack::VoicePackInfo>,
+    /// true when changing voice language while a game is running requires a restart
+    pub voice_pack_restart: bool,
+    /// optional note or conflict summary for the active voice pack
+    pub voice_pack_note: Option<String>,
+    /// standalone updater status and release notes shown on the Settings Window
+    pub update_status: Option<String>,
+    pub update_notes: Option<String>,
+    pub update_checking: bool,
+    pub update_can_rollback: bool,
 }
 
 /// the room the player is in, as the multiplayer window shows it
@@ -2153,7 +2176,7 @@ impl Menus {
             }
             SettingsTab::KeyboardMouse => self.controls(ui, settings, crate::bindings::Device::KeyboardMouse),
             SettingsTab::Controller => self.controls(ui, settings, crate::bindings::Device::Controller),
-            SettingsTab::SoundInterface => sound_interface_tab(ui, settings),
+            SettingsTab::SoundInterface => self.sound_interface_tab(ui, settings, actions),
             SettingsTab::Paused | SettingsTab::More => {}
         }
         if *settings != before && self.menu_open && !self.settings_open {
@@ -2562,16 +2585,85 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
 }
 
 /// the Sound & interface tab
-fn sound_interface_tab(ui: &mut egui::Ui, settings: &mut Settings) {
-    heading(ui, "Sound");
-    ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
-    ui.checkbox(&mut settings.mute, "Mute");
-    heading(ui, "Interface");
-    ui.checkbox(&mut settings.show_fps, "Show the frame rate");
-    ui.checkbox(&mut settings.developer_tools, "Developer tools")
-        .on_hover_text("The Debug window, on F7 while playing: warp to any part of a chapter, invincibility and hearts. The game saves what it changes.");
-    if cfg!(windows) {
-        ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+impl Menus {
+    fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+        heading(ui, "Sound");
+        ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
+        ui.checkbox(&mut settings.mute, "Mute");
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_label("Voice language")
+                .selected_text(settings.voice_pack.label())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Original, "Original");
+                    for pack in &self.voice_packs {
+                        let sel = crate::voice_pack::VoiceSelection::Pack(pack.name.clone());
+                        ui.selectable_value(&mut settings.voice_pack, sel, &pack.name);
+                    }
+                });
+            ui.menu_button("Add voice pack…", |ui| {
+                if ui.button("From ZIP…").clicked() {
+                    actions.push(Action::VoicePackPickZip);
+                    ui.close();
+                }
+                if ui.button("From folder…").clicked() {
+                    actions.push(Action::VoicePackPickFolder);
+                    ui.close();
+                }
+            });
+            if let Some(name) = settings.voice_pack.pack_name() {
+                if ui.button("Remove").clicked() {
+                    actions.push(Action::VoicePackRemove(name.to_owned()));
+                }
+            }
+        });
+        if let Some(note) = &self.voice_pack_note {
+            ui.label(RichText::new(note).weak());
+        }
+        if self.voice_pack_restart {
+            ui.label(RichText::new("Restart the game to apply the voice language change.").color(Color32::from_rgb(220, 180, 100)));
+        }
+
+        heading(ui, "Interface");
+        ui.checkbox(&mut settings.show_fps, "Show the frame rate");
+        ui.checkbox(&mut settings.developer_tools, "Developer tools")
+            .on_hover_text("The Debug window, on F7 while playing: warp to any part of a chapter, invincibility and hearts. The game saves what it changes.");
+        if cfg!(windows) {
+            ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+        }
+
+        heading(ui, "Updates");
+        let management = crate::updater::InstallManagement::detect();
+        if let Some(reason) = management.self_update_blocked_reason() {
+            ui.label(RichText::new(reason).weak());
+        } else {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Update channel")
+                    .selected_text(settings.update_channel.name())
+                    .show_ui(ui, |ui| {
+                        for channel in crate::updater::UpdateChannel::ALL {
+                            ui.selectable_value(&mut settings.update_channel, channel, channel.name());
+                        }
+                    });
+                if ui.add_enabled(!self.update_checking, egui::Button::new("Check for updates")).clicked() {
+                    actions.push(Action::CheckForUpdates);
+                }
+                if self.update_can_rollback && ui.button("Roll back update").clicked() {
+                    actions.push(Action::RollbackUpdate);
+                }
+            });
+            if let Some(status) = &self.update_status {
+                ui.label(status);
+            }
+            if let Some(notes) = &self.update_notes {
+                if !notes.trim().is_empty() {
+                    egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                        ui.label(RichText::new(notes).weak());
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -2810,6 +2902,9 @@ impl Menus {
                     }
                     if ui.add_enabled(!is_playing, egui::Button::new("Import file(s)…")).clicked() {
                         actions.push(Action::SavePickImportFiles(manager.program_id));
+                    }
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import ZIP…")).clicked() {
+                        actions.push(Action::SavePickImportZip(manager.program_id));
                     }
                     if ui.button("Export saves…").clicked() {
                         actions.push(Action::SaveExport(manager.program_id));

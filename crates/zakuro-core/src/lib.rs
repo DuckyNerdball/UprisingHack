@@ -54,6 +54,8 @@ pub struct Config {
     pub find_recompiled: bool,
     /// where saves and dumped system files live, the cwd when none
     pub data_dir: Option<std::path::PathBuf>,
+    /// optional voice pack folder (<data_dir>/voice_packs/<name>) layered over RomFS
+    pub voice_pack_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
     /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
@@ -98,6 +100,7 @@ impl Default for Config {
             linked: None,
             find_recompiled: false,
             data_dir: None,
+            voice_pack_dir: None,
             hardware_renderer: false,
             texture_packs: true,
             update: None,

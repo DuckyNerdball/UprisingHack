@@ -613,6 +613,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         android_export: None,
         waiting: Vec::new(),
         compiler_check: None,
+        update_check: None,
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -1008,6 +1009,7 @@ struct App {
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
+    update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
     compiler_choice: CompilerChoice,
     /// the remembered dump boots once its recompile is done
@@ -1592,9 +1594,15 @@ impl App {
     /// the console's settings for a game, from the command line and the settings it plays w/
     fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
+        let voice_pack_dir = self
+            .data_dir
+            .as_deref()
+            .zip(program_id)
+            .and_then(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack).pack_dir);
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
+            voice_pack_dir,
             // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked
             language: settings.language.for_title(program_id).code(),
             recompiled: self.options.recompiled.clone().filter(|_| !interpret).map(Into::into),
@@ -2026,7 +2034,7 @@ impl App {
         };
         if code == KeyCode::Tab && !event.repeat && !tab_bound {
             // fast forward while it is held; a Zakuro window owns the keyboard
-            self.fast_forward_key = pressed && self.game.is_some() && !self.menus.any_open();
+            self.fast_forward_key = pressed && self.game.is_some() && !self.menus.any_open() && !self.in_multiplayer();
         }
         if pressed && !event.repeat {
             match code {
@@ -2057,8 +2065,13 @@ impl App {
                     return;
                 }
                 KeyCode::F1 => {
-                    self.paused = !self.paused;
-                    log::info!("{}", if self.paused { "paused" } else { "resumed" });
+                    if self.in_multiplayer() {
+                        self.paused = false;
+                        self.menus.toast = Some(("Pause is disabled in multiplayer.".into(), Instant::now()));
+                    } else {
+                        self.paused = !self.paused;
+                        log::info!("{}", if self.paused { "paused" } else { "resumed" });
+                    }
                 }
                 KeyCode::F9 => self.set_layout(self.active.layout.next()),
                 KeyCode::F10 if self.active.layout.other_screen() != self.active.layout => self.set_layout(self.active.layout.other_screen()),
@@ -3409,6 +3422,83 @@ impl App {
                 let Some(files) = rfd::FileDialog::new().set_title("Choose save file(s) to import").pick_files() else { return };
                 self.preview_save_import(program_id, save_transfer::SaveSource::files(files));
             }
+            Action::SavePickImportZip(program_id) => {
+                let Some(zip_path) = rfd::FileDialog::new()
+                    .set_title("Choose a save ZIP archive to import")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                match self.load_zip_save_entries(&zip_path) {
+                    Ok(entries) => self.preview_save_import(program_id, save_transfer::SaveSource::entries(entries)),
+                    Err(error) => {
+                        if let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) {
+                            manager.status = Some(format!("Could not read save ZIP: {error}"));
+                        }
+                    }
+                }
+            }
+            Action::VoicePackPickZip => {
+                let Some(zip_path) = rfd::FileDialog::new()
+                    .set_title("Choose a voice pack ZIP archive")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                self.install_voice_pack_from(&zip_path);
+            }
+            Action::VoicePackPickFolder => {
+                let Some(folder) = rfd::FileDialog::new().set_title("Choose a voice pack folder").pick_folder() else { return };
+                self.install_voice_pack_from(&folder);
+            }
+            Action::VoicePackRemove(name) => {
+                let Some(data_dir) = &self.data_dir else { return };
+                match voice_pack::remove_pack(data_dir, &name) {
+                    Ok(()) => {
+                        if self.settings.voice_pack.pack_name() == Some(name.as_str()) {
+                            self.settings.voice_pack = voice_pack::VoiceSelection::Original;
+                            self.save_settings();
+                        }
+                        self.refresh_voice_packs();
+                        self.menus.toast = Some((format!("Removed voice pack {name}"), Instant::now()));
+                    }
+                    Err(error) => self.menus.message = Some(format!("Could not remove voice pack: {error}")),
+                }
+            }
+            Action::CheckForUpdates => {
+                if self.menus.update_checking {
+                    return;
+                }
+                let channel = self.settings.update_channel;
+                let Some(target) = updater::PlatformTarget::current() else {
+                    self.menus.update_status = Some("Automatic update checks are not supported on this platform.".into());
+                    return;
+                };
+                self.menus.update_checking = true;
+                self.menus.update_status = Some("Checking for updates…".into());
+                self.menus.update_notes = None;
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.update_check = Some(rx);
+                std::thread::spawn(move || {
+                    let source = updater::GitHubReleaseSource::default();
+                    let _ = tx.send(updater::discover_release(&source, channel, target, env!("CARGO_PKG_VERSION")));
+                });
+            }
+            Action::RollbackUpdate => {
+                match updater::InstallPaths::for_current_exe(self.data_dir.clone())
+                    .and_then(|paths| updater::rollback(&paths, &updater::InstallManagement::detect()))
+                {
+                    Ok(report) => {
+                        self.menus.update_can_rollback = false;
+                        self.menus.update_status = Some(format!("Rolled back update ({}). Restart to use the restored build.", report.restored_path.display()));
+                    }
+                    Err(error) => {
+                        self.menus.update_status = Some(format!("Rollback failed: {error}"));
+                    }
+                }
+            }
             Action::SaveConfirmImport(program_id) => {
                 let is_playing = self.game.is_some();
                 let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
@@ -3724,6 +3814,7 @@ impl App {
         self.library.poll();
         self.adopt_dump();
         self.poll_jobs();
+        self.poll_update_check();
         self.watch_textures();
         self.poll_gamepads();
         self.update_prompts();
@@ -3736,8 +3827,13 @@ impl App {
 
         // a game waiting on its keyboard waits for the user, not running
         let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
+        let multiplayer = self.in_multiplayer();
+        if multiplayer {
+            self.paused = false;
+            self.fast_forward_key = false;
+        }
         let playing =
-            self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
+            self.game.is_some() && !(self.paused && !multiplayer) && (!self.menus.over_game() || multiplayer) && !typing;
         // Tab or a controller's right trigger, or the right stick's click
         // while ZR has the trigger, whichever no binding is on
         let free = |button: gamepad::Button| match self.keyboard.acting() {
@@ -3746,7 +3842,7 @@ impl App {
         };
         let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
-        let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
+        let fast = playing && !multiplayer && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
             // the output waits out fast forward instead of running dry
             if let Some(audio) = &self.audio {
@@ -4156,7 +4252,118 @@ impl App {
         let Some(game) = &mut self.game else { return };
         game.system.room = self.room.as_ref().map(|room| room.link());
         if let Some(room) = &self.room {
+            self.paused = false;
+            self.fast_forward_key = false;
             room.playing(&game.name);
+        }
+    }
+
+    fn in_multiplayer(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.system.session_state().is_multiplayer())
+    }
+
+    fn refresh_voice_packs(&mut self) {
+        let Some(data_dir) = &self.data_dir else {
+            self.menus.voice_packs.clear();
+            self.menus.voice_pack_note = None;
+            self.menus.voice_pack_restart = false;
+            return;
+        };
+        self.menus.voice_packs = voice_pack::list_packs(data_dir);
+        let program_id = self.program_id().or(self.menus.setup.program_id);
+        self.menus.voice_pack_note = program_id.and_then(|id| {
+            let resolved = voice_pack::resolve_overlay(data_dir, id, &self.settings.voice_pack);
+            if !resolved.mod_conflicts.is_empty() {
+                Some(format!("{} voice file(s) overlap enabled Mods.", resolved.mod_conflicts.len()))
+            } else {
+                resolved.note
+            }
+        });
+        self.menus.voice_pack_restart = voice_pack::selection_change_requires_restart(
+            &self.active.voice_pack,
+            &self.settings.voice_pack,
+            self.game.is_some(),
+        );
+    }
+
+    fn install_voice_pack_from(&mut self, source: &Path) {
+        let Some(data_dir) = self.data_dir.clone() else {
+            self.menus.message = Some("Voice packs need a data folder.".to_owned());
+            return;
+        };
+        if let Err(error) = voice_pack::inspect_archive(source) {
+            self.menus.message = Some(format!("Could not read voice pack: {error}"));
+            return;
+        }
+        let name = voice_pack::suggest_pack_name(source);
+        match voice_pack::install_pack(source, &data_dir, &name, true) {
+            Ok(info) => {
+                self.settings.voice_pack = voice_pack::VoiceSelection::Pack(info.name.clone());
+                self.save_settings();
+                self.refresh_voice_packs();
+                self.menus.toast = Some((format!("Installed voice pack {}", info.name), Instant::now()));
+            }
+            Err(error) => {
+                self.menus.message = Some(format!("Could not install voice pack: {error}"));
+            }
+        }
+    }
+
+    fn load_zip_save_entries(&self, zip_path: &Path) -> Result<Vec<save_transfer::SaveEntryData>, String> {
+        let limits = archive::ExtractLimits::default();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let staging = std::env::temp_dir().join(format!("uprisinghack-save-zip-{}-{nonce}", std::process::id()));
+        archive::extract_to(zip_path, &staging, &limits).map_err(|e| e.to_string())?;
+        let mut entries = Vec::new();
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<save_transfer::SaveEntryData>) -> std::io::Result<()> {
+            for item in std::fs::read_dir(dir)? {
+                let item = item?;
+                let path = item.path();
+                if item.file_type()?.is_dir() {
+                    walk(root, &path, out)?;
+                } else if item.file_type()?.is_file() {
+                    let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                    out.push(save_transfer::SaveEntryData { relative_path: rel, data: std::fs::read(&path)? });
+                }
+            }
+            Ok(())
+        }
+        let res = walk(&staging, &staging, &mut entries);
+        let _ = std::fs::remove_dir_all(&staging);
+        res.map_err(|e| e.to_string())?;
+        Ok(entries)
+    }
+
+    fn poll_update_check(&mut self) {
+        let Some(rx) = &self.update_check else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.update_check = None;
+        self.menus.update_checking = false;
+        self.menus.update_can_rollback = updater::InstallPaths::for_current_exe(self.data_dir.clone())
+            .is_ok_and(|paths| paths.backup_executable().is_file());
+        match result {
+            Ok(updater::UpdateCheck::UpToDate { current, .. }) => {
+                self.menus.update_status = Some(format!("UprisingHack {current} is up to date."));
+                self.menus.update_notes = None;
+            }
+            Ok(updater::UpdateCheck::Available { release, .. }) => {
+                self.menus.update_status = Some(format!(
+                    "Update available: {} (download at {}; automatic replacement awaits signed releases).",
+                    release.tag, release.html_url
+                ));
+                self.menus.update_notes = Some(release.notes);
+            }
+            Ok(updater::UpdateCheck::UnsupportedPlatform { release, target, .. }) => {
+                self.menus.update_status = Some(format!("Release {} has no asset for {}.", release.tag, target.package_id()));
+                self.menus.update_notes = None;
+            }
+            Err(error) => {
+                self.menus.update_status = Some(format!("Could not check for updates: {error}"));
+                self.menus.update_notes = None;
+            }
         }
     }
 
@@ -4296,6 +4503,10 @@ impl App {
 
     /// saves the running game's state to the slot chosen
     fn save_state(&mut self) {
+        if self.in_multiplayer() {
+            self.menus.toast = Some(("Save states are disabled in multiplayer.".into(), Instant::now()));
+            return;
+        }
         let slot = self.menus.slot;
         let Some(path) = self.state_path(slot) else { return };
         let Some(game) = &mut self.game else { return };
@@ -4324,6 +4535,10 @@ impl App {
 
     /// loads the running game's state from the slot chosen
     fn load_state(&mut self) {
+        if self.in_multiplayer() {
+            self.menus.toast = Some(("Save states are disabled in multiplayer.".into(), Instant::now()));
+            return;
+        }
         let slot = self.menus.slot;
         let Some(path) = self.state_path(slot) else { return };
         let Some(game) = &mut self.game else { return };
@@ -4378,6 +4593,9 @@ impl App {
     /// the menus, and the actions they asked for, done
     fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
         self.poll_move_data();
+        if self.menus.settings_open || self.menus.menu_open {
+            self.refresh_voice_packs();
+        }
         // while the mouse aims the pointer stays hidden; the overlay would
         // otherwise show it again whenever it sets its own cursor
         let idol_icon = if self.aim_captured { Some(egui::CursorIcon::None) } else { self.idol_pointer_look() };

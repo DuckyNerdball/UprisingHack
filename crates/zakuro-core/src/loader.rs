@@ -66,7 +66,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
     let controls = (crate::aim_mouse::region::Build::of(title.program_id()).is_some()
         && std::env::var("ZAKURO_MENUS_TOP").as_deref() != Ok("0"))
         .then_some(&crate::aim_mouse::MORE_CONTROLS_EDIT);
-    crate::mods::lay_with_edit(&mut title, config.data_dir.as_deref(), controls);
+    crate::mods::lay_with_edit(&mut title, config.data_dir.as_deref(), config.voice_pack_dir.as_deref(), controls);
     let dlc = load_dlc(&title, &config.dlc);
 
     let exheader = &title.exheader;
