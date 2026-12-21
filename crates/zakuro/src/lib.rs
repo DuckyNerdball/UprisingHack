@@ -2042,6 +2042,13 @@ impl App {
                     self.toggle_frontend_menu();
                     return;
                 }
+                KeyCode::F7 if self.settings.developer_tools && self.game.as_ref().is_some_and(|game| game.system.aim_mouse.is_some()) => {
+                    self.released_for_pause = false;
+                    self.set_aim_captured(false);
+                    self.menus.debug_open = !self.menus.debug_open;
+                    self.keyboard.release();
+                    return;
+                }
                 KeyCode::F1 => {
                     self.paused = !self.paused;
                     log::info!("{}", if self.paused { "paused" } else { "resumed" });
@@ -2449,6 +2456,7 @@ impl App {
             let frames = game.system.frames;
             let mouse = game.system.aim_mouse.as_mut()?;
             mouse.set_top_size(top_size);
+            if mouse.bottom_controls_shown(frames) { return None; }
             // 0.3° a window pixel; a top-screen pixel is height / 240 of them.
             let vertical = if rotated { top.width } else { top.height };
             mouse.idol_orbit_gain = 0.3 * orbit * vertical / top_size.height;
@@ -2461,10 +2469,20 @@ impl App {
         });
         let top_dragging = self.mouse_down && self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).is_some_and(|mouse| mouse.menus_top_dragging());
         let pointer = top_pointer.or_else(|| {
-            if top_dragging { return None; }
             let bottom = bottom?;
             let [x, y] = self.screen_point(cursor, bottom, [320.0, 240.0]);
-            ((0.0..320.0).contains(&x) && (0.0..240.0).contains(&y)).then_some((x, y))
+            let inside = (0.0..320.0).contains(&x) && (0.0..240.0).contains(&y);
+            if let Some(game) = &mut self.game {
+                let frame = game.system.frames;
+                if let Some(mouse) = game.system.aim_mouse.as_mut().filter(|mouse| mouse.bottom_controls_shown(frame)) {
+                    if !top_dragging && !inside {
+                        mouse.clear_menus_top_pointer();
+                        return None;
+                    }
+                    return mouse.menus_top_touch(frame, x / mouse.widen(), y, self.mouse_down);
+                }
+            }
+            (!top_dragging && inside).then_some((x, y))
         });
         let pointer = pointer.filter(|_| !self.pointer_taken(false));
         let touch = if let Some(game) = &mut self.game {
@@ -2648,6 +2666,12 @@ impl App {
 
     /// saves the settings and puts to use what can change right away.
     fn apply_settings(&mut self) {
+        if !self.settings.developer_tools {
+            self.menus.debug_open = false;
+            if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                mouse.debug.disable();
+            }
+        }
         self.save_settings();
         let mode = self.present_mode();
         if let Some(backend) = &mut self.backend {
@@ -2798,7 +2822,7 @@ impl App {
     /// toggled is saved, and otherwise the Rows show what the settings say
     fn sync_row_settings(&mut self) {
         let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) else { return };
-        let mut changed = false;
+        let (mut changed, mut apply) = (false, false);
         if let Some(enabled) = mouse.take_changed_flick_to_dash() {
             if self.settings.pc.movement.flick_to_dash != enabled {
                 self.settings.pc.movement.flick_to_dash = enabled;
@@ -2832,6 +2856,42 @@ impl App {
                         changed = true;
                     }
                 }
+                let movement = &mut self.settings.pc.movement;
+                let aim = &mut self.settings.pc.aim;
+                for (setting, row) in [
+                    (&mut movement.walk_by_default, rows.walk_by_default), (&mut aim.mouse_invert_x, rows.mouse_invert_x),
+                    (&mut aim.mouse_invert_y, rows.mouse_invert_y), (&mut aim.stick_invert_y, rows.stick_invert_y),
+                    (&mut aim.gyro_invert_y, rows.gyro_invert_y),
+                ] {
+                    if *setting != row {
+                        *setting = row;
+                        changed = true;
+                    }
+                }
+                // the Rows that change the window or the sound put the
+                // settings to use as the app's own window does
+                if self.settings.mute != rows.mute {
+                    self.settings.mute = rows.mute;
+                    apply = true;
+                }
+                if self.settings.dual_screen != rows.dual_screen {
+                    self.settings.dual_screen = rows.dual_screen;
+                    self.settings.layout = match (rows.dual_screen, self.settings.layout) {
+                        (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+                        (false, _) => Screens::TopOnly,
+                        (true, both) => both,
+                    };
+                    apply = true;
+                }
+                if self.active.integer_scale != rows.integer_scale {
+                    // this game's own Integer Scale, when it has one
+                    let own = self.program_id().and_then(|id| self.settings.per_game.get_mut(&settings::game_key(id)));
+                    match own.and_then(|own| own.integer_scale.as_mut()) {
+                        Some(own) => *own = rows.integer_scale,
+                        None => self.settings.integer_scale = rows.integer_scale,
+                    }
+                    apply = true;
+                }
             }
             None => {
                 mouse.row_settings.show_fps = self.settings.show_fps;
@@ -2847,9 +2907,22 @@ impl App {
                 mouse.row_settings.special_orb = shown.show_special_orb;
                 mouse.row_settings.powers = shown.show_powers;
                 mouse.row_settings.hearts = shown.show_hearts;
+                let (aim, movement) = (&self.settings.pc.aim, &self.settings.pc.movement);
+                mouse.row_settings.walk_by_default = movement.walk_by_default;
+                mouse.row_settings.mouse_invert_x = aim.mouse_invert_x;
+                mouse.row_settings.mouse_invert_y = aim.mouse_invert_y;
+                mouse.row_settings.stick_invert_y = aim.stick_invert_y;
+                mouse.row_settings.gyro_invert_y = aim.gyro_invert_y;
+                mouse.row_settings.mute = self.settings.mute;
+                mouse.row_settings.dual_screen = self.settings.dual_screen;
+                mouse.row_settings.integer_scale = self.active.integer_scale;
             }
         }
-        if changed { self.save_settings(); }
+        if apply {
+            self.apply_settings();
+        } else if changed {
+            self.save_settings();
+        }
     }
 
     fn sync_scripted_layout(&mut self) {
@@ -3465,6 +3538,33 @@ impl App {
                     game.system.cheats.push(cheat);
                 }
                 self.save_cheats();
+            }
+            Action::DebugInvincible(on) | Action::DebugFullHealth(on) => {
+                let invincible = matches!(action, Action::DebugInvincible(_));
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    if invincible {
+                        mouse.debug.invincible = on;
+                    } else {
+                        mouse.debug.full_health = on;
+                    }
+                    log::info!("debug {} {}", if invincible { "invincible" } else { "full health" }, if on { "on" } else { "off" });
+                }
+            }
+            Action::DebugHearts(hearts) => {
+                if let Some(game) = &mut self.game {
+                    zakuro_core::aim_mouse::debug_tool::set_total_hearts(&mut game.system, hearts);
+                    log::info!("debug hearts set to {hearts}");
+                }
+            }
+            Action::DebugCauldronChapter(chapter) => {
+                if let Some(game) = &mut self.game {
+                    zakuro_core::aim_mouse::debug_tool::set_cauldron_chapter(&mut game.system, chapter);
+                }
+            }
+            Action::DebugWarp(stage) => {
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    mouse.debug.warp(stage);
+                }
             }
             Action::ReloadCheats => {
                 if let (Some(path), Some(game)) = (self.cheats_path(), &mut self.game) {
@@ -4131,14 +4231,14 @@ impl App {
         let shown = self.shown.rate();
         let top_size = self.top_size();
         self.menus.editor_top_height = top_size.height;
-        let canvas = {
+        let (canvas, bottom_canvas) = {
             let layout_kind = self.layout;
             let integer = self.active.integer_scale;
             let orientation = self.orientation.screen_orientation();
-            self.window.as_ref().and_then(|window| {
+            self.window.as_ref().map_or((None, None), |window| {
                 let size = window.inner_size();
-                let (top, _) = layout(size.width, size.height, layout_kind.screens(), orientation, top_size, integer);
-                top.map(|top| [top.x, top.y, top.width, top.height])
+                let (top, bottom) = layout(size.width, size.height, layout_kind.screens(), orientation, top_size, integer);
+                (top.map(|r| [r.x, r.y, r.width, r.height]), bottom.map(|r| [r.x, r.y, r.width, r.height]))
             })
         };
         let program_id = self.program_id();
@@ -4184,12 +4284,31 @@ impl App {
         let cheats = self.game.as_ref().filter(|_| self.menus.cheats_open).map(|game| {
             game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
         });
+        let debug = self.game.as_mut().filter(|_| self.menus.debug_open && self.settings.developer_tools).and_then(|game| {
+            use zakuro_core::aim_mouse::debug_tool;
+            let system = &mut game.system;
+            let (invincible, full_health, warping) = system.aim_mouse.as_ref().map(|mouse| (mouse.debug.invincible, mouse.debug.full_health, mouse.debug.warping()))?;
+            Some(menus::DebugView {
+                live: debug_tool::live(system),
+                invincible,
+                full_health,
+                parts: (0..debug_tool::CHAPTERS).map(|chapter| debug_tool::chapter_parts(system, chapter)).collect(),
+                cauldron: debug_tool::cauldron_chapter(system),
+                refused: debug_tool::warp_refused(system),
+                warping,
+            })
+        });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
         let frame_rate_display_hz = self.game.as_ref().is_none_or(|game| game.system.variable_step())
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
         let controls_scrollbar = self.game.as_ref().and_then(|game| {
             let mouse = game.system.aim_mouse.as_ref()?;
-            Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
+            let (bounds, width) = if mouse.bottom_controls_shown(game.system.frames) {
+                (bottom_canvas?, 320.0)
+            } else {
+                (canvas?, 400.0 * mouse.widen())
+            };
+            Some((bounds, mouse.controls_scrollbar(game.system.frames)?, width))
         });
         let memory_diag = self.game.as_ref().filter(|_| self.menus.memory_open).map(|game| {
             let mem = game.system.memory.stats();
@@ -4212,13 +4331,13 @@ impl App {
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
-            if let (Some([x, y, w, h]), Some(([track, thumb], widen))) = (canvas, controls_scrollbar) {
+            if let Some(([x, y, w, h], [track, thumb], width)) = controls_scrollbar {
                 let pixels = ui.ctx().pixels_per_point();
                 let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
-                    egui::pos2((x + left * w / (400.0 * widen)) / pixels, (y + top * h / 240.0) / pixels),
-                    egui::vec2(width * w / (400.0 * widen) / pixels, height * h / 240.0 / pixels),
+                    egui::pos2((x + left * w / width) / pixels, (y + top * h / 240.0) / pixels),
+                    egui::vec2(width * w / width / pixels, height * h / 240.0 / pixels),
                 );
-                let rail = rect(track).shrink2(egui::vec2(3.0 * w / (400.0 * widen) / pixels, 0.0));
+                let rail = rect(track).shrink2(egui::vec2(3.0 * w / width / pixels, 0.0));
                 ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
                 ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
             }
@@ -4248,6 +4367,9 @@ impl App {
             }
             if let Some(cheats) = &cheats {
                 actions.extend(menus.cheats(ui.ctx(), cheats));
+            }
+            if let Some(debug) = debug.as_ref().filter(|_| settings.developer_tools) {
+                actions.extend(menus.debug(ui.ctx(), debug));
             }
             if let Some(request) = &keyboard {
                 actions.extend(menus.keyboard(ui.ctx(), request));
@@ -4955,10 +5077,10 @@ mod tests {
         }
         let mut moved = Vec::new();
         // Other gained Hidden Options (MenOptionOtherBt0003) after its 4 Controls (0..4).
-        // Controls gained 11 generated rows (MenOptionControlBt0010..=0020) after its 9 native Controls (0..9).
+        // Controls gained 13 generated rows (MenOptionControlBt0010..=0022) after its 9 native Controls (0..9).
         let shift = |screen, part| match (screen, part) {
             (4, p) if p >= 4 => Some(p + 1),
-            (5, p) if p >= 9 => Some(p + 11),
+            (5, p) if p >= 9 => Some(p + 13),
             _ => legacy_layer_index(screen, part),
         };
         for layer in &old.layers {
@@ -4992,7 +5114,12 @@ mod tests {
         let hidden_options = zakuro_core::aim_mouse::scripted_layer_keys(other)
             .iter().position(|key| key == "MenOptionOtherBt0003").expect("Hidden Options");
         assert!(scripted.overrides.iter().any(|&(screen, part, _)| (screen, part) == (other, hidden_options)));
-        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory + 1);
+        // and Controls' HUD and System buttons, added since
+        let added = ["MenOptionControlBt0021", "MenOptionControlBt0022"].map(|key| {
+            let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
+            assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
+        });
+        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory + 1 + added.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).collect()));
         let mut orders = scripted.orders.clone();
@@ -5022,7 +5149,7 @@ mod tests {
             assert!(scripted.names.contains(&name), "{name:?}");
         }
         assert!(scripted.names.iter().any(|n| n.screen == other && n.part == hidden_options && n.name == "Hidden Options"));
-        assert_eq!(scripted.names.len(), old.names.len() + 1);
+        assert_eq!(scripted.names.len(), old.names.len() + 1 + added.len());
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));

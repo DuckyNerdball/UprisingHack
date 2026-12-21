@@ -27,10 +27,16 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Android draws the game's system text in the bundled M PLUS 1p font, closer to the console's, with the phone's own font for rarer kanji.
 - Android can display both screens directly through Vulkan. Vulkan 1.3 devices without push descriptors can also use the 3D renderer. Sound and controls are still pending.
 
+- **Debug window** for testing, on F7 once **Developer tools** is on in Settings → Sound & interface: warp to any part of any chapter (Air, Land, boss), invincibility, full health and setting hearts. It also lets the Fiend's Cauldron start any chapter. (#142)
+- More settings in Solo **Pause → Options**: Controls splits into **Behavior** (Motion Control, Flick to Dash, Walk by Default) and **Camera** (Reticle/Camera and mouse, stick and gyro inversion); HUD has Wi-Fi Icon, Autosave Icon and Show FPS; a new **System** page has Dual Screen, Integer Scale and Mute. Behavior and Camera slide in and out like Controls. (#146)
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
+
+- In **Options → Controls**, Up and Down now include Back and skip hidden settings.
+- **HUD and System in Options → Controls**: two new buttons beside More Controls, each opening its own list. HUD has the battle displays, Wi-Fi Icon, Autosave Display and Show FPS; System has Dual Screen, Integer Scale and Mute. More Controls now also has Flick to Dash, Walk by Default and inversion for the mouse, stick and gyro. The buttons and the new rows need a USA or European game in English; other languages keep one More Controls list.
 
 ### Changed
 
+- Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
 - **Faster recompiles**: Kid Icarus: Uprising now optimizes its hot functions at `-O1` and compiles the rest at `-O0` with parallel codegen, cutting a fresh recompile from about 6 minutes to under 4 on Windows (even in low-power mode).
 - **Expanded game memory headroom**: Kid Icarus: Uprising now boots with 112 MiB of application memory (+48 MiB over retail), giving Options screens, chapter transitions, and high-resolution GPU command lists plenty of room without hitting out-of-memory limits. (#140)
 - **Pooled Vulkan GPU memory**: the Vulkan renderer now pools GPU memory blocks and evicts idle render surfaces automatically, preventing VRAM growth during long play sessions and allowing many more HD texture-pack replacements. (#140)
@@ -41,6 +47,9 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Hidden Options now has its own button placement and mouse target in Options > Other.
 
 - Hades now appears after Continue in Chapter 25 at high refresh rates.
+- A stationary mouse no longer pulls the highlight away from keyboard or controller navigation in Options.
+
+- Dual Screen Mode now shows the new **Options → Controls** buttons and scrolling settings lists on the lower screen.
 
 - Fixed garbled row labels in Solo Pause → Options / HUD on the first visit when opening a sub-page overwrote custom title boxes in the native font atlas. (#140)
 - Fixed emulator memory-mapping edge cases and shared-memory leaks that could cause crashes or gradual memory exhaustion over long sessions. (#140)

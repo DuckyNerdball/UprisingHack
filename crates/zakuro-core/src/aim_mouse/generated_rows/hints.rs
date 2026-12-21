@@ -14,8 +14,7 @@
 //! View's from v252 (`visibility_descriptions_v252.json`), with his
 //! furigana on the one Japanese line he gives it to (Battery).
 //!
-//! The port's five (Show FPS, Portraits, Special Orb, Powers, Hearts) are
-//! the port's own, in the game's wording for its terms in each language.
+//! The rest, and the HUD and System buttons', are the port's own, in the game's wording for its terms in each language.
 use zakuro_fs::{menu, msbt, FsError};
 
 /// the archive member holding the Options messages
@@ -45,9 +44,9 @@ fn language(locale: &str) -> Option<Language> {
     })
 }
 
-/// each generated Row's body and its hint: English, French, German,
+/// each setting's and button's name and its hint: English, French, German,
 /// Italian, Spanish and Japanese. `{漢字|かんじ}` is furigana (`msbt::encode`).
-const HINTS: [(&str, [&str; 6]); 11] = [
+const HINTS: [(&str, [&str; 6]); 23] = [
     // the port's: English, then the port's own translations
     ("pcrow", [
         "Display the frame rate in a corner of the screen.",
@@ -139,6 +138,103 @@ const HINTS: [(&str, [&str; 6]); 11] = [
         "Muestra la intensidad y los corazones obtenidos\nen la pantalla inferior en combate.",
         "{下画面|したがめん}にホンキ{度|ど}と{集|あつ}めたハートを{表示|ひょうじ}します。",
     ]),
+    // the submenus' other settings and their buttons, the port's too
+    ("flick", [
+        "Dash by flicking the movement stick\nor keys in a direction.",
+        "Courez en donnant un coup sec au stick\nou aux touches de déplacement.",
+        "Sprinte, indem du den Bewegungsstick oder\ndie Tasten kurz antippst.",
+        "Scatta muovendo di colpo la leva\no i tasti di movimento.",
+        "Esprinta moviendo de golpe la palanca\no las teclas de movimiento.",
+        "スティックをはじくとダッシュします。",
+    ]),
+    ("walk", [
+        "Walk unless you hold the walk button,\nwhich then makes Pit run.",
+        "Marchez par défaut. Maintenez la touche\nde marche pour courir.",
+        "Gehe standardmäßig. Halte die Gehen-Taste,\num zu laufen.",
+        "Cammina normalmente. Tieni premuto il\npulsante di camminata per correre.",
+        "Camina por defecto. Mantén pulsado el\nbotón de caminar para correr.",
+        "いつも{歩|ある}きます。\n{歩|ある}くボタンをおしている{間|あいだ}は{走|はし}ります。",
+    ]),
+    ("mousex", [
+        "Swap left and right when aiming\nwith the mouse.",
+        "Inversez la gauche et la droite\nlorsque vous visez à la souris.",
+        "Vertausche links und rechts beim\nZielen mit der Maus.",
+        "Inverti destra e sinistra quando\nmiri con il mouse.",
+        "Invierte izquierda y derecha al\napuntar con el ratón.",
+        "マウスの{左右|さゆう}を{逆|ぎゃく}にします。",
+    ]),
+    ("mousey", [
+        "Swap up and down when aiming\nwith the mouse.",
+        "Inversez le haut et le bas\nlorsque vous visez à la souris.",
+        "Vertausche oben und unten beim\nZielen mit der Maus.",
+        "Inverti su e giù quando\nmiri con il mouse.",
+        "Invierte arriba y abajo al\napuntar con el ratón.",
+        "マウスの{上下|じょうげ}を{逆|ぎゃく}にします。",
+    ]),
+    ("sticky", [
+        "Swap up and down when aiming\nwith the stick.",
+        "Inversez le haut et le bas\nlorsque vous visez au stick.",
+        "Vertausche oben und unten beim\nZielen mit dem Stick.",
+        "Inverti su e giù quando\nmiri con la leva.",
+        "Invierte arriba y abajo al\napuntar con la palanca.",
+        "スティックの{上下|じょうげ}を{逆|ぎゃく}にします。",
+    ]),
+    ("gyroy", [
+        "Swap up and down when aiming\nwith the motion control.",
+        "Inversez le haut et le bas\nlorsque vous visez avec les capteurs.",
+        "Vertausche oben und unten beim\nZielen mit Motion Control.",
+        "Inverti su e giù quando\nmiri con i sensori.",
+        "Invierte arriba y abajo al apuntar\ncon el control de movimiento.",
+        "モーション{操作|そうさ}の{上下|じょうげ}を{逆|ぎゃく}にします。",
+    ]),
+    ("wifi", [
+        "Display the wireless indicator\non the top screen.",
+        "Affichez l'indicateur de connexion sans fil\nsur l'écran supérieur.",
+        "Blende die Anzeige der drahtlosen Verbindung\nauf dem oberen Bildschirm ein.",
+        "Mostra l'indicatore della connessione wireless\nsullo schermo superiore.",
+        "Muestra el indicador de conexión inalámbrica\nen la pantalla superior.",
+        "{上画面|うえがめん}に{無線|むせん}のマークを{表示|ひょうじ}します。",
+    ]),
+    ("dualscreen", [
+        "Show both of the system's screens\nin the window.",
+        "Affichez les deux écrans de la console\ndans la fenêtre.",
+        "Zeige beide Bildschirme der Konsole\nim Fenster.",
+        "Mostra entrambi gli schermi della console\nnella finestra.",
+        "Muestra las dos pantallas de la consola\nen la ventana.",
+        "{上画面|うえがめん}と{下画面|したがめん}の{両方|りょうほう}を{表示|ひょうじ}します。",
+    ]),
+    ("integer", [
+        "Enlarge the picture by whole steps only,\nfor even pixels.",
+        "N'agrandissez l'image que par multiples entiers,\npour des pixels réguliers.",
+        "Vergrößere das Bild nur in ganzen Stufen,\nfür gleichmäßige Pixel.",
+        "Ingrandisci l'immagine solo per multipli interi,\nper pixel uniformi.",
+        "Amplía la imagen solo en múltiplos enteros\npara tener píxeles uniformes.",
+        "{画面|がめん}を{整数倍|せいすうばい}だけで{大|おお}きくします。",
+    ]),
+    ("mute", [
+        "Turn all of the game's sound off.",
+        "Coupez tous les sons du jeu.",
+        "Schalte den gesamten Ton des Spiels aus.",
+        "Disattiva tutti i suoni del gioco.",
+        "Silencia todos los sonidos del juego.",
+        "{音|おと}をすべて{消|け}します。",
+    ]),
+    ("hud", [
+        "Choose what is displayed during battles.",
+        "Choisissez ce qui s'affiche\npendant les combats.",
+        "Wähle, was im Kampf eingeblendet wird.",
+        "Scegli cosa mostrare durante le battaglie.",
+        "Elige qué se muestra durante los combates.",
+        "{戦闘中|せんとうちゅう}に{表示|ひょうじ}するものを{選|えら}びます。",
+    ]),
+    ("system", [
+        "Change the window and the sound.",
+        "Modifiez la fenêtre et le son.",
+        "Ändere das Fenster und den Ton.",
+        "Modifica la finestra e l'audio.",
+        "Cambia la ventana y el sonido.",
+        "{画面|がめん}と{音|おと}の{設定|せってい}をします。",
+    ]),
 ];
 
 /// the message label of a generated Row's hint
@@ -178,16 +274,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_generated_row_has_a_hint_of_at_most_two_lines() {
-        for row in super::super::menu_top::GENERATED_ROWS {
-            let (_, texts) = HINTS.iter().find(|(body, _)| *body == row.body).expect(row.body);
+    fn every_setting_has_a_hint_of_at_most_two_lines() {
+        let keys: Vec<&str> = super::super::submenus::SETTINGS.iter().map(|setting| setting.key).chain(["hud", "system"]).collect();
+        for key in &keys {
+            let (_, texts) = HINTS.iter().find(|(name, _)| name == key).expect(key);
             for text in texts {
                 assert!(text.lines().count() <= 2 && !text.is_empty(), "{text}");
                 // as long as Darkshade's longest, which he measured to fit
                 assert!(text.lines().all(|line| line.chars().count() <= 57), "{text}");
             }
         }
-        assert_eq!(HINTS.len(), super::super::menu_top::GENERATED_ROWS.len());
+        assert_eq!(HINTS.len(), keys.len());
         assert_eq!(language("eu_de"), Some(Language::German));
         assert_eq!(language("kr"), None);
         assert_eq!(messages_path("us_fr/menu/190.zrc").as_deref(), Some("us_fr/0.arc"));

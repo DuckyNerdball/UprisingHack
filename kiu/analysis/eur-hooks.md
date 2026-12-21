@@ -195,6 +195,7 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x002E1854 | 0x002E18EC | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:171` (+1) |
 | 0x002E1958 | 0x002E19F0 | 17/17 | in | code | RIGHT_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:26` |
 | 0x002E1984 | 0x002E1A1C | 17/17 | in | code | RIGHT_REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:32` |
+| 0x002E1BE8 | 0x002E1C80 | 17/17 | in | code | HINT | `crates/zakuro-core/src/aim_mouse/generated_rows/submenus.rs` |
 | 0x002E1CF8 | 0x002E1D90 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:791` |
 | 0x002E2F4C | 0x002E2FE4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:842` (+1) |
 | 0x002E5448 | 0x002E54E0 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:924` (+1) |
@@ -220,6 +221,9 @@ Both `code.bin` are the decompressed ExeFS `.code`; the USA one matches the SHA-
 | 0x003186E8 | 0x00318780 | 17/17 | by-shift | code |  | `crates/zakuro-core/src/aim_mouse.rs:792` (+1) |
 | 0x00318748 | 0x003187E0 | 17/17 | by-shift | code | A_MISSED | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:28` |
 | 0x00318774 | 0x0031880C | 17/17 | by-shift | code | A_REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:36` |
+| 0x00318830 | 0x003188C8 | 17/17 | by-shift | code | LEAVE | `crates/zakuro-core/src/aim_mouse/generated_rows/submenus.rs` |
+| 0x00318888 | 0x00318920 | 17/17 | by-shift | code | PAGE_BACK | `crates/zakuro-core/src/aim_mouse/generated_rows/submenus.rs` |
+| 0x00318A24 | 0x00318ABC | 17/17 | by-shift | code | OPEN | `crates/zakuro-core/src/aim_mouse/generated_rows/submenus.rs` |
 | 0x00318C74 | 0x00318D0C | 17/17 | by-shift | doc |  | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:16` |
 | 0x00318DD0 | 0x00318E68 | 17/17 | by-shift | code | CONTROLS_ROWS | `crates/zakuro-core/src/aim_mouse.rs:790` (+1) |
 | 0x00319068 | 0x00319100 | 17/17 | by-shift | code | REDRAWN | `crates/zakuro-core/src/aim_mouse/generated_rows.rs:29` |

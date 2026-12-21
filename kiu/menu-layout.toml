@@ -627,6 +627,36 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenOptionControlBt0022"
+name = "HUD"
+role = "Control"
+anchor = "share:0.71380123-share:0.015590788"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    137.87286,
+    26.712866,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionControlBt0021"
+name = "System"
+role = "Control"
+anchor = "share:0.83904492-share:0.015590788"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    137.87286,
+    26.712866,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenOptionControlBt9999"
 name = "Back"
 role = "Control"

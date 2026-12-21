@@ -2439,6 +2439,32 @@ are those of these states, not constants.
   the poked values, Left on Guide Arrow flipped `+0x11A` with the native
   animation, and after backing out to the Main Menu the flag byte was
   unchanged (`0x52`).
+- Page switch: the A handler `0x003186E8` compares the selected part's hash
+  (`r0`) with More Controls' (`[r5 + 0x228]`) at `0x00318A24` and calls
+  `0x003181C0(object, 1, 0)`. The port's HUD and System buttons
+  (`generated_rows/submenus.rs`) pass as it there. As the slide ends the
+  game queues the page's first part at `+0x9C` with `+0x118`'s low byte
+  set: `guide`, seen queued for one update; `opt` on the way back, queued
+  and outlined in one update.
+- Back: one part, `return`, on both pages. B (`0x002E19D0`) goes to the
+  first page when `+0x11D` bit 0 is set. A leaves Controls from either
+  (`0x00318830`); its other case, `returnAdd` at `0x00318888`, goes to the
+  first page but no part has that name, so the port's stops there make it
+  do as B does.
+- `object + 0x11E` is not read or written by the Controls code
+  (`0x0024235C`, `0x002E1300`-`0x002E1D00`, `0x003181C0`-`0x00319100`); the
+  port keeps the open submenu there.
+- Hint lookup: `0x002E1B00` copies the selected part's hash and string into
+  a record (`r7`) and finds it in the menu's `helpMes_`; `0x002E1BE8` is
+  where the record is whole. A `helpMes_` entry for a name no body has is
+  kept and found by its hash.
+- A Row's label: its material's runtime commands (`material + 0x14`,
+  texture address at `+0x304`, physical / 8) draw; the file's
+  (`material + 8`) keep the atlas' own address. Autofire's model samples
+  only its atlas' band at y 96-128, Reticle/Camera's y 32-64, so moving the
+  address by 4096 bytes a band draws another label.
+- The archive is unpacked into a 0x160000 block (`menu_memory.rs`). With
+  eleven Rows, two buttons and three shared atlases it is 0x123764.
 - Hint: the one font call a frame (`0x00A36FA4`, then `0x005CB24C`) draws
   the hint from the heap message table (`0x1573E3B4`, "Display a green
   arrow directing you where to go."). Overwriting that string in place

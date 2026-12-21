@@ -569,23 +569,23 @@ const CONTROLS: &[(&str, [f32; 4])] = &[
     ("MenOptionControlBt0007", [0.0, 106.0, 320.0, 48.0]),
     ("MenOptionControlBt0008", [0.0, 58.0, 320.0, 48.0]),
     ("MenOptionControlBt0005", [80.0, 198.0, 220.0, 42.0]),
-    // generated (menu_top::GENERATED_ROWS): natively Guide Arrow's box,
-    // parked 240 below the screen
-    ("MenOptionControlBt0010", [0.0, 240.0, 320.0, 58.0]),
-    // and Darkshade's Motion Control: natively Autofire's box, two Rows
-    // (96) below, under the screen's bottom edge
+    // generated (menu_top::GENERATED_ROWS): natively Autofire's box, two
+    // Rows (96) below, under the screen's bottom edge
+    ("MenOptionControlBt0010", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0011", [0.0, 250.0, 320.0, 46.0]),
-    // and his display toggles, parked as it is
     ("MenOptionControlBt0012", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0013", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0014", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0015", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0016", [0.0, 250.0, 320.0, 46.0]),
-    // and the port's bottom screen toggles, copied as his are
     ("MenOptionControlBt0017", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0018", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0019", [0.0, 250.0, 320.0, 46.0]),
     ("MenOptionControlBt0020", [0.0, 250.0, 320.0, 46.0]),
+    // and the System and HUD buttons: Reticle/Camera's box, three buttons
+    // below it
+    ("MenOptionControlBt0021", [0.0, 254.0, 320.0, 62.0]),
+    ("MenOptionControlBt0022", [0.0, 254.0, 320.0, 62.0]),
 ];
 const RETICLE_CAMERA: &[(&str, [f32; 4])] = &[
     ("MenOptionCtlTpenBt0001", [0.0, 24.0, 166.0, 160.0]),

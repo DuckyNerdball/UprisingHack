@@ -19,6 +19,7 @@
 //!   the native path hands to the toggle
 //!   0x00318C74; that toggle sets a Row by the On or Off button the touch
 //!   hit (0x003190A4), and a copy has neither, so the touch flips it.
+//! Which setting a Row stands for is the open submenu's (`submenus`).
 //! - Redraw (0x00318DD0(object, outlined record)) shows each Row's On/Off
 //!   nodes through 0x0030296C(object+0x34, body, node name, shown); at
 //!   `REDRAWN`, before it outlines, the copy's four nodes are set the same
@@ -41,98 +42,88 @@ pub(crate) const MORE_CONTROLS_EDIT: zakuro_fs::layered::StockEdit<'static> = za
 mod darkshade;
 mod hints;
 mod lettering;
+pub(super) mod submenus;
 
 fn edit(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
     if path.ends_with("/0.arc") { hints::add(path, bytes) } else { add_rows(path, bytes, stock) }
 }
 
-/// the generated Rows in each More Controls archive: Show FPS, then
-/// Darkshade's Motion Control and display toggles, then the port's bottom
-/// screen toggles, each with its own hint where its language's messages
-/// take them (`hints`), else its source Row's
+/// the generated parts in each More Controls archive: eleven Rows copied
+/// from Autofire, which the submenus share (`submenus`), and the HUD and
+/// System buttons copied from Reticle/Camera. The label art of every
+/// setting goes in three shared atlases: Darkshade's whole Rows, or the
+/// game's own lettering where the dump has it (the port ships none of it;
+/// the PC settings have the same settings everywhere). Without the
+/// buttons' lettering there are no buttons, and More Controls has all.
 fn add_rows(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, zakuro_fs::FsError> {
+    use submenus::{Art, ATLAS, ATLASES, BAND, BUTTON_BAND, ROW_BAND, SETTINGS};
     use zakuro_fs::menu::{self, Menu, RowCopy};
 
     let invalid = || zakuro_fs::FsError::BadRomFs("More Controls has an unexpected label atlas");
     let mut menu = Menu::read(bytes)?;
     let hinted = hints::ready(path, stock);
-    let hint = |body: &str| hinted.then(|| hints::label(body));
     let (_, textures) = menu::textures_read(menu.file("bind", "00.bcres").ok_or_else(invalid)?)?;
     let stock_atlas = textures.into_iter().find(|texture| texture.name == "MenOptionSousaBt_Lang00000"
-        && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, 32768))
+        && (texture.width(), texture.height(), texture.format(), texture.pixels.len()) == (256, 256, 10, ATLAS))
         .ok_or_else(invalid)?.pixels;
-    let mut atlas = stock_atlas.clone();
-    // The Guide Arrow label is the left 19 tiles of four rows of 8×8 L4
-    // tiles. The On/Off art to its right belongs to the localized archive.
+    let mut atlases: Vec<Vec<u8>> = ATLASES.iter().map(|_| vec![0; ATLAS]).collect();
+    // a label is the left 19 tiles of a band's four rows of 8×8 L4 tiles
     const LABEL_TILES: usize = 19 * 32;
     const ROW_TILES: usize = 32 * 32;
-    // the game's own lettering where the dump has it, else the plain label
-    let lettered = lettering::label(lettering::Word::ShowFps, path, bytes, stock);
-    let label = lettered.as_deref().unwrap_or(include_bytes!("../../../../kiu/branding/show-fps.a4"));
-    for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
-        let start = (16 + row) * ROW_TILES;
-        atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
-    }
-    let generated = &menu_top::GENERATED_ROWS[0];
-    menu.add_row(&RowCopy {
-        source: "guide", name: generated.body, model: generated.model,
-        texture: "MenOptionPcRow000000000000", hint: hint(generated.body).as_deref(), toward: Some(("lead", 5.0)), atlas: Some(atlas),
-    })?;
-    // Darkshade's Rows: each his whole Row in Autofire's band of its own
-    // copy of the atlas (his y 96, the four tile rows from 12), as his
-    // importer puts it; copied from Autofire and parked two Rows below it,
-    // off the bottom screen
-    for (body, id, texture) in DARKSHADE_ROWS {
-        let Some(row) = darkshade::row(path, id) else { continue };
-        const BAND: usize = 32 * 32;
-        let mut atlas = stock_atlas.clone();
-        atlas[12 * BAND..12 * BAND + row.len()].copy_from_slice(&row);
-        let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
-        menu.add_row(&RowCopy {
-            source: generated.source_body, name: generated.body, model: generated.model,
-            texture, hint: hint(generated.body).as_deref(), toward: Some(("asis", -2.0)), atlas: Some(atlas),
-        })?;
-    }
-    // the port's bottom screen toggles, copied as his are: each label in
-    // the game's own lettering over the left of Autofire's band (the On/Off
-    // art to its right stays the archive's), and only where the dump has
-    // the lettering, the port shipping none of it; the PC settings have
-    // them everywhere
-    for (body, word, texture) in LETTERED_ROWS {
-        let Some(label) = lettering::label(word, path, bytes, stock) else { continue };
-        let mut atlas = stock_atlas.clone();
+    let labeled = |mut band: Vec<u8>, label: &[u8]| {
         for (row, pixels) in label.chunks_exact(LABEL_TILES).enumerate() {
-            let start = (12 + row) * ROW_TILES;
-            atlas[start..start + LABEL_TILES].copy_from_slice(pixels);
+            band[row * ROW_TILES..row * ROW_TILES + LABEL_TILES].copy_from_slice(pixels);
         }
-        let generated = menu_top::GENERATED_ROWS.iter().find(|generated| generated.body == body).ok_or_else(invalid)?;
+        band
+    };
+    for (index, setting) in SETTINGS.iter().enumerate() {
+        let art = match setting.art {
+            Art::Darkshade(id) => darkshade::row(path, id),
+            // over the left of Autofire's band: the On/Off art to its
+            // right stays the localized archive's
+            Art::Lettered(word) => lettering::label(word, path, bytes, stock)
+                // Show FPS has a plain label where the dump lacks the letters
+                .or_else(|| (word == lettering::Word::ShowFps).then(|| include_bytes!("../../../../kiu/branding/show-fps.a4").to_vec()))
+                .map(|label| labeled(stock_atlas[ROW_BAND * BAND..(ROW_BAND + 1) * BAND].to_vec(), &label)),
+        };
+        if let Some(art) = art {
+            let (atlas, band) = submenus::cell(index);
+            atlases[atlas][band * BAND..(band + 1) * BAND].copy_from_slice(&art);
+        }
+    }
+    let buttons: Option<Vec<_>> = [("system", "System"), ("hud", "HUD")].into_iter()
+        .map(|(body, text)| Some((body, lettering::label(lettering::Word::Button(text), path, bytes, stock)?))).collect();
+    let buttons = buttons.unwrap_or_default();
+    for (body, label) in &buttons {
+        atlases[submenus::button_atlas(body)][BUTTON_BAND * BAND..(BUTTON_BAND + 1) * BAND].copy_from_slice(&labeled(vec![0; BAND], label));
+    }
+    // parked two Rows below Autofire, off the bottom screen; each atlas
+    // comes with the first Row that draws it
+    for (slot, row) in menu_top::generated_slots().enumerate() {
+        let atlas = slot % ATLASES.len();
         menu.add_row(&RowCopy {
-            source: generated.source_body, name: generated.body, model: generated.model,
-            texture, hint: hint(generated.body).as_deref(), toward: Some(("asis", -2.0)), atlas: Some(atlas),
+            source: row.source_body, name: row.body, model: row.model, texture: ATLASES[atlas], hint: None,
+            toward: Some(("asis", -2.0)), atlas: (slot < ATLASES.len()).then(|| std::mem::take(&mut atlases[atlas])),
         })?;
+    }
+    // and the buttons three below theirs; not from More Controls', whose
+    // model differs from the others' by more than where it stands. The
+    // last added comes first on the bottom screen.
+    for (body, _) in &buttons {
+        let row = menu_top::GENERATED_ROWS.iter().find(|row| row.body == *body).ok_or_else(invalid)?;
+        menu.add_row(&RowCopy {
+            source: row.source_body, name: row.body, model: row.model, texture: ATLASES[submenus::button_atlas(body)],
+            hint: hinted.then(|| hints::label(body)).as_deref(), toward: Some(("button", -3.0)), atlas: None,
+        })?;
+    }
+    // a Row's hint is its setting's (`submenus::HINT`), else Autofire's
+    if hinted {
+        for setting in &SETTINGS {
+            menu.add_hint(setting.key, &hints::label(setting.key))?;
+        }
     }
     Ok(menu.zrc())
 }
-
-/// the generated Rows labeled by `lettering`: their body, the label and
-/// the atlas copy's texture name (26 characters, as the stock's)
-const LETTERED_ROWS: [(&str, lettering::Word, &str); 4] = [
-    ("portraits", lettering::Word::Portraits, "MenOptionKiuPortraits00000"),
-    ("specialorb", lettering::Word::SpecialOrb, "MenOptionKiuSpecialOrb0000"),
-    ("powers", lettering::Word::Powers, "MenOptionKiuPowers00000000"),
-    ("hearts", lettering::Word::Hearts, "MenOptionKiuHearts00000000"),
-];
-
-/// the generated Rows drawn with Darkshade's art: their body, his stable
-/// id and the atlas copy's texture name (26 characters, as the stock's)
-const DARKSHADE_ROWS: [(&str, u8, &str); 6] = [
-    ("motion", darkshade::MOTION_CONTROL, "MenOptionKiuMotion00000000"),
-    ("autosave", darkshade::AUTOSAVE_DISPLAY, "MenOptionKiuAutosave000000"),
-    ("health", darkshade::HEALTH_DISPLAY, "MenOptionKiuHealth00000000"),
-    ("score", darkshade::SCORE_DISPLAY, "MenOptionKiuScore000000000"),
-    ("battery", darkshade::BATTERY_DISPLAY, "MenOptionKiuBattery0000000"),
-    ("view", darkshade::VIEW_DISPLAY, "MenOptionKiuView0000000000"),
-];
 
 pub(super) const BODY_FOUND: u32 = 0x0024_28F8;
 /// the literal in setup's walk holding where the menu's body list is kept,
@@ -185,6 +176,17 @@ pub struct RowSettings {
     pub special_orb: bool,
     pub powers: bool,
     pub hearts: bool,
+    /// the Solo pause menu's PC rows, each as its setting says: Walk by
+    /// default, the aim inversions, the PC's mute and the window's
+    /// Dual Screen and Integer Scale
+    pub walk_by_default: bool,
+    pub mouse_invert_x: bool,
+    pub mouse_invert_y: bool,
+    pub stick_invert_y: bool,
+    pub gyro_invert_y: bool,
+    pub mute: bool,
+    pub dual_screen: bool,
+    pub integer_scale: bool,
 }
 
 impl Default for RowSettings {
@@ -194,6 +196,8 @@ impl Default for RowSettings {
         RowSettings {
             show_fps: false, motion_control: false, health: true, score: true, battery: false, wifi: true, view: true, autosave: true,
             portraits: true, special_orb: true, powers: true, hearts: true,
+            walk_by_default: false, mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false,
+            mute: false, dual_screen: false, integer_scale: false,
         }
     }
 }
@@ -214,6 +218,14 @@ impl RowSettings {
             "specialorb" => self.special_orb,
             "powers" => self.powers,
             "hearts" => self.hearts,
+            "walk" => self.walk_by_default,
+            "mousex" => self.mouse_invert_x,
+            "mousey" => self.mouse_invert_y,
+            "sticky" => self.stick_invert_y,
+            "gyroy" => self.gyro_invert_y,
+            "mute" => self.mute,
+            "dualscreen" => self.dual_screen,
+            "integer" => self.integer_scale,
             _ => return None,
         })
     }
@@ -232,18 +244,34 @@ impl RowSettings {
             "specialorb" => &mut self.special_orb,
             "powers" => &mut self.powers,
             "hearts" => &mut self.hearts,
+            "walk" => &mut self.walk_by_default,
+            "mousex" => &mut self.mouse_invert_x,
+            "mousey" => &mut self.mouse_invert_y,
+            "sticky" => &mut self.stick_invert_y,
+            "gyroy" => &mut self.gyro_invert_y,
+            "mute" => &mut self.mute,
+            "dualscreen" => &mut self.dual_screen,
+            "integer" => &mut self.integer_scale,
             _ => return,
         };
         *value = on;
     }
 }
 
-fn value(settings: &RowSettings, body: &str) -> Option<bool> {
-    settings.value(body)
+/// the value of the setting a generated Row shows, by its hash
+fn value(mouse: &AimMouse, hash: u32) -> Option<bool> {
+    let key = mouse.submenus.setting(hash)?.key;
+    if key == "flick" { Some(mouse.flick_to_dash) } else { mouse.row_settings.value(key) }
 }
 
-fn set_value(settings: &mut RowSettings, body: &str, on: bool) {
-    settings.set_value(body, on)
+fn set_value(mouse: &mut AimMouse, hash: u32, on: bool) {
+    let Some(setting) = mouse.submenus.setting(hash) else { return };
+    if setting.key == "flick" {
+        mouse.set_flick_to_dash(on);
+    } else {
+        mouse.row_settings.set_value(setting.key, on);
+        mouse.row_settings_changed = true;
+    }
 }
 
 /// the four nodes' shown flags, as the redraw sets a native Row's: the
@@ -275,6 +303,8 @@ fn generated(hash: u32) -> Option<&'static menu_top::GeneratedRow> {
 pub(super) fn apply(system: &mut System, pc: u32) {
     match pc {
         BODY_FOUND => {
+            let object = system.cpu.regs[5];
+            submenus::set_up(system, object);
             let hash = read_word(system, system.cpu.regs[4] + 0x18);
             if generated(hash).is_none() { return; }
             let body = read_word(system, system.cpu.regs[9]);
@@ -285,6 +315,9 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         }
         LEFT_MISSED | RIGHT_MISSED | A_MISSED | TOUCH_MISSED => press(system, pc),
         REDRAWN => redrawn(system),
+        submenus::OPEN => submenus::open(system),
+        submenus::HINT => submenus::hint(system),
+        submenus::LEAVE | submenus::PAGE_BACK => submenus::back(system, pc),
         _ => {}
     }
 }
@@ -368,11 +401,10 @@ fn press(system: &mut System, pc: u32) {
         A_MISSED => (object + SELECTED, A_REDRAWN),
         _ => (system.cpu.regs[7], TOUCH_TOGGLED),
     };
-    let Some(row) = generated(read_word(system, record)) else { return };
+    let hash = read_word(system, record);
     let Some(mouse) = system.aim_mouse.as_mut() else { return };
-    let Some(to) = value(&mouse.row_settings, row.body).and_then(|on| pressed(pc, on)) else { return };
-    set_value(&mut mouse.row_settings, row.body, to);
-    mouse.row_settings_changed = true;
+    let Some(to) = value(mouse, hash).and_then(|on| pressed(pc, on)) else { return };
+    set_value(mouse, hash, to);
     if pc == A_MISSED {
         // A goes on reading the Row's byte through r5, which the copy has
         // none of: `object+0x108` holds the value until A overwrites it
@@ -405,7 +437,7 @@ fn redrawn(system: &mut System) {
     let outlined = read_word(system, record);
     let mouse = system.aim_mouse.as_ref().unwrap();
     let calls: Vec<(u32, u32, bool)> = mouse.generated_bodies.iter().filter_map(|&(hash, body, _)| {
-        let on = value(&mouse.row_settings, generated(hash)?.body)?;
+        let on = value(mouse, hash)?;
         Some(nodes(on, outlined == hash).map(|(name, shown)| (body, name, shown)))
     }).flatten().collect();
     let Some(&(body, name, shown)) = calls.get(step) else { return };
@@ -434,10 +466,34 @@ mod tests {
         assert_eq!(nodes(true, false), [(MN_R_ON, true), (MN_R_OFF, true), (MN_G_ON, false), (MN_G_OFF, true)]);
         // Off and outlined: the red Off hidden
         assert_eq!(nodes(false, true), [(MN_R_ON, true), (MN_R_OFF, false), (MN_G_ON, true), (MN_G_OFF, false)]);
-        assert!(generated(menu_top::name_hash("pcrow")).is_some());
-        let mut settings = RowSettings::default();
-        set_value(&mut settings, "pcrow", true);
-        assert_eq!(value(&settings, "pcrow"), Some(true));
+        assert!(menu_top::GENERATED_ROWS.iter().all(|row| generated(menu_top::name_hash(row.body)).is_some()));
+    }
+
+    /// Writes the menus this makes of a dump's (`us_menu_190.zrc`,
+    /// `us_0.arc` and lettering.rs' other sources in KIU_LABEL_SRC) as
+    /// `edited_<file>`, to look at or to lay over the RomFS, and keeps the
+    /// menu inside the block the game unpacks it into.
+    #[test]
+    #[ignore = "needs a dump's files in KIU_LABEL_SRC"]
+    fn a_dumps_menu_fits_the_games_block() {
+        let dir = std::env::var("KIU_LABEL_SRC").unwrap();
+        let read = |path: &str| std::fs::read(format!("{dir}/{}", path.replace('/', "_"))).ok();
+        for path in ["us/menu/190.zrc", "us/0.arc", "us_fr/menu/190.zrc", "us_fr/0.arc"] {
+            let Some(stock) = read(path) else { continue };
+            let edited = edit(path, &stock, &read).unwrap();
+            let size = |file: &[u8]| u32::from_le_bytes([file[1], file[2], file[3], 0]);
+            println!("{path}: {:#x} to {:#x}", size(&stock), size(&edited));
+            if path.ends_with(".zrc") { assert!(size(&edited) < 0x16_0000, "{path} is {:#x}", size(&edited)); }
+            std::fs::write(format!("{dir}/edited_{}", path.replace('/', "_")), edited).unwrap();
+        }
+    }
+
+    #[test]
+    fn every_setting_has_a_value_and_a_hint() {
+        let mouse = AimMouse::default();
+        for setting in &submenus::SETTINGS {
+            assert!(setting.key == "flick" || mouse.row_settings.value(setting.key).is_some(), "{}", setting.key);
+        }
     }
 
     #[test]

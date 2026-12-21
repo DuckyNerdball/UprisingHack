@@ -1010,7 +1010,8 @@ pub struct RowCopy<'a> {
     pub hint: Option<&'a str>,
     /// place the copy relative to this Row: 0 on the source, 1 on it
     pub toward: Option<(&'a str, f32)>,
-    /// the copy's label atlas, None a copy of the source's
+    /// the copy's label atlas; None shares the one an earlier copy added by
+    /// this name, else it is a copy of the source's
     pub atlas: Option<Vec<u8>>,
 }
 
@@ -1035,24 +1036,62 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 
 /// blob with each float that differs from other's moved `by` times the
 /// difference: two Rows of one Screen are the same model but for where they
-/// stand (bone translations and animation keys)
+/// stand (bone translations and animation keys). Where they also differ by
+/// how their label sits in the frame (Control Configuration's and
+/// Reticle/Camera's), that much smaller difference is not where they stand
+/// and is left as blob has it, out of the places it is part of too.
 pub fn moved(blob: &[u8], other: &[u8], by: f32) -> Vec<u8> {
     let mut out = blob.to_vec();
     if blob.len() != other.len() {
         return out;
     }
     let sane = |f: f32| f.is_finite() && f.abs() < 1000.0 && (f == 0.0 || f.abs() > 1e-6);
-    for o in (0..blob.len().saturating_sub(3)).step_by(4) {
-        let a = f32::from_le_bytes(blob[o..o + 4].try_into().unwrap());
-        let b = f32::from_le_bytes(other[o..o + 4].try_into().unwrap());
-        if a.to_bits() != b.to_bits() && sane(a) && sane(b) {
-            out[o..o + 4].copy_from_slice(&(a + by * (b - a)).to_le_bytes());
+    let differing: Vec<(usize, f32, f32)> = (0..blob.len().saturating_sub(3))
+        .step_by(4)
+        .filter_map(|o| {
+            let a = f32::from_le_bytes(blob[o..o + 4].try_into().unwrap());
+            let b = f32::from_le_bytes(other[o..o + 4].try_into().unwrap());
+            (a.to_bits() != b.to_bits() && sane(a) && sane(b)).then_some((o, a, b - a))
+        })
+        .collect();
+    let step = differing.iter().fold(0.0f32, |most, d| most.max(d.2.abs()));
+    let small: Vec<f32> = differing
+        .iter()
+        .map(|d| d.2.abs())
+        .filter(|&d| d < step / 2.0)
+        .collect();
+    for (o, a, d) in differing {
+        if d.abs() < step / 2.0 {
+            continue;
         }
+        let within = small.iter().any(|s| (d.abs() + s - step).abs() < 1e-3);
+        let d = if within { step.copysign(d) } else { d };
+        out[o..o + 4].copy_from_slice(&(a + by * d).to_le_bytes());
     }
     out
 }
 
 impl Menu {
+    /// adds a hint for a name no body has, which the game finds by its hash
+    pub fn add_hint(&mut self, name: &str, label: &str) -> Result<(), FsError> {
+        let (head, mut root) = pslb_read(
+            self.file("json", "00.json")
+                .ok_or(bad("menu has no json"))?,
+        )?;
+        let help = root
+            .get_mut("menuParams_")
+            .and_then(Value::as_array_mut)
+            .and_then(|entries| entries.first_mut())
+            .and_then(|control| control.get_mut("params_"))
+            .and_then(Value::as_array_mut)
+            .and_then(|params| params.first_mut())
+            .and_then(|params| params.get_mut("helpMes_"))
+            .ok_or(bad("menu has no hints"))?;
+        help.set(name, Value::object(&[("text_", Value::Str(label.to_owned()))]));
+        *self.file_mut("json", "00.json").unwrap() = pslb_write(&head, &root);
+        Ok(())
+    }
+
     /// adds a copy of a Row: the body after the source in the cursor graph,
     /// its model drawing its own label atlas, and its node paths
     pub fn add_row(&mut self, row: &RowCopy) -> Result<(), FsError> {
@@ -1239,15 +1278,23 @@ impl Menu {
         let mdl = self.files_mut("mdl").unwrap();
         mdl.push((format!("{file_number:02}.bcres"), clone));
         mdl.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut copy = atlas;
-        copy.name = row.texture.to_owned();
-        if let Some(pixels) = &row.atlas {
-            if pixels.len() != copy.pixels.len() {
-                return Err(bad("the label atlas is the wrong size"));
+        if row.atlas.is_some() || !texs.iter().any(|t| t.name == row.texture) {
+            let mut copy = atlas;
+            copy.name = row.texture.to_owned();
+            if let Some(pixels) = &row.atlas {
+                if pixels.len() != copy.pixels.len() {
+                    return Err(bad("the label atlas is the wrong size"));
+                }
+                copy.pixels = pixels.clone();
             }
-            copy.pixels = pixels.clone();
+            // before the atlas copied, so that it and what follows it are
+            // what lies past the copy's pixels
+            let at = texs
+                .iter()
+                .position(|t| t.name.ends_with("_Lang00000"))
+                .unwrap_or(texs.len());
+            texs.insert(at, copy);
         }
-        texs.push(copy);
         *self.file_mut("bind", "00.bcres").unwrap() = textures_write(revision, &texs);
 
         let mut nodes = nodes;
@@ -1318,6 +1365,23 @@ mod tests {
                 .map(|(n, d)| (format!("mdl/{n}"), d.clone()))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_copy_moves_whole_whatever_else_differs() {
+        let floats = |f: &[f32]| f.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+        // a frame, its key, the label's place in it, the label's place in
+        // all and a corner of the label
+        let a = floats(&[1.6, -1.6, 0.0, -1.6, 1.69, 9.0]);
+        let b = floats(&[7.6, -7.6, -0.4, -7.2, 2.0, 9.0]);
+        let out = moved(&a, &b, -3.0);
+        let out: Vec<f32> = out.chunks_exact(4).map(|f| f32::from_le_bytes(f.try_into().unwrap())).collect();
+        for (got, want) in out.iter().zip([-16.4, 16.4, 0.0, 16.4, 1.69, 9.0]) {
+            assert!((got - want).abs() < 1e-3, "{got} for {want}");
+        }
+        // Rows, whose differences are of one size, as ever
+        let out = moved(&floats(&[0.0, 1.0]), &floats(&[-4.8, 6.333]), -2.0);
+        assert_eq!(out, floats(&[0.0 + -2.0 * -4.8, 1.0 + -2.0 * (6.333 - 1.0)]));
     }
 
     #[test]
