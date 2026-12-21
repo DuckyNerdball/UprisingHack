@@ -1162,6 +1162,12 @@ impl AimMouse {
         std::mem::take(&mut self.pause_settings.flick_to_dash_changed)
             .then_some(self.flick_to_dash)
     }
+
+    /// Flick to Dash set in the game's menus, for the frontend to save
+    pub(super) fn set_flick_to_dash(&mut self, on: bool) {
+        self.flick_to_dash = on;
+        self.pause_settings.flick_to_dash_changed = true;
+    }
 }
 
 fn return_to_caller(system: &mut System) {

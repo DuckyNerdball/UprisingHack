@@ -122,7 +122,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 214] = [
+pub const PLACES: [u32; 218] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -241,6 +241,8 @@ pub const PLACES: [u32; 214] = [
     variable_step::PLACES[8], variable_step::PLACES[9], variable_step::PLACES[10], variable_step::PLACES[11],
     generated_rows::BODY_FOUND, generated_rows::REDRAWN,
     generated_rows::LEFT_MISSED, generated_rows::RIGHT_MISSED, generated_rows::TOUCH_MISSED, generated_rows::A_MISSED,
+    generated_rows::submenus::OPEN, generated_rows::submenus::HINT,
+    generated_rows::submenus::LEAVE, generated_rows::submenus::PAGE_BACK,
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
     hud_display::PLACES[8], hud_display::PLACES[9], hud_display::PLACES[10],
@@ -885,12 +887,6 @@ const CONTROLS_QUEUED: u32 = 0x118;
 const CONTROLS_DIRECTION: u32 = 0x11D;
 const CONTROLS_HELD: u32 = 0x108;
 const CONTROLS_ROWS: u32 = 0x00318DD0;
-/// 0x003181C0(object, page, 0): Controls (0) or More Controls (1), with
-/// the native slide-in; More Controls' A reaches it. Its page is +0x11D's
-/// bit 0.
-const CONTROLS_PAGE: u32 = 0x003181C0;
-/// Options' Controls part (its first, 6C7DCDF1).
-const OPTIONS_CONTROLS: u32 = 0x6C7D_CDF1;
 /// the menus' global (*0x00D636B4) keeps the Controls Row last used, an
 /// index 0..3 at +0x2B554; 3 is Try It!'s, which Controls' setup opens on
 /// More Controls for and then puts back to 0.
@@ -1546,6 +1542,7 @@ enum Drawing {
     CauldronRing,
     /// A scripted menu part, its camera setup and drawing.
     MenuTop(usize),
+    BottomControls(usize),
     MenuClip(u32),
     /// the Fiend's Cauldron's cursor, lit where the mouse went as an arrow
     /// key would: set, then moved.
@@ -1566,6 +1563,7 @@ impl Drawing {
             Drawing::Cauldron(_) => TOP_SCENE_DRAWN,
             Drawing::CauldronRing => TOP_SCENE_3D,
             Drawing::MenuTop(_) => menu_top::FINISHED,
+            Drawing::BottomControls(_) => BOTTOM_SCENE_3D_DRAWN,
             Drawing::CauldronCursor(_) => CAULDRON_CURSOR_KEYS_DONE,
             Drawing::Viewport(place) | Drawing::MenuClip(place) => place,
             Drawing::Menu(_, screen) => ScreenTransform::scripted(screen).update().expect("a Scripted Menu has an update"),
@@ -1889,6 +1887,8 @@ pub struct AimMouse {
     /// each generated Row's body in the shown menu, by its hash
     generated_bodies: Vec<(u32, u32, u32)>,
     row_call: Option<generated_rows::RowCall>,
+    /// Options > Controls' submenus and what their Rows show
+    submenus: generated_rows::submenus::Submenus,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -1933,9 +1933,6 @@ pub struct AimMouse {
     /// whether a click is to use the part under the mouse once it is
     /// outlined.
     menu_click: bool,
-    /// a click used Options' Controls: its Controls Screen opens on More
-    /// Controls, the PC Preferences holding the rest.
-    to_more_controls: bool,
     menu_button_down: bool,
     menu_press: Option<MenuPress>,
     /// Keep hover out of a native drag's release handling too.
@@ -2031,6 +2028,7 @@ impl Default for AimMouse {
             row_settings: RowSettings::default(),
             row_settings_changed: false,
             generated_bodies: Vec::new(),
+            submenus: Default::default(),
             row_call: None,
             controls_call: None,
             menus_on_top: true,
@@ -2050,7 +2048,6 @@ impl Default for AimMouse {
             menu_looked: None,
             menu_part: None,
             menu_calls: Vec::new(),
-            to_more_controls: false,
             menu_click: false,
             menu_button_down: false,
             menu_press: None,
@@ -2138,6 +2135,14 @@ impl AimMouse {
                 }
             }
             return None;
+        }
+        // The first mouse event after pad navigation can be the press
+        // itself. Generated buttons have no native hit box to fall back to.
+        if !was_down && self.menu_hover && self.menu_screen.is_some_and(|(index, _, seen)| index == 5 && frame <= seen + age) {
+            if let (Some(pointer), Some(found)) = (self.pointer, generated_rows::hovered(self)) {
+                self.menu_looked = Some((pointer, frame));
+                self.menu_part = Some(found);
+            }
         }
         if !was_down && self.menu_clickable(frame) {
             self.menu_press = Some(MenuPress {
@@ -2972,6 +2977,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         menu_top::FONT_DRAWN => menu_top::font_done(system),
         TOP_SCENE_DRAWN => top_screen_cauldron(system),
         BOTTOM_SCENE_DRAW => {
+            if matches!(drawing(system), Some(Drawing::BottomControls(_))) { return; }
             if !matches!(drawing(system), Some(Drawing::Cauldron(_) | Drawing::CauldronRing | Drawing::MenuTop(_))) {
                 let scene = system.cpu.regs[0];
                 let frame = system.frames;
@@ -2982,9 +2988,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                         aim_mouse.cauldron_text.clear();
                     }
                 }
+                menu_top::begin_bottom_controls(system, scene);
             }
         }
         BOTTOM_SCENE_3D_DRAWN => {
+            if menu_top::draw_bottom_controls(system) { return; }
             if let Some(aim_mouse) = &mut system.aim_mouse {
                 aim_mouse.cauldron_text_native = false;
             }
@@ -3601,6 +3609,7 @@ fn top_screen_extras(system: &mut System) {
             | Drawing::Cauldron(_)
             | Drawing::CauldronRing
             | Drawing::MenuTop(_)
+            | Drawing::BottomControls(_)
             | Drawing::MenuClip(_)
             | Drawing::CauldronCursor(_)
             | Drawing::Viewport(_)
@@ -4143,16 +4152,18 @@ fn outline_menu(system: &mut System, pc: u32) {
         aim_mouse.menu_click = false;
     }
     aim_mouse.menu_screen = Some((index, object, frame));
-    if std::mem::take(&mut aim_mouse.to_more_controls) {
-        if screen.id == screen_transform::Screen::Controls && read_word(system, object + CONTROLS_DIRECTION) & 1 == 0 {
-            call_here(system, CONTROLS_PAGE, object, 1, Drawing::Menu(2, index), Vec::new());
-            system.cpu.regs[2] = 0;
-            system.cpu.regs[13] = (system.cpu.regs[13] - 0x40) & !7;
+    if matches!(screen.id, Screen::Options | Screen::Controls | Screen::ReticleCamera | Screen::Other | Screen::Volume | Screen::Subtitles) {
+        aim_mouse.options_navigation(system.services.hid.previous);
+    }
+    let at = (system.cpu.regs[13] - 0x40) & !7;
+    if screen.id == screen_transform::Screen::Controls && (aim_mouse.menus_on_top || aim_mouse.bottom_controls_shown(frame)) && aim_mouse.saved.is_none() {
+        let calls = generated_rows::submenus::settle(system, object);
+        if !calls.is_empty() {
+            let aim_mouse = system.aim_mouse.as_mut().unwrap();
+            aim_mouse.menu_click = false;
+            aim_mouse.menu_calls = calls;
+            next_menu_call(system, index, object, at);
             return;
-        }
-        // Options is still closing: keep it for the Controls Screen
-        if screen.id == screen_transform::Screen::Options {
-            system.aim_mouse.as_mut().unwrap().to_more_controls = true;
         }
     }
     let Some(aim_mouse) = &mut system.aim_mouse else { return };
@@ -4161,7 +4172,6 @@ fn outline_menu(system: &mut System, pc: u32) {
         || aim_mouse.menu_touched.is_some_and(|last| frame <= last + age) {
         return;
     }
-    let at = (system.cpu.regs[13] - 0x40) & !7;
     if let Some((owner, last, mut wheel)) = aim_mouse.menu_wheel.take() {
         if owner == object && frame <= last + 30 {
             let steps = wheel.map(|value| value.trunc() as i32);
@@ -4250,18 +4260,6 @@ fn next_menu_call(system: &mut System, index: usize, object: u32, at: u32) {
         true => {
             if !std::mem::take(&mut aim_mouse.menu_click) { return; }
             let Activate::Call(function) = activate else { return };
-            if ScreenTransform::scripted(index).id == screen_transform::Screen::Options {
-                aim_mouse.to_more_controls = aim_mouse.menu_part.is_some_and(|found| found.hash == OPTIONS_CONTROLS);
-                if aim_mouse.to_more_controls {
-                    // Controls' setup (0x00242360) opens on More Controls
-                    // when the remembered Row is Try It!'s, as coming back
-                    // from it: no frame of Controls first
-                    let menus = read_fixed(system, CONTROLS_MEMORY);
-                    if menus != 0 {
-                        system.memory.write_bytes(menus + CONTROLS_REMEMBERED, &CONTROLS_TRY_IT.to_le_bytes());
-                    }
-                }
-            }
             Some((function, [object, 0, 0]))
         }
         false => Some(aim_mouse.menu_calls.remove(0)),
