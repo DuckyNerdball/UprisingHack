@@ -38,6 +38,23 @@ pub struct DebugView {
     pub warping: bool,
 }
 
+/// a pending local Mod import preview shown inside the Mod List window
+#[derive(Debug, Clone)]
+pub struct PendingModImport {
+    pub preview: crate::mod_import::ModImportPreview,
+    pub selected_candidate: usize,
+    pub mod_name: String,
+    pub replace_existing: bool,
+    pub enable: bool,
+}
+
+impl PendingModImport {
+    pub fn new(preview: crate::mod_import::ModImportPreview) -> PendingModImport {
+        let mod_name = preview.candidates.first().map(|c| c.suggested_name.clone()).unwrap_or_default();
+        PendingModImport { preview, selected_candidate: 0, mod_name, replace_existing: false, enable: true }
+    }
+}
+
 /// a game's Mods as its Mod List shows them
 #[derive(Debug, Clone)]
 pub struct ModList {
@@ -50,13 +67,15 @@ pub struct ModList {
     pub code_at_open: Vec<String>,
     /// the name the loose files' Mod gets when they're moved into one
     pub gather_name: String,
+    /// a local Mod archive or folder waiting to be confirmed before installation
+    pub pending_import: Option<PendingModImport>,
 }
 
 impl ModList {
     pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>) -> ModList {
         let conflicts = zakuro_core::mods::conflicts(&mods);
         let code_at_open = code_mods(&mods);
-        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new() }
+        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new(), pending_import: None }
     }
 }
 
@@ -110,6 +129,12 @@ pub enum Action {
     SaveMods(u64, Vec<zakuro_core::mods::Mod>),
     /// move the loose files of this game's mods folder into a Mod of this name
     GatherLoose(Wanted, String),
+    /// pick a local ZIP archive to preview and import as a Mod
+    ImportModPickZip(Wanted),
+    /// pick a local folder to preview and import as a Mod
+    ImportModPickFolder(Wanted),
+    /// install a previewed local Mod into this game's mods folder
+    ConfirmModImport(Wanted, crate::mod_import::ModImportPreview, crate::mod_import::InstallChoice),
     /// stop recompiling the game w/ this id, or waiting to
     CancelRecompile(u64),
     /// leave only the game recompiling now, none of those waiting
@@ -2616,8 +2641,18 @@ impl Menus {
                 if code_changed {
                     ui.label(RichText::new("The Mods changing the code are different now. Recompile the game so they run at full speed: until then the code they change runs in the interpreter.").color(Color32::from_rgb(220, 180, 100)));
                 }
-                ui.label(RichText::new("Changes take effect the next time the game starts.").weak());
+                ui.label(RichText::new("Changes take effect the next time the game starts, except textures-only Mods which reload immediately.").weak());
                 ui.horizontal(|ui| {
+                    ui.menu_button("Import…", |ui| {
+                        if ui.button("Import ZIP…").clicked() {
+                            actions.push(Action::ImportModPickZip(list.wanted.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Import folder…").clicked() {
+                            actions.push(Action::ImportModPickFolder(list.wanted.clone()));
+                            ui.close();
+                        }
+                    });
                     if ui.button("Open folder").clicked() {
                         actions.push(Action::ModsFolder(list.wanted.program_id));
                     }
@@ -2629,6 +2664,88 @@ impl Menus {
                         list.code_at_open = code_mods(&list.mods);
                     }
                 });
+                ui.label(RichText::new("Or drop a Mod folder or ZIP onto this window.").weak());
+                if let Some(pending) = &mut list.pending_import {
+                    ui.separator();
+                    ui.strong(format!("Import preview: {}", pending.preview.source.file_name().and_then(|n| n.to_str()).unwrap_or("Mod")));
+                    if pending.preview.is_ambiguous() {
+                        ui.label(RichText::new("Multiple Mod roots found — pick which one to install:").color(Color32::from_rgb(220, 180, 100)));
+                        for (index, cand) in pending.preview.candidates.iter().enumerate() {
+                            let root_label = if cand.root_prefix.as_os_str().is_empty() {
+                                "(archive root)".to_owned()
+                            } else {
+                                cand.root_prefix.display().to_string()
+                            };
+                            let kind = if cand.requires_restart { "restart required" } else { "textures-only" };
+                            let label = format!("{} — {} ({} files, {})", cand.suggested_name, root_label, cand.file_count, kind);
+                            if ui.radio(pending.selected_candidate == index, label).clicked() {
+                                pending.selected_candidate = index;
+                                pending.mod_name = cand.suggested_name.clone();
+                                pending.replace_existing = false;
+                            }
+                        }
+                    }
+                    if let Some(cand) = pending.preview.candidates.get(pending.selected_candidate) {
+                        ui.horizontal(|ui| {
+                            ui.label("Mod name:");
+                            ui.text_edit_singleline(&mut pending.mod_name);
+                        });
+                        let dup = list.mods.iter().any(|m| !m.loose() && m.name.eq_ignore_ascii_case(pending.mod_name.trim()));
+                        if dup {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("A Mod with that name already exists.").color(Color32::from_rgb(220, 180, 100)));
+                                ui.checkbox(&mut pending.replace_existing, "Replace existing");
+                                if ui.button("Suggest unique name").clicked() {
+                                    pending.mod_name = crate::mod_import::suggest_unique_name(&pending.mod_name, &list.mods);
+                                    pending.replace_existing = false;
+                                }
+                            });
+                        }
+                        if !cand.conflicts.is_empty() {
+                            ui.label(RichText::new(format!("Conflicts with enabled Mods ({}):", cand.conflicts.len())).color(Color32::from_rgb(220, 180, 100)));
+                            for conflict in cand.conflicts.iter().take(6) {
+                                ui.label(RichText::new(format!("  {} (overlaps {})", conflict.path, conflict.existing_mods.join(", "))).weak());
+                            }
+                            if cand.conflicts.len() > 6 {
+                                ui.label(RichText::new(format!("  and {} more", cand.conflicts.len() - 6)).weak());
+                            }
+                        }
+                        if cand.requires_restart {
+                            let note = if cand.changes_code {
+                                "Changes game code: requires restart (and recompile for full speed)."
+                            } else {
+                                "Takes effect the next time the game starts."
+                            };
+                            ui.label(RichText::new(note).color(Color32::from_rgb(220, 180, 100)));
+                        } else {
+                            ui.label(RichText::new("Textures-only: reloads immediately if the game is running.").weak());
+                        }
+                        ui.checkbox(&mut pending.enable, "Enable after install");
+                        let mut close_preview = false;
+                        ui.horizontal(|ui| {
+                            let can_install = !pending.mod_name.trim().is_empty() && (!dup || pending.replace_existing);
+                            if ui.add_enabled(can_install, egui::Button::new("Install")).clicked() {
+                                let choice = crate::mod_import::InstallChoice {
+                                    candidate_index: pending.selected_candidate,
+                                    mod_name: Some(pending.mod_name.trim().to_owned()),
+                                    duplicate_action: if pending.replace_existing {
+                                        crate::mod_import::DuplicateAction::Replace
+                                    } else {
+                                        crate::mod_import::DuplicateAction::Reject
+                                    },
+                                    enable: pending.enable,
+                                };
+                                actions.push(Action::ConfirmModImport(list.wanted.clone(), pending.preview.clone(), choice));
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close_preview = true;
+                            }
+                        });
+                        if close_preview {
+                            list.pending_import = None;
+                        }
+                    }
+                }
             });
         if list.mods != before {
             actions.push(Action::SaveMods(list.wanted.program_id, list.mods.clone()));
