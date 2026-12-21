@@ -449,6 +449,7 @@ order = [
     "top-screen",
     "hint",
     "MenOptionOtherBt9999",
+    "MenOptionOtherBt0003",
     "MenOptionOtherBt0004",
     "MenOptionOtherBt0002",
     "MenOptionOtherBt0001",
@@ -496,6 +497,21 @@ offset = [
 size = [
     115.600006,
     21.675001,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionOtherBt0003"
+name = "Hidden Options"
+role = "Control"
+anchor = "share:0.676-share:0.0241"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    83.81,
+    18.0625,
 ]
 scale = "Fit"
 

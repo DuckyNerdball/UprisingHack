@@ -557,6 +557,7 @@ const OTHER: &[(&str, [f32; 4])] = &[
     ("MenOptionOtherBt0002", [0.0, 60.0, 320.0, 60.0]),
     ("MenOptionOtherBt0004", [0.0, 120.0, 320.0, 60.0]),
     ("MenOptionOtherBt9999", [0.0, 196.0, 52.0, 44.0]),
+    ("MenOptionOtherBt0003", [88.0, 190.0, 232.0, 50.0]),
 ];
 const CONTROLS: &[(&str, [f32; 4])] = &[
     ("MenOptionControlBt0001", [0.0, 12.0, 320.0, 62.0]),

@@ -4954,9 +4954,12 @@ mod tests {
             }
         }
         let mut moved = Vec::new();
+        // Other gained Hidden Options (MenOptionOtherBt0003) after its 4 Controls (0..4).
         // Controls gained 11 generated rows (MenOptionControlBt0010..=0020) after its 9 native Controls (0..9).
-        let shift = |screen, part| {
-            if screen == 5 && part >= 9 { Some(part + 11) } else { legacy_layer_index(screen, part) }
+        let shift = |screen, part| match (screen, part) {
+            (4, p) if p >= 4 => Some(p + 1),
+            (5, p) if p >= 9 => Some(p + 11),
+            _ => legacy_layer_index(screen, part),
         };
         for layer in &old.layers {
             let Some(part) = shift(layer.screen, layer.part) else { continue };
@@ -4984,12 +4987,24 @@ mod tests {
                 armory += 1;
             }
         }
-        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory);
+        // Other also gained Hidden Options (MenOptionOtherBt0003, part 4).
+        let other = zakuro_core::aim_mouse::scripted_screen_named("Other").expect("Other");
+        let hidden_options = zakuro_core::aim_mouse::scripted_layer_keys(other)
+            .iter().position(|key| key == "MenOptionOtherBt0003").expect("Hidden Options");
+        assert!(scripted.overrides.iter().any(|&(screen, part, _)| (screen, part) == (other, hidden_options)));
+        assert_eq!(scripted.overrides.len(), old.layers.iter().filter(|layer| shift(layer.screen, layer.part).is_some()).count() + armory + 1);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
-        assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.iter().filter_map(|&(screen, part)| Some((screen, legacy_layer_index(screen, part)?))).collect()));
+        assert_eq!(sorted(scripted.hidden.clone()), sorted(old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).collect()));
         let mut orders = scripted.orders.clone();
         let mut old_orders: Vec<_> = old.orders.iter()
-            .map(|order| (order.screen, order.parts.iter().filter_map(|&p| shift(order.screen, p)).collect::<Vec<_>>()))
+            .map(|order| {
+                let mut parts: Vec<_> = order.parts.iter().filter_map(|&p| shift(order.screen, p)).collect();
+                if order.screen == other {
+                    let after_back = parts.iter().position(|&p| p == 3).expect("Other's Back") + 1;
+                    parts.insert(after_back, hidden_options);
+                }
+                (order.screen, parts)
+            })
             .collect();
         orders.sort();
         old_orders.sort();
@@ -5002,8 +5017,12 @@ mod tests {
         assert_eq!(links, old_links);
         for folder in &old.folders { assert!(scripted.folders.contains(folder), "{folder:?}"); }
         assert_eq!(scripted.folders.len(), old.folders.len());
-        for name in &old.names { assert!(scripted.names.contains(name), "{name:?}"); }
-        assert_eq!(scripted.names.len(), old.names.len());
+        for name in &old.names {
+            let name = menus::EditorName { part: shift(name.screen, name.part).expect("named layer"), ..name.clone() };
+            assert!(scripted.names.contains(&name), "{name:?}");
+        }
+        assert!(scripted.names.iter().any(|n| n.screen == other && n.part == hidden_options && n.name == "Hidden Options"));
+        assert_eq!(scripted.names.len(), old.names.len() + 1);
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));

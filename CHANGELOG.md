@@ -38,6 +38,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Hidden Options now has its own button placement and mouse target in Options > Other.
+
 - Hades now appears after Continue in Chapter 25 at high refresh rates.
 
 - Fixed garbled row labels in Solo Pause → Options / HUD on the first visit when opening a sub-page overwrote custom title boxes in the native font atlas. (#140)

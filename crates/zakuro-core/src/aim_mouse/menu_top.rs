@@ -612,6 +612,7 @@ fn button_hash(model: &str) -> Option<u32> {
         "MenOptionTopBt9999" => 0x928BEAA4,
         "MenOptionOtherBt0001" => 0x49C14849,
         "MenOptionOtherBt0002" => 0xF28BAA60,
+        "MenOptionOtherBt0003" => 0x817C63BB,
         "MenOptionOtherBt0004" => 0x9E610C53,
         "MenOptionControlBt0001" => 0xDE4F96DF,
         "MenOptionControlBt0002" => 0x56866028,
@@ -4542,6 +4543,7 @@ mod tests {
         for (name, hash) in [("guide", 0x8D79_D12E), ("book_02", 0xA70D_5C64), ("return", 0x928B_EAA4), ("lead", 0x4998_C4E7)] {
             assert_eq!(name_hash(name), hash, "{name}");
         }
+        assert_eq!(button_hash("MenOptionOtherBt0003"), Some(name_hash("secret")));
         assert_eq!(button_hash("MenOptionControlBt0010"), Some(name_hash("pcrow")));
         assert_eq!(button_hash("MenOptionControlBt0011"), Some(name_hash("motion")));
         for (name, hash) in [("auto", 0x4A0F_894B), ("test", 0x49B8_FADA)] {
