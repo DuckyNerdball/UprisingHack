@@ -26,6 +26,7 @@ mod report;
 pub mod save_transfer;
 mod settings;
 mod soft_raster;
+pub mod voice_pack;
 mod compiler;
 pub mod updater;
 
