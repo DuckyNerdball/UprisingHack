@@ -12,6 +12,9 @@ const NATIVE_OPTIONS_ROWS: u32 = 4;
 const OPTIONS_ROWS: u32 = 2;
 const HIDDEN_OPTIONS_ROWS: u32 = NATIVE_OPTIONS_ROWS - OPTIONS_ROWS;
 const MORE_CONTROLS: u32 = 1;
+// The native slide orders its three list slots by number. Keep the live
+// settings in slot 1 and use the adjacent slot for the departing list.
+const BACK_SOURCE: u32 = 2;
 const CAMERA: u32 = super::CAMERA_PAGE;
 const VOLUME: u32 = super::VOLUME_PAGE;
 const ROW_COUNT: u32 = 0x680;
@@ -324,6 +327,7 @@ pub(super) struct PauseSettings {
     count: usize,
     seen: Option<u64>,
     page: Page,
+    outgoing: Option<(u32, Page)>,
     flick_to_dash_changed: bool,
     ignore_held_touch: bool,
     return_cursor: Option<u32>,
@@ -378,6 +382,7 @@ impl PauseSettings {
             self.painted = [None; TITLE_COUNT];
             self.pending_titles.clear();
             self.page = Page::Categories;
+            self.outgoing = None;
             self.return_cursor = None;
             self.reset_viewport();
         }
@@ -502,6 +507,11 @@ fn native_rows(system: &mut System, owner: u32) -> usize {
 
 fn list_page(system: &System, owner: u32, native_page: u32) -> Page {
     let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+    if let Some((slot, page)) = state.outgoing {
+        if state.owner == owner && slot == native_page {
+            return page;
+        }
+    }
     if native_page == OPTIONS {
         Page::Categories
     } else if state.owner == owner && state.page != Page::Categories {
@@ -528,7 +538,14 @@ fn count(system: &mut System, owner: u32, native_page: u32) -> usize {
 }
 
 fn custom_list(system: &mut System, owner: u32, page: u32) -> bool {
-    page == MORE_CONTROLS || (page == OPTIONS && native_rows(system, owner) >= 5)
+    page == MORE_CONTROLS
+        || (page == OPTIONS && native_rows(system, owner) >= 5)
+        || (page == BACK_SOURCE && list_page_is_outgoing(system, owner, page))
+}
+
+fn list_page_is_outgoing(system: &System, owner: u32, page: u32) -> bool {
+    let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+    state.owner == owner && state.outgoing.is_some_and(|(slot, _)| slot == page)
 }
 
 /// Translate a displayed zero-based index at the native label/value lookup.
@@ -548,6 +565,7 @@ pub(super) fn update(system: &mut System, owner: u32) {
         let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
         state.seen = None;
         if !options_open {
+            state.outgoing = None;
             state.drawn.clear();
             state.pending_titles.clear();
         }
@@ -767,7 +785,7 @@ fn draw_list(system: &mut System) {
         }
     }
     let [owner, _, page, _] = system.cpu.regs[..4].try_into().unwrap();
-    if !matches!(page, OPTIONS | MORE_CONTROLS) {
+    if !matches!(page, OPTIONS | MORE_CONTROLS) && !list_page_is_outgoing(system, owner, page) {
         return;
     }
     system.cpu.regs[3] = count(system, owner, page) as u32;
@@ -818,11 +836,9 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
     };
     match pc {
         LIST_BACKGROUND => {
-            let count = match r2 {
-                OPTIONS | MORE_CONTROLS => count(system, r0, r2),
-                _ => r3 as usize,
-            };
-            if matches!(r2, OPTIONS | MORE_CONTROLS) {
+            let list = matches!(r2, OPTIONS | MORE_CONTROLS) || list_page_is_outgoing(system, r0, r2);
+            let count = if list { count(system, r0, r2) } else { r3 as usize };
+            if list {
                 system.cpu.regs[3] = count.min(VISIBLE) as u32;
             }
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
@@ -980,12 +996,17 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             let native = native_rows(system, r0);
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             if native >= 5 {
+                state.outgoing = None;
+                if from == MORE_CONTROLS && r1 == MORE_CONTROLS {
+                    state.outgoing = Some((OPTIONS, state.page.parent()));
+                }
                 if r1 == OPTIONS {
                     let page = state.page;
                     state.return_cursor = match from {
                         // Back from a sub-page goes up to the page that opened it
                         MORE_CONTROLS if page.parent() != Page::Categories => {
                             system.cpu.regs[1] = MORE_CONTROLS;
+                            state.outgoing = Some((BACK_SOURCE, page));
                             state.page = page.parent();
                             Some(page.category_cursor())
                         }
@@ -999,6 +1020,11 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                     };
                 }
                 state.reset_viewport();
+                // CHANGE_PAGE copies the current slot, count and cursor into
+                // the outgoing snapshot before setting up the destination.
+                if let Some((slot, _)) = state.outgoing {
+                    write(system, r0 + OPTIONS_PAGE, slot);
+                }
             }
         }
         ROW_ACTIVATE => {
@@ -1305,10 +1331,30 @@ mod tests {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             (system.cpu.regs[1], state.page, state.return_cursor.take())
         };
-        // Camera's Back goes to Controls, on the Camera row
-        assert_eq!(back(&mut system, MORE_CONTROLS), (MORE_CONTROLS, Page::Controls, Some(2)));
+        for (cursor, child) in [(1, Page::Behavior), (2, Page::Camera)] {
+            system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Controls;
+            write(&mut system, owner + OPTIONS_PAGE, MORE_CONTROLS);
+            system.cpu.regs[..2].copy_from_slice(&[owner, cursor]);
+            assert!(apply(&mut system, OPTIONS_ACTIVATE));
+            assert_eq!(system.cpu.regs[1], MORE_CONTROLS);
+            assert!(apply(&mut system, CHANGE_PAGE));
+            let source = read_word(&mut system, owner + OPTIONS_PAGE);
+            assert!(source < system.cpu.regs[1]);
+            assert_eq!(list_page(&system, owner, source), Page::Controls);
+            assert_eq!(list_page(&system, owner, MORE_CONTROLS), child);
+
+            assert_eq!(back(&mut system, MORE_CONTROLS), (MORE_CONTROLS, Page::Controls, Some(cursor)));
+            let source = read_word(&mut system, owner + OPTIONS_PAGE);
+            assert!(source > system.cpu.regs[1]);
+            assert!(custom_list(&mut system, owner, source));
+            assert_eq!(count(&mut system, owner, source), child.rows().len());
+            assert_eq!(list_page(&system, owner, source), child);
+            assert_eq!(list_page(&system, owner, MORE_CONTROLS), Page::Controls);
+        }
         // Controls' Back goes to Options, on the Controls row
         assert_eq!(back(&mut system, MORE_CONTROLS), (OPTIONS, Page::Controls, Some(4)));
+        assert_eq!(list_page(&system, owner, OPTIONS), Page::Categories);
+        assert!(!custom_list(&mut system, owner, BACK_SOURCE));
         // the native Reticle/Camera page goes back to Camera, on its row
         system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Camera;
         assert_eq!(back(&mut system, CAMERA), (MORE_CONTROLS, Page::Camera, Some(1)));
