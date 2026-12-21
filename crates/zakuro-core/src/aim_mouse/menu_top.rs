@@ -2894,7 +2894,10 @@ impl AimMouse {
     fn edited_screen(&self) -> Option<usize> {
         let drawn = self.menu_top.drawn.map(|(_, screen, ..)| screen);
         if self.menu_top.dialog.is_some() { return drawn; }
-        self.menu_screen.map(|(screen, ..)| screen).or(drawn)
+        self.menu_screen
+            .map(|(screen, ..)| screen)
+            .or(drawn)
+            .or_else(|| self.menu_top.active.map(|(screen, ..)| screen))
     }
 
     /// the dev editor's saved moves, by screen and part index.
