@@ -55,6 +55,18 @@ impl PendingModImport {
     }
 }
 
+/// state of the Manage saves Frontend Menu window
+#[derive(Debug, Clone)]
+pub struct SaveManager {
+    pub program_id: u64,
+    pub save_dir: PathBuf,
+    pub backups_dir: PathBuf,
+    pub backups: Vec<crate::save_transfer::BackupInfo>,
+    pub pending_source: Option<crate::save_transfer::SaveSource>,
+    pub pending_preview: Option<crate::save_transfer::ImportPreview>,
+    pub status: Option<String>,
+}
+
 /// a game's Mods as its Mod List shows them
 #[derive(Debug, Clone)]
 pub struct ModList {
@@ -121,6 +133,18 @@ pub enum Action {
     DownloadCompiler(Vec<Wanted>),
     /// recompile these games w/ the slower compiler there is, not downloading one
     KeepCompiler(Vec<Wanted>),
+    /// open the Manage saves Frontend Menu window for this game
+    ManageSaves(u64),
+    /// pick a save folder to preview for import
+    SavePickImportFolder(u64),
+    /// pick one or more save files to preview for import
+    SavePickImportFiles(u64),
+    /// confirm importing the currently previewed saves
+    SaveConfirmImport(u64),
+    /// export current saves to a chosen folder
+    SaveExport(u64),
+    /// restore a previously created save backup
+    SaveRestoreBackup(u64, PathBuf),
     /// open the Mod List of this game of the library
     Mods(Wanted),
     /// show the mods folder of the game w/ this program id
@@ -393,6 +417,8 @@ pub struct Menus {
     pub game_settings: Option<(u64, String)>,
     /// the Mod List open over the library
     pub mod_list: Option<ModList>,
+    /// the Manage saves Frontend Menu window, when open
+    pub save_manager: Option<SaveManager>,
     /// Kid Icarus's Action Binding waiting for an input: the action, the
     /// device and the slot, 0 primary or 1 secondary.
     pub rebinding_action: Option<(crate::bindings::Action, crate::bindings::Device, usize)>,
@@ -577,7 +603,7 @@ impl SettingsTab {
 impl Menus {
     /// is something open that stops the game while it is
     pub fn over_game(&self) -> bool {
-        self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some()
+        self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some() || self.save_manager.is_some()
     }
 
     /// whether a window the Frontend Menu opens is open, which hides the
@@ -595,6 +621,7 @@ impl Menus {
             || self.message.take().is_some()
             || self.game_settings.take().is_some()
             || self.mod_list.take().is_some()
+            || self.save_manager.take().is_some()
             || std::mem::take(&mut self.settings_open)
             || std::mem::take(&mut self.cheats_open)
             || std::mem::take(&mut self.debug_open)
@@ -2752,6 +2779,93 @@ impl Menus {
         }
         if !open {
             self.mod_list = None;
+        }
+        actions
+    }
+
+    /// the Manage saves Frontend Menu window, when open
+    pub fn save_manager(&mut self, ctx: &egui::Context, is_playing: bool) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(manager) = &mut self.save_manager else { return actions };
+        let mut open = true;
+        let room = ctx.content_rect().height() - 16.0;
+        egui::Window::new(format!("Manage saves ({:016X})", manager.program_id))
+            .id(egui::Id::new("manage saves"))
+            .open(&mut open)
+            .vscroll(true)
+            .default_size([500.0, room.min(500.0)])
+            .max_height(room)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("Save folder: {}", manager.save_dir.display())).weak());
+                if is_playing {
+                    ui.label(RichText::new("Stop the running game before importing or restoring saves.").color(Color32::from_rgb(220, 180, 100)));
+                }
+                if let Some(status) = &manager.status {
+                    ui.label(status);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import folder…")).clicked() {
+                        actions.push(Action::SavePickImportFolder(manager.program_id));
+                    }
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import file(s)…")).clicked() {
+                        actions.push(Action::SavePickImportFiles(manager.program_id));
+                    }
+                    if ui.button("Export saves…").clicked() {
+                        actions.push(Action::SaveExport(manager.program_id));
+                    }
+                });
+                if let Some(preview) = &manager.pending_preview {
+                    ui.separator();
+                    ui.strong(format!("Import preview ({} files, {} bytes)", preview.files.len(), preview.total_bytes));
+                    ui.label(RichText::new(format!("Destination: {}", preview.destination.display())).weak());
+                    if preview.will_backup_existing {
+                        ui.label(RichText::new(format!(
+                            "Existing saves ({} files) will be backed up automatically before replacement.",
+                            preview.existing_file_count
+                        )).weak());
+                    }
+                    if !preview.conflicts.is_empty() {
+                        ui.label(RichText::new(format!("{} file(s) will overwrite existing save files.", preview.conflicts.len())).color(Color32::from_rgb(220, 180, 100)));
+                    }
+                    for entry in preview.files.iter().take(12) {
+                        let tag = if entry.conflicts { " [overwrite]" } else { "" };
+                        ui.label(format!("  {} ({} B){}", entry.relative_path.display(), entry.size, tag));
+                    }
+                    if preview.files.len() > 12 {
+                        ui.label(RichText::new(format!("  and {} more", preview.files.len() - 12)).weak());
+                    }
+                    let mut clear_preview = false;
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!is_playing, egui::Button::new("Confirm import")).clicked() {
+                            actions.push(Action::SaveConfirmImport(manager.program_id));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_preview = true;
+                        }
+                    });
+                    if clear_preview {
+                        manager.pending_source = None;
+                        manager.pending_preview = None;
+                    }
+                }
+                ui.separator();
+                ui.strong("Backups");
+                if manager.backups.is_empty() {
+                    ui.label(RichText::new("No backups yet. Importing over existing saves creates one automatically.").weak());
+                } else {
+                    for backup in &manager.backups {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} — {} files ({} B)", backup.name, backup.file_count, backup.total_bytes));
+                            if ui.add_enabled(!is_playing, egui::Button::new("Restore")).clicked() {
+                                actions.push(Action::SaveRestoreBackup(manager.program_id, backup.path.clone()));
+                            }
+                        });
+                    }
+                }
+            });
+        if !open {
+            self.save_manager = None;
         }
         actions
     }

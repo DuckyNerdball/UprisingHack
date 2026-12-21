@@ -12,6 +12,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Manage saves** on the Setup Screen: preview, import (folder or individual files), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.
+- **Import** on the Mod List (picker or drag-and-drop for folders and ZIP archives): previews detected Mod roots, duplicate names, conflicts, and restart requirements, and reloads textures-only Mods immediately when the game is running.
 - The 4:3 top screen extends the view above and below the original picture. Chapter Select keeps the artwork and records together above the scrolling list.
 
 - The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.

@@ -23,6 +23,7 @@ mod microphone;
 mod present;
 mod recompile;
 mod report;
+pub mod save_transfer;
 mod settings;
 mod soft_raster;
 mod compiler;
@@ -3380,6 +3381,73 @@ impl App {
             Action::Recompile(games) => self.recompile(games, CompilerChoice::Ask),
             Action::DownloadCompiler(games) => self.recompile(games, CompilerChoice::Download),
             Action::KeepCompiler(games) => self.recompile(games, CompilerChoice::Keep),
+            Action::ManageSaves(program_id) => {
+                let Some(data_dir) = &self.data_dir else {
+                    self.menus.message = Some("Save management needs a data folder.".to_owned());
+                    return;
+                };
+                let save_dir = save_transfer::save_dir(data_dir, program_id);
+                let backups_dir = save_transfer::backups_dir(data_dir, program_id);
+                let backups = save_transfer::list_backups(&backups_dir).unwrap_or_default();
+                self.menus.save_manager = Some(menus::SaveManager {
+                    program_id,
+                    save_dir,
+                    backups_dir,
+                    backups,
+                    pending_source: None,
+                    pending_preview: None,
+                    status: None,
+                });
+            }
+            Action::SavePickImportFolder(program_id) => {
+                let Some(folder) = rfd::FileDialog::new().set_title("Choose a save folder to import").pick_folder() else { return };
+                self.preview_save_import(program_id, save_transfer::SaveSource::folder(folder));
+            }
+            Action::SavePickImportFiles(program_id) => {
+                let Some(files) = rfd::FileDialog::new().set_title("Choose save file(s) to import").pick_files() else { return };
+                self.preview_save_import(program_id, save_transfer::SaveSource::files(files));
+            }
+            Action::SaveConfirmImport(program_id) => {
+                let is_playing = self.game.is_some();
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                let Some(source) = manager.pending_source.clone() else { return };
+                match save_transfer::import_saves(&source, &manager.save_dir, &manager.backups_dir, is_playing, None) {
+                    Ok(report) => {
+                        manager.pending_source = None;
+                        manager.pending_preview = None;
+                        manager.backups = save_transfer::list_backups(&manager.backups_dir).unwrap_or_default();
+                        let backed = report.backup_created.as_ref().map(|p| format!(" (backup: {})", p.file_name().and_then(|n| n.to_str()).unwrap_or("saved"))).unwrap_or_default();
+                        manager.status = Some(format!("Imported {} file(s) ({} B){backed}.", report.files_imported, report.total_bytes));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Import failed: {error}"));
+                    }
+                }
+            }
+            Action::SaveExport(program_id) => {
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                let Some(dest) = rfd::FileDialog::new().set_title("Choose where to export saves").pick_folder() else { return };
+                match save_transfer::export_saves(&manager.save_dir, &dest) {
+                    Ok(report) => {
+                        manager.status = Some(format!("Exported {} file(s) ({} B) to {}.", report.files_exported, report.total_bytes, report.destination.display()));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Export failed: {error}"));
+                    }
+                }
+            }
+            Action::SaveRestoreBackup(program_id, backup_path) => {
+                let is_playing = self.game.is_some();
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                match save_transfer::restore_backup(&backup_path, &manager.save_dir, is_playing) {
+                    Ok(report) => {
+                        manager.status = Some(format!("Restored {} file(s) ({} B).", report.files_restored, report.total_bytes));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Restore failed: {error}"));
+                    }
+                }
+            }
             Action::Mods(wanted) => {
                 let Some(data_dir) = &self.data_dir else {
                     self.menus.message = Some("Mods need a data folder.".to_owned());
@@ -4207,6 +4275,23 @@ impl App {
         }
     }
 
+    /// previews a save import inside the open Manage saves Frontend Menu window
+    fn preview_save_import(&mut self, program_id: u64, source: save_transfer::SaveSource) {
+        let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+        match save_transfer::preview_import(&source, &manager.save_dir) {
+            Ok(preview) => {
+                manager.pending_source = Some(source);
+                manager.pending_preview = Some(preview);
+                manager.status = None;
+            }
+            Err(error) => {
+                manager.pending_source = None;
+                manager.pending_preview = None;
+                manager.status = Some(format!("Could not preview saves: {error}"));
+            }
+        }
+    }
+
     /// saves the running game's state to the slot chosen
     fn save_state(&mut self) {
         let slot = self.menus.slot;
@@ -4439,6 +4524,7 @@ impl App {
             actions.extend(menus.settings(ui.ctx(), settings, own, frame_rate_display_hz));
             actions.extend(menus.game_settings(ui.ctx(), settings));
             actions.extend(menus.mod_list(ui.ctx()));
+            actions.extend(menus.save_manager(ui.ctx(), game.is_some()));
             if menus.multiplayer_open {
                 actions.extend(menus.multiplayer(ui.ctx(), settings, room.as_ref()));
             }
