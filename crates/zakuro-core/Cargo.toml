@@ -31,6 +31,10 @@ toml = "1.1.6"
 # Darkshade's More Controls sheets (aim_mouse/generated_rows/darkshade.rs)
 png = "0.18.1"
 
+[features]
+# the stand-in font as Android has it, to capture its text with kiutrace on a PC
+bundled-font = []
+
 [dev-dependencies]
 env_logger = "0.11"
 # checks his sheets are as he shipped them

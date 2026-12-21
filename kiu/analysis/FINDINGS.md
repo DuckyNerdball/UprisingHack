@@ -3,6 +3,27 @@
 Addresses are for this dump's `code.bin`, loaded at 0x00100000. Internal
 title name "apollo". No CRO modules: all code is in the executable.
 
+## Chapter 25 Continue at high refresh
+
+Continue sets the checkpoint flag at `0x006E28CC` (manager + `0xAC4`) after
+the initial script dispatch. The next dispatch reads it at `0x00756ED4`,
+compares it with zero at `0x00756ED8`, then skips actions with bit 0 set in
+the action table at `0x00756EFC`. In the Chapter 25 Game Over replay, rows
+70 and 71 both have timestamp 38.0. Row 70 calls `0x00757CA4` through
+`0x00756FC8` on the original cadence. At high refresh the flag suppresses
+row 70 while row 71 runs, leaving the boss HUD over an empty sky.
+
+The variable-step hooks keep the filter open for the initial two console
+frames, accounting for each completed step once. They leave the stored
+flag and script clock untouched. This also covers other checkpoints using
+the same dispatcher. See `crates/zakuro-core/src/aim_mouse/variable_step.rs`.
+
+Replay the state saved at frame 44123 with the boot example, setting
+`ZAKURO_LOAD` to the state path, `ZAKURO_REFRESH_HZ` and `ZAKURO_HOST_HZ`
+to 120, and `ZAKURO_INPUT=44155:A,44220:A,44310:A,44410:A,44500:A`.
+At frame 45925 Hades should be visible during combat. At 144 Hz check
+frame 46285. The host clock in the log is simulated.
+
 ## Layout
 
 | Segment | Address | Size |
@@ -3131,6 +3152,13 @@ the grey board the picture sits on are all painted in it, so the board
 cannot be hidden on its own. Mesh 1 (node 0) is the dark rule under the band.
 Hiding `PN_U0000` or `PN_U0001` changed nothing visible on this save.
 `PN_U0002` is the picture (`Dynamic_00`).
+
+The native Details pass keeps the paper's baked picture shadow and the
+picture under the same transform. The outer paper passes replay only
+`NL_U0000` from strips outside the shadow and clip to the area outside
+the native Details, with a one-pixel overlap for viewport rounding. The title's same-color offset copy is suppressed by
+the placed Chapter Select font hook.
+
 
 The title words are centred text. In the font hook, the record at `r0+0x24`
 holds the scale (+0x24, +0x28), the anchor x and y (+0x2C, +0x30), and at

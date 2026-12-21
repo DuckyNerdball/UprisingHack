@@ -226,6 +226,476 @@ pub fn prepare(rom: &Path, data_dir: Option<&Path>) -> Result<(), String> {
     }
 }
 
+/// Freestanding C headers for zero-NDK Android ARM64 cross-compilation.
+/// `3dsrecomp` generated C only includes `<stdint.h>`, `<string.h>`, and `<math.h>`.
+const ANDROID_SHIM_STDINT: &str = "\
+#pragma once
+typedef __INT8_TYPE__ int8_t;
+typedef __UINT8_TYPE__ uint8_t;
+typedef __INT16_TYPE__ int16_t;
+typedef __UINT16_TYPE__ uint16_t;
+typedef __INT32_TYPE__ int32_t;
+typedef __UINT32_TYPE__ uint32_t;
+typedef __INT64_TYPE__ int64_t;
+typedef __UINT64_TYPE__ uint64_t;
+typedef __INTPTR_TYPE__ intptr_t;
+typedef __UINTPTR_TYPE__ uintptr_t;
+typedef __SIZE_TYPE__ size_t;
+#define INT8_MIN (-128)
+#define INT8_MAX 127
+#define UINT8_MAX 0xffu
+#define INT16_MIN (-32768)
+#define INT16_MAX 32767
+#define UINT16_MAX 0xffffu
+#define INT32_MIN (-2147483647 - 1)
+#define INT32_MAX 2147483647
+#define UINT32_MAX 0xffffffffu
+#define INT64_MIN (-9223372036854775807LL - 1)
+#define INT64_MAX 9223372036854775807LL
+#define UINT64_MAX 0xffffffffffffffffULL
+";
+
+const ANDROID_SHIM_STRING: &str = "\
+#pragma once
+#include <stdint.h>
+void *memcpy(void *dst, const void *src, size_t n);
+void *memmove(void *dst, const void *src, size_t n);
+void *memset(void *dst, int c, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+";
+
+const ANDROID_SHIM_MATH: &str = "\
+#pragma once
+static inline float sqrtf(float x) { return __builtin_sqrtf(x); }
+static inline double sqrt(double x) { return __builtin_sqrt(x); }
+static inline float fabsf(float x) { return __builtin_fabsf(x); }
+static inline double fabs(double x) { return __builtin_fabs(x); }
+";
+
+/// Hidden freestanding memory helpers linked into zero-NDK Android builds so `-O0`
+/// cold functions never emit unresolved libc calls under `-nostdlib -Wl,-z,defs`.
+const ANDROID_NOSTDLIB_RT: &str = "\
+#include <stdint.h>
+void *memcpy(void *dst, const void *src, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    return dst;
+}
+void *memmove(void *dst, const void *src, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    if (d < s) {
+        for (size_t i = 0; i < n; i++) d[i] = s[i];
+    } else if (d > s) {
+        for (size_t i = n; i > 0; i--) d[i - 1] = s[i - 1];
+    }
+    return dst;
+}
+void *memset(void *dst, int c, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c;
+    return dst;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const uint8_t *x = (const uint8_t *)a;
+    const uint8_t *y = (const uint8_t *)b;
+    for (size_t i = 0; i < n; i++) {
+        if (x[i] != y[i]) return (int)x[i] - (int)y[i];
+    }
+    return 0;
+}
+size_t strlen(const char *s) {
+    size_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+";
+
+enum AndroidCompiler {
+    /// Android NDK clang with its own Bionic sysroot.
+    Ndk { clang: PathBuf },
+    /// Zero-NDK freestanding ARM64 build via `zig cc`.
+    Zig { zig: PathBuf },
+    /// Zero-NDK freestanding ARM64 build via Clang + LLD (e.g. LLVM-MinGW on Windows).
+    ClangLld { clang: PathBuf },
+}
+
+impl AndroidCompiler {
+    fn find(tools: Option<&Path>) -> Option<Self> {
+        // 1. ANDROID_NDK_HOME when explicitly installed
+        if let Some(ndk) = std::env::var_os("ANDROID_NDK_HOME").filter(|v| !v.is_empty()) {
+            let host = match std::env::consts::OS {
+                "windows" => Some("windows-x86_64"),
+                "linux" => Some("linux-x86_64"),
+                "macos" => Some("darwin-x86_64"),
+                _ => None,
+            };
+            if let Some(host) = host {
+                let clang = PathBuf::from(ndk)
+                    .join("toolchains/llvm/prebuilt")
+                    .join(host)
+                    .join("bin")
+                    .join(format!("clang{}", std::env::consts::EXE_SUFFIX));
+                if clang.is_file() {
+                    return Some(Self::Ndk { clang });
+                }
+            }
+        }
+        // 2. Managed or system Zig (`zig cc` ships an AArch64 LLVM backend + lld everywhere)
+        if let Some(compiler) = tools.and_then(crate::compiler::installed) {
+            if compiler.program.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("zig")) {
+                return Some(Self::Zig { zig: compiler.program });
+            }
+        }
+        if let Some(zig) = crate::compiler::earlier_zig(tools) {
+            return Some(Self::Zig { zig: zig.program });
+        }
+        if Compiler::new("zig", &["cc"]).runs() {
+            return Some(Self::Zig { zig: PathBuf::from("zig") });
+        }
+        // 3. Managed LLVM-MinGW clang (Windows) or system clang + lld
+        if let Some(compiler) = tools.and_then(crate::compiler::installed) {
+            if compiler.program.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("clang")) {
+                return Some(Self::ClangLld { clang: compiler.program });
+            }
+        }
+        if Compiler::new("clang", &[]).runs() && Compiler::new("ld.lld", &[]).runs() {
+            return Some(Self::ClangLld { clang: PathBuf::from("clang") });
+        }
+        None
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Ndk { clang } => format!("Android NDK ({})", clang.display()),
+            Self::Zig { zig } => format!("Zig zero-NDK ({})", zig.display()),
+            Self::ClangLld { clang } => format!("Clang+LLD zero-NDK ({})", clang.display()),
+        }
+    }
+
+    fn needs_shims(&self) -> bool {
+        !matches!(self, Self::Ndk { .. })
+    }
+
+    fn compiler(&self, shim_inc: &Path) -> Compiler {
+        let shim = shim_inc.to_string_lossy().into_owned();
+        let compiler = match self {
+            Self::Ndk { clang } => Compiler::new(
+                clang,
+                &["--target=aarch64-linux-android26", "-fPIC", "-fvisibility=hidden"],
+            ),
+            Self::Zig { zig } => Compiler::new(
+                zig,
+                &[
+                    "cc",
+                    "-target",
+                    "aarch64-linux-musl",
+                    "-nostdlib",
+                    "-fno-math-errno",
+                    "-fPIC",
+                    "-fvisibility=hidden",
+                    "-isystem",
+                    &shim,
+                ],
+            ),
+            Self::ClangLld { clang } => Compiler::new(
+                clang,
+                &[
+                    "--target=aarch64-linux-musl",
+                    "-nostdlib",
+                    "-fno-math-errno",
+                    "-fPIC",
+                    "-fvisibility=hidden",
+                    "-isystem",
+                    &shim,
+                ],
+            ),
+        };
+        compiler.optimizing(recomp3ds::compile::Optimization::O1)
+    }
+
+    fn link(&self, objects: &[PathBuf], response_dir: &Path, output: &Path) -> Result<(), String> {
+        let mut list = String::new();
+        for object in objects {
+            list.push_str(&format!("\"{}\"\n", object.display().to_string().replace('\\', "/")));
+        }
+        let response = response_dir.join("objects.rsp");
+        std::fs::write(&response, list).map_err(|e| format!("could not write link response file: {e}"))?;
+
+        let mut cmd = match self {
+            Self::Ndk { clang } => {
+                let mut c = std::process::Command::new(clang);
+                c.args(["--target=aarch64-linux-android26", "-shared", "-Wl,-z,defs,-z,max-page-size=16384"]);
+                c
+            }
+            Self::Zig { zig } => {
+                let mut c = std::process::Command::new(zig);
+                c.args(["cc", "-target", "aarch64-linux-musl", "-nostdlib", "-shared", "-Wl,-z,defs,-z,max-page-size=16384"]);
+                c
+            }
+            Self::ClangLld { clang } => {
+                let mut c = std::process::Command::new(clang);
+                c.args(["--target=aarch64-linux-musl", "-nostdlib", "-fuse-ld=lld", "-shared", "-Wl,-z,defs,-z,max-page-size=16384"]);
+                c
+            }
+        };
+        cmd.arg(format!("@{}", response.display()));
+        if matches!(self, Self::Ndk { .. }) {
+            cmd.arg("-lm");
+        }
+        cmd.arg("-o").arg(output);
+        let out = cmd.output().map_err(|e| format!("failed to run Android linker: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Android link failed: {}", stderr.trim()));
+        }
+        Ok(())
+    }
+}
+
+/// Live state of an asynchronous Android ARM64 `.so` export started from the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AndroidExportStage {
+    Downloading(f32),
+    Generating(String),
+    Compiling { done: usize, total: usize },
+    Linking,
+    Done(PathBuf),
+    Failed(String),
+}
+
+impl AndroidExportStage {
+    pub fn finished(&self) -> bool {
+        matches!(self, Self::Done(_) | Self::Failed(_))
+    }
+
+    pub fn fraction(&self) -> f32 {
+        match self {
+            Self::Downloading(f) => *f,
+            Self::Generating(_) => 0.05,
+            Self::Compiling { done, total } => 0.05 + 0.90 * *done as f32 / (*total).max(1) as f32,
+            Self::Linking => 0.96,
+            Self::Done(_) | Self::Failed(_) => 1.0,
+        }
+    }
+}
+
+struct AndroidExportState {
+    stage: AndroidExportStage,
+    finished_at: Option<Instant>,
+}
+
+pub struct AndroidExportJob {
+    started: Instant,
+    state: Arc<Mutex<AndroidExportState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl AndroidExportJob {
+    pub fn start(rom: PathBuf, output: PathBuf, data_dir: Option<PathBuf>) -> Self {
+        let state = Arc::new(Mutex::new(AndroidExportState {
+            stage: AndroidExportStage::Generating("Preparing".to_owned()),
+            finished_at: None,
+        }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = state.clone();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let update = |stage: AndroidExportStage| {
+                if let Ok(mut guard) = progress.lock() {
+                    guard.stage = stage;
+                }
+            };
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                export_android_inner(&rom, Some(&output), data_dir.as_deref(), &stop, &update)
+            }));
+            let final_stage = match result {
+                Ok(Ok(path)) => AndroidExportStage::Done(path),
+                Ok(Err(error)) => AndroidExportStage::Failed(error),
+                Err(_) => AndroidExportStage::Failed("Android export panicked".to_owned()),
+            };
+            if let Ok(mut guard) = progress.lock() {
+                guard.stage = final_stage;
+                guard.finished_at = Some(Instant::now());
+            }
+        });
+        Self { started: Instant::now(), state, cancel }
+    }
+
+    pub fn stage(&self) -> AndroidExportStage {
+        self.state
+            .lock()
+            .map(|s| s.stage.clone())
+            .unwrap_or_else(|_| AndroidExportStage::Failed("lost track".to_owned()))
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        let finished = self.state.lock().ok().and_then(|s| s.finished_at);
+        finished.unwrap_or_else(Instant::now) - self.started
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Cross-compiles a decrypted 3DS game dump into a standalone Android ARM64 `.so`
+/// with the dump's SHA-256 embedded in `uprising_dump_sha256` for verification by the Android app.
+pub fn export_android(rom: &Path, output: Option<&Path>, data_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let cancel = AtomicBool::new(false);
+    export_android_inner(rom, output, data_dir, &cancel, &|stage| {
+        let line = match &stage {
+            AndroidExportStage::Downloading(f) => format!("progress {:.3} Downloading compiler, {:.0}%", stage.fraction(), f * 100.0),
+            AndroidExportStage::Generating(desc) => format!("progress {:.3} Finding the code ({desc})", stage.fraction()),
+            AndroidExportStage::Compiling { done, total } => format!("progress {:.3} Compiling {done} of {total}", stage.fraction()),
+            AndroidExportStage::Linking => format!("progress {:.3} Linking Android ARM64 library", stage.fraction()),
+            AndroidExportStage::Done(path) => format!("progress 1.000 Exported {}", path.display()),
+            AndroidExportStage::Failed(_) => return,
+        };
+        println!("{line}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    })
+}
+
+fn export_android_inner(
+    rom: &Path,
+    output: Option<&Path>,
+    data_dir: Option<&Path>,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(AndroidExportStage) + Sync),
+) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+
+    let readable = zakuro_fs::z3ds::readable(rom)
+        .map_err(|error| format!("the compressed dump can't be unpacked, {error}"))?;
+    let title = zakuro_fs::Title::load(&readable)
+        .map_err(|error| format!("it is not a decrypted 3DS game UprisingHack can read, {error}"))?;
+    let program_id = title.program_id();
+    let dump_sha256 = format!("{:x}", Sha256::digest(title.image().data()));
+    drop(title);
+
+    let output = output.map(Path::to_path_buf).unwrap_or_else(|| {
+        let stem = rom.file_stem().map_or_else(|| "uprising".to_owned(), |s| s.to_string_lossy().into_owned());
+        rom.with_file_name(format!("{stem}-android-arm64.so"))
+    });
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("could not create output directory: {e}"))?;
+    }
+
+    let tools = crate::compiler::tools_dir(data_dir);
+    let toolchain = match AndroidCompiler::find(tools.as_deref()) {
+        Some(tc) => tc,
+        None => {
+            if let Some(tools_dir) = tools.as_deref().filter(|_| {
+                crate::compiler::download_size().is_some() && crate::compiler::can_download()
+            }) {
+                progress(AndroidExportStage::Downloading(0.0));
+                crate::compiler::download(tools_dir, &|f| progress(AndroidExportStage::Downloading(f)), cancel)?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("cancelled".to_owned());
+                }
+                AndroidCompiler::find(Some(tools_dir))
+                    .ok_or_else(|| "downloaded compiler could not target Android ARM64".to_owned())?
+            } else {
+                return Err(
+                    "Android export needs ANDROID_NDK_HOME, Zig, or Clang+LLD (none found)".to_owned(),
+                );
+            }
+        }
+    };
+    log::info!("exporting Android ARM64 library with {}", toolchain.describe());
+    progress(AndroidExportStage::Generating(toolchain.describe()));
+
+    let work_root = data_dir
+        .map(|d| d.join("android-export"))
+        .unwrap_or_else(|| std::env::temp_dir().join("uprising-android-export"))
+        .join(format!("{program_id:016x}"));
+    let c_dir = work_root.join("c");
+    std::fs::create_dir_all(&c_dir).map_err(|e| format!("could not create export cache dir: {e}"))?;
+
+    let update = crate::library::addons_beside(rom).and_then(|(u, _, _)| u).map(|u| u.path);
+    let changes = Changes::read(rom, update.as_deref(), program_id, data_dir);
+    let mod_files = |path: &str| changes.as_ref()?.module(path);
+    let mods = match &changes {
+        Some(c) => recomp3ds::Mods { code: c.code.as_deref(), exheader: c.exheader.as_deref(), romfs: Some(&mod_files) },
+        None => recomp3ds::Mods::default(),
+    };
+    let hot = PinnedProfiles::load();
+    let profiles = hot.profiles();
+    let pinned_hooks = PinnedHooks::load();
+    let hooks = pinned_hooks.hooks();
+
+    let generated = build::generate_with_options(
+        &readable,
+        |_| c_dir.clone(),
+        None,
+        PINNED,
+        &profiles,
+        &hooks,
+        mods,
+        &|_| {},
+    )?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".to_owned());
+    }
+
+    // Embed the dump's SHA-256 directly in the .so so Android only needs one file on import.
+    let meta_source = format!(
+        "__attribute__((visibility(\"default\")))\nconst char uprising_dump_sha256[65] = \"{dump_sha256}\";\n"
+    );
+    std::fs::write(generated.dir.join("android_meta.c"), meta_source)
+        .map_err(|e| format!("could not write android_meta.c: {e}"))?;
+
+    let mut sources = generated.sources;
+    sources.push("android_meta.c".to_owned());
+
+    let shim_inc = work_root.join("shim_inc");
+    if toolchain.needs_shims() {
+        std::fs::create_dir_all(&shim_inc).map_err(|e| format!("could not create shim headers: {e}"))?;
+        std::fs::write(shim_inc.join("stdint.h"), ANDROID_SHIM_STDINT)
+            .map_err(|e| format!("could not write stdint.h shim: {e}"))?;
+        std::fs::write(shim_inc.join("string.h"), ANDROID_SHIM_STRING)
+            .map_err(|e| format!("could not write string.h shim: {e}"))?;
+        std::fs::write(shim_inc.join("math.h"), ANDROID_SHIM_MATH)
+            .map_err(|e| format!("could not write math.h shim: {e}"))?;
+        std::fs::write(generated.dir.join("nostdlib_rt.c"), ANDROID_NOSTDLIB_RT)
+            .map_err(|e| format!("could not write nostdlib_rt.c: {e}"))?;
+        sources.push("nostdlib_rt.c".to_owned());
+    }
+
+    let compiler = toolchain.compiler(&shim_inc);
+    let objects = recomp3ds::compile::objects(
+        &compiler,
+        &generated.dir,
+        &sources,
+        &|done, total| {
+            progress(AndroidExportStage::Compiling { done, total });
+            !cancel.load(Ordering::Relaxed)
+        },
+        Pace::Full,
+    )?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".to_owned());
+    }
+
+    progress(AndroidExportStage::Linking);
+    toolchain.link(&objects, &work_root, &output)?;
+
+    // Confirm the dump was not modified mid-export.
+    let after = zakuro_fs::Title::load(&readable)
+        .map(|t| format!("{:x}", Sha256::digest(t.image().data())))
+        .map_err(|e| format!("could not re-verify dump after export: {e}"))?;
+    if after != dump_sha256 {
+        let _ = std::fs::remove_file(&output);
+        return Err("input dump changed during Android export".to_owned());
+    }
+
+    progress(AndroidExportStage::Done(output.clone()));
+    Ok(output)
+}
+
 /// recompiles the game at rom, its code and its modules the way its update and its mods in data_dir leave them when they change any
 #[allow(clippy::too_many_arguments)]
 fn recompile(
@@ -729,5 +1199,40 @@ mod tests {
     fn modules_are_cro_files_and_static_crs() {
         assert!(is_module("cro/Battle.cro") && is_module("Battle.CRO") && is_module("static.crs"));
         assert!(!is_module("cro/static.crs") && !is_module("cro/Battle.crr") && !is_module("a.bin"));
+    }
+
+    #[test]
+    fn exports_android_arm64_library_with_embedded_dump_hash() {
+        use sha2::{Digest, Sha256};
+        if AndroidCompiler::find(crate::compiler::tools_dir(None).as_deref()).is_none() {
+            return;
+        }
+        // ARM: mov r0, #42; bx lr
+        let mut code = vec![0u8; 4096];
+        code[..8].copy_from_slice(&[42, 0, 160, 227, 30, 255, 47, 225]);
+        let dump = rom("android-export", &code, &[]);
+        let expected_hash = {
+            let title = zakuro_fs::Title::load(&dump).unwrap();
+            format!("{:x}", Sha256::digest(title.image().data()))
+        };
+        let work = std::env::temp_dir().join(format!("zakuro-android-export-test-{}", std::process::id()));
+        let out = work.join("test-android-arm64.so");
+        let built = export_android(&dump, Some(&out), Some(&work));
+        let bytes = built.as_ref().ok().and_then(|p| std::fs::read(p).ok());
+        let _ = std::fs::remove_dir_all(&work);
+        let _ = std::fs::remove_file(&dump);
+
+        let path = built.expect("Android ARM64 export should succeed");
+        assert_eq!(path, out);
+        let bytes = bytes.expect("exported .so should exist");
+        // ELF64 little-endian AArch64 shared object (e_machine == 183 == 0xB7, e_type == 3 == ET_DYN)
+        assert_eq!(&bytes[0..4], b"\x7fELF", "not an ELF binary");
+        assert_eq!(bytes[4], 2, "expected ELF64");
+        assert_eq!(u16::from_le_bytes([bytes[16], bytes[17]]), 3, "expected ET_DYN shared object");
+        assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), 183, "expected EM_AARCH64");
+        assert!(
+            bytes.windows(expected_hash.len()).any(|w| w == expected_hash.as_bytes()),
+            "exported .so must embed the dump's SHA-256 in uprising_dump_sha256"
+        );
     }
 }

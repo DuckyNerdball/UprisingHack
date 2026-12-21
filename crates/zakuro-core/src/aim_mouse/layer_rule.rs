@@ -488,8 +488,11 @@ impl LayerRule {
     /// Fiend's Cauldron's 427 across) rather than 400×240.
     pub fn squeezed_in(self, widen: f32, design: [f32; 2]) -> [f32; 4] {
         let widen = if widen.is_finite() && widen > 0.0 { widen } else { 1.0 };
-        let [x, y, w, h] = self.resolve_in([0.0, 0.0, DESIGN_WIDTH * widen, DESIGN_HEIGHT], design);
-        [x / widen, y, w / widen, h]
+        self.squeezed_on((DESIGN_WIDTH * widen).into(), design)
+    }
+
+    pub(super) fn squeezed_on(self, size: zakuro_gpu::TopSize, design: [f32; 2]) -> [f32; 4] {
+        size.guest_rect(self.resolve_in(size.bounds(), design))
     }
 }
 

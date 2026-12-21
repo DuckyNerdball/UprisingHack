@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(kiu_turnip LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory(../build/adrenotools adrenotools)
+add_library(kiu_turnip SHARED driver.cpp)
+target_link_libraries(kiu_turnip PRIVATE adrenotools log dl)
+add_dependencies(kiu_turnip main_hook)

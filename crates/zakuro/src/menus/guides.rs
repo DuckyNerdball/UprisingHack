@@ -27,8 +27,8 @@ pub struct Snap {
 
 /// the lines a box can snap to on one axis: the window's edges (`margin`
 /// in) and middle, and the other layers' edges and middles.
-fn lines(axis: usize, extent: f32, margin: f32, others: &[[f32; 4]]) -> Vec<(f32, Option<Edge>)> {
-    let mut lines = vec![(margin, Some(Edge::Start)), (extent * 0.5, Some(Edge::Middle)), (extent - margin, Some(Edge::End))];
+fn lines(axis: usize, start: f32, extent: f32, margin: f32, others: &[[f32; 4]]) -> Vec<(f32, Option<Edge>)> {
+    let mut lines = vec![(start + margin, Some(Edge::Start)), (start + extent * 0.5, Some(Edge::Middle)), (start + extent - margin, Some(Edge::End))];
     for other in others {
         let (at, length) = (other[axis], other[axis + 2]);
         lines.extend([(at, None), (at + length * 0.5, None), (at + length, None)]);
@@ -36,18 +36,18 @@ fn lines(axis: usize, extent: f32, margin: f32, others: &[[f32; 4]]) -> Vec<(f32
     lines
 }
 
-/// snaps `moving` (a box on a top screen `width` wide) to the nearest line
+/// snaps `moving` (a box on the logical top screen) to the nearest line
 /// within `tolerance` on each axis: its left, middle or right to a window
 /// edge `margin` in, the window's middle, or another layer's edge or middle,
 /// and the same down. The window wins a tie.
-pub fn snap(moving: [f32; 4], width: f32, margin: f32, others: &[[f32; 4]], tolerance: [f32; 2]) -> Snap {
+pub fn snap(moving: [f32; 4], canvas: [f32; 4], margin: f32, others: &[[f32; 4]], tolerance: [f32; 2]) -> Snap {
     let mut snap = Snap::default();
     for axis in 0..2 {
-        let extent = if axis == 0 { width } else { 240.0 };
+        let extent = canvas[axis + 2];
         let (at, length) = (moving[axis], moving[axis + 2]);
         let points = [(at, Edge::Start), (at + length * 0.5, Edge::Middle), (at + length, Edge::End)];
         let mut best: Option<(f32, f32, Option<Edge>)> = None;
-        for (line, window) in lines(axis, extent, margin, others) {
+        for (line, window) in lines(axis, canvas[axis], extent, margin, others) {
             for &(point, edge) in &points {
                 // the window's edge lines catch only the box's own edge on that side
                 if let Some(side) = window { if side != Edge::Middle && side != edge { continue; } if side == Edge::Middle && edge != Edge::Middle { continue; } }
@@ -117,30 +117,30 @@ mod tests {
 
     #[test]
     fn a_box_near_the_window_edge_snaps_to_the_safe_margin() {
-        let snap = snap([6.0, 100.0, 50.0, 20.0], 400.0, 4.0, &[], [4.0, 4.0]);
+        let snap = snap([6.0, 100.0, 50.0, 20.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[], [4.0, 4.0]);
         assert_eq!(snap.by, [-2.0, 0.0]);
         assert_eq!(snap.guides, vec![Guide { axis: 0, at: 4.0, window: Some(Edge::Start) }]);
-        let right = super::snap([343.0, 0.0, 50.0, 20.0], 400.0, 4.0, &[], [4.0, 4.0]);
+        let right = super::snap([343.0, 0.0, 50.0, 20.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[], [4.0, 4.0]);
         assert_eq!(right.by[0], 3.0);
         assert_eq!(right.guides[0].window, Some(Edge::End));
     }
 
     #[test]
     fn a_box_snaps_its_middle_to_the_window_middle() {
-        let snap = snap([173.0, 60.0, 50.0, 20.0], 400.0, 4.0, &[], [4.0, 4.0]);
+        let snap = snap([173.0, 60.0, 50.0, 20.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[], [4.0, 4.0]);
         assert_eq!(snap.by, [2.0, 0.0]);
         assert_eq!(snap.guides[0].window, Some(Edge::Middle));
         // its left edge on the middle line is no window snap
-        assert!(super::snap([201.0, 60.0, 50.0, 20.0], 400.0, 4.0, &[], [4.0, 4.0]).guides.is_empty());
+        assert!(super::snap([201.0, 60.0, 50.0, 20.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[], [4.0, 4.0]).guides.is_empty());
     }
 
     #[test]
     fn a_box_snaps_to_another_layer_and_a_far_one_does_not() {
         let other = [100.0, 50.0, 60.0, 30.0];
-        let snap = snap([162.5, 82.0, 40.0, 20.0], 400.0, 4.0, &[other], [4.0, 4.0]);
+        let snap = snap([162.5, 82.0, 40.0, 20.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[other], [4.0, 4.0]);
         assert_eq!(snap.by, [-2.5, -2.0]);
         assert!(snap.guides.iter().all(|guide| guide.window.is_none()));
-        assert_eq!(super::snap([170.0, 120.0, 10.0, 10.0], 400.0, 4.0, &[other], [4.0, 4.0]), Snap::default());
+        assert_eq!(super::snap([170.0, 120.0, 10.0, 10.0], [0.0, 0.0, 400.0, 240.0], 4.0, &[other], [4.0, 4.0]), Snap::default());
     }
 
     #[test]

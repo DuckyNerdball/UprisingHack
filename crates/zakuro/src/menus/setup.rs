@@ -90,7 +90,7 @@ const SMALL: Vec2 = Vec2::new(112.0, 30.0);
 impl Menus {
     /// the Setup Screen, over the picture the settings name or the night
     /// checking says UprisingHack is looking for a C compiler for the recompile next in line
-    pub fn setup(&mut self, ui: &mut egui::Ui, settings: &Settings, jobs: &[Job], waiting: &[Wanted], checking: bool) -> Vec<Action> {
+    pub fn setup(&mut self, ui: &mut egui::Ui, settings: &mut Settings, jobs: &[Job], waiting: &[Wanted], checking: bool) -> Vec<Action> {
         let mut actions = Vec::new();
         let ctx = ui.ctx().clone();
         let background = match self.background.get(&ctx, settings.background.as_deref()) {
@@ -108,7 +108,7 @@ impl Menus {
             }
         });
 
-        let dump = settings.dump.as_deref();
+        let dump = settings.dump.clone();
         let program_id = self.setup.program_id;
         let job = program_id.and_then(|id| jobs.iter().find(|job| job.program_id == id));
         let in_line = program_id.is_some_and(|id| waiting.iter().any(|wanted| wanted.program_id == id));
@@ -119,8 +119,8 @@ impl Menus {
         } else {
             in_line.then_some(Wait::Turn)
         };
-        let step = step(dump, job, wait, self.setup.built);
-        let wanted = dump.zip(program_id).map(|(path, program_id)| Wanted { program_id, path: path.to_owned() });
+        let step = step(dump.as_deref(), job, wait, self.setup.built);
+        let wanted = dump.as_deref().zip(program_id).map(|(path, program_id)| Wanted { program_id, path: path.to_owned() });
 
         let screen = ctx.content_rect();
         let width = (screen.width() - 32.0).clamp(280.0, WIDTH);
@@ -253,7 +253,7 @@ impl Menus {
                         }
                     }
 
-                    if let Some(dump) = dump {
+                    if let Some(dump) = dump.as_deref() {
                         ui.add_space(10.0);
                         look::panel(ui, Color32::TRANSPARENT, |ui| {
                                 ui.horizontal(|ui| {
@@ -261,8 +261,29 @@ impl Menus {
                                     let shown = dump.display().to_string();
                                     ui.add(egui::Label::new(RichText::new(&shown).size(11.5).color(SOFT)).truncate()).on_hover_text(shown);
                                 });
-                                if !matches!(step, Step::Recompiling(_)) && ui.link("Choose another dump…").clicked() {
-                                    actions.push(Action::ChooseDump);
+                                if !matches!(step, Step::Recompiling(_)) {
+                                    ui.horizontal(|ui| {
+                                        if ui.link("Choose another dump…").clicked() {
+                                            actions.push(Action::ChooseDump);
+                                        }
+                                        ui.label(RichText::new("·").color(SOFT));
+                                        if ui
+                                            .link("Export for Android…")
+                                            .on_hover_text("Compile an Android ARM64 .so from your dump to import into the Android app.")
+                                            .clicked()
+                                        {
+                                            actions.push(Action::ExportAndroid);
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui
+                                                .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
+                                                .on_hover_text("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.")
+                                                .changed()
+                                            {
+                                                actions.push(Action::Settings);
+                                            }
+                                        });
+                                    });
                                 }
                             });
                     }
@@ -354,10 +375,10 @@ mod tests {
             for jobs in &jobs {
                 let setup = Setup { problem: problem.map(str::to_owned), dropping: false, program_id: dump.map(|_| id), built, ..Setup::default() };
                 let mut menus = Menus { setup, ..Menus::default() };
-                let settings = Settings { dump: dump.map(std::path::PathBuf::from), ..Settings::default() };
+                let mut settings = Settings { dump: dump.map(std::path::PathBuf::from), ..Settings::default() };
                 for _ in 0..3 {
                     let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                    ctx.run_ui(input, |ui| drop(menus.setup(ui, &settings, jobs, &[], false))).drop_without_applying_deltas();
+                    ctx.run_ui(input, |ui| drop(menus.setup(ui, &mut settings, jobs, &[], false))).drop_without_applying_deltas();
                 }
                 let card = ctx.memory(|memory| memory.area_rect(egui::Id::new("setup screen"))).unwrap();
                 assert!(screen.contains_rect(card), "{card:?} in {screen:?}");

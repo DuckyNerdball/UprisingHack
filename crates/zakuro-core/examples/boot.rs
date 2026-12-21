@@ -209,6 +209,13 @@ fn main() {
         let (at, file) = spec.split_once(':')?;
         Some((at.parse().ok()?, file.to_owned()))
     });
+    // Exercise the desktop variable step at a fixed guest refresh rate, including on state load.
+    if let Ok(hz) = std::env::var("ZAKURO_REFRESH_HZ") {
+        system.cpu.overclock = 2;
+        system.set_refresh_hz(hz.parse().expect("refresh rate"));
+        system.set_variable_step(true);
+        assert!(system.variable_step());
+    }
     let mut first = 0;
     if let Some(file) = std::env::var_os("ZAKURO_LOAD") {
         let started = std::time::Instant::now();

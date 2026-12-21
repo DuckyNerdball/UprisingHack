@@ -84,6 +84,12 @@ pub enum Action {
     Play(PathBuf),
     /// pick the Kid Icarus dump to remember and boot
     ChooseDump,
+    /// cross-compile the remembered dump into an Android ARM64 .so
+    ExportAndroid,
+    /// cancel the in-progress Android ARM64 export
+    CancelAndroidExport,
+    /// dismiss the finished Android ARM64 export dialog
+    CloseAndroidExport,
     /// copy the data the Move Data Window found into UserData
     MoveData,
     /// stop that copy, leaving everything as it was
@@ -179,30 +185,7 @@ pub enum Action {
     CheckWidths,
 }
 
-/// a name the editor gave one Screen's layer, in place of the one the
-/// port lists it by.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct EditorName {
-    pub screen: usize,
-    /// the layer's index, as the editor lists it.
-    pub part: usize,
-    pub name: String,
-}
-
-/// a named group of one Screen's editor layers. Linked, picking any member
-/// picks them all, so they move, scale and nudge together.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct EditorFolder {
-    pub screen: usize,
-    pub name: String,
-    /// layer indices, as the editor lists them.
-    pub parts: Vec<usize>,
-    #[serde(default)]
-    pub linked: bool,
-    /// its members are left out of the list.
-    #[serde(default)]
-    pub collapsed: bool,
-}
+pub use crate::layout_file::{EditorFolder, EditorName};
 
 /// the edited Screen as it was before one edit: every layer's box and
 /// visibility, and its folders.
@@ -344,7 +327,8 @@ pub struct Menus {
     editor_renaming: Option<usize>,
     /// the top width the editor previews the Screen at, letterboxed in the
     /// window; none for the window's own (ADR 0019, Preview Width).
-    pub preview_width: Option<f32>,
+    pub preview_size: Option<zakuro_gpu::TopSize>,
+    pub editor_top_height: f32,
     /// Check all widths' problems for the edited Screen, once checked.
     pub width_problems: Option<Vec<zakuro_core::aim_mouse::layout_check::Problem>>,
     /// whether the selected layer's outlines at the other named widths show.
@@ -1026,7 +1010,7 @@ impl Menus {
             self.editor_resizing = false;
             self.editor_drag.clear();
             // closing the editor shows the window's own width again
-            self.preview_width = None;
+            self.preview_size = None;
             self.width_problems = None;
             self.editor_pending = None;
             return NavigationEditorResponse::default();
@@ -1092,7 +1076,10 @@ impl Menus {
             let pixels = ctx.pixels_per_point();
             let area = egui::Rect::from_min_size(egui::pos2(x / pixels, y / pixels), egui::vec2(width / pixels, height / pixels));
             let scale_x = area.width() / (400.0 * widen);
-            let scale_y = area.height() / 240.0;
+            let top_height = self.editor_top_height.max(240.0);
+            let scale_y = area.height() / top_height;
+            let top_size = zakuro_gpu::TopSize { width: 400.0 * widen, height: top_height };
+            let origin_y = -top_size.bounds()[1] * scale_y;
             let onion = if self.onion_skin && self.editor_layer.is_some() { self.editor_onion.clone() } else { Vec::new() };
             let effective = self.editor_effective.clone();
             let margin = self.safe_margin();
@@ -1117,12 +1104,12 @@ impl Menus {
                 for &(width, [x, y, w, h]) in &onion {
                     if (width - 400.0 * widen).abs() < 0.5 || width <= 0.0 { continue; }
                     let across = canvas.width() / width;
-                    let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, y * scale_y), egui::vec2(w * across, h * scale_y));
+                    let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, origin_y + y * scale_y), egui::vec2(w * across, h * scale_y));
                     painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 200, 255, 140)), egui::StrokeKind::Inside);
                     painter.text(rect.left_top() + egui::vec2(2.0, 1.0), egui::Align2::LEFT_TOP, format!("{width:.0}"), egui::FontId::proportional(10.0), Color32::from_rgba_unmultiplied(120, 200, 255, 200));
                 }
                 let rect_of = |to: [f32; 4]| egui::Rect::from_min_size(
-                    canvas.min + egui::vec2(to[0] * scale_x, to[1] * scale_y),
+                    canvas.min + egui::vec2(to[0] * scale_x, origin_y + to[1] * scale_y),
                     egui::vec2(to[2] * scale_x, to[3] * scale_y),
                 );
                 let handle_of = |to: [f32; 4]| egui::Rect::from_min_size(rect_of(to).max - egui::vec2(9.0, 9.0), egui::vec2(10.0, 10.0));
@@ -1214,7 +1201,7 @@ impl Menus {
                                 .filter(|&(index, _)| shown(index) && !drag.iter().any(|&(dragged, _)| dragged == index))
                                 .map(|(_, &(_, to))| to).collect();
                             if let Some(around) = guides::bounds(&boxes) {
-                                let snap = guides::snap(around, 400.0 * widen, margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
+                                let snap = guides::snap(around, top_size.bounds(), margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
                                 for (_, to) in &mut moved { to[0] += snap.by[0]; to[1] += snap.by[1]; }
                                 guides_now = snap.guides;
                             }
@@ -1227,7 +1214,7 @@ impl Menus {
                         let x = canvas.min.x + guide.at * scale_x;
                         [egui::pos2(x, canvas.min.y), egui::pos2(x, canvas.max.y)]
                     } else {
-                        let y = canvas.min.y + guide.at * scale_y;
+                        let y = canvas.min.y + origin_y + guide.at * scale_y;
                         [egui::pos2(canvas.min.x, y), egui::pos2(canvas.max.x, y)]
                     };
                     painter.line_segment(line, egui::Stroke::new(1.0, colour));
@@ -1411,17 +1398,18 @@ impl Menus {
         use zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS;
         ui.horizontal_wrapped(|ui| {
             ui.label("Preview:");
-            for (name, width) in NAMED_WIDTHS {
-                let label = if width < 400.0 { "4:3 (preview only, issue #106)".to_owned() } else { name.to_owned() };
-                let on = self.preview_width.is_some_and(|shown| (shown - width).abs() < 0.01);
-                if ui.selectable_label(on, label).on_hover_text(format!("Show the top screen {width:.0} wide, letterboxed in the window.")).clicked() {
-                    self.preview_width = Some(width);
+            let shapes = std::iter::once(("4:3", zakuro_gpu::TopSize::FOUR_THREE))
+                .chain(NAMED_WIDTHS.into_iter().map(|(name, width)| (name, width.into())));
+            for (name, size) in shapes {
+                let on = self.preview_size == Some(size);
+                if ui.selectable_label(on, name).on_hover_text(format!("Show the top screen at {:.0} × {:.0}, letterboxed in the window.", size.width, size.height)).clicked() {
+                    self.preview_size = Some(size);
                 }
             }
-            if ui.selectable_label(self.preview_width.is_none(), "Window").on_hover_text("The window's own width, as without the editor.").clicked() {
-                self.preview_width = None;
+            if ui.selectable_label(self.preview_size.is_none(), "Window").on_hover_text("The window's own width, as without the editor.").clicked() {
+                self.preview_size = None;
             }
-            if let Some(width) = self.preview_width.filter(|width| !NAMED_WIDTHS.iter().any(|&(_, named)| (named - width).abs() < 0.01)) {
+            if let Some(width) = self.preview_size.filter(|size| size.height == 240.0 && !NAMED_WIDTHS.iter().any(|&(_, named)| (named - size.width).abs() < 0.01)).map(|size| size.width) {
                 ui.label(RichText::new(format!("{width:.0} wide")).weak());
             }
             ui.checkbox(&mut self.onion_skin, "Onion skin").on_hover_text("Outline the selected layer where it is at the other named widths.");
@@ -1694,7 +1682,7 @@ impl Menus {
     fn width_check(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Check all widths").on_hover_text("Look at this Screen at every top width from 4:3 to 32:9 for overlapping Controls and layers off the screen.").clicked() {
+            if ui.button("Check all widths").on_hover_text("Look at this Screen at top widths from the console’s 5:3 to 32:9 for overlapping Controls and layers off the screen.").clicked() {
                 actions.push(Action::CheckWidths);
             }
             if let Some(problems) = &self.width_problems {
@@ -1710,7 +1698,7 @@ impl Menus {
             }
         }
         if let Some((width, layers)) = picked {
-            self.preview_width = Some(width);
+            self.preview_size = Some(width.into());
             self.editor_layer = layers.first().copied();
             self.editor_group = layers;
         }
@@ -2419,6 +2407,14 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
         if ui.button("Choose…").clicked() {
             actions.push(Action::ChooseDump);
         }
+        if settings.dump.is_some()
+            && ui
+                .button("Export for Android…")
+                .on_hover_text("Compile an Android ARM64 .so from your dump to import into the Android app.")
+                .clicked()
+        {
+            actions.push(Action::ExportAndroid);
+        }
     });
     ui.checkbox(&mut settings.recompile_on_startup, "Automatically recompile on startup")
         .on_hover_text("When off, startup uses a compatible build or opens the Setup Screen, where you can recompile manually.");
@@ -2743,11 +2739,11 @@ impl Menus {
     }
 
     /// asks whether to download a compiler, since there's none to recompile w/, or only a slower one
-    pub fn compiler_offer(&mut self, ctx: &egui::Context) -> Option<Action> {
-        let (games, instead) = self.compiler_offer.clone()?;
+    pub fn compiler_offer(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {
+        let Some((games, instead)) = self.compiler_offer.clone() else { return Vec::new() };
         let compiler = crate::compiler::download_name();
         let size = crate::compiler::download_size().map_or_else(String::new, |size| format!(" ({} MB download)", size / 1_000_000));
-        let mut action = None;
+        let mut actions = Vec::new();
         egui::Window::new("Recompile")
             .collapsible(false)
             .resizable(false)
@@ -2761,15 +2757,22 @@ impl Menus {
                         "UprisingHack can download {compiler}{size} into its own tools folder to recompile the game."
                     )),
                 };
+                if ui
+                    .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
+                    .on_hover_text("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.")
+                    .changed()
+                {
+                    actions.push(Action::Settings);
+                }
                 ui.horizontal(|ui| {
                     let download = if instead.is_some() { format!("Download {compiler} and recompile") } else { "Download it and recompile".to_owned() };
                     if ui.button(download).clicked() {
-                        action = Some(Action::DownloadCompiler(games.clone()));
+                        actions.push(Action::DownloadCompiler(games.clone()));
                         self.compiler_offer = None;
                     }
                     if let Some(found) = &instead {
                         if ui.button(format!("Use {found}")).clicked() {
-                            action = Some(Action::KeepCompiler(games));
+                            actions.push(Action::KeepCompiler(games));
                             self.compiler_offer = None;
                         }
                     }
@@ -2777,6 +2780,71 @@ impl Menus {
                         self.compiler_offer = None;
                     }
                 });
+            });
+        actions
+    }
+
+    /// shows live progress while exporting an Android ARM64 `.so`
+    pub fn android_export(
+        &mut self,
+        ctx: &egui::Context,
+        job: Option<&crate::recompile::AndroidExportJob>,
+    ) -> Option<Action> {
+        let job = job?;
+        let stage = job.stage();
+        let elapsed = job.elapsed().as_secs();
+        let mut action = None;
+        egui::Window::new("Export for Android")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(360.0);
+                match &stage {
+                    crate::recompile::AndroidExportStage::Done(path) => {
+                        ui.label("Android ARM64 library exported.");
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(path.display().to_string()).monospace());
+                        ui.add_space(6.0);
+                        ui.label("Copy this .so file to your phone and tap \"Import compiled code (.so)\" in the Android app.");
+                        ui.add_space(8.0);
+                        if ui.button("OK").clicked() {
+                            action = Some(Action::CloseAndroidExport);
+                        }
+                    }
+                    crate::recompile::AndroidExportStage::Failed(error) => {
+                        ui.label(RichText::new("Android export failed").strong().color(look::PROBLEM));
+                        ui.add_space(4.0);
+                        ui.label(error.as_str());
+                        ui.add_space(8.0);
+                        if ui.button("OK").clicked() {
+                            action = Some(Action::CloseAndroidExport);
+                        }
+                    }
+                    _ => {
+                        let text = match &stage {
+                            crate::recompile::AndroidExportStage::Downloading(f) => {
+                                format!("Downloading compiler, {:.0}%", f * 100.0)
+                            }
+                            crate::recompile::AndroidExportStage::Generating(desc) => {
+                                format!("Finding the game's code ({desc})")
+                            }
+                            crate::recompile::AndroidExportStage::Compiling { done, total } => {
+                                format!("Compiling {done} of {total}")
+                            }
+                            crate::recompile::AndroidExportStage::Linking => {
+                                "Linking Android ARM64 library".to_owned()
+                            }
+                            _ => String::new(),
+                        };
+                        let label = format!("{text} · {}:{:02}", elapsed / 60, elapsed % 60);
+                        look::progress(ui, stage.fraction(), &label);
+                        ui.add_space(8.0);
+                        if ui.button("Cancel").clicked() {
+                            action = Some(Action::CancelAndroidExport);
+                        }
+                    }
+                }
             });
         action
     }

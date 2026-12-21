@@ -141,7 +141,7 @@ pub struct GlPresenter {
     window: (u32, u32),
     arrangement: ScreenLayout,
     orientation: ScreenOrientation,
-    top_width: f32,
+    top_size: super::TopSize,
     filter: ScreenFilter,
     integer: bool,
     stereo: Stereo,
@@ -210,7 +210,7 @@ impl GlPresenter {
             window,
             arrangement: ScreenLayout::default(),
             orientation: ScreenOrientation::default(),
-            top_width: super::TOP_WIDTH,
+            top_size: super::TopSize::NATIVE,
             filter: ScreenFilter::default(),
             integer: false,
             stereo: Stereo::default(),
@@ -342,7 +342,7 @@ impl Presenter for GlPresenter {
             gl.bind_vertex_array(Some(self.vertex_array));
         }
 
-        for (viewport, shown) in place(self.window.0, self.window.1, self.arrangement, self.orientation, self.top_width, self.integer, self.stereo, has_right) {
+        for (viewport, shown) in place(self.window.0, self.window.1, self.arrangement, self.orientation, self.top_size, self.integer, self.stereo, has_right) {
             match shown {
                 Shown::Top if !top.is_empty() => self.draw_screen(0, viewport),
                 Shown::Bottom if !bottom.is_empty() => self.draw_screen(1, viewport),
@@ -371,8 +371,8 @@ impl Presenter for GlPresenter {
         self.orientation = orientation;
     }
 
-    fn set_top_width(&mut self, width: f32) {
-        self.top_width = width;
+    fn set_top_size(&mut self, size: super::TopSize) {
+        self.top_size = size;
     }
 
     fn set_scaling(&mut self, filter: ScreenFilter, integer: bool) {

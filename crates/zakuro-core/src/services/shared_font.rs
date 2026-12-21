@@ -45,9 +45,23 @@ const DIRECT_RUN: usize = 16;
 const GLYPH_SCALE: u16 = 3;
 const CHARACTER_WIDTH: u8 = 21;
 
-/// the host's font at this many pixels an em, w/ its baseline on this row of the cell, leaving room below for descenders
-const EM: f32 = 22.0;
-const HOST_BASELINE: u8 = 20;
+/// how a font goes in the cells: at em pixels an em, w/ its baseline on that row of the cell, leaving room below for descenders
+#[derive(Clone, Copy)]
+struct Fit {
+    em: f32,
+    baseline: u8,
+}
+
+/// the host's fonts
+#[cfg(not(any(target_os = "android", feature = "bundled-font")))]
+const HOST_FIT: Fit = Fit { em: 22.0, baseline: 20 };
+/// the bundled font, whose descenders and accented capitals reach further, and the host's font next to it
+#[cfg(any(target_os = "android", feature = "bundled-font", test))]
+const BUNDLED_FIT: Fit = Fit { em: 20.0, baseline: 19 };
+#[cfg(any(target_os = "android", feature = "bundled-font"))]
+const FIT: Fit = BUNDLED_FIT;
+#[cfg(not(any(target_os = "android", feature = "bundled-font")))]
+const FIT: Fit = HOST_FIT;
 
 /// one char, its image in its cell and how wide it is
 #[derive(Clone)]
@@ -96,7 +110,7 @@ pub fn redraw(memory: &mut crate::memory::Memory, base: u32, paddr: u32, prompts
 /// so the game keeps its metrics and its pointers when it loads a state.
 pub(super) fn outline_sheets(base: u32, native: Vec<u8>) -> Option<Box<FontSheets>> {
     let face = host_face()?;
-    let font = host_font()?;
+    let fonts = host_fonts();
     let mut glyphs: Vec<_> = face.glyphs.iter().map(|glyph| (glyph.code, Some(glyph)))
         .chain(prompts::codes().map(|code| (code, None))).collect();
     glyphs.sort_unstable_by_key(|&(code, _)| code);
@@ -123,27 +137,29 @@ pub(super) fn outline_sheets(base: u32, native: Vec<u8>) -> Option<Box<FontSheet
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         ("shared font outlines", sheet, bytes).hash(&mut hash);
-        let (glyphs, native, font) = (glyphs.clone(), native.clone(), font.clone());
+        let (glyphs, native, fonts) = (glyphs.clone(), native.clone(), fonts.clone());
         Some(Material::generated(hash.finish(), width * OUTLINE_SCALE, height * OUTLINE_SCALE, move || {
             let glyphs = &glyphs[first..(first + CELLS_PER_SHEET).min(glyphs.len())];
-            outline_sheet(&font, glyphs, &native[range.clone()])
+            outline_sheet(&fonts, FIT, glyphs, &native[range.clone()])
         }))
     }))
 }
 
-fn outline_sheet(font: &ab_glyph::FontRef<'_>, glyphs: &[(u16, Option<&Glyph>)], native: &[u8]) -> Vec<u8> {
+fn outline_sheet(fonts: &[ab_glyph::FontRef<'_>], fit: Fit, glyphs: &[(u16, Option<&Glyph>)], native: &[u8]) -> Vec<u8> {
     use ab_glyph::{point, Font, PxScale};
     let scale = OUTLINE_SCALE as usize;
     let width = SHEET_WIDTH as usize * scale;
     let mut rgba = vec![0; width * SHEET_HEIGHT as usize * scale * 4];
-    let per_unit = EM * OUTLINE_SCALE as f32 / font.units_per_em().expect("the stand-in font has units per em");
-    let size = PxScale::from(font.height_unscaled() * per_unit);
     for (cell, &(code, glyph)) in glyphs.iter().enumerate() {
         let [cell_x, cell_y] = cell_origin(cell as u16).map(usize::from);
         let alpha_at = |x: usize, y: usize| ((cell_y * scale + y) * width + cell_x * scale + x) * 4 + 3;
         let outline = glyph.and_then(|glyph| {
-            let id = font.glyph_id(char::from_u32(u32::from(code))?);
-            let origin = point(-f32::from(glyph.left) * OUTLINE_SCALE as f32, f32::from(HOST_BASELINE) * OUTLINE_SCALE as f32);
+            let character = char::from_u32(u32::from(code))?;
+            // the font rasterize took it from, the first that has it
+            let (font, id) = fonts.iter().map(|font| (font, font.glyph_id(character))).find(|(_, id)| id.0 != 0)?;
+            let per_unit = fit.em * OUTLINE_SCALE as f32 / font.units_per_em()?;
+            let size = PxScale::from(font.height_unscaled() * per_unit);
+            let origin = point(-f32::from(glyph.left) * OUTLINE_SCALE as f32, f32::from(fit.baseline) * OUTLINE_SCALE as f32);
             Some((font.outline_glyph(id.with_scale_and_position(size, origin))?, usize::from(glyph.width) * scale))
         });
         if let Some((outline, glyph_width)) = outline {
@@ -425,9 +441,11 @@ fn characters() -> Vec<char> {
 fn host_face() -> Option<&'static Face> {
     static FACE: std::sync::OnceLock<Option<Face>> = std::sync::OnceLock::new();
     FACE.get_or_init(|| {
-        let (path, data) = host_font_file()?;
-        let face = rasterize(data)?;
-        log::info!("the shared font's stand-in draws {} characters from {}", face.glyphs.len(), path.display());
+        let face = host_font_files().iter().filter_map(|(path, data)| {
+            let face = rasterize(data, FIT)?;
+            log::info!("the shared font's stand-in has {} characters in {}", face.glyphs.len(), path.display());
+            Some(face)
+        }).reduce(fill)?;
         Some(face)
     })
     .as_ref()
@@ -437,16 +455,29 @@ fn host_face() -> Option<&'static Face> {
 /// where its glyphs are not good enough for the rest of the font either.
 pub(crate) fn host_font() -> Option<ab_glyph::FontRef<'static>> {
     host_face()?;
-    ab_glyph::FontRef::try_from_slice_and_index(&host_font_file()?.1, 0).ok()
+    host_fonts().into_iter().next()
 }
 
-/// glyphs for the characters a font has, at EM pixels an em.
-fn rasterize(data: &[u8]) -> Option<Face> {
+/// the fonts the stand-in's glyphs come from, the first with a character draws it.
+fn host_fonts() -> Vec<ab_glyph::FontRef<'static>> {
+    host_font_files().iter().filter_map(|(_, data)| ab_glyph::FontRef::try_from_slice_and_index(data, 0).ok()).collect()
+}
+
+/// face, w/ the characters it lacks from other.
+fn fill(mut face: Face, other: Face) -> Face {
+    let has: std::collections::HashSet<u16> = face.glyphs.iter().map(|glyph| glyph.code).collect();
+    face.glyphs.extend(other.glyphs.into_iter().filter(|glyph| !has.contains(&glyph.code)));
+    face.glyphs.sort_unstable_by_key(|glyph| glyph.code);
+    face
+}
+
+/// glyphs for the characters a font has, sized as fit says.
+fn rasterize(data: &[u8], fit: Fit) -> Option<Face> {
     use ab_glyph::{point, Font, FontRef, PxScale};
     use rayon::prelude::*;
 
     let font = FontRef::try_from_slice_and_index(data, 0).ok()?;
-    let per_unit = EM / font.units_per_em()?;
+    let per_unit = fit.em / font.units_per_em()?;
     let scale = PxScale::from(font.height_unscaled() * per_unit);
     let (width, height) = (CELL_WIDTH as usize, CELL_HEIGHT as usize);
     let glyphs: Vec<Glyph> = characters()
@@ -460,7 +491,7 @@ fn rasterize(data: &[u8]) -> Option<Face> {
             let advance = (font.h_advance_unscaled(id) * per_unit).round().clamp(0.0, 255.0) as u8;
             let mut alpha = vec![0u8; width * height].into_boxed_slice();
             let (mut left, mut drawn) = (0, 0);
-            if let Some(outline) = font.outline_glyph(id.with_scale_and_position(scale, point(0.0, HOST_BASELINE as f32))) {
+            if let Some(outline) = font.outline_glyph(id.with_scale_and_position(scale, point(0.0, fit.baseline as f32))) {
                 let bounds = outline.px_bounds();
                 left = bounds.min.x.clamp(-128.0, 127.0) as i8;
                 drawn = (bounds.max.x - bounds.min.x).clamp(0.0, CELL_WIDTH as f32) as u8;
@@ -480,14 +511,26 @@ fn rasterize(data: &[u8]) -> Option<Face> {
         return None;
     }
     let advance = (font.h_advance_unscaled(font.glyph_id('\u{3042}')) * per_unit).round().clamp(0.0, 255.0) as u8;
-    Some(Face { glyphs, baseline: HOST_BASELINE, advance })
+    Some(Face { glyphs, baseline: fit.baseline, advance })
 }
 
-/// the first font for Japanese the host has, and where it is, read once.
-fn host_font_file() -> Option<&'static (std::path::PathBuf, Vec<u8>)> {
-    static FILE: std::sync::LazyLock<Option<(std::path::PathBuf, Vec<u8>)>> =
-        std::sync::LazyLock::new(|| font_candidates().into_iter().find_map(|path| Some((path.clone(), std::fs::read(&path).ok()?))));
-    FILE.as_ref()
+/// M PLUS 1p, under the SIL Open Font License (kiu/fonts), closer to the
+/// console's font than Android's own, which fills in the kanji it lacks
+#[cfg(any(target_os = "android", feature = "bundled-font", test))]
+const BUNDLED: (&str, &[u8]) = ("MPLUS1p-Medium.ttf", include_bytes!("../../../../kiu/fonts/MPLUS1p-Medium.ttf"));
+
+type FontFile = (std::path::PathBuf, std::borrow::Cow<'static, [u8]>);
+
+/// on Android the bundled font, then the first font for Japanese the host has, and where they are, read once.
+fn host_font_files() -> &'static [FontFile] {
+    static FILES: std::sync::LazyLock<Vec<FontFile>> = std::sync::LazyLock::new(|| {
+        let mut files: Vec<FontFile> = Vec::new();
+        #[cfg(any(target_os = "android", feature = "bundled-font"))]
+        files.push((BUNDLED.0.into(), BUNDLED.1.into()));
+        files.extend(font_candidates().into_iter().find_map(|path| Some((path.clone(), std::fs::read(&path).ok()?.into()))));
+        files
+    });
+    &FILES
 }
 
 /// where Windows keeps its Japanese fonts
@@ -506,8 +549,17 @@ fn font_candidates() -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// where Android keeps Noto's Japanese fonts, the variable one on newer releases
+#[cfg(target_os = "android")]
+fn font_candidates() -> Vec<std::path::PathBuf> {
+    ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSerifCJK-Regular.ttc", "/system/fonts/DroidSansFallbackFull.ttf", "/system/fonts/DroidSansJapanese.ttf"]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect()
+}
+
 /// where Linux distros put Noto's Japanese fonts, the medium weight closest to the console's, or else whatever fontconfig picks
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn font_candidates() -> Vec<std::path::PathBuf> {
     let folders = ["/usr/share/fonts/noto-cjk", "/usr/share/fonts/opentype/noto", "/usr/share/fonts/google-noto-cjk", "/usr/share/fonts/noto"];
     let mut paths: Vec<std::path::PathBuf> = ["NotoSansCJK-Medium.ttc", "NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc"]
@@ -795,6 +847,53 @@ mod tests {
         assert!(glyph_of(&font, ' ' as u16).is_some());
     }
 
+    /// the bundled font's letters keep their descenders and accents, less a
+    /// sliver of a pixel.
+    #[test]
+    fn the_bundled_font_fits_the_cells() {
+        use ab_glyph::Font;
+        let font = ab_glyph::FontRef::try_from_slice(BUNDLED.1).expect("the bundled font parses");
+        let per_unit = BUNDLED_FIT.em / font.units_per_em().unwrap();
+        let baseline = f32::from(BUNDLED_FIT.baseline);
+        for character in ('!'..='~').chain("ÀÁÂÃÄÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜßàáâãäçèéêëìíîïñòóôõöùúûü¿¡".chars()) {
+            let outline = font.outline(font.glyph_id(character)).expect("an outline").bounds;
+            let (top, bottom) = (baseline - outline.min.y.max(outline.max.y) * per_unit, baseline - outline.min.y.min(outline.max.y) * per_unit);
+            assert!(top > -0.75 && bottom < f32::from(CELL_HEIGHT) + 0.25, "{character}: rows {top} to {bottom}");
+        }
+    }
+
+    /// Android's stand-in: the bundled font's letters, the host's for the
+    /// kanji it lacks, in the native sheets and the outlines alike.
+    #[test]
+    fn the_host_font_fills_in_what_the_bundled_one_lacks() {
+        use ab_glyph::Font;
+        let bundled = ab_glyph::FontRef::try_from_slice(BUNDLED.1).expect("the bundled font parses");
+        let own = rasterize(BUNDLED.1, BUNDLED_FIT).expect("the bundled font has Japanese");
+        for glyph in own.glyphs.iter().filter(|glyph| glyph.code < 0x180) {
+            let blank = glyph.alpha.iter().all(|&alpha| alpha == 0);
+            assert!(!blank || matches!(glyph.code, 0x20 | 0xA0 | 0xAD), "U+{:04X} is blank", glyph.code);
+        }
+        let Some((_, data)) = host_font_files().first() else {
+            eprintln!("no font for Japanese on this host");
+            return;
+        };
+        let host = ab_glyph::FontRef::try_from_slice_and_index(data, 0).expect("the host font parses");
+        let count = own.glyphs.len();
+        let face = fill(own, rasterize(data, BUNDLED_FIT).expect("the host font has Japanese"));
+        assert!(face.glyphs.len() > count);
+        assert!(face.glyphs.windows(2).all(|pair| pair[0].code < pair[1].code), "sorted, one glyph a character");
+        let font = write(BASE, &face, &symbols(&Prompts::default(), Some(bundled.clone())));
+        assert!(font.len() as u32 <= BLOCK_LIMIT, "0x{:X} bytes", font.len());
+
+        let kanji = face.glyphs.iter().find(|glyph| (0x4E00..0xA000).contains(&glyph.code)
+            && bundled.glyph_id(char::from_u32(glyph.code.into()).unwrap()).0 == 0).expect("a kanji only the host has");
+        let mut native = vec![0; SHEET_SIZE as usize];
+        draw_glyph(&mut native, 0, kanji);
+        let glyphs = [(kanji.code, Some(kanji))];
+        let both = outline_sheet(&[bundled, host.clone()], BUNDLED_FIT, &glyphs, &native);
+        assert!(both == outline_sheet(&[host], BUNDLED_FIT, &glyphs, &native), "the host's outline, not the bundled font's box");
+    }
+
     #[test]
     fn the_outline_sheet_refines_letters_and_keeps_the_binding_symbols() {
         let (Some(face), Some(font)) = (host_face(), host_font()) else { return };
@@ -803,7 +902,7 @@ mod tests {
         let mut native = vec![0; SHEET_SIZE as usize];
         draw_glyph(&mut native, 0, letter);
         draw_glyph(&mut native, 1, button);
-        let rgba = outline_sheet(&font, &[(letter.code, Some(letter)), (button.code, None)], &native);
+        let rgba = outline_sheet(&[font], FIT, &[(letter.code, Some(letter)), (button.code, None)], &native);
         let scale = OUTLINE_SCALE as usize;
         let width = SHEET_WIDTH as usize * scale;
         let alpha = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];

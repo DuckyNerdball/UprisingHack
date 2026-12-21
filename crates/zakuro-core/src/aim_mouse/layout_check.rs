@@ -4,9 +4,8 @@
 
 use super::layer_rule::{LayerRule, Role, ScaleMode, Horizontal, Vertical, DESIGN_HEIGHT};
 
-/// the named Preview Widths: 4:3, 5:3, 16:9, 21:9 and 32:9 at a height of 240.
-pub const NAMED_WIDTHS: [(&str, f32); 5] = [
-    ("4:3", 320.0),
+/// Named previews that keep the original height.
+pub const NAMED_WIDTHS: [(&str, f32); 4] = [
     ("5:3", 400.0),
     ("16:9", 240.0 * 16.0 / 9.0),
     ("21:9", 560.0),

@@ -1,0 +1,81 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+def ndk = providers.environmentVariable('ANDROID_NDK_HOME')
+def dump = providers.gradleProperty('localDump')
+def emulator = providers.gradleProperty('emulatorPreview').isPresent()
+// Private ARM64 builds bundle Mesa Turnip for Adreno GPUs, with the stock driver as fallback.
+def turnip = !emulator && dump.present && !providers.gradleProperty('noTurnip').isPresent()
+def generatedDir = emulator ? 'build/recompile' : 'build/recompile-arm64'
+android {
+    ndkPath ndk.get()
+    ndkVersion '28.2.13676358'
+    namespace 'io.github.patricksmill.uprising'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        minSdk 26
+        manifestPlaceholders = [appClass: 'io.github.patricksmill.uprising.TurnipApp',
+                                appLabel: dump.present ? 'UprisingHack' : 'UprisingHack Core Probe']
+        targetSdk 35
+        versionCode 39
+        versionName '0.39'
+        if (emulator) applicationIdSuffix '.preview'
+        if (dump.present) {
+            if (!emulator) applicationIdSuffix '.local'
+            versionNameSuffix '-local'
+        }
+    }
+    sourceSets.main.jniLibs.srcDirs = emulator ? ['build/previewJni'] : ['build/rustJni', 'build/sampleJni']
+    if (dump.present) sourceSets.main.jniLibs.srcDir 'build/localJni'
+    if (turnip) {
+        sourceSets.main.jniLibs.srcDir 'build/turnipDriverJni'
+        // libadrenotools loads the driver from the extracted native library directory.
+        packaging.jniLibs.useLegacyPackaging = true
+        packaging.jniLibs.keepDebugSymbols += ['**/libvulkan_freedreno.so']
+    }
+}
+
+if (dump.present) {
+    tasks.register('compileLocal', Exec) {
+        if (emulator) environment 'UPRISING_X86_PREVIEW', '1'
+        else environment.remove('UPRISING_X86_PREVIEW')
+        commandLine 'cargo', 'run', '--locked', '--package', 'uprising-android',
+                '--example', 'recompile', '--', file(dump.get()).absolutePath
+    }
+    tasks.register('packageLocal', Sync) {
+        dependsOn 'compileLocal'
+        from "$generatedDir/libuprising_code.so"
+        into 'build/localJni'
+        eachFile { it.path = (emulator ? 'x86_64/' : 'arm64-v8a/') + it.name }
+    }
+}
+tasks.register('buildRust', Exec) {
+    workingDir rootDir
+    environment 'ANDROID_NDK_HOME', ndk.get()
+    if (dump.present) dependsOn 'packageLocal'
+    doFirst {
+        environment 'UPRISING_DUMP_HASH', dump.present ? file("$generatedDir/dump.sha256").text.trim() : ''
+    }
+    commandLine 'cargo', 'ndk', '-t', (emulator ? 'x86_64' : 'arm64-v8a'), '--platform', '26', '-o', (emulator ? 'build/previewJni' : 'build/rustJni'),
+            'build', '--locked', '--release', '--package', 'uprising-android'
+}
+tasks.register('compileSample', Exec) {
+    commandLine 'cargo', 'run', '--locked', '--package', 'uprising-android', '--example', 'recompile'
+}
+tasks.register('packageSample', Copy) {
+    dependsOn 'compileSample'
+    from 'build/sample/libuprising_sample.so'
+    into 'build/sampleJni/arm64-v8a'
+}
+tasks.register('prepareTurnip', Exec) {
+    onlyIf { !file('build/turnipDriverJni/arm64-v8a/libvulkan_freedreno.so').exists() }
+    commandLine 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file('turnip/prepare.ps1').absolutePath
+}
+tasks.named('preBuild').configure {
+    dependsOn 'buildRust'
+    if (turnip) dependsOn 'prepareTurnip'
+    if (dump.present) dependsOn 'packageLocal'
+    if (!emulator) dependsOn 'packageSample'
+}

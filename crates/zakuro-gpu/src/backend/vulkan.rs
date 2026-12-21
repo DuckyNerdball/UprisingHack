@@ -128,7 +128,7 @@ pub struct VulkanPresenter {
     window: (u32, u32),
     arrangement: ScreenLayout,
     orientation: ScreenOrientation,
-    top_width: f32,
+    top_size: super::TopSize,
     filter: ScreenFilter,
     integer: bool,
     stereo: Stereo,
@@ -409,7 +409,7 @@ impl VulkanPresenter {
             window: size,
             arrangement: ScreenLayout::default(),
             orientation: ScreenOrientation::default(),
-            top_width: super::TOP_WIDTH,
+            top_size: super::TopSize::NATIVE,
             filter: ScreenFilter::default(),
             integer: false,
             stereo: Stereo::default(),
@@ -428,7 +428,11 @@ impl VulkanPresenter {
         .map_err(vk_fail("querying surface capabilities"))?;
 
         // a current extent of u32::MAX means the surface takes its size from the swapchain, not the other way round
-        let extent = if capabilities.current_extent.width == u32::MAX {
+        // Android reports the panel's natural extent on some rotated surfaces.
+        // Draw in SurfaceView coordinates and let the compositor rotate the image.
+        let compositor_rotation = cfg!(target_os = "android")
+            && capabilities.supported_transforms.contains(vk::SurfaceTransformFlagsKHR::IDENTITY);
+        let extent = if capabilities.current_extent.width == u32::MAX || compositor_rotation {
             vk::Extent2D {
                 width: self.window.0.clamp(
                     capabilities.min_image_extent.width,
@@ -502,7 +506,11 @@ impl VulkanPresenter {
             .image_array_layers(1)
             .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .pre_transform(capabilities.current_transform)
+            .pre_transform(if compositor_rotation {
+                vk::SurfaceTransformFlagsKHR::IDENTITY
+            } else {
+                capabilities.current_transform
+            })
             .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
             .present_mode(present_mode)
             .clipped(true)
@@ -607,6 +615,52 @@ impl VulkanPresenter {
     }
 
     /// the device, for the renderer to draw on, when it can share it
+    #[cfg(target_os = "android")]
+    pub fn android_device_info(&self) -> String {
+        crate::instance::android_device(&self.instance, self.physical_device)
+    }
+
+    /// lets go of the window, which Android takes back when the app goes to
+    /// the background: the swapchain and surface go, the device and the
+    /// screens stay, and nothing is presented till `attach`
+    #[cfg(target_os = "android")]
+    pub fn detach(&mut self) {
+        unsafe {
+            let _ = self.device.device_wait_idle();
+            self.destroy_swapchain_resources();
+            if self.swapchain != vk::SwapchainKHR::null() {
+                self.swapchain_device.destroy_swapchain(self.swapchain, None);
+                self.swapchain = vk::SwapchainKHR::null();
+            }
+            if self.surface != vk::SurfaceKHR::null() {
+                self.surface_instance.destroy_surface(self.surface, None);
+                self.surface = vk::SurfaceKHR::null();
+            }
+        }
+    }
+
+    /// presents to a new window after `detach`, on the same device, so the
+    /// renderer's images still show straight from it
+    #[cfg(target_os = "android")]
+    pub fn attach(&mut self, window: &(impl HasDisplayHandle + HasWindowHandle), size: (u32, u32)) -> Result<(), PresentError> {
+        let display = window.display_handle().map_err(|e| fail(format!("no display handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| fail(format!("no window handle: {e}")))?;
+        let surface = unsafe { ash_window::create_surface(&self._entry, &self.instance, display.as_raw(), handle.as_raw(), None) }
+            .map_err(vk_fail("creating the surface"))?;
+        let supported = unsafe {
+            self.surface_instance.get_physical_device_surface_support(self.physical_device, self.queue_family, surface)
+        }
+        .unwrap_or(false);
+        if !supported {
+            unsafe { self.surface_instance.destroy_surface(surface, None) };
+            return Err(fail("the new window can't be presented to".to_owned()));
+        }
+        self.surface = surface;
+        self.window = (size.0.max(1), size.1.max(1));
+        self.stale = true;
+        Ok(())
+    }
+
     pub fn shared_device(&self) -> Option<Arc<SharedDevice>> {
         self.shared.clone()
     }
@@ -787,7 +841,7 @@ impl VulkanPresenter {
                     Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom]))
                 }
             };
-            let places = place(self.extent.width, self.extent.height, self.arrangement, self.orientation, self.top_width, self.integer, self.stereo, right);
+            let places = place(self.extent.width, self.extent.height, self.arrangement, self.orientation, self.top_size, self.integer, self.stereo, right);
             for (viewport, shown) in places {
                 let index = match shown {
                     Shown::Top | Shown::Both => 0,
@@ -948,6 +1002,10 @@ impl Presenter for VulkanPresenter {
         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
 
         match result {
+            // Android can report SUBOPTIMAL on every rotated frame with
+            // compositor rotation. SurfaceHolder drives resize there. A real
+            // OUT_OF_DATE still invalidates the swapchain on either call.
+            Ok(_) if cfg!(target_os = "android") => Ok(()),
             Ok(false) if !suboptimal => Ok(()),
             Ok(_) => {
                 self.stale = true;
@@ -974,8 +1032,8 @@ impl Presenter for VulkanPresenter {
         self.orientation = orientation;
     }
 
-    fn set_top_width(&mut self, width: f32) {
-        self.top_width = width;
+    fn set_top_size(&mut self, size: super::TopSize) {
+        self.top_size = size;
     }
 
     fn set_scaling(&mut self, filter: ScreenFilter, integer: bool) {
@@ -1027,7 +1085,9 @@ impl Drop for VulkanPresenter {
             if self.shared.is_none() {
                 self.device.destroy_device(None);
             }
-            self.surface_instance.destroy_surface(self.surface, None);
+            if self.surface != vk::SurfaceKHR::null() {
+                self.surface_instance.destroy_surface(self.surface, None);
+            }
             if self.shared.is_none() {
                 self.instance.destroy_instance(None);
             }

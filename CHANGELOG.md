@@ -12,6 +12,21 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- The 4:3 top screen extends the view above and below the original picture. Chapter Select keeps the artwork and records together above the scrolling list.
+
+- The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.
+- Private Android builds can run recompiled code for the exact dump used to build them.
+- Android previews play stereo game audio and remember the Game sound setting.
+- Android adds gamepad support, touch controls, optional phone gyro aiming and saved button and stick settings.
+- Android follows phone rotation during play and shows both panels side by side in landscape when both are enabled.
+- Android skips hidden panel transfers, avoids repeated Vulkan surface rebuilds after rotation and adds a performance overlay and 1× to 3× rendering options.
+- Vulkan 3D now supports GPUs without hardware depth clamping. Android shows why it switched to software 3D.
+- A separate Android ARM64 test build can load Mesa Turnip for Adreno devices without changing the system driver.
+- Android adds widescreen choices, the PC single-screen menu layout, variable frame rates up to 120 FPS and a vertical gyro inversion switch that defaults on.
+- Android automatically sends the top screen to a connected presentation display. On one display, choose the single-screen layout or stack both screens.
+- Android draws the game's system text in the bundled M PLUS 1p font, closer to the console's, with the phone's own font for rarer kanji.
+- Android can display both screens directly through Vulkan. Vulkan 1.3 devices without push descriptors can also use the 3D renderer. Sound and controls are still pending.
+
 - **Debug window** for testing, on F7 once **Developer tools** is on in Settings → Sound & interface: warp to any part of any chapter (Air, Land, boss), invincibility, full health and setting hearts. It also lets the Fiend's Cauldron start any chapter. (#142)
 - More settings in Solo **Pause → Options**: Controls splits into **Behavior** (Motion Control, Flick to Dash, Walk by Default) and **Camera** (Reticle/Camera and mouse, stick and gyro inversion); HUD has Wi-Fi Icon, Autosave Icon and Show FPS; a new **System** page has Dual Screen, Integer Scale and Mute. Behavior and Camera slide in and out like Controls. (#146)
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
@@ -29,6 +44,9 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Hidden Options now has its own button placement and mouse target in Options > Other.
+
+- Hades now appears after Continue in Chapter 25 at high refresh rates.
 - A stationary mouse no longer pulls the highlight away from keyboard or controller navigation in Options.
 
 - Dual Screen Mode now shows the new **Options → Controls** buttons and scrolling settings lists on the lower screen.
