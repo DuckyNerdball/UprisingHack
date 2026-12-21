@@ -4160,6 +4160,10 @@ impl App {
         }
         // the time it took isn't the game's to make up
         self.next_frame = Instant::now();
+        self.next_host = self.next_frame;
+        self.last_vblank = self.next_frame;
+        self.variable_carry = 0.0;
+        self.repeats_left = 0;
     }
 
     /// loads the running game's state from the slot chosen
@@ -4195,6 +4199,10 @@ impl App {
             Err(error) => self.menus.message = Some(error),
         }
         self.next_frame = Instant::now();
+        self.next_host = self.next_frame;
+        self.last_vblank = self.next_frame;
+        self.variable_carry = 0.0;
+        self.repeats_left = 0;
     }
 
     /// the file of the running game's cheats
