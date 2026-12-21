@@ -15,6 +15,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Debug window** for testing, on F7 once **Developer tools** is on in Settings → Sound & interface: warp to any part of any chapter (Air, Land, boss), invincibility, full health and setting hearts. It also lets the Fiend's Cauldron start any chapter. (#142)
 - **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
 
+- In **Options → Controls**, Up and Down now include Back and skip hidden settings.
 - **HUD and System in Options → Controls**: two new buttons beside More Controls, each opening its own list. HUD has the battle displays, Wi-Fi Icon, Autosave Display and Show FPS; System has Dual Screen, Integer Scale and Mute. More Controls now also has Flick to Dash, Walk by Default and inversion for the mouse, stick and gyro. The buttons and the new rows need a USA or European game in English; other languages keep one More Controls list.
 
 ### Changed
@@ -26,6 +27,10 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Save states now record the expanded memory layout while continuing to load older save states cleanly. (#140)
 
 ### Fixed
+
+- A stationary mouse no longer pulls the highlight away from keyboard or controller navigation in Options.
+
+- Dual Screen Mode now shows the new **Options → Controls** buttons and scrolling settings lists on the lower screen.
 
 - Fixed garbled row labels in Solo Pause → Options / HUD on the first visit when opening a sub-page overwrote custom title boxes in the native font atlas. (#140)
 - Fixed emulator memory-mapping edge cases and shared-memory leaks that could cause crashes or gradual memory exhaustion over long sessions. (#140)

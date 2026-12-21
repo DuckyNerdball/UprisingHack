@@ -1542,6 +1542,7 @@ enum Drawing {
     CauldronRing,
     /// A scripted menu part, its camera setup and drawing.
     MenuTop(usize),
+    BottomControls(usize),
     MenuClip(u32),
     /// the Fiend's Cauldron's cursor, lit where the mouse went as an arrow
     /// key would: set, then moved.
@@ -1562,6 +1563,7 @@ impl Drawing {
             Drawing::Cauldron(_) => TOP_SCENE_DRAWN,
             Drawing::CauldronRing => TOP_SCENE_3D,
             Drawing::MenuTop(_) => menu_top::FINISHED,
+            Drawing::BottomControls(_) => BOTTOM_SCENE_3D_DRAWN,
             Drawing::CauldronCursor(_) => CAULDRON_CURSOR_KEYS_DONE,
             Drawing::Viewport(place) | Drawing::MenuClip(place) => place,
             Drawing::Menu(_, screen) => ScreenTransform::scripted(screen).update().expect("a Scripted Menu has an update"),
@@ -2133,6 +2135,14 @@ impl AimMouse {
                 }
             }
             return None;
+        }
+        // The first mouse event after pad navigation can be the press
+        // itself. Generated buttons have no native hit box to fall back to.
+        if !was_down && self.menu_hover && self.menu_screen.is_some_and(|(index, _, seen)| index == 5 && frame <= seen + age) {
+            if let (Some(pointer), Some(found)) = (self.pointer, generated_rows::hovered(self)) {
+                self.menu_looked = Some((pointer, frame));
+                self.menu_part = Some(found);
+            }
         }
         if !was_down && self.menu_clickable(frame) {
             self.menu_press = Some(MenuPress {
@@ -2967,6 +2977,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         menu_top::FONT_DRAWN => menu_top::font_done(system),
         TOP_SCENE_DRAWN => top_screen_cauldron(system),
         BOTTOM_SCENE_DRAW => {
+            if matches!(drawing(system), Some(Drawing::BottomControls(_))) { return; }
             if !matches!(drawing(system), Some(Drawing::Cauldron(_) | Drawing::CauldronRing | Drawing::MenuTop(_))) {
                 let scene = system.cpu.regs[0];
                 let frame = system.frames;
@@ -2977,9 +2988,11 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                         aim_mouse.cauldron_text.clear();
                     }
                 }
+                menu_top::begin_bottom_controls(system, scene);
             }
         }
         BOTTOM_SCENE_3D_DRAWN => {
+            if menu_top::draw_bottom_controls(system) { return; }
             if let Some(aim_mouse) = &mut system.aim_mouse {
                 aim_mouse.cauldron_text_native = false;
             }
@@ -3596,6 +3609,7 @@ fn top_screen_extras(system: &mut System) {
             | Drawing::Cauldron(_)
             | Drawing::CauldronRing
             | Drawing::MenuTop(_)
+            | Drawing::BottomControls(_)
             | Drawing::MenuClip(_)
             | Drawing::CauldronCursor(_)
             | Drawing::Viewport(_)
@@ -4138,8 +4152,11 @@ fn outline_menu(system: &mut System, pc: u32) {
         aim_mouse.menu_click = false;
     }
     aim_mouse.menu_screen = Some((index, object, frame));
+    if matches!(screen.id, Screen::Options | Screen::Controls | Screen::ReticleCamera | Screen::Other | Screen::Volume | Screen::Subtitles) {
+        aim_mouse.options_navigation(system.services.hid.previous);
+    }
     let at = (system.cpu.regs[13] - 0x40) & !7;
-    if screen.id == screen_transform::Screen::Controls && aim_mouse.menus_on_top && aim_mouse.saved.is_none() {
+    if screen.id == screen_transform::Screen::Controls && (aim_mouse.menus_on_top || aim_mouse.bottom_controls_shown(frame)) && aim_mouse.saved.is_none() {
         let calls = generated_rows::submenus::settle(system, object);
         if !calls.is_empty() {
             let aim_mouse = system.aim_mouse.as_mut().unwrap();

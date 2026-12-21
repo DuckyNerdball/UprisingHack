@@ -36,7 +36,9 @@ pub(super) struct MenuTop {
     idols_list: bool,
     /// Fuse Weapons' phase (`FUSE_PHASE`).
     fuse_phase: u32,
-    controls_more: bool,
+    controls_page: ControlsPage,
+    bottom_controls: Option<(u64, u32)>,
+    bottom_hidden: Option<Vec<(u32, Vec<u8>)>>,
     controls_list: ControlsList,
     physics: Option<PhysicsCall>,
     drag_target: Option<(u32, [f32; 2])>,
@@ -219,13 +221,10 @@ impl MenuTop {
         }
         if fuse_dialog_part(part.model) && !part.top && !fuse_dialog(self.fuse_phase) { return false; }
         if fuse_board_part(part.model) && !part.top && fuse_dialog(self.fuse_phase) { return false; }
-        // a generated Row is on its source's page
-        match part.model.map(|model| generated_row(model).map_or(model, |row| row.source)) {
-            Some("MenOptionControlBt0001" | "MenOptionControlBt0002" | "MenOptionControlBt0006") => !self.controls_more,
-            Some("MenOptionControlBt0003" | "MenOptionControlBt0004" | "MenOptionControlBt0005" |
-                "MenOptionControlBt0007" | "MenOptionControlBt0008") => self.controls_more,
-            _ => true,
+        if let Some(model) = part.model.filter(|m| m.starts_with("MenOptionControlBt")) {
+            return self.controls_page.models.contains(&model);
         }
+        true
     }
 
     /// The chapter a Chapter Select Row shows, by part index.
@@ -671,8 +670,6 @@ pub(super) struct GeneratedRow {
     pub model: &'static str,
     /// its body in the menu's json; the game knows the part by its hash
     pub body: &'static str,
-    /// the model of the Row it is copied from, under which it sits natively
-    pub source: &'static str,
     /// that Row's body, and the body natively below it, which pad Up and
     /// Down reach from the copy on the bottom screen
     pub source_body: &'static str,
@@ -681,7 +678,7 @@ pub(super) struct GeneratedRow {
 
 macro_rules! generated_slot {
     ($model:literal, $body:literal) => {
-        GeneratedRow { model: $model, body: $body, source: "MenOptionControlBt0003", source_body: "auto", below_body: "test" }
+        GeneratedRow { model: $model, body: $body, source_body: "auto", below_body: "test" }
     };
 }
 
@@ -703,9 +700,9 @@ pub(super) const GENERATED_ROWS: &[GeneratedRow] = &[
     generated_slot!("MenOptionControlBt0018", "kiurow09"),
     generated_slot!("MenOptionControlBt0019", "kiurow10"),
     generated_slot!("MenOptionControlBt0020", "kiurow11"),
-    GeneratedRow { model: "MenOptionControlBt0021", body: "system", source: "MenOptionControlBt0002",
+    GeneratedRow { model: "MenOptionControlBt0021", body: "system",
         source_body: "touch", below_body: "opt" },
-    GeneratedRow { model: "MenOptionControlBt0022", body: "hud", source: "MenOptionControlBt0002",
+    GeneratedRow { model: "MenOptionControlBt0022", body: "hud",
         source_body: "touch", below_body: "opt" },
 ];
 
@@ -844,32 +841,60 @@ impl ControlsList {
     }
 }
 
-/// The part Up or Down goes to on the Controls Screen, whose generated
-/// parts the game's own graph does not know where the port draws: down the
-/// list shown, then Back, or the Rows' Try It!, and round. None leaves the
-/// step to the game.
-fn controls_step(list: &[u32], end: u32, others: &[u32], from: u32, direction: NavigationDirection) -> Option<u32> {
-    let at = list.iter().position(|&hash| hash == from);
-    match (direction, at) {
-        (NavigationDirection::Up, Some(0)) => Some(end),
-        (NavigationDirection::Up, Some(at)) => Some(list[at - 1]),
-        (NavigationDirection::Down, Some(at)) => Some(list.get(at + 1).copied().unwrap_or(end)),
-        (NavigationDirection::Up, None) if from == end || others.contains(&from) => list.last().copied(),
-        (NavigationDirection::Down, None) if from == end || others.contains(&from) => list.first().copied(),
-        _ => None,
+const TRY_IT: &str = "MenOptionControlBt0005";
+const CONTROLS_BACK: &str = "MenOptionControlBt9999";
+
+/// One ordered page. Only the prefix of setting Rows scrolls.
+#[derive(Default)]
+pub(super) struct ControlsPage {
+    models: Vec<&'static str>,
+    rows: usize,
+    opener: Option<u32>,
+}
+
+impl ControlsPage {
+    fn build(parts: &[Part], menus: &generated_rows::submenus::Submenus, more: bool) -> Self {
+        let visible = |model: &&str| parts.iter().any(|part| part.visible && part.model == Some(*model));
+        let mut page = Self::default();
+        if more {
+            let submenu = menus.submenu();
+            page.opener = Some(name_hash(submenu.button().unwrap_or("opt")));
+            if submenu == generated_rows::submenus::Submenu::MoreControls {
+                page.models.extend(MORE_CONTROLS_ROWS.into_iter().filter(visible));
+            }
+            page.models.extend(menus.models().filter(visible));
+            page.rows = page.models.len();
+            page.models.extend([TRY_IT].into_iter().filter(visible));
+        } else {
+            page.models.extend(CONTROLS_BUTTONS.into_iter().filter(visible));
+        }
+        page.models.extend([CONTROLS_BACK].into_iter().filter(visible));
+        page
+    }
+
+    pub(super) fn first(&self) -> Option<u32> {
+        self.models.first().and_then(|model| button_hash(model))
+    }
+
+    pub(super) fn opener(&self) -> Option<u32> { self.opener }
+
+    fn step(&self, from: u32, direction: NavigationDirection) -> Option<u32> {
+        let from = if from == name_hash("returnAdd") { name_hash("return") } else { from };
+        let len = self.models.len();
+        if len == 0 { return None; }
+        let at = self.models.iter().position(|model| button_hash(model) == Some(from));
+        let next = match direction {
+            NavigationDirection::Up => (at.unwrap_or(0) + len - 1) % len,
+            NavigationDirection::Down => at.map_or(0, |i| (i + 1) % len),
+            _ => return None,
+        };
+        button_hash(self.models[next])
     }
 }
 
 impl MenuTop {
-    fn step_controls(&self, from: u32, direction: NavigationDirection) -> Option<u32> {
-        if self.controls_more {
-            let rows: Vec<u32> = self.controls_list.rows.iter().filter_map(|model| button_hash(model)).collect();
-            return controls_step(&rows, name_hash("test"), &[name_hash("return")], from, direction);
-        }
-        let buttons: Vec<u32> = CONTROLS_BUTTONS.into_iter()
-            .filter(|&model| self.parts.iter().any(|part| part.visible && part.model == Some(model)))
-            .filter_map(button_hash).collect();
-        controls_step(&buttons, name_hash("return"), &[], from, direction)
+    pub(super) fn controls_page(&self, menus: &generated_rows::submenus::Submenus) -> ControlsPage {
+        ControlsPage::build(&self.parts, menus, true)
     }
 }
 
@@ -2515,7 +2540,7 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
     let record = system.cpu.regs[0];
     let hash = read_word(system, record + 0xc);
     let Some(mouse) = system.aim_mouse.as_ref() else { return };
-    let target = if mouse.menus_on_top {
+    let target = if mouse.menus_on_top || mouse.bottom_controls_shown(system.frames) {
         let Some((screen, ..)) = mouse.menu_screen else { return };
         let available = |part: &Part| if screen == 5 {
             // Selecting a linked Row can bring it into the window.
@@ -2533,14 +2558,15 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
                 target
             }
             None => {
-                let Some(target) = (screen == 5).then(|| mouse.menu_top.step_controls(hash, direction)).flatten() else { return };
+                let Some(target) = (screen == 5).then(|| mouse.menu_top.controls_page.step(hash, direction)).flatten() else { return };
                 target
             }
         }
     } else {
         // The generated Rows are parked below the native bottom screen, so
         // Up and Down step over a copy to its source or the Row below it.
-        let next = read_word(system, record + slot.unwrap());
+        let Some(slot) = slot else { return };
+        let next = read_word(system, record + slot);
         let Some(row) = GENERATED_ROWS.iter().find(|row| name_hash(row.body) == next) else { return };
         match pc {
             0x00293848 => name_hash(row.source_body),
@@ -2587,6 +2613,34 @@ pub(super) fn navigate(system: &mut System, pc: u32) {
 }
 
 impl AimMouse {
+    /// A stationary pointer is normally re-tested as the artwork moves.
+    /// Once the player navigates, leave focus with the game's Outline until
+    /// the next pointer event. HID has already applied the stick threshold.
+    pub(super) fn options_navigation(&mut self, buttons: crate::services::hid::PadState) {
+        use crate::services::hid::PadState as Pad;
+        let directions = Pad::UP | Pad::DOWN | Pad::LEFT | Pad::RIGHT
+            | Pad::CIRCLE_UP | Pad::CIRCLE_DOWN | Pad::CIRCLE_LEFT | Pad::CIRCLE_RIGHT;
+        if !buttons.intersects(directions) || self.menu_button_down || self.menu_click || self.menus_top_dragging() {
+            return;
+        }
+        self.mouse_mode = false;
+        self.clear_menus_top_pointer();
+        self.menu_top.retrying_hit = false;
+        self.pointer = None;
+        self.menu_looked = None;
+        self.menu_part = None;
+    }
+
+    pub fn bottom_controls_shown(&self, frame: u64) -> bool {
+        !self.menus_on_top && self.menu_top.bottom_controls.is_some_and(|(drawn, owner)|
+            frame.saturating_sub(drawn) <= 3 && self.menu_screen.is_some_and(|(index, object, seen)|
+                index == 5 && owner == object && frame.saturating_sub(seen) <= 3))
+    }
+
+    fn mapped_menu(&self, frame: u64) -> bool {
+        self.menus_on_top_shown(frame) || self.bottom_controls_shown(frame)
+    }
+
     pub(super) fn menu_age(&self) -> u64 { 3 + if self.menus_on_top { self.menu_top.duration } else { 0 } }
 
     pub fn menus_top_dragging(&self) -> bool { self.menu_top.grab.is_some() || self.menu_top.controls_list.grabbed.is_some() || self.idol_view.dragging() || self.idol_view.panning() }
@@ -2597,7 +2651,7 @@ impl AimMouse {
 
     pub(super) fn scroll_controls(&mut self, frame: u64, delta: f32) -> bool {
         let list = &self.menu_top.controls_list;
-        if !self.menus_on_top_shown(frame) || self.menu_top.blocked || self.menu_top.dialog.is_some()
+        if !self.mapped_menu(frame) || self.menu_top.blocked || self.menu_top.dialog.is_some()
             || list.track.is_none() || self.menu_top.pointer.is_none() || !delta.is_finite() || delta == 0.0 {
             return false;
         }
@@ -2605,9 +2659,9 @@ impl AimMouse {
         true
     }
 
-    /// The rail and thumb, in the same top-screen coordinates as pointer input.
+    /// The rail and thumb in the active screen's pixel coordinates.
     pub fn controls_scrollbar(&self, frame: u64) -> Option<[[f32; 4]; 2]> {
-        if !self.menus_on_top_shown(frame) || self.menu_top.dialog.is_some() { return None; }
+        if !self.mapped_menu(frame) || self.menu_top.dialog.is_some() { return None; }
         self.menu_top.controls_list.scrollbar()
     }
 
@@ -2638,7 +2692,7 @@ impl AimMouse {
     /// Frontend top-screen pixels (400 across), converted to native touch.
     pub fn menus_top_touch(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> Option<(f32, f32)> {
         let began = !std::mem::replace(&mut self.idol_view.held, pressed) && pressed;
-        if !self.menus_on_top_shown(frame) || self.menu_top.blocked {
+        if !self.mapped_menu(frame) || self.menu_top.blocked {
             self.menu_top.grab = None;
             self.cancel_controls_scroll();
             self.idol_view.cancel();
@@ -2693,7 +2747,7 @@ impl AimMouse {
                 };
                 if part.dialog && !hit { return None; }
                 let isolated = addressable && !cropped && on_screen && (!file || part.file_book().is_some());
-                if !hit && (!isolated || self.menu_top.controls_list.track.is_some()
+                if !hit && (!self.menus_on_top || !isolated || self.menu_top.controls_list.track.is_some()
                     && part.model.is_some_and(|model| self.menu_top.controls_list.rows.contains(&model))) { return None; }
                 let native = mapped(point, part.place.to, part.place.from);
                 if file && !hit && !inside([native.0, native.1], [0.0, 0.0, 320.0, 240.0]) { return None; }
@@ -3232,7 +3286,7 @@ pub(super) fn refresh_hover(mouse: &mut AimMouse, frame: u64) {
     if std::mem::take(&mut mouse.menu_top.retrying_hit) { return; }
     // An Orbit holds the button down; this re-query would read as a release.
     if mouse.menu_top.hit_frame == Some(frame) || !mouse.mouse_mode || mouse.menu_top.grab.is_some()
-        || mouse.menu_top.controls_list.grabbed.is_some() || mouse.idol_view.dragging() || mouse.idol_view.panning() || mouse.menu_click || !mouse.menus_on_top_shown(frame) { return; }
+        || mouse.menu_top.controls_list.grabbed.is_some() || mouse.idol_view.dragging() || mouse.idol_view.panning() || mouse.menu_click || !mouse.mapped_menu(frame) { return; }
     mouse.menu_top.hit_frame = Some(frame);
     if let Some(point) = mouse.menu_top.pointer {
         mouse.menu_top.pointer = None;
@@ -3265,6 +3319,134 @@ pub(super) fn accept_hit(system: &mut System, found: Option<u32>) -> bool {
     mouse.menu_part = None;
     if mouse.pointer.is_none() { mouse.menu_click = false; }
     false
+}
+
+fn prepare_controls(system: &mut System, object: u32, parts: &mut [Part], controls_more: bool, models: Option<&[(String, u32)]>) {
+    let mouse = system.aim_mouse.as_ref().unwrap();
+    let previous_offset = mouse.menu_top.controls_list.shown;
+    let mut changed_page = false;
+    if let Some(models) = models {
+        // a menu without them (a Mod's, or with no art for the buttons)
+        for part in parts.iter_mut() {
+            if part.model.and_then(generated_row).is_some_and(|row| !models.iter().any(|(name, _)| name == row.model)) { part.visible = false; }
+        }
+        if object != 0 { generated_rows::submenus::draw(system, object, models, controls_more); }
+        let outlined = if controls_more { read_word(system, object + BUTTONS_OUTLINED) } else { 0 };
+        let mouse = system.aim_mouse.as_mut().unwrap();
+        let page = ControlsPage::build(parts, &mouse.submenus, controls_more);
+        if controls_more {
+            mouse.menu_top.controls_list.place(parts, &page.models[..page.rows], outlined);
+        }
+        changed_page = mouse.menu_top.controls_page.models != page.models;
+        mouse.menu_top.controls_page = page;
+    }
+    let mouse = system.aim_mouse.as_mut().unwrap();
+    if !controls_more {
+        mouse.menu_top.controls_list = ControlsList::default();
+    }
+    if changed_page || previous_offset != mouse.menu_top.controls_list.shown {
+        // A native hit from the previous page can point below the screen
+        // and override controller focus on Back. Re-map stationary hover
+        // after scrolling, but let a new page pick its own initial focus.
+        if changed_page { mouse.menu_top.pointer = None; }
+        mouse.pointer = None;
+        mouse.menu_part = None;
+        mouse.menu_looked = None;
+        mouse.menu_click = false;
+        mouse.menu_press = None;
+        mouse.menu_top.grab = None;
+        mouse.menu_top.candidates.clear();
+        mouse.menu_top.retrying_hit = false;
+        mouse.menu_top.hit_frame = None;
+    }
+}
+
+fn bottom_slots(parts: &mut [Part], count: usize) {
+    let pitch = 186.0 / count.max(3) as f32;
+    for part in parts {
+        part.place.to = part.place.from;
+        if let Some(model) = part.model {
+            if let Some(i) = CONTROLS_BUTTONS.iter().position(|&button| button == model) {
+                let width = if count > 3 { 256.0 } else { 320.0 };
+                part.place.to = [(320.0 - width) * 0.5, 12.0 + i as f32 * pitch, width, pitch];
+            } else if MORE_CONTROLS_ROWS.contains(&model) {
+                part.place.to[2] = 304.0;
+            }
+        }
+    }
+}
+
+/// Keep the native background and replay just the Controls on the same
+/// camera. Other dual-screen menus continue through the stock draw.
+pub(super) fn begin_bottom_controls(system: &mut System, bottom: u32) {
+    let Some(mouse) = system.aim_mouse.as_ref() else { return };
+    if mouse.menus_on_top || mouse.saved.is_some() { return; }
+    let Some((5, object, seen)) = mouse.menu_screen else { return };
+    if system.frames.saturating_sub(seen) > 3 || object == 0 || read_code(system, bottom) != BOTTOM_SCENE { return; }
+    let models = bottom_models(system, bottom);
+    if !models.iter().any(|(name, _)| generated_row(name).is_some()) { return; }
+    let more = read_word(system, object + 0x11C) & 0x100 != 0;
+    let mut parts = layout(5, 400.0).1;
+    let count = CONTROLS_BUTTONS.iter().filter(|&&model| models.iter().any(|(name, _)| name == model)).count();
+    bottom_slots(&mut parts, count);
+    prepare_controls(system, object, &mut parts, more, Some(&models));
+    let mut moved = Vec::new();
+    // Bt0000 is the background. Only remove models that have a Placement.
+    filter_models(system, bottom, false, false, &mut moved, |name|
+        !parts.iter().any(|part| !part.top && part.model == Some(name) && button_hash(name).is_some()));
+    let menu = &mut system.aim_mouse.as_mut().unwrap().menu_top;
+    menu.parts = parts;
+    menu.bottom_hidden = Some(moved);
+    menu.bottom_controls = Some((system.frames, object));
+    menu.drawn = None;
+    menu.dialog = None;
+    menu.dialog_owners.clear();
+    menu.ordered = false;
+}
+
+pub(super) fn draw_bottom_controls(system: &mut System) -> bool {
+    let Some(mouse) = system.aim_mouse.as_mut() else { return false };
+    let Some(bottom) = mouse.bottom_scene else { return false };
+    let mut next = if let Some(moved) = mouse.menu_top.bottom_hidden.take() {
+        put_back(system, &moved);
+        0
+    } else {
+        let Some(saved) = mouse.saved.as_ref() else { return false };
+        let Drawing::BottomControls(next) = saved.drawing else { return false };
+        // The nested pass reaches this hook before its return. Skip its
+        // 2D pass, then resume here on the outer stack.
+        if system.cpu.regs[13] != saved.regs[13] {
+            system.cpu.regs[15] = region::game(system, BOTTOM_SCENE_RETURN);
+            return true;
+        }
+        let saved = mouse.saved.take().unwrap();
+        system.cpu.regs = saved.regs;
+        system.cpu.cpsr = saved.cpsr;
+        system.cpu.vfp.regs = saved.vfp;
+        put_back(system, &saved.moved);
+        next
+    };
+    let scene = read_word(system, bottom + 0x40);
+    let screen = read_word(system, bottom + 0x58);
+    let camera = read_word(system, scene + SCENE_CAMERAS + screen * 4);
+    loop {
+        let menu = &system.aim_mouse.as_ref().unwrap().menu_top;
+        let Some(part) = menu.parts.get(next) else { return false };
+        next += 1;
+        let Some(model) = part.model.filter(|name| name.starts_with("MenOptionControlBt")) else { continue };
+        if part.top || !menu.enabled(part) { continue; }
+        let Placement { from, to } = part.place;
+        let mut moved = Vec::new();
+        if filter_models(system, bottom, false, false, &mut moved, |name| name == model) == 0 {
+            put_back(system, &moved);
+            continue;
+        }
+        let (sx, sy) = (from[2] / to[2], from[3] / to[3]);
+        let source = [from[0] - to[0] * sx, from[1] - to[1] * sy, 320.0 * sx, 240.0 * sy];
+        crop_camera(system, camera, source, [320.0, 240.0], false, &mut moved);
+        call_here(system, BOTTOM_SCENE_DRAW, bottom, scene, Drawing::BottomControls(next), moved);
+        return true;
+    }
 }
 
 fn scene(system: &mut System, top: u32) -> Option<(usize, u32, u32, bool)> {
@@ -3436,36 +3618,10 @@ pub(super) fn begin(system: &mut System) -> bool {
             if let Some(part) = parts.get_mut(part) { part.visible = false; }
         }
     }
-    let previous_offset = mouse.menu_top.controls_list.shown;
-    if index == 5 {
-        let models = bottom_models(system, bottom);
-        // a menu without them (a Mod's, or with no art for the buttons)
-        for part in parts.iter_mut() {
-            if part.model.and_then(generated_row).is_some_and(|row| !models.iter().any(|(name, _)| name == row.model)) { part.visible = false; }
-        }
-        if object != 0 { generated_rows::submenus::draw(system, object, &models, controls_more); }
-        if controls_more {
-            let outlined = read_word(system, object + BUTTONS_OUTLINED);
-            let mouse = system.aim_mouse.as_mut().unwrap();
-            let native = if mouse.submenus.submenu() == generated_rows::submenus::Submenu::MoreControls { &MORE_CONTROLS_ROWS[..] } else { &[] };
-            let rows: Vec<&'static str> = native.iter().copied().chain(mouse.submenus.models()).collect();
-            mouse.menu_top.controls_list.place(&mut parts, &rows, outlined);
-        }
-    }
+    let models = (index == 5).then(|| bottom_models(system, bottom));
+    prepare_controls(system, object, &mut parts, controls_more, models.as_deref());
     let mouse = system.aim_mouse.as_mut().unwrap();
-    if !controls_more {
-        mouse.menu_top.controls_list = ControlsList::default();
-    }
-    if previous_offset != mouse.menu_top.controls_list.shown {
-        mouse.menu_part = None;
-        mouse.menu_looked = None;
-        mouse.menu_click = false;
-        mouse.menu_press = None;
-        mouse.menu_top.grab = None;
-        mouse.menu_top.candidates.clear();
-        mouse.menu_top.retrying_hit = false;
-        mouse.menu_top.hit_frame = None;
-    }
+    mouse.menu_top.bottom_controls = None;
     // The revealed idol's name bar draws with the counters but runs past
     // their 160-pixel source; widen the box at the same scale meanwhile.
     if idol_revealing {
@@ -3511,7 +3667,6 @@ pub(super) fn begin(system: &mut System) -> bool {
     let backdrop = parts.iter().find(|part| part.backdrop).map(|part| (part.place.to, part.visible));
     if let Some((to, _)) = backdrop { native.to = to; }
     mouse.menu_top.idol_revealing = idol_revealing;
-    mouse.menu_top.controls_more = controls_more;
     mouse.menu_top.fuse_phase = fuse_phase;
     // the Dialog comes after the Screen's own layers, so their saved
     // indices hold
@@ -4237,6 +4392,10 @@ pub(super) fn bottom_translucent(system: &mut System) {
 }
 
 pub(super) fn bottom_text(system: &mut System) {
+    if matches!(drawing(system), Some(Drawing::BottomControls(_))) {
+        system.cpu.regs[15] = region::game(system, BOTTOM_TEXT + 4);
+        return;
+    }
     if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.file_select()) {
         if let Some(Drawing::MenuTop(step)) = drawing(system) {
             if system.aim_mouse.as_ref().unwrap().menu_top.part(step / 8).is_some_and(|part|
@@ -4685,14 +4844,126 @@ mod tests {
     }
 
     #[test]
+    fn controls_submenus_share_focus_and_hit_targets() {
+        use generated_rows::submenus::{Submenu, Submenus};
+        for (submenu, rows) in [(Submenu::Hud, 11), (Submenu::System, 3)] {
+            let mut menus = Submenus::default();
+            menus.show_for_test(submenu);
+            let mut parts = layout(5, 400.0).1;
+            let page = ControlsPage::build(&parts, &menus, true);
+            assert_eq!(page.rows, rows);
+            assert_eq!(page.opener(), submenu.button().map(name_hash));
+            let first = generated_slots().next().unwrap().model;
+            assert_eq!(page.first(), button_hash(first));
+            let mut top = MenuTop::default();
+            top.controls_list.place(&mut parts, &page.models[..page.rows], page.first().unwrap());
+            top.controls_page = page;
+            let active = |model| parts.iter().any(|part| part.model == Some(model) && top.enabled(part));
+            assert!(active(first) && active(CONTROLS_BACK) && active(TRY_IT));
+            assert!(!active(MORE_CONTROLS_ROWS[0]));
+            assert!(!active(generated_slots().nth(4).unwrap().model));
+        }
+    }
+
+    #[test]
+    fn options_navigation_releases_stationary_hover_until_the_mouse_moves() {
+        use crate::services::hid::PadState as Pad;
+        for top in [false, true] {
+            for direction in [Pad::UP, Pad::DOWN, Pad::CIRCLE_UP, Pad::CIRCLE_DOWN] {
+                let mut mouse = shown(5);
+                mouse.menus_on_top = top;
+                if !top {
+                    mouse.menu_top.bottom_controls = Some((10, 0x14050000));
+                    bottom_slots(&mut mouse.menu_top.parts, 5);
+                }
+                mouse.menu_top.controls_page = ControlsPage::build(&mouse.menu_top.parts, &mouse.submenus, false);
+                let part = mouse.menu_top.parts.iter().find(|part| part.model == Some(CONTROLS_BUTTONS[3])).unwrap();
+                let [x, y, w, h] = part.place.to;
+                let point = (x + w * 0.5, y + h * 0.5);
+                let hover = |mouse: &mut AimMouse| {
+                    let pointer = mouse.menus_top_touch(11, point.0, point.1, false);
+                    mouse.hover(pointer);
+                    assert!(mouse.pointer.is_some());
+                };
+                hover(&mut mouse);
+                mouse.options_navigation(Pad::empty());
+                assert!(mouse.mouse_mode);
+                mouse.options_navigation(direction);
+                refresh_hover(&mut mouse, 11);
+                mouse.options_navigation(Pad::empty());
+                refresh_hover(&mut mouse, 12);
+                assert!(mouse.pointer.is_none() && mouse.menu_top.candidates.is_empty());
+                hover(&mut mouse);
+                assert!(mouse.mouse_mode);
+            }
+        }
+    }
+
+    #[test]
+    fn dual_controls_hit_the_buttons_and_scroll_the_same_slots() {
+        let mut mouse = AimMouse { menus_on_top: false, menu_screen: Some((5, 42, 10)), ..AimMouse::default() };
+        mouse.menu_top.bottom_controls = Some((10, 42));
+        let mut parts = layout(5, 400.0).1;
+        bottom_slots(&mut parts, 5);
+        mouse.menu_top.controls_page = ControlsPage::build(&parts, &mouse.submenus, false);
+        mouse.menu_top.parts = parts;
+        assert!(!mouse.menus_on_top_shown(10));
+        for (index, model) in CONTROLS_BUTTONS.into_iter().enumerate() {
+            let y = 12.0 + (index as f32 + 0.5) * 37.2;
+            mouse.menus_top_touch(10, 160.0, y, false).unwrap();
+            let part = mouse.menu_top.candidates[0].0;
+            assert_eq!(mouse.menu_top.parts[part].model, Some(model));
+            if index >= 3 { assert_eq!(mouse.hovered_generated_row(), button_hash(model)); }
+        }
+        mouse.submenus.show_for_test(generated_rows::submenus::Submenu::Hud);
+        let menu = &mut mouse.menu_top;
+        let page = ControlsPage::build(&menu.parts, &mouse.submenus, true);
+        menu.controls_list.place(&mut menu.parts, &page.models[..page.rows], page.first().unwrap());
+        menu.controls_page = page;
+        let [track, _] = mouse.controls_scrollbar(10).unwrap();
+        assert!(track[0] + track[2] <= 320.0);
+        mouse.menus_top_touch(10, 160.0, 32.0, false).unwrap();
+        assert_eq!(mouse.hovered_generated_row(), mouse.menu_top.controls_page.first());
+        assert!(mouse.scroll_controls(10, 1.0));
+        mouse.menu_screen = Some((6, 43, 11));
+        assert!(!mouse.bottom_controls_shown(11));
+        assert!(mouse.controls_scrollbar(11).is_none());
+    }
+
+    #[test]
+    fn bottom_screen_generic_navigation_keeps_native_lookup() {
+        let mut system = System::new(crate::Config::default());
+        system.aim_mouse = Some(AimMouse { menus_on_top: false, ..AimMouse::default() });
+        system.cpu.regs[1] = 5;
+        navigate(&mut system, 0x003506C4);
+        assert_eq!(system.cpu.regs[1], 5);
+    }
+
+    #[test]
     fn up_and_down_go_through_the_list_shown_and_round() {
         use NavigationDirection::{Down, Left, Up};
-        let (list, end, back) = ([1, 2, 3], 9, 8);
-        let step = |from, direction| controls_step(&list, end, &[back], from, direction);
-        assert_eq!([step(1, Down), step(2, Down), step(3, Down), step(end, Down)], [Some(2), Some(3), Some(end), Some(1)]);
-        assert_eq!([step(1, Up), step(3, Up), step(end, Up), step(back, Up)], [Some(end), Some(2), Some(3), Some(3)]);
-        assert_eq!(step(back, Down), Some(1));
-        assert_eq!((step(1, Left), step(77, Down)), (None, None));
+        let mut parts = layout(5, 400.0).1;
+        for part in &mut parts {
+            if part.model == Some(MORE_CONTROLS_ROWS[0]) { part.visible = false; }
+        }
+        let menus = generated_rows::submenus::Submenus::default();
+        for more in [false, true] {
+            let page = ControlsPage::build(&parts, &menus, more);
+            let back = name_hash("return");
+            let first = page.first().unwrap();
+            if more {
+                assert_eq!(first, button_hash(MORE_CONTROLS_ROWS[1]).unwrap());
+                assert_eq!(page.rows, 3);
+            }
+            assert_eq!(page.step(first, Up), Some(back));
+            assert_eq!(page.step(name_hash("returnAdd"), Down), Some(first));
+            assert_eq!(page.step(first, Left), None);
+            for model in &page.models {
+                let hash = button_hash(model).unwrap();
+                let next = page.step(hash, Down).unwrap();
+                assert_eq!(page.step(next, Up), Some(hash));
+            }
+        }
     }
 
     #[test]

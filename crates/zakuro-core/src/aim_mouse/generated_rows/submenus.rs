@@ -190,6 +190,13 @@ impl Submenus {
         self.shown.map_or(Submenu::MoreControls, |(_, submenu)| submenu)
     }
 
+    #[cfg(test)]
+    pub(in super::super) fn show_for_test(&mut self, submenu: Submenu) {
+        self.buttons = true;
+        self.available = (1 << SETTINGS.len()) - 1;
+        self.show(1, submenu);
+    }
+
     fn show(&mut self, object: u32, submenu: Submenu) {
         if self.shown == Some((object, submenu)) { return; }
         self.shown = Some((object, submenu));
@@ -324,16 +331,17 @@ pub(in super::super) fn settle(system: &mut System, object: u32) -> Vec<MenuCall
         return light(system, object, more, waiting.then_some(queued));
     };
     if !more {
+        let opener = mouse.menu_top.controls_page(submenus).opener();
         submenus.shown = None;
         submenus.rows.clear();
-        submenus.lights = submenu.button().map(|body| (false, menu_top::name_hash(body)));
+        submenus.lights = opener.filter(|_| submenu != Submenu::MoreControls).map(|hash| (false, hash));
         set_submenu(system, object, Submenu::MoreControls);
     } else if std::mem::take(&mut submenus.stale) {
         let hashes: Vec<u32> = submenus.models().filter_map(menu_top::button_hash).collect();
         // else on one of its Rows already, or Try It!: a saved state's, or
         // back from Try It!
         let elsewhere = !hashes.contains(&selected) && selected != menu_top::name_hash("test");
-        submenus.lights = hashes.first().filter(|_| elsewhere && submenu != Submenu::MoreControls).map(|&hash| (true, hash));
+        submenus.lights = mouse.menu_top.controls_page(submenus).first().filter(|_| elsewhere && submenu != Submenu::MoreControls).map(|hash| (true, hash));
         return vec![(CONTROLS_ROWS, [object, object + BUTTONS_OUTLINED, 0])];
     }
     light(system, object, more, waiting.then_some(queued))
@@ -346,7 +354,7 @@ fn light(system: &mut System, object: u32, more: bool, queued: Option<u32>) -> V
     let Some(mouse) = system.aim_mouse.as_mut() else { return Vec::new() };
     let Some((page, hash)) = mouse.submenus.lights else { return Vec::new() };
     let first = menu_top::name_hash(if more { "guide" } else { "opt" });
-    let ready = queued == Some(first) || !more && selected == first;
+    let ready = queued == Some(first) || queued.is_none() && selected == first;
     if page == more && queued.is_none() && !ready { return Vec::new(); }
     mouse.submenus.lights = None;
     if page != more || !ready { return Vec::new(); }

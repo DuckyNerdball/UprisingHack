@@ -2408,6 +2408,7 @@ impl App {
             let game = self.game.as_mut()?;
             let frames = game.system.frames;
             let mouse = game.system.aim_mouse.as_mut()?;
+            if mouse.bottom_controls_shown(frames) { return None; }
             // 0.3° a window pixel; a top-screen pixel is height / 240 of them.
             mouse.idol_orbit_gain = 0.3 * orbit * top.height / 240.0;
             let dragging = self.mouse_down && mouse.menus_top_dragging();
@@ -2419,11 +2420,21 @@ impl App {
         });
         let top_dragging = self.mouse_down && self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).is_some_and(|mouse| mouse.menus_top_dragging());
         let pointer = top_pointer.or_else(|| {
-            if top_dragging { return None; }
             let bottom = bottom?;
             let x = (cursor.0 - bottom.x) / bottom.width * 320.0;
             let y = (cursor.1 - bottom.y) / bottom.height * 240.0;
-            ((0.0..320.0).contains(&x) && (0.0..240.0).contains(&y)).then_some((x, y))
+            let inside = (0.0..320.0).contains(&x) && (0.0..240.0).contains(&y);
+            if let Some(game) = &mut self.game {
+                let frame = game.system.frames;
+                if let Some(mouse) = game.system.aim_mouse.as_mut().filter(|mouse| mouse.bottom_controls_shown(frame)) {
+                    if !top_dragging && !inside {
+                        mouse.clear_menus_top_pointer();
+                        return None;
+                    }
+                    return mouse.menus_top_touch(frame, x / mouse.widen(), y, self.mouse_down);
+                }
+            }
+            (!top_dragging && inside).then_some((x, y))
         });
         let pointer = pointer.filter(|_| !self.pointer_taken(false));
         let touch = if let Some(game) = &mut self.game {
@@ -4119,15 +4130,15 @@ impl App {
         // dropped picture and a dropped frame can be told apart
         let high_refresh = self.high_refresh();
         let shown = self.shown.rate();
-        let canvas = {
+        let (canvas, bottom_canvas) = {
             let layout_kind = self.layout;
             let top_width = self.top_width();
             let integer = self.active.integer_scale;
             let orientation = self.orientation.screen_orientation();
-            self.window.as_ref().and_then(|window| {
+            self.window.as_ref().map_or((None, None), |window| {
                 let size = window.inner_size();
-                let (top, _) = layout(size.width, size.height, layout_kind.screens(), orientation, top_width, integer);
-                top.map(|top| [top.x, top.y, top.width, top.height])
+                let (top, bottom) = layout(size.width, size.height, layout_kind.screens(), orientation, top_width, integer);
+                (top.map(|r| [r.x, r.y, r.width, r.height]), bottom.map(|r| [r.x, r.y, r.width, r.height]))
             })
         };
         let program_id = self.program_id();
@@ -4192,7 +4203,12 @@ impl App {
             .then(|| 1.0 / self.display_step.as_secs_f64().max(1e-3));
         let controls_scrollbar = self.game.as_ref().and_then(|game| {
             let mouse = game.system.aim_mouse.as_ref()?;
-            Some((mouse.controls_scrollbar(game.system.frames)?, mouse.widen()))
+            let (bounds, width) = if mouse.bottom_controls_shown(game.system.frames) {
+                (bottom_canvas?, 320.0)
+            } else {
+                (canvas?, 400.0 * mouse.widen())
+            };
+            Some((bounds, mouse.controls_scrollbar(game.system.frames)?, width))
         });
         let memory_diag = self.game.as_ref().filter(|_| self.menus.memory_open).map(|game| {
             let mem = game.system.memory.stats();
@@ -4209,13 +4225,13 @@ impl App {
         let checking = self.compiler_check.is_some();
         let mut actions = Vec::new();
         let overlay = gui.frame(window, |ui| {
-            if let (Some([x, y, w, h]), Some(([track, thumb], widen))) = (canvas, controls_scrollbar) {
+            if let Some(([x, y, w, h], [track, thumb], width)) = controls_scrollbar {
                 let pixels = ui.ctx().pixels_per_point();
                 let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
-                    egui::pos2((x + left * w / (400.0 * widen)) / pixels, (y + top * h / 240.0) / pixels),
-                    egui::vec2(width * w / (400.0 * widen) / pixels, height * h / 240.0 / pixels),
+                    egui::pos2((x + left * w / width) / pixels, (y + top * h / 240.0) / pixels),
+                    egui::vec2(width * w / width / pixels, height * h / 240.0 / pixels),
                 );
-                let rail = rect(track).shrink2(egui::vec2(3.0 * w / (400.0 * widen) / pixels, 0.0));
+                let rail = rect(track).shrink2(egui::vec2(3.0 * w / width / pixels, 0.0));
                 ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
                 ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
             }
