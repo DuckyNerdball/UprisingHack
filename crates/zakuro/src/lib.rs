@@ -21,6 +21,7 @@ mod microphone;
 mod present;
 mod recompile;
 mod report;
+pub mod save_transfer;
 mod settings;
 mod soft_raster;
 mod compiler;
