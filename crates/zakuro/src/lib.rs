@@ -27,6 +27,7 @@ pub mod save_transfer;
 mod settings;
 mod soft_raster;
 mod compiler;
+pub mod updater;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
