@@ -21,6 +21,8 @@ pub mod recompiled;
 pub mod services;
 pub mod state;
 
+pub use services::uds::{SessionState, WirelessRole};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use zakuro_common::memory_map::*;
@@ -569,6 +571,12 @@ impl System {
     /// whether the variable step is on
     pub fn variable_step(&self) -> bool {
         self.variable_step.is_some()
+    }
+
+    /// Privacy-safe summary of the console's local-wireless session state,
+    /// derived directly from `self.room` and `self.services.uds`.
+    pub fn session_state(&self) -> SessionState {
+        services::uds::session_state(self)
     }
 
     /// runs one frame of emulation

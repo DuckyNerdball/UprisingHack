@@ -235,7 +235,8 @@ struct Shared {
     mac: Mac,
     room: String,
     open: AtomicBool,
-    members: Mutex<Vec<Member>>,
+    /// `None` for in-process `Link::pair()` or before the first `FromRoom::Members` arrives.
+    members: Mutex<Option<Vec<Member>>>,
     /// what came for the console and from whom, oldest first
     inbox: Mutex<VecDeque<(Mac, Vec<u8>)>>,
 }
@@ -271,7 +272,7 @@ impl Connection {
             mac,
             room,
             open: AtomicBool::new(true),
-            members: Mutex::new(Vec::new()),
+            members: Mutex::new(None),
             inbox: Mutex::new(VecDeque::new()),
         });
 
@@ -299,7 +300,7 @@ impl Connection {
                     match message {
                         FromRoom::Members(members) => {
                             if let Ok(mut known) = receiving.members.lock() {
-                                *known = members;
+                                *known = Some(members);
                             }
                         }
                         FromRoom::Packet { from, body } => {
@@ -336,7 +337,12 @@ impl Connection {
     }
 
     pub fn members(&self) -> Vec<Member> {
-        self.shared.members.lock().map(|members| members.clone()).unwrap_or_default()
+        self.shared
+            .members
+            .lock()
+            .ok()
+            .and_then(|members| members.clone())
+            .unwrap_or_default()
     }
 
     /// tells the room what game this member plays, none for none
@@ -377,6 +383,16 @@ impl Link {
         self.shared.open.load(Ordering::Relaxed)
     }
 
+    /// MACs of the members currently in the room, or `None` for in-process
+    /// `Link::pair()` links and before the room's initial member list arrives.
+    pub fn member_macs(&self) -> Option<Vec<Mac>> {
+        self.shared
+            .members
+            .lock()
+            .ok()
+            .and_then(|members| members.as_ref().map(|list| list.iter().map(|m| m.mac).collect()))
+    }
+
     /// sends body to the member at the addr, or everyone
     pub fn send(&self, to: Mac, body: Vec<u8>) {
         let _ = self.outbox.send(ToRoom::Packet { to, body });
@@ -394,7 +410,7 @@ impl Link {
                 mac,
                 room: "pair".into(),
                 open: AtomicBool::new(true),
-                members: Mutex::new(Vec::new()),
+                members: Mutex::new(None),
                 inbox: Mutex::new(VecDeque::new()),
             })
         };
@@ -464,5 +480,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(server.members().len(), 1);
+    }
+
+    #[test]
+    fn member_macs_tracks_tcp_room_and_is_none_for_pair() {
+        let (a, b) = Link::pair();
+        assert_eq!(a.member_macs(), None);
+        assert_eq!(b.member_macs(), None);
+
+        let server = Server::start(0, "macs", "", 4).unwrap();
+        let address = format!("127.0.0.1:{}", server.port());
+        let first = Connection::join(&address, "host", "").unwrap();
+        let second = Connection::join(&address, "guest", "").unwrap();
+        let link = first.link();
+
+        for _ in 0..200 {
+            if link.member_macs().as_ref().is_some_and(|macs| macs.len() == 2) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let macs = link.member_macs().expect("room member MACs announced");
+        assert!(macs.contains(&first.mac()));
+        assert!(macs.contains(&second.mac()));
+
+        drop(second);
+        for _ in 0..200 {
+            if link.member_macs().as_ref().is_some_and(|macs| macs.len() == 1) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(link.member_macs(), Some(vec![first.mac()]));
     }
 }
