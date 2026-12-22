@@ -1408,6 +1408,34 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenEquipUp0002:NN_U0000+NN_U0001"
+role = "Information"
+anchor = "bottom-right"
+offset = [
+    0.30020142,
+    1.7603607,
+]
+size = [
+    399.99,
+    230.42072,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0002"
+role = "Information"
+anchor = "middle-share:0.486"
+offset = [
+    0.0,
+    -45.6,
+]
+size = [
+    248.0,
+    148.8,
+]
+scale = "Fit"
+
 [[screens.navigation]]
 from = "MenEquipBt0001"
 direction = "Right"

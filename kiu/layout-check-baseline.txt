@@ -26,6 +26,7 @@ Armory — Fuse Weapons | Overlap: MenAltermixBt0002:MN_B0001_+MN_B0002+MN_B0003
 Armory — Gear | Off-screen: MenEquipUp0000 at 320–853 wide
 Armory — Gear | Off-screen: MenEquipUp0000:NN_U0027 at 320–853 wide
 Armory — Gear | Off-screen: MenEquipUp0001:NN_U0000+NN_U0001 at 320–853 wide
+Armory — Gear | Off-screen: MenEquipUp0002:NN_U0000+NN_U0001 at 320–853 wide
 Armory — Powers | Off-screen: MenEquipUp0202 at 828–853 wide
 Armory — Powers | Off-screen: MenEquipUp0210:ML_B0000 at 828–853 wide
 Armory — Powers | Off-screen: MenEquipUp0210:NN_U0000 at 828–853 wide
