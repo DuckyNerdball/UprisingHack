@@ -50,7 +50,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
-- The Armory's weapon list shows seven full rows, as on the 3DS, instead of cutting the sixth short, and each weapon's value shows at the right of its row. The Armory's Powers list shows full names and levels, which were cut off the same way. (#152)
+- The Armory's weapon list shows eight full rows, one more than the 3DS, instead of cutting the sixth short. Its pages, scrolling, keys and mouse all count eight, and each weapon's value shows at the right of its row. The Armory's Powers list shows full names and levels, which were cut off the same way. (#152)
 
 - Menu hover and clicks now work at 16:9 fullscreen and other window sizes affected by rounding.
 - Hidden Options now has its own button placement and mouse target in Options > Other.

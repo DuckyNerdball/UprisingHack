@@ -720,7 +720,16 @@ pub(crate) fn scissor(system: &mut System) {
         }
     }
     if !isolated && !own && system.cpu.regs[1] != 0 {
-        let raw: Vec<f32> = old.as_chunks::<4>().0.iter().map(|word| i32::from_le_bytes(*word) as f32).collect();
+        let mut raw: Vec<f32> = old.as_chunks::<4>().0.iter().map(|word| i32::from_le_bytes(*word) as f32).collect();
+        // The weapon list's window ends at its seventh Row, on the page bar's
+        // edge: here it goes on to the end of the eighth (`weapon_rows`).
+        let list = matches!(drawing(system), Some(Drawing::MenuTop(step))
+            if mouse.menu_top.part(step / 8).is_some_and(|part| part.model == Some(WEAPON_LIST_ROWS)));
+        if list && raw[0] == 240.0 - WEAPON_WINDOW_END {
+            let more = EIGHTH_ROW;
+            raw[0] -= more;
+            raw[2] += more;
+        }
         // Every part is drawn to the 400-wide top screen, bottom-screen ones
         // too, and the game counts its scissor from that screen's edge.
         let from = [400.0 - raw[1] - raw[3], 240.0 - raw[0] - raw[2]];
@@ -926,7 +935,9 @@ pub(crate) fn font(system: &mut System) {
                     && other.model != part.model && bottom_layer_part(index, other.model)
                     && board_text_now(index, other.model, mouse.menu_top.idols_list, mouse.menu_top.fuse_phase)
                     && inside(point, other.place.from) && area(other.place.from) < area(part.place.from))));
-            if !inside(point, part.place.from) || smaller {
+            // the weapon list's eighth Row is behind the page bar's box
+            let row = part.model == Some(WEAPON_PAGES) && point[1] < WEAPON_LIST_END;
+            if !inside(point, part.place.from) || smaller || row {
                 system.cpu.regs[15] += 4;
                 return;
             }

@@ -3710,7 +3710,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3746,7 +3746,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3759,7 +3759,7 @@ offset = [
 ]
 size = [
     320.0,
-    171.0,
+    194.0,
 ]
 scale = "Fit both"
 
@@ -3782,7 +3782,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3791,11 +3791,11 @@ role = "Control"
 anchor = "top-left"
 offset = [
     100.0,
-    193.0,
+    216.0,
 ]
 size = [
     220.0,
-    47.0,
+    37.0,
 ]
 scale = "Fit both"
 
@@ -3818,7 +3818,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3854,7 +3854,7 @@ bottom = [
 ]
 size = [
     192.0,
-    171.0,
+    180.26251,
 ]
 
 [[screens.layers]]

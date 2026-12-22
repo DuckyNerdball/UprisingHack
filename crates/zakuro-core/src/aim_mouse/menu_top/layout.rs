@@ -385,9 +385,9 @@ pub(super) fn part_role(screen: usize, index: usize, part: &Part) -> Role {
         return match index { 0..=4 => Role::Control, 5 => Role::Hint, 6 => Role::Information, 7 | 8 => Role::Background, _ => Role::Decoration };
     }
     // a bottom-screen part drawn over most of the screen is the panel the
-    // Controls sit on, not one of them
+    // Controls sit on, not one of them; the weapon list is one all the same
     let [_, _, from_width, from_height] = part.place.from;
-    if !part.top && from_width * from_height >= 0.75 * 320.0 * 240.0 {
+    if !part.top && part.model != Some(WEAPON_LIST_ROWS) && from_width * from_height >= 0.75 * 320.0 * 240.0 {
         return Role::Board;
     }
     let Some(label) = part.model else {
@@ -703,6 +703,14 @@ pub(super) fn armory_wide(index: usize) -> Option<Option<[f32; 4]>> {
 /// top screens, measured by drawing them alone.
 pub(super) const ARMORY_WEAPON_CATEGORY: [f32; 4] = [150.0, 64.0, 206.0, 108.0];
 pub(super) const ARMORY_WEAPON_LIST: [f32; 4] = [0.0, 96.0, 220.0, 114.0];
+/// The weapon list's Rows and its page bar, where the game's window for the
+/// list's words ends, and where the eighth Row does.
+pub(super) const WEAPON_LIST_ROWS: &str = "MenEquipBt0120";
+pub(super) const WEAPON_PAGES: &str = "MenEquipBt0122";
+pub(super) const WEAPON_WINDOW_END: f32 = 192.0;
+pub(super) const WEAPON_LIST_END: f32 = 216.0;
+/// The eighth Row's height, up to the seventh.
+pub(crate) const EIGHTH_ROW: f32 = WEAPON_LIST_END - WEAPON_WINDOW_END;
 /// Room between the window's edges and the Armory's groups.
 pub(super) const ARMORY_MARGIN: f32 = 6.0;
 
@@ -744,6 +752,9 @@ pub(super) fn room_height_for(room: f32, ratio: f32) -> f32 {
 /// 0.6 of its size. The top screen's card and the words, cards and boards on
 /// it sit in the right half's Room. The weapon and the hint (where driven)
 /// are the Armory Driver's.
+///
+/// The weapon list's page bar is placed lower than the bottom screen has it,
+/// under the eighth Row (`weapon_rows`) that the game keeps behind it.
 pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: &[Part]) -> Vec<(usize, LayerRule)> {
     let margin = ARMORY_MARGIN;
     let column = |left: Edge, right: Edge, top: f32, size: [f32; 2]| Room { left, top: Edge { share: 0.0, px: top }, right, bottom: Edge { share: 1.0, px: -margin }, size };
@@ -755,8 +766,12 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
     let mut rules = Vec::new();
     // the Board: every Control but standalone Back, kept together at one scale
     let board = |part: &Part| !part.top && !armory_back(part);
-    let bounds = parts.iter().filter(|part| board(part)).fold(None, |bounds: Option<[f32; 4]>, part| {
+    let placed = |part: &Part| {
         let [x, y, w, h] = part.place.from;
+        [x, if part.model == Some(WEAPON_PAGES) { WEAPON_LIST_END } else { y }, w, h]
+    };
+    let bounds = parts.iter().filter(|part| board(part)).fold(None, |bounds: Option<[f32; 4]>, part| {
+        let [x, y, w, h] = placed(part);
         Some(bounds.map_or([x, y, x + w, y + h], |[left, top, right, bottom]| [left.min(x), top.min(y), right.max(x + w), bottom.max(y + h)]))
     });
     let has_back = parts.iter().any(|part| armory_back(part));
@@ -772,7 +787,7 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
     };
     let room = column(start, left_half, margin, [right - left, board_room_height]);
     for (index, part) in parts.iter().enumerate() {
-        let [x, y, w, h] = part.place.from;
+        let [x, y, w, h] = placed(part);
         let rule = if board(part) {
             LayerRule::new(role(index, part), Anchor::TOP_LEFT, [x - left, y - top], [w, h], ScaleMode::FitBoth, true).in_room(room)
         } else if armory_back(part) {

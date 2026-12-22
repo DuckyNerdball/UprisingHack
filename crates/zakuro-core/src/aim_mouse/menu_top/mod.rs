@@ -1539,7 +1539,7 @@ pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scri
 pub use replay::{current_menu, current_scripted_screen, scripted_layout_fallback};
 pub(super) use editor::label_addresses;
 pub(super) use input::{TARGETS, accept_hit, navigate, refresh_hover};
-pub(super) use layout::{chapter_select, screen_of_row};
+pub(super) use layout::{chapter_select, screen_of_row, EIGHTH_ROW};
 pub(super) use physics::physics;
 #[cfg(test)]
 pub(super) use replay::font;
