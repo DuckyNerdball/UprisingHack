@@ -1,3 +1,5 @@
+splits = 3
+
 [[screens]]
 screen = "File Select"
 
@@ -430,8 +432,13 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionTopUp0001",
+    "MenOptionTopUp0002",
+    "MenOptionTopUp0003",
+    "MenOptionTopUp0004",
     "top-screen",
     "hint",
     "MenOptionTopBt0002",
@@ -531,8 +538,14 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionOtherUp0001",
+    "MenOptionOtherUp0002",
+    "MenOptionOtherUp0003",
+    "MenOptionOtherUp0004",
+    "MenOptionOtherUp0005",
     "top-screen",
     "hint",
     "MenOptionOtherBt9999",
@@ -639,14 +652,56 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenOptionTopUp0000:PN_U00035"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionOtherUp0003"
+visible = false
+
 [[screens]]
 screen = "Controls"
 order = [
     "MenOptionControlUp0000:NN_U1000",
     "MenOptionControlUp0000:NN_U0100",
     "MenOptionControlUp0000",
+    "MenOptionControlUp0000:PN_U0003",
+    "MenOptionControlUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionControlUp0000:NN_U0005",
     "MenOptionControlUp0001",
+    "MenOptionControlUp0002",
+    "MenOptionControlUp0003",
+    "MenOptionControlUp0004",
+    "MenOptionControlUp0005",
+    "MenOptionControlUp0006",
+    "MenOptionControlUp0007",
+    "MenOptionControlUp0008",
+    "MenOptionControlUp0009",
     "top-screen",
     "hint",
     "MenOptionControlBt0001",
@@ -1436,6 +1491,10 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenEquipUp0003"
+visible = false
+
 [[screens.navigation]]
 from = "MenEquipBt0001"
 direction = "Right"
@@ -1523,6 +1582,104 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "details-card"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenAlterbuyUp0104"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:weapon-name"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:ranged-stars"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:melee-stars"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:weapon-value"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:modifiers"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:heart-total-number"
 role = "Information"
 anchor = "share:0.5067267-left"
 offset = [
@@ -1963,6 +2120,258 @@ size = [
 ]
 
 [[screens.layers]]
+key = "words:weapon-name"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:ranged-stars"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:melee-stars"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-value"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:modifiers"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-hearts-number"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:heart-total-number"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
 key = "MenAltersoldUp0100"
 role = "Background"
 anchor = "span-span"
@@ -1978,6 +2387,150 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenAltersoldUp0101"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0101:NN_U0002"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0101:NN_U0000"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0101:NN_U0004+NN_U0009"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0101:NN_U0003"
 role = "Decoration"
 anchor = "middle-left"
 offset = [
@@ -2050,6 +2603,186 @@ size = [
 
 [[screens.layers]]
 key = "MenAltersoldUp0104"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104:NN_U0001"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104:NN_U0002"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104:NN_U0003"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104:NN_U0004+NN_U00010"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltersoldUp0104:HeartmakerM+IklsM+red"
 role = "Decoration"
 anchor = "middle-left"
 offset = [
@@ -2844,6 +3577,438 @@ size = [
 ]
 
 [[screens.layers]]
+key = "MenAltermixUp0000:NN_U0006"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenAltermixUp0000:NN_U0007"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-a-name"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-a-ranged-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-a-melee-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-a-value"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-a-modifiers"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-b-name"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-b-ranged-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-b-melee-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-b-value"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-b-modifiers"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Fit both"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
 key = "MenAltermixUp0000:NN_U0000"
 role = "Background"
 anchor = "span-span"
@@ -3545,6 +4710,222 @@ size = [
 ]
 
 [[screens.layers]]
+key = "MenEquipUp0211"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:power-name"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:power-level"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:power-uses"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:power-description"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "words:rotate-hint"
+role = "Information"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
 key = "MenEquipUp0200"
 role = "Background"
 anchor = "span-span"
@@ -3596,6 +4977,42 @@ size = [
 
 [[screens.layers]]
 key = "MenEquipUp0210:NN_U0000"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    0.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+
+[[screens.layers]]
+key = "MenEquipUp0210:NN_U0000@power-grid"
 role = "Decoration"
 anchor = "middle-left"
 offset = [
@@ -3887,6 +5304,186 @@ size = [
 
 [[screens.layers]]
 key = "details-card"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-name"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:ranged-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:melee-stars"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:weapon-value"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:modifiers"
 role = "Information"
 anchor = "top-left"
 offset = [
@@ -4479,7 +6076,129 @@ size = [
 ]
 
 [[screens.layers]]
+key = "MenEquipUp0003"
+role = "Decoration"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:category-name"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
+key = "words:category-caption"
+role = "Information"
+anchor = "top-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    210.0,
+]
+scale = "Grow"
+
+[screens.layers.room]
+left = [
+    0.5,
+    6.0,
+]
+top = [
+    0.0,
+    6.0,
+]
+right = [
+    1.0,
+    -6.0,
+]
+bottom = [
+    1.0,
+    0.0,
+]
+size = [
+    400.0,
+    234.0,
+]
+
+[[screens.layers]]
 key = "MenEquipUp0100"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0100:nn_b0001"
 role = "Background"
 anchor = "span-span"
 offset = [
@@ -4800,12 +6519,33 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "words:reward-kind"
+role = "Hint"
+anchor = "bottom-span"
+offset = [
+    -4.0,
+    2.3488464,
+]
+size = [
+    426.79086,
+    53.348858,
+]
+scale = "Fit"
+
 [[screens]]
 screen = "Vault"
 order = [
     "MenCollectionTopUp0000:back_00",
     "MenCollectionTopUp0000",
     "MenCollectionTopUp0001",
+    "MenCollectionTopUp0002",
+    "MenCollectionTopUp0003",
+    "MenCollectionTopUp0004",
+    "MenCollectionTopUp0007",
+    "MenCollectionTopUp0008",
+    "MenCollectionTopUp0009",
+    "MenCollectionTopUp0010",
     "top-screen",
     "MenCollectionTopUp0005",
     "hint",
@@ -5607,6 +7347,90 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenCollectionTopUp0000:box"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Lkage"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Rkage"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Lkazari"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Rkazari"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:onpu"
+role = "Background"
+anchor = "span-share:0.0010181435"
+offset = [
+    0.0,
+    0.44444874,
+]
+size = [
+    399.99,
+    241.19995,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenColSdtstMusicUp0001"
 role = "Decoration"
 anchor = "share:0.84589595-left"
@@ -5634,6 +7458,61 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenColSdtstMusicUp0002:mesh4+mesh5+mesh6"
+role = "Decoration"
+anchor = "span-left"
+offset = [
+    0.0,
+    0.33334446,
+]
+size = [
+    399.99,
+    240.26665,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColSdtstMusicUp0002:mesh7"
+role = "Decoration"
+anchor = "span-left"
+offset = [
+    0.0,
+    0.33334446,
+]
+size = [
+    399.99,
+    240.26665,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColSdtstMusicUp0002:mesh8"
+role = "Decoration"
+anchor = "span-left"
+offset = [
+    0.0,
+    0.33334446,
+]
+size = [
+    399.99,
+    240.26665,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColSdtstMusicUp0002:mesh9"
+role = "Decoration"
+anchor = "span-left"
+offset = [
+    0.0,
+    0.33334446,
+]
+size = [
+    399.99,
+    240.26665,
+]
+scale = "Fit"
 [[screens]]
 screen = "Offering"
 
@@ -5713,6 +7592,62 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenColGifUp0000"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColGifUp0000:NN_U0001+NN_U0007"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColGifUp0000:NN_U0004"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColGifUp0000:cir+cir1"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenColGifUp0000:NN_U0005+NN_U0006"
 role = "Background"
 anchor = "span-span"
 offset = [
@@ -5897,7 +7832,105 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenCollectionTopUp0000:box"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Lkage"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Rkage"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Lkazari"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:Rkazari"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0000:onpu"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    460.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenCollectionTopUp0003"
+role = "Decoration"
+anchor = "share:0.3030303-left"
+offset = [
+    -4.0,
+    0.0,
+]
+size = [
+    180.0,
+    108.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0003:mesh1"
 role = "Decoration"
 anchor = "share:0.3030303-left"
 offset = [
@@ -5938,6 +7971,47 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenCollectionTopUp0005:mesh3"
+role = "Decoration"
+anchor = "share:0.3030303-left"
+offset = [
+    -4.0,
+    0.0,
+]
+size = [
+    180.0,
+    108.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0005:mesh4"
+role = "Decoration"
+anchor = "share:0.3030303-left"
+offset = [
+    -4.0,
+    0.0,
+]
+size = [
+    180.0,
+    108.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenCollectionTopUp0005:mesh5"
+role = "Decoration"
+anchor = "share:0.3030303-left"
+offset = [
+    -4.0,
+    0.0,
+]
+size = [
+    180.0,
+    108.0,
+]
+scale = "Fit"
 [[screens]]
 screen = "I'm Finished!"
 
@@ -6030,6 +8104,90 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "words:score-label"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:score-number"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:hearts-label"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:hearts-number"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:loot-label"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:loot-number"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenContinueUp0000"
 role = "Background"
 anchor = "span-span"
@@ -6058,6 +8216,20 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenContinueUp0001:yarare_base"
+role = "Information"
+anchor = "span-span"
+offset = [
+    0.0,
+    -6.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenContinueUp0001"
 role = "Information"
 anchor = "share:0.30952382-left"
@@ -6071,6 +8243,47 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenContinueUp0001:sen"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenContinueUp0001:heart+heartFukuro"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenContinueUp0001:takaraBox"
+role = "Information"
+anchor = "share:0.30952382-left"
+offset = [
+    -29.0,
+    0.0,
+]
+size = [
+    260.0,
+    156.0,
+]
+scale = "Fit"
 [[screens]]
 screen = "Birthday Entry"
 
@@ -6637,10 +8850,53 @@ scale = "Fixed"
 screen = "Together"
 order = [
     "MenOnlineTopUp0000",
+    "MenOnlineTopUp0000:mesh1",
+    "MenOnlineTopUp0000:mesh2@paper-right-leaves",
+    "MenOnlineTopUp0000:mesh2@paper-sword",
+    "MenOnlineTopUp0000:mesh3",
+    "MenOnlineTopUp0000:mesh4",
+    "MenOnlineTopUp0000:mesh5@paper-right-ornament",
+    "MenOnlineTopUp0000:mesh5@paper-black-sword",
+    "MenOnlineTopUp0000:mesh6",
     "MenOnlineTopUp0001",
+    "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R",
+    "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R",
+    "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R",
+    "MenOnlineTopUp8888:mesh0",
+    "MenOnlineTopUp8888:mesh1",
+    "MenOnlineTopUp8888:mesh2",
+    "MenOnlineTopUp8888:mesh3",
+    "MenOnlineTopUp8888:mesh4",
     "MenOnlineTopUp8888",
     "MenOnlineTopUp9999",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-1",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-2",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-3",
+    "MenOnlineTopUp9999:icon_99@stats-icon-1",
+    "MenOnlineTopUp9999:icon_99@stats-icon-2",
+    "MenOnlineTopUp9999:icon_99@stats-icon-3",
+    "MenOnlineTopUp9999:king_99",
+    "MenOnlineTopUp9999:lang_99",
+    "MenOnlineTopUp0002",
+    "MenOnlineTopUp0002:fighter_04+cc4L+ctr6+cc4R",
+    "MenOnlineTopUp0002:fighter_05+cc5L+cc5R+ctr5",
+    "MenOnlineTopUp0003:buki1+cc1+cc1L+cc1R+kiseki1",
+    "MenOnlineTopUp0003:buki2+cc2+cc2L+cc2R+kiseki2",
+    "MenOnlineTopUp0003:buki3+cc3+cc3L+cc3R+kiseki3",
+    "MenOnlineTopUp0004",
+    "MenOnlineTopUp9991",
+    "MenOnlineTopUp9992",
+    "MenOnlineTopUp9993",
+    "MenOnlineTopUp9994",
+    "MenOnlineTopUp9995",
+    "MenOnlineTopUp9996",
     "top-screen",
+    "words:stats-label-1",
+    "words:stats-label-2",
+    "words:stats-label-3",
+    "words:stats-number-1",
+    "words:stats-number-2",
+    "words:stats-number-3",
     "hint",
     "MenOnlineTopBt0004",
     "MenOnlineTopBt0001",
@@ -6658,11 +8914,139 @@ size = [400.0, 240.0]
 scale = "Stretch"
 
 [[screens.layers]]
+key = "MenOnlineTopUp0000:mesh1"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-right-leaves"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-sword"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh3"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh4"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-right-ornament"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-black-sword"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh6"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
 key = "MenOnlineTopUp0001"
 role = "Decoration"
 anchor = "middle-left"
 offset = [14.0, -4.0]
 size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh0"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh1"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh2"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh3"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh4"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
 scale = "Fit"
 
 [[screens.layers]]
@@ -6675,6 +9059,70 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineTopUp9999"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-1"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-2"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-3"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-1"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-2"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-3"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:king_99"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:lang_99"
 role = "Information"
 anchor = "top-left"
 offset = [0.0, 0.0]

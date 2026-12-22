@@ -217,19 +217,29 @@ I'm Finished! (Screen 32, MENUID 51, shown when Pit falls) is one Board. Its bot
 Group rows take `top_layers` too, appended after the Top screen (or Details card) so saved indices keep. The leftover Top screen layer keeps any node no layer owns. On heart Screens (Solo Hub) the heart counter keeps its own part and number and draws over the node layers. Top layers per Screen, back to front:
 
 - Main Menu: Paper background, Ink wash, Ornaments, Title flourish, Page title, Silhouette. Page title and Silhouette keep the same settings as the Cursor moves between the main Controls.
-- Options, Other, Controls, Reticle/Camera, Volume, Profile, SpotPass Dialog: Paper background, Corner flourish, Lower ornaments, Ornaments (the shared `...Up0000` backdrop), Picture (the page's `...Up0001`; SpotPass's `MenOptionOtherUp0005`, Profile's `MenOptionNameUp0001`).
+- Options, Other, Controls, Reticle/Camera, Volume, Profile: Paper background, Corner flourish, Lower ornaments, Ornaments (the shared `...Up0000` backdrop), then one picture Layer per Control, named after it ("Volume picture"): the game draws only the outlined Control's. Last come Page title (`PN_U00035`, `PN_U0003` on Controls, Reticle/Camera and Volume; the word and its flourish are one mesh) and Title gears, split off the Ornaments, and Profile's Book, split off its picture.
+- SpotPass Dialog: the same backdrop, Picture (`MenOptionOtherUp0005`).
 - Subtitles: Picture (the preview).
-- Profile Yes/No: Paper background, Rainbow, Ornaments (the ink splat behind the words, and the file's numeral with its ring: split apart, the numeral's green fill draws as a solid diamond), Zodiac sign (`NN_B0004`, in front of the splat), Red border. Yes and No sit side by side under the card, Left and Right moving between them.
-- Birthday Entry (Screen 33): the same top. Its bottom is one mesh whose atlas bakes the tan panel around its Controls, so the month and day columns, Cancel and Confirm are cut from it (parts 0 to 3) and placed to the right of the card, where the file numeral was, without the tan or the "Birthday:" label; a click is a touch.
+- Profile Yes/No: Paper background, Paper lines, Paper wash, Coloured ribbons, Coloured crest, Feather decoration, Ground, Top-left decoration, Bottom-right decoration, Right-edge decoration, Ornaments (the black card behind the words, and the file's numeral with its ring: split apart, the numeral's green fill draws as a solid diamond), Zodiac sign (`NN_B0004`, in front of the card), Red box (`MenSelFileUp0002`, behind the field being entered), then the words: Name label, Player name, Birthday label, Birthday month, Birthday slash, Birthday day. Yes and No sit side by side under the card, Left and Right moving between them.
+- Birthday Entry (Screen 33): the same top, where the red box is behind the date; the month and day are only drawn once entered. Its bottom is one mesh whose atlas bakes the tan panel around its Controls, so the month and day columns, Cancel and Confirm are cut from it (parts 0 to 3) and placed to the right of the card, where the file numeral was, without the tan or the "Birthday:" label; a click is a touch.
 - Solo Hub: Hall.
-- Arms Altar: Hall, Ink frame, Weapons.
+- Arms Altar: Hall, Ink frame, one picture per Control (Fuse Weapons' has its sparkles), then each one's title (not Back's).
 - Armory — Redeem Hearts: Paper background, Weapon showcase, Hearts, Price tag.
 - Armory — Convert to Hearts: Paper background, Weapon, Value card, Heart bar, Heart total, Bonus board.
 - Armory — Categories: Paper background, Category emblem, Weapon shadow, Weapon.
-- Practice Range: Paper background, Emblem, Arrows, Title plate.
+- Practice Range: Paper background, Emblem, Arrows, one picture per Control, then each one's title (not Back's).
 - Treasure Hunt: Frame, Palutena, Description paper, Power bar, Reward icon.
-- Vault: Paper background, Ornaments, Silhouette, Page title.
+- Vault: Paper background, Ornaments, Page title, one picture per Control.
 - Idol Toss (both rows): Backdrop, Idol (the new Idol in a reveal).
+
+**Top-screen art is always split into its individual pieces when a Screen is layered.** Each picture, title, bar, icon, label and number that a player sees as a thing of its own is a Layer of its own. A Layer owns a whole model only where the model is one piece. The mechanisms, all rows in `screen_transform.rs`:
+
+- Mesh nodes: a `TopLayer` row, `(name, model, nodes)`; a mesh without a name is `mesh0`, `mesh1`... An empty list owns the model's rest.
+- `TOP_CUTS`: two things on one mesh that sit apart are cut by a native box each. Things that touch or animate as one mesh stay one Layer; say so in FINDINGS.md.
+- `TOP_WORDS`: font words are not meshes. A row names a Layer and the native box its strings are anchored in, and the leftover (or the hint) then leaves them out, so nothing draws twice.
+- `TOP_SPLITS`: the Layer each piece was split from. It keeps saved layouts working (`inherit_splits` in `layout_file.rs` gives the pieces the place, visibility and folder of that Layer in a file saved before the split), and pieces that still sit together draw in one replay, which the game's drawing buffer needs. Give the pieces that Layer's rule in `kiu/menu-layout.toml`, so the default look does not change.
+
+A picture left to the leftover Top screen can't be placed on its own, so every top model a menu can load needs a Layer: `every_menu_model_has_a_layer` checks `menu_models.txt` (regenerate it with `kiu/scripts/menu_models.py`), and `UNOWNED` in `menu_models.rs` lists the exceptions with their reasons. A Layer split off an older one goes in `TOP_SPLITS`, or in `SPLITS` in `layout_file.rs` where the older one was hidden under another, so older saved layouts keep their look.
 
 Chapter Select keeps the title, chapter number, picture, shadow and records together in the native Details above the scrolling List. Three paper strips fill the remaining space at the sides and below. Back, the Hint strip and the chapter Rows share their Placements between drawing and input. Older indexed layouts retain edits to those Controls and Rows.
 

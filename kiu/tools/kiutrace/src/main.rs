@@ -63,6 +63,8 @@
 //!   mfrom <x> <y> [button hash]   hover there using an original bottom-screen point
 //!   mdrag <x0> <y0> <x1> <y1> <frames> drag those native points through the top-screen mapping
 //!   models                        list the menu scene's models by layer, with their mesh nodes and which are off
+//!   only [<model> [<node>...]]    draw just these nodes of a top model, or all of them, where the leftover
+//!                                 layer is and hide every other layer, to see what each draws; no model ends it
 //!   textures <index>              list a Scripted Menu layer's textures and write them to out as 4x pack PNGs
 //!   layer <index> <x> <y> <w> <h> move/resize a Scripted Menu layer through the editor
 //!   visible <index> <0|1>         hide/show a Scripted Menu editor item, without changing its geometry
@@ -71,6 +73,8 @@
 //!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
 //!                                 launch of the frontend starts from (without them the rule-placed Layers
 //!                                 fall back to unruled boxes no player sees)
+//!   portlook                      portlayout, and that file's hidden Layers and orders too: a Scripted Menu as
+//!                                 a player sees it
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
 //!   ptouch <x> <y>       touch where a top-screen point lands on Pause (untouch releases)
 //!   pausevisible <span|center|left|right|corner|band|options|loot|row1..row4|back|hint_bar|hint|label> <0|1>  hide/show one Pause part
@@ -785,6 +789,17 @@ fn main() {
                     println!("  layer {layer:#X} {model:08X} {name}: {}", nodes.join(" "));
                 }
             }
+            "only" => {
+                let probe = words.get(1).map(|model| (model.to_string(), words[2..].iter().map(|node| node.to_string()).collect()));
+                if let Some(mouse) = system.aim_mouse.as_mut() {
+                    let names: Vec<String> = mouse.editor_layers().into_iter().map(|(name, _)| name).collect();
+                    for (index, name) in names.iter().enumerate() {
+                        let leftover = name.starts_with("Top screen") || name.starts_with("Details card");
+                        mouse.set_editor_layer_visible(index, probe.is_none() || leftover);
+                    }
+                }
+                zakuro_core::aim_mouse::probe_nodes(probe);
+            }
             "rects" => for (name, rect) in zakuro_core::aim_mouse::layer_rects(&mut system) { println!("  {name}: {rect:?}"); },
             "art" => {
                 let layers = system.aim_mouse.as_ref().map_or(Vec::new(), |mouse| mouse.editor_layers());
@@ -927,6 +942,13 @@ fn main() {
                     overrides.push((screen, part, rule));
                 }
                 mouse.set_editor_overrides(overrides);
+            }
+            "portlook" => {
+                let mouse = system.aim_mouse.as_mut().expect("menutop before portlook");
+                let (hidden, orders) = port_stacking();
+                mouse.set_editor_overrides(port_layout());
+                mouse.set_editor_hidden_layers(hidden);
+                mouse.set_editor_orders(orders);
             }
             "textpad" => {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before textpad");
@@ -1848,4 +1870,29 @@ fn port_layout() -> Vec<(usize, usize, zakuro_core::aim_mouse::LayerRule)> {
         }
     }
     rules
+}
+
+/// The hidden Layers and the Layer orders of the port's
+/// `kiu/menu-layout.toml`, by screen and part index, which `port_layout`
+/// leaves out.
+#[allow(clippy::type_complexity)]
+fn port_stacking() -> (Vec<(usize, usize)>, Vec<(usize, Vec<usize>)>) {
+    use zakuro_core::aim_mouse::{scripted_layer_index, scripted_screen_named};
+    #[derive(serde::Deserialize)]
+    struct Layout { #[serde(default)] screens: Vec<Screen> }
+    #[derive(serde::Deserialize)]
+    struct Screen { screen: String, #[serde(default)] order: Vec<String>, #[serde(default)] layers: Vec<Layer> }
+    #[derive(serde::Deserialize)]
+    struct Layer { key: String, visible: Option<bool> }
+    let layout: Layout = toml::from_str(include_str!("../../../menu-layout.toml")).expect("kiu/menu-layout.toml is a layout");
+    let (mut hidden, mut orders) = (Vec::new(), Vec::new());
+    for saved in layout.screens {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        hidden.extend(saved.layers.iter().filter(|layer| layer.visible == Some(false))
+            .filter_map(|layer| Some((screen, scripted_layer_index(screen, &layer.key)?))));
+        if !saved.order.is_empty() {
+            orders.push((screen, saved.order.iter().filter_map(|key| scripted_layer_index(screen, key)).collect()));
+        }
+    }
+    (hidden, orders)
 }

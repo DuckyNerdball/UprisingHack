@@ -504,22 +504,29 @@ fn mesh_rect(system: &mut System, model: u32, lens: &ListLens, deep: bool, owned
     let cmdl = read_word(system, model + 8);
     let dictionary = read_word(system, cmdl + 0xD0);
     let skeleton = read_word(system, model + MODEL_SKELETON);
-    if cmdl == 0 || dictionary == 0 || !system.memory.is_readable(skeleton, SKELETON_WORLD + 4) { return None; }
+    if cmdl == 0 || !system.memory.is_readable(skeleton, SKELETON_WORLD + 4) { return None; }
+    let named = dictionary != 0;
     let dictionary = cmdl + 0xD0 + dictionary;
     let flags = read_word(system, model + MODEL_NODES);
-    let node_count = read_word(system, dictionary + 8).min(read_word(system, model + MODEL_NODES + 4).wrapping_sub(flags) / 8);
+    let node_count = if named { read_word(system, dictionary + 8).min(read_word(system, model + MODEL_NODES + 4).wrapping_sub(flags) / 8) } else { 0 };
     let (shape_count, shapes) = (read_word(system, cmdl + 0xC4), read_word(system, cmdl + 0xC8));
     let shapes = cmdl + 0xC8 + shapes;
     let world = read_word(system, skeleton + SKELETON_WORLD);
     let float = |system: &mut System, at: u32| f32::from_bits(read_word(system, at));
     let mut rect: Option<[f32; 4]> = None;
-    for mesh in super::model_meshes(system, model) {
+    let meshes = super::model_meshes(system, model);
+    let nodeless = super::nodeless(system, &meshes);
+    for (index, mesh) in meshes.into_iter().enumerate() {
         if read_word(system, mesh + 0x24) & 0xFF == 0 { continue; }
-        let node = read_word(system, mesh + 0x24) >> 16;
-        if node >= node_count || read_word(system, flags + node * 8 + 4) & 0xFF == 0 { continue; }
-        let at = dictionary + 0x24 + node * 0x10;
-        let name_at = at.wrapping_add(read_word(system, at));
-        if !owned(&c_string(system, name_at)) { continue; }
+        if nodeless {
+            if !owned(&super::mesh_label(index)) { continue; }
+        } else {
+            let node = read_word(system, mesh + 0x24) >> 16;
+            if node >= node_count || read_word(system, flags + node * 8 + 4) & 0xFF == 0 { continue; }
+            let at = dictionary + 0x24 + node * 0x10;
+            let name_at = at.wrapping_add(read_word(system, at));
+            if !owned(&c_string(system, name_at)) { continue; }
+        }
         let shape = read_word(system, mesh + 0x18);
         if shape >= shape_count { continue; }
         let shape = (shapes + shape * 4).wrapping_add(read_word(system, shapes + shape * 4));
@@ -600,12 +607,21 @@ pub fn art_rects(system: &mut System) -> Vec<Option<[f32; 4]>> {
             let Some(rect) = mesh_rect(system, *model, &lens, true, |node| editor::layer_owns(screen, label, name, node)) else { continue };
             native = Some(native.map_or(rect, |other| union(other, rect)));
         }
-        let [x, y, width, height] = native?;
+        // words have no mesh: the box their anchors are in stands for them
+        let native = native.or_else(|| top_words(screen).find(|&(name, _)| name == label).map(|(_, area)| area));
+        let [x, y, width, height] = match top_cut(screen, Some(label)) { Some(cut) => intersection(native?, cut)?, None => native? };
         let ([left, top], [right, bottom]) = (place.map_point([x, y]), place.map_point([x + width, y + height]));
         let (left, top) = (left.max(within[0]), top.max(within[1]));
         let (width, height) = (right.min(within[0] + within[2]) - left, bottom.min(within[1] + within[3]) - top);
         (width >= 1.0 && height >= 1.0).then_some([left, top, width, height])
     }).collect()
+}
+
+/// What two rectangles share, if anything.
+fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let (left, top) = (a[0].max(b[0]), a[1].max(b[1]));
+    let (width, height) = ((a[0] + a[2]).min(b[0] + b[2]) - left, (a[1] + a[3]).min(b[1] + b[3]) - top);
+    (width > 0.0 && height > 0.0).then_some([left, top, width, height])
 }
 
 /// The smallest rectangle around two.
@@ -711,8 +727,8 @@ fn merge_order(full: &[usize], saved: Option<&[usize]>) -> Vec<usize> {
 /// words, beside the Controls. A Group's leftover is scenery (the Vault's
 /// item picture), so it stays with the top's layers, behind the Controls.
 #[cfg(test)]
-fn draw_order(system: &mut System, bottom: u32, parts: &[Part], replay_details: bool, details_front: bool, layers_below: &'static [super::screen_transform::TopLayer]) -> Vec<usize> {
-    let mut order = full_order(system, bottom, parts, details_front, layers_below);
+fn draw_order(system: &mut System, bottom: u32, parts: &[Part], replay_details: bool, details_front: bool, screen: usize) -> Vec<usize> {
+    let mut order = full_order(system, bottom, parts, details_front, screen);
     order.retain(|&index| drawable(&parts[index], replay_details)
         && system.aim_mouse.as_ref().is_none_or(|mouse| mouse.menu_top.enabled(&parts[index])));
     order
@@ -726,7 +742,9 @@ fn drawable(part: &Part, replay_details: bool) -> bool {
 
 /// Every part's place in the game's stacking, back to front, whether it
 /// draws this frame or not: the order the editor's layer list shows.
-fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: bool, layers_below: &'static [super::screen_transform::TopLayer]) -> Vec<usize> {
+fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: bool, screen: usize) -> Vec<usize> {
+    let (layers_above, layers_below) = (top_layers(screen), bottom_layers(screen));
+    let words: Vec<&str> = top_words(screen).map(|(name, _)| name).collect();
     let names = bottom_model_names(system, bottom);
     let mut order: Vec<usize> = (0..parts.len()).collect();
     // each key searches the names: work it out once per part
@@ -736,13 +754,22 @@ fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: b
         // it (the Vault's item picture runs under it), and the heart
         // counter over all of them (the Solo Hub's hall).
         if part.top {
-            if part.model.is_none() && details_front { return (usize::MAX, 0); }
+            let leftovers = part.model.is_none() || split_from(screen, part.model) == Some(super::screen_transform::LEFTOVER);
+            if leftovers && details_front {
+                // the leftover's own pieces under it, and its words over it
+                let words = part.model.is_some_and(|name| words.contains(&name));
+                return (usize::MAX, if part.model.is_none() { usize::MAX - 1 } else if words { usize::MAX } else { index });
+            }
+            // node layers in their table's order, whatever their indices
+            if let Some(at) = part.model.and_then(|name| layers_above.iter().position(|&(layer, ..)| layer == name)) { return (0, at); }
             // Chapter Select's scenery is under its words and picture
             if part.chapter && chapter_scenery(index) { return (0, 1); }
-            return (0, match part.model {
+            return (0, layers_above.len() + match part.model {
                 None if part.backdrop => 1,
-                None => 2,
-                Some("MenCmnUpHeart0000") => 3,
+                None => 3,
+                Some("MenCmnUpHeart0000") => 4,
+                // words were the leftover's, over its meshes
+                Some(name) if words.contains(&name) => 2,
                 Some(_) => 0,
             });
         }
@@ -1186,6 +1213,10 @@ fn whole_card(index: usize, model: Option<&str>) -> bool {
 /// The bottom screen with half of it again on every side, about its middle.
 const CARD_BAND: [f32; 4] = [-160.0, -120.0, 640.0, 480.0];
 
+/// The top screen with half of it again on every side: what the leftover
+/// top layer and the word layers are drawn through.
+const TOP_BAND: [f32; 4] = [-200.0, -120.0, 800.0, 480.0];
+
 /// The Idols Screen's top layer that is the Idol View, where an Orbit starts.
 const IDOL_VIEW_LAYER: &str = "Idol";
 /// what the pointer does with the Idol View (`idol_view_pointer`).
@@ -1198,6 +1229,83 @@ const ZOOM_STEP: f32 = 0.1;
 /// The node layers declared by the Screen's layout row.
 fn top_layers(index: usize) -> &'static [super::screen_transform::TopLayer] {
     if index < ScreenTransform::scripted_len() { ScreenTransform::scripted(index).layout.top_layers() } else { &[] }
+}
+
+/// Whether a top node layer draws this mesh node of this model: it lists
+/// the node, or no layer does and it owns the model's rest. A layer still
+/// lists the nodes its pieces took (`TOP_SPLITS`), as its key names them.
+fn layer_draws(screen: usize, label: &str, model: &str, node: &str) -> bool {
+    let layers = top_layers(screen);
+    let owns = |owner: &str| owner.strip_suffix('*').map_or(owner == model, |prefix| model.starts_with(prefix));
+    let lists = |label: &str| layers.iter().any(|&(layer, owner, nodes)| layer == label && owns(owner) && nodes.contains(&node));
+    if !lists(label) { return top_layer(layers, model, node) == Some(label); }
+    !screen_rows(super::screen_transform::TOP_SPLITS, screen).filter(|&(parent, _)| parent == label)
+        .any(|(_, pieces)| pieces.iter().any(|&piece| lists(piece) && top_cut(screen, Some(piece)).is_none()))
+}
+
+/// The rows `rows` has for a Screen, by name.
+fn screen_rows<T: Copy>(rows: &'static [(super::Screen, &'static str, T)], screen: usize) -> impl Iterator<Item = (&'static str, T)> {
+    let id = (screen < ScreenTransform::scripted_len()).then(|| ScreenTransform::scripted(screen).id);
+    rows.iter().filter(move |row| Some(row.0) == id).map(|&(_, name, row)| (name, row))
+}
+
+/// The native box a top layer shows of a mesh it shares, if it is cut.
+fn top_cut(screen: usize, model: Option<&str>) -> Option<[f32; 4]> {
+    screen_rows(super::screen_transform::TOP_CUTS, screen).find(|&(name, _)| Some(name) == model).map(|(_, cut)| cut)
+}
+
+/// The Screen's word layers and where their anchors are (`TOP_WORDS`).
+fn top_words(screen: usize) -> impl Iterator<Item = (&'static str, [f32; 4])> {
+    screen_rows(super::screen_transform::TOP_WORDS, screen)
+}
+
+/// Whether a layer is one another was split into, not one others came from.
+fn split_piece(screen: usize, model: &'static str) -> bool {
+    split_from(screen, Some(model)).is_some_and(|parent| parent != model)
+}
+
+fn word_layer(screen: usize, model: Option<&str>) -> bool {
+    model.is_some_and(|model| top_words(screen).any(|(name, _)| name == model))
+}
+
+/// Whether a part of a Screen laid out by its models is its hint's words.
+fn is_hint(part: &Part) -> bool {
+    part.top && part.model.is_none() && !part.backdrop && !part.dialog && !part.chapter && part.idol.is_none()
+}
+
+/// Whether a top layer is words taken out of the hint.
+fn hint_word(screen: usize, model: Option<&'static str>) -> bool {
+    split_from(screen, model) == Some(super::screen_transform::HINT)
+}
+
+/// The layer a top layer was split from: itself for one others came from.
+fn split_from(screen: usize, model: Option<&'static str>) -> Option<&'static str> {
+    let model = model?;
+    screen_rows(super::screen_transform::TOP_SPLITS, screen).find(|&(parent, pieces)| parent == model || pieces.contains(&model)).map(|(parent, _)| parent)
+}
+
+/// How many layers from step `next` one replay draws. Words: every word
+/// layer in a row, each string placed on its own (`font`). Pieces of one
+/// split layer that sit where it did: they were one replay before the
+/// split, and still look and cost the same. A cut piece joins only with
+/// all the others of its mesh, which need no cut then.
+fn batch_len(menu_top: &MenuTop, screen: usize, next: usize) -> usize {
+    let Some(first) = menu_top.part(next).filter(|part| part.top) else { return 1 };
+    let run = |keep: &dyn Fn(usize, &Part) -> bool| (next..).take_while(|&step| menu_top.part(step).is_some_and(|part| part.top && keep(step, part))).count().max(1);
+    if word_layer(screen, first.model) {
+        // the hint's words replay as the hint does, apart from the others
+        let hint = hint_word(screen, first.model);
+        return run(&|_, part| word_layer(screen, part.model) && hint_word(screen, part.model) == hint);
+    }
+    let Some(family) = split_from(screen, first.model) else { return 1 };
+    let place = |step: usize, part: &Part| menu_top.tile_places.get(step).copied().flatten().map_or(part.place, |to| Placement { from: part.place.from, to });
+    let at = place(next, first);
+    let len = run(&|step, part| !word_layer(screen, part.model) && split_from(screen, part.model) == Some(family) && replay::same_placement(place(step, part), at));
+    let labels: Vec<&str> = (next..next + len).filter_map(|step| menu_top.part(step)?.model).collect();
+    let nodes = |label: &str| top_layers(screen).iter().filter(|&&(layer, ..)| layer == label).map(|&(_, owner, nodes)| (owner, nodes)).collect::<Vec<_>>();
+    let whole = |label: &str| top_cut(screen, Some(label)).is_none()
+        || top_layers(screen).iter().all(|&(layer, ..)| labels.contains(&layer) || nodes(layer) != nodes(label));
+    labels.iter().take_while(|&&label| whole(label)).count().max(1)
 }
 
 /// The bottom Board's node layers declared by the Screen's layout row.
@@ -1528,6 +1636,8 @@ impl AimMouse {
 mod editor;
 mod input;
 mod layout;
+#[cfg(test)]
+mod menu_models;
 mod physics;
 mod replay;
 #[cfg(test)]
@@ -1535,7 +1645,7 @@ mod tests;
 
 pub use editor::LayerTexture;
 pub use editor::layer_textures;
-pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
+pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
 pub use replay::{current_menu, current_scripted_screen, scripted_layout_fallback};
 pub(super) use editor::label_addresses;
 pub(super) use input::{TARGETS, accept_hit, navigate, refresh_hover};
@@ -1543,6 +1653,7 @@ pub(super) use layout::{chapter_select, screen_of_row, EIGHTH_ROW};
 pub(super) use physics::physics;
 #[cfg(test)]
 pub(super) use replay::font;
+pub use replay::probe_nodes;
 pub(super) use replay::{begin, begin_bottom_controls, bottom_text, bottom_translucent, circle_shadow, draw, draw_bottom_controls, font_done, font_draw, scissor, scissor_done, text};
 use input::*;
 use layout::*;

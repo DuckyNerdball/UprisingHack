@@ -20,6 +20,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Multiplayer stability**: opening the Settings Window or Frontend Menu no longer pauses connected local-wireless sessions, abrupt peer disconnects are pruned cleanly, and pause, fast-forward, and save states are disabled while connected.
 - More settings in Solo **Pause → Options**, changed with Left and Right (hold to keep going), A or a click (the left arrow steps back, the value or right arrow forward): a new **Controls → Aim** page has the mouse, stick and gyro sensitivities and the dead zone; **Behavior** has Walk Speed; **Camera** has Field of View and Camera Distance; **HUD** has HUD Scale and Portrait Scale; **System** has Screen Layout, Filter and Frame Rate. Each works at once and is saved. (#156)
 - **Bindings** in Solo **Pause → Options → Controls**: see the controller button for each battle action and change it in the game. Pick a row, then press the new button; an action that already had it takes the old one. The buttons that work the menus don't change. (#154)
+- In the Layout editor, the top picture of every button on Options, Other, Controls, Reticle/Camera, Volume, Profile, Arms Altar, Armory — Gear, Practice Range and the Vault is its own layer, to move, resize or hide apart from the others. So are the page title and its gears on the Options pages, the titles on Arms Altar and Practice Range, and the book on Profile. Saved layouts look as they did. (#158)
+- In the Layout editor, the top screen's art comes apart into its pieces on Together (background art, fighters, title, and every bar, icon, label and number of the Stats card), Main Menu, Redeem Hearts, Convert to Hearts, Fuse Weapons, Powers, Weapons, Categories, Treasure Hunt, Idol Toss, Music Gallery, Offering, Records, I'm Finished!, Profile Yes/No and Birthday Entry. Move, resize or hide each on its own. Saved layouts look as they did. (#159)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 
 - The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.
@@ -47,6 +49,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes. The speakers' portraits on the top screen dim too, each while Pit or his target is behind it. (#157)
 - When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
 - The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 - Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
@@ -57,6 +60,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none. (#158)
 - The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug. (#160)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)

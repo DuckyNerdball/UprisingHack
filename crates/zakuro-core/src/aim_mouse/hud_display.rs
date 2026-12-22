@@ -113,6 +113,87 @@ fn native_battle_hud_visible(system: &mut System, context: u32) -> bool {
         && pause & hidden == 0
 }
 
+/// The top HUD's corner a mirrored element sits in, whose native element it
+/// fades with: the health bar's on the left, the score's on the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HudCorner {
+    Health,
+    Score,
+}
+
+/// in the 2D context, bit 0 set where Together's HUD is drawn
+pub(super) const VERSUS_HUD: u32 = 0x218C;
+
+/// How opaque the game draws the native HUD element of a corner now, 0 to 1,
+/// for the mirrored elements beside it.
+///
+/// The game keeps a region for each (0x00A321A0): while the player or the
+/// object they target is behind it on screen, the region's level falls from
+/// 1 to 0 in 0.3 seconds, and it rises again as fast. Both draws take
+/// 0.2 + 0.8 of the level as their alpha. The health bar's also has its own
+/// appearing and disappearing, and it goes as the game pauses, which the
+/// score does not (0x009F438C, 0x009F0038, 0x00A018AC).
+pub(super) fn native_alpha(system: &mut System, context: u32, corner: HudCorner) -> f32 {
+    const HEALTH_FLAGS: u32 = 0x138;
+    /// the bar is not drawn at all, as in the Practice Range
+    const NO_HEALTH_BAR: u32 = 0x1004;
+    const HEALTH_ALPHA: u32 = 0x150;
+    const HEALTH_LEVEL: u32 = 0x8C8;
+    const SCORE_LEVEL: u32 = 0x918;
+
+    let level = |system: &mut System, at: u32| {
+        let level = f32::from_bits(read_word(system, context + at));
+        if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 }
+    };
+    // Together's own HUD has neither region nor this health bar.
+    if read_word(system, context + VERSUS_HUD) & 1 != 0 {
+        return 1.0;
+    }
+    if !native_battle_hud_visible(system, context) {
+        return 0.0;
+    }
+    match corner {
+        HudCorner::Score => 0.2 + 0.8 * level(system, SCORE_LEVEL),
+        HudCorner::Health => {
+            let behind = 0.2 + 0.8 * level(system, HEALTH_LEVEL);
+            let bar = if read_word(system, context + HEALTH_FLAGS) & NO_HEALTH_BAR != 0 { 1.0 } else { level(system, HEALTH_ALPHA) };
+            behind * bar * (1.0 - pause_level(system, context))
+        }
+    }
+}
+
+/// How far the game is into its pause, 0 to 1, as 0x00A018AC has it: the
+/// health bar is drawn at one less it.
+fn pause_level(system: &mut System, context: u32) -> f32 {
+    const PAUSE: u32 = 0x243C;
+    const OPENING: u32 = 1;
+    const CLOSING: u32 = 4;
+    const CLOSED: u32 = 8;
+    if read_word(system, context + PAUSE) & 5 != 1 {
+        return 0.0;
+    }
+    let state = read_word(system, context + PAUSE + 4);
+    let seconds = f32::from_bits(read_word(system, context + PAUSE + 8));
+    let level = match state {
+        OPENING => seconds * 6.0,
+        CLOSING => 1.0 - seconds * 6.0,
+        CLOSED => 0.0,
+        _ => 1.0,
+    };
+    if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Multiplies the alpha of every vertex, the top byte of its colour at +0xC,
+/// keeping the element's own.
+pub(super) fn fade(quads: &mut [u8], alpha: f32) {
+    if alpha >= 1.0 {
+        return;
+    }
+    for vertex in quads.chunks_exact_mut(0x18) {
+        vertex[0xF] = (f32::from(vertex[0xF]) * alpha.max(0.0)) as u8;
+    }
+}
+
 /// The replay redirects the current instruction to the draw's entry, so
 /// the next instruction the hook dispatcher sees is already past it.
 pub(super) fn replay_visible(system: &mut System, call: Recorded) -> bool {
@@ -186,6 +267,57 @@ mod tests {
         assert!(!replay_visible(&mut system, call(POWERS)));
         system.aim_mouse.as_mut().unwrap().row_settings.hearts = false;
         assert!(!replay_visible(&mut system, hearts));
+    }
+
+    #[test]
+    fn the_mirrored_hud_fades_as_the_native_element_in_its_corner() {
+        use crate::memory::{MemoryState, Permission};
+        let mut system = System::new(crate::Config::default());
+        let context = 0x1400_0000u32;
+        system.memory.map(context, 0x2000_0000, 0x4000, Permission::RW, MemoryState::Private);
+        fn put(system: &mut System, at: u32, value: u32) {
+            system.memory.write_bytes(0x1400_0000 + at, &value.to_le_bytes());
+        }
+        let one = 1.0f32.to_bits();
+        for (at, value) in [(0x31B8, 1), (0x31BC, 3), (0x138, 0x38000), (0x150, one), (0x8C8, one), (0x918, one)] {
+            put(&mut system, at, value);
+        }
+        let mut check = |changes: &[(u32, u32)], health: f32, score: f32| {
+            let was: Vec<u32> = changes.iter().map(|&(at, _)| read_word(&mut system, context + at)).collect();
+            for &(at, value) in changes { put(&mut system, at, value); }
+            let now = [HudCorner::Health, HudCorner::Score].map(|corner| native_alpha(&mut system, context, corner));
+            assert!((now[0] - health).abs() < 0.001 && (now[1] - score).abs() < 0.001, "{changes:x?}: {now:?}");
+            for (&(at, _), value) in changes.iter().zip(was) { put(&mut system, at, value); }
+        };
+        check(&[], 1.0, 1.0);
+        // someone behind one corner fades that one alone, to a fifth
+        check(&[(0x8C8, 0)], 0.2, 1.0);
+        check(&[(0x918, 0)], 1.0, 0.2);
+        check(&[(0x8C8, 0.5f32.to_bits())], 0.6, 1.0);
+        // pausing takes the health bar's corner, not the score's
+        check(&[(0x243C, 1), (0x2440, 1), (0x2444, 0.05f32.to_bits())], 0.7, 1.0);
+        check(&[(0x243C, 1), (0x2440, 2), (0x2444, one)], 0.0, 1.0);
+        check(&[(0x243C, 1), (0x2440, 4), (0x2444, 0.05f32.to_bits())], 0.3, 1.0);
+        check(&[(0x243C, 1), (0x2440, 8)], 1.0, 1.0);
+        // the bar's own alpha counts only where there is a bar
+        check(&[(0x150, 0.5f32.to_bits())], 0.5, 1.0);
+        check(&[(0x150, 0), (0x138, 0x1000)], 1.0, 1.0);
+        // a cutscene hides both; Together's HUD is another one
+        check(&[(0x31BC, 0)], 0.0, 0.0);
+        check(&[(0x218C, 1), (0x150, 0), (0x8C8, 0)], 1.0, 1.0);
+    }
+
+    #[test]
+    fn a_fade_scales_each_vertex_alpha_and_nothing_else() {
+        let mut quads: Vec<u8> = (0..0x60).collect();
+        for vertex in quads.chunks_exact_mut(0x18) { vertex[0xF] = 200; }
+        let was = quads.clone();
+        fade(&mut quads, 1.0);
+        assert_eq!(quads, was);
+        fade(&mut quads, 0.5);
+        for (at, (now, was)) in quads.iter().zip(&was).enumerate() {
+            assert_eq!(*now, if at % 0x18 == 0xF { 100 } else { *was });
+        }
     }
 
     #[test]

@@ -19,11 +19,8 @@ pub struct LayerTexture {
 /// texture layer its whole owner, any other the model it is named for or,
 /// on File Select, the node.
 pub(super) fn layer_owns(screen: usize, label: &str, model: &str, node: &str) -> bool {
-    for layers in [top_layers(screen), bottom_layers(screen)] {
-        if layers.iter().any(|&(layer, ..)| layer == label) {
-            return top_layer(layers, model, node) == Some(label);
-        }
-    }
+    if top_layers(screen).iter().any(|&(layer, ..)| layer == label) { return layer_draws(screen, label, model, node); }
+    if bottom_layers(screen).iter().any(|&(layer, ..)| layer == label) { return top_layer(bottom_layers(screen), model, node) == Some(label); }
     if let Some((_, owner, _)) = texture_layer(screen, Some(label)) { return owner == model; }
     model == label || node == label
 }
@@ -120,11 +117,15 @@ pub fn layer_textures(system: &mut System, index: usize) -> Result<Vec<LayerText
         if name.is_empty() { continue; }
         let nodes = node_names(system, model);
         let mut materials = Vec::new();
-        for mesh in super::meshes_up_to(system, model, 512) {
+        let meshes = super::meshes_up_to(system, model, 512);
+        let nodeless = super::nodeless(system, &meshes);
+        for (index, mesh) in meshes.into_iter().enumerate() {
             let node = read_word(system, mesh + 0x26) as i16;
-            let node = usize::try_from(node).ok().and_then(|node| nodes.get(node)).map_or("", String::as_str);
+            let node = if nodeless { super::mesh_label(index) } else {
+                usize::try_from(node).ok().and_then(|node| nodes.get(node)).cloned().unwrap_or_default()
+            };
             let material = read_word(system, mesh + 0x1C);
-            if layer_owns(screen, label, &name, node) && !materials.contains(&material) { materials.push(material); }
+            if layer_owns(screen, label, &name, &node) && !materials.contains(&material) { materials.push(material); }
         }
         let (start, end) = (read_word(system, model + 0x164), read_word(system, model + 0x168));
         if start == 0 || end < start || end - start > 512 * 4 { continue; }
