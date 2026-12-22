@@ -611,12 +611,20 @@ mod tests {
         (screen, keys[0].clone(), keys[1].clone())
     }
 
+    /// The committed layout, read here and not through layout_storage: the
+    /// Android crate builds this file alone.
+    fn port_layout() -> Vec<SavedScreen> {
+        #[derive(serde::Deserialize)]
+        struct Layout { screens: Vec<SavedScreen> }
+        toml::from_str::<Layout>(include_str!("../../../kiu/menu-layout.toml")).expect("the port's layout reads").screens
+    }
+
     /// a file saved before Together's Stats card was split, moving, hiding
     /// and foldering it, places its pieces with it; once saved again, the
     /// card moves alone.
     #[test]
     fn a_split_layers_pieces_follow_what_it_was_given_until_edited() {
-        let port = crate::layout_storage::default_layout().screens;
+        let port = port_layout();
         let card = "MenOnlineTopUp9999";
         let old: Wrapper = toml::from_str(r#"
             [[screens]]
@@ -676,7 +684,7 @@ mod tests {
 
     #[test]
     fn split_layers_take_an_older_files_edit_of_the_layer_that_drew_them() {
-        let port = crate::layout_storage::default_layout().screens;
+        let port = port_layout();
         let find = |screens: &[SavedScreen], screen: &str, key: &str| screens.iter().find(|saved| saved.screen == screen)
             .and_then(|saved| saved.layers.iter().find(|entry| entry.key == key)).cloned().unwrap_or_default();
         // moved: they move with it

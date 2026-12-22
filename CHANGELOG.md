@@ -20,7 +20,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Multiplayer stability**: opening the Settings Window or Frontend Menu no longer pauses connected local-wireless sessions, abrupt peer disconnects are pruned cleanly, and pause, fast-forward, and save states are disabled while connected.
 - More settings in Solo **Pause → Options**, changed with Left and Right (hold to keep going), A or a click (the left arrow steps back, the value or right arrow forward): a new **Controls → Aim** page has the mouse, stick and gyro sensitivities and the dead zone; **Behavior** has Walk Speed; **Camera** has Field of View and Camera Distance; **HUD** has HUD Scale and Portrait Scale; **System** has Screen Layout, Filter and Frame Rate. Each works at once and is saved. (#156)
 - **Bindings** in Solo **Pause → Options → Controls**: see the controller button for each battle action and change it in the game. Pick a row, then press the new button; an action that already had it takes the old one. The buttons that work the menus don't change. (#154)
-- In the Layout editor, the top picture of every button on Options, Other, Controls, Reticle/Camera, Volume, Profile, Arms Altar, Armory — Gear, Practice Range and the Vault is its own layer, to move, resize or hide apart from the others. So are the page title and its gears on the Options pages, the titles on Arms Altar and Practice Range, and the book on Profile. Saved layouts look as they did.
+- In the Layout editor, the top picture of every button on Options, Other, Controls, Reticle/Camera, Volume, Profile, Arms Altar, Armory — Gear, Practice Range and the Vault is its own layer, to move, resize or hide apart from the others. So are the page title and its gears on the Options pages, the titles on Arms Altar and Practice Range, and the book on Profile. Saved layouts look as they did. (#158)
 - In the Layout editor, the top screen's art comes apart into its pieces on Together (background art, fighters, title, and every bar, icon, label and number of the Stats card), Main Menu, Redeem Hearts, Convert to Hearts, Fuse Weapons, Powers, Weapons, Categories, Treasure Hunt, Idol Toss, Music Gallery, Offering, Records and I'm Finished!. Move, resize or hide each on its own. Saved layouts look as they did. (#159)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 
@@ -59,7 +59,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
-- Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none.
+- Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none. (#158)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Together now follows mouse hover on Far Away, Nearby, Gear and Back. Moving across one button no longer selects its neighbors.
