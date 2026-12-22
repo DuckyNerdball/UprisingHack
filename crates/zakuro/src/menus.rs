@@ -7,7 +7,8 @@ pub mod guides;
 mod layout_editor;
 #[cfg(test)]
 pub(crate) use layout_editor::anchor_from_guides;
-use layout_editor::{EditorSnapshot, PendingPanel};
+pub use layout_editor::EditorView;
+use layout_editor::{DraggedLayer, EditorSeen, EditorSnapshot, PendingPanel};
 
 pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
@@ -236,7 +237,11 @@ pub struct Menus {
     editor_resizing: bool,
     /// the boxes the dragged layers started at, and the layer names the
     /// selection was picked from, so another screen forgets both.
-    editor_drag: Vec<(usize, [f32; 4])>,
+    editor_drag: Vec<DraggedLayer>,
+    /// where each layer shows its art, by layer index, usually inside its box; none
+    /// or missing: the whole box. Read every frame by the app, as it follows
+    /// the game's animations.
+    pub editor_art: Vec<Option<[f32; 4]>>,
     editor_seen: Vec<String>,
     /// the Scripted Menu the editor's layers belong to; folders are kept
     /// by it, so the Cauldron and Pause have none.
@@ -274,6 +279,8 @@ pub struct Menus {
     pub editor_popped: bool,
     /// the panel's part of this frame, waiting for that window's pass.
     editor_pending: Option<PendingPanel>,
+    /// what the editor showed last, so a frame like it is told apart.
+    editor_shown: Option<EditorSeen>,
     /// arrow keys pressed in that window, nudging the selection next frame.
     editor_nudge: Option<[f32; 2]>,
     /// the selected layer's boxes at the named widths, for the onion skin.
@@ -724,11 +731,7 @@ impl Menus {
         jobs: &[Job],
         waiting: usize,
         saved: Option<&str>,
-        editor_layers: Vec<(String, [f32; 4])>,
-        editor_visibility: Vec<bool>,
-        navigation_controls: Vec<(usize, [Option<usize>; 4])>,
-        navigation_directions: [bool; 4],
-        editor_widen: f32,
+        editor_view: &EditorView,
         canvas: Option<[f32; 4]>,
         editor_open: bool,
         editor_enabled: bool,
@@ -857,7 +860,7 @@ impl Menus {
                 actions.push(Action::Resume);
             }
         }
-        self.layout_editor(&ctx, editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, &mut actions);
+        self.layout_editor(&ctx, editor_view, canvas, editor_open, &mut actions);
         actions
     }
 

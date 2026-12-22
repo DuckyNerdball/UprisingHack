@@ -664,6 +664,10 @@ fn main() {
                 }
             }
             "rects" => for (name, rect) in zakuro_core::aim_mouse::layer_rects(&mut system) { println!("  {name}: {rect:?}"); },
+            "art" => {
+                let layers = system.aim_mouse.as_ref().map_or(Vec::new(), |mouse| mouse.editor_layers());
+                for ((name, _), art) in layers.iter().zip(zakuro_core::aim_mouse::art_rects(&mut system)) { println!("  {name}: {art:?}"); }
+            }
             "noderects" => for (name, rect) in zakuro_core::aim_mouse::node_rects(&mut system, words[1]) { println!("  {name}: {rect:?}"); },
             "threads" => {
                 let threads = system.kernel.threads.clone();

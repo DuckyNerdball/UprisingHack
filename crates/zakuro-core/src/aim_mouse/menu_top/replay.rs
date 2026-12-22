@@ -267,9 +267,10 @@ pub(crate) fn begin(system: &mut System) -> bool {
                     .then_some((("MenSelfileBt0100", &["BBG2"], Some(&["BBG2"])), [0.0, 176.0, 320.0, 48.0]))
             })
     };
-    let lens = if index == 1 { ListLens::of(system, bottom) } else { None };
+    let chapter_select = chapter_select(index);
+    let lens = if chapter_select { ListLens::of(system, bottom) } else { None };
     let chapters = lens.map_or_else(Vec::new, |lens| chapter_list(system, bottom, lens));
-    let outlined = (index == 1 && object != 0).then(|| read_word(system, object + CHAPTER) + 1);
+    let outlined = (chapter_select && object != 0).then(|| read_word(system, object + CHAPTER) + 1);
     log::debug!("menu begin index {index} dialog {window:?}");
     // the native fallback screens past the registry draw themselves and have
     // no Screen row to cap
@@ -318,7 +319,7 @@ pub(crate) fn begin(system: &mut System) -> bool {
     let menu_top = &mut mouse.menu_top;
     menu_top.chapter_rows.clear();
     menu_top.chapter_lens = lens;
-    if index == 1 {
+    if chapter_select {
         let width = 400.0 * mouse.widen;
         let count = chapters.len();
         let fit = chapter_slots(width, 0, 0.0).1;
@@ -446,7 +447,7 @@ pub(crate) fn begin(system: &mut System) -> bool {
             }
         }
     }
-    if index == 1 { chapter_models(system, top, true, false, None, &mut moved); }
+    if chapter_select { chapter_models(system, top, true, false, None, &mut moved); }
     place_textures(system, index, top);
     let mouse = system.aim_mouse.as_mut().unwrap();
     mouse.menu_top.native = moved;
@@ -686,7 +687,7 @@ pub(crate) fn scissor(system: &mut System) {
         Some(Drawing::MenuTop(step)) => (!mouse.menu_top.file_select()
             || mouse.menu_top.part(step / 8).is_some_and(|part| part.file_book().is_some()))
             && mouse.menu_top.part(step / 8).is_some_and(|part| part.idol.is_some_and(IdolGroup::uncut)
-                || part.model.is_some() && !mouse.menu_top.active.is_some_and(|(index, ..)| part_cut(index, part.model))
+                || part.model.is_some() && !mouse.menu_top.active.is_some_and(|(index, ..)| part_cut(index, part.model) && !whole_card(index, part.model))
                 || mouse.menu_top.active.is_some_and(|(index, ..)| uncut_layer(index, part))),
         _ => false,
     } };
@@ -775,7 +776,7 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
     }
     if place == TOP_TEXT && drawing(system).is_none()
         && system.aim_mouse.as_ref().is_some_and(|mouse| (mouse.menu_top.file_select()
-            || mouse.menu_top.active.is_some_and(|(index, _, _, _)| index == 1))
+            || mouse.menu_top.active.is_some_and(|(index, _, _, _)| chapter_select(index)))
             && !mouse.menu_top.native.is_empty()) {
         system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return true;
@@ -910,7 +911,10 @@ pub(crate) fn font(system: &mut System) {
         });
         if let Some(part) = text_part {
             let at = system.cpu.regs[0] + 0x24;
-            let point = [f32::from_bits(read_word(system, at + 8)), f32::from_bits(read_word(system, at + 12))];
+            let mut point = [f32::from_bits(read_word(system, at + 8)), f32::from_bits(read_word(system, at + 12))];
+            if card_text(system, replay) {
+                point = Placement { from: [0.0, 0.0, 320.0, 240.0], to: CARD_BAND }.map_point(point);
+            }
             // Scissoring hides pixels but still allocates every glyph in the
             // shared draw buffer. Emit only this Control's native text; where
             // node layers' boxes overlap (the Idols panel holds its page
@@ -1012,6 +1016,11 @@ pub(crate) fn font(system: &mut System) {
             return;
         }
     }
+    if card_text(system, replay) {
+        // the band's viewport is twice the screen's, and the letters with it
+        scale_font(system, 0.5);
+        return;
+    }
     if !heart { return; }
     // The native number effect draws an offset copy before its main text.
     // At the compact scale it looks like a second count; keep only the main pass.
@@ -1019,12 +1028,25 @@ pub(crate) fn font(system: &mut System) {
         system.cpu.regs[15] = region::game(system, 0x00A36F78);
         return;
     }
+    scale_font(system, 0.5);
+}
+
+/// whether a replay's words are those of a card drawn through `CARD_BAND`.
+fn card_text(system: &System, replay: Option<Drawing>) -> bool {
+    let Some(Drawing::MenuTop(step)) = replay else { return false };
+    system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.active.is_some_and(|(index, ..)|
+        mouse.menu_top.part(step / 8).is_some_and(|part| !part.top && whole_card(index, part.model))))
+}
+
+/// draws the string about to be drawn at a share of its size, from where it
+/// is anchored, until `font_done`.
+fn scale_font(system: &mut System, share: f32) {
     let at = system.cpu.regs[0] + 0x24;
     let mut old = [0; 16];
     system.memory.read_bytes(at, &mut old);
     let values: Vec<f32> = old.as_chunks::<4>().0.iter().map(|word| f32::from_le_bytes(*word)).collect();
     if values.iter().any(|value| !value.is_finite()) { return; }
-    let values = [values[0] * 0.5, values[1] * 0.5, values[2], values[3]];
+    let values = [values[0] * share, values[1] * share, values[2], values[3]];
     let bytes: Vec<u8> = values.into_iter().flat_map(f32::to_le_bytes).collect();
     system.memory.write_bytes(at, &bytes);
     system.aim_mouse.as_mut().unwrap().menu_top.font_back = Some((at, old));
@@ -1276,6 +1298,11 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         let from = [-200.0, -120.0, 800.0, 480.0];
         let to = [p.to[0] + (from[0] - p.from[0]) * scale[0], p.to[1] + (from[1] - p.from[1]) * scale[1], from[2] * scale[0], from[3] * scale[1]];
         place_scene(system, top, drawing, Placement { from, to }, true, true, &mut moved);
+    } else if whole_card(index, part.model) {
+        // The same guard band around the bottom screen: the card's end past
+        // the screen's edge draws, and its words keep their place on it.
+        let from = CARD_BAND;
+        place_scene(system, top, drawing, Placement { from, to: part.place.to_box(from) }, false, true, &mut moved);
     } else if !node_layer && !part.dialog && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
         && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
         let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();

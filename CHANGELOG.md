@@ -39,6 +39,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 - Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
 - **Faster recompiles**: Kid Icarus: Uprising now optimizes its hot functions at `-O1` and compiles the rest at `-O0` with parallel codegen, cutting a fresh recompile from about 6 minutes to under 4 on Windows (even in low-power mode).
 - **Expanded game memory headroom**: Kid Icarus: Uprising now boots with 112 MiB of application memory (+48 MiB over retail), giving Options screens, chapter transitions, and high-resolution GPU command lists plenty of room without hitting out-of-memory limits. (#140)
@@ -47,6 +48,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
 
 - Menu hover and clicks now work at 16:9 fullscreen and other window sizes affected by rounding.

@@ -512,13 +512,9 @@
                     assert_eq!(native.from, [0.0, 0.0, 400.0, 240.0], "keep the whole top scene");
                     assert_eq!(native.to, [0.0, 0.0, width, 240.0], "background fills the viewport");
                 }
-                // Chapter Select's band and board and the Armory's paper are
-                // scenery stretched across
-                // Patrick's editor layout squeezes Chapter Select's records
-                // across, which he chose, so they may change shape too
-                let scenery = |at: usize, part: &Part| index == 1 && (chapter_scenery(at) || at == CHAPTER_STATS)
-                    || armory_wide(index).is_some() && part.model == Some("Paper background");
-                let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at, &part), part.place));
+                // the Armory's paper is scenery stretched across
+                let scenery = |part: &Part| armory_wide(index).is_some() && part.model == Some("Paper background");
+                let places = parts.into_iter().map(|part| (scenery(&part), part.place));
                 for (stretched, part) in std::iter::once((false, native)).chain(places) {
                     assert!(part.to.iter().all(|value| value.is_finite()));
                     assert!(part.to[0] >= -0.001 && part.to[1] >= -0.001);
@@ -605,39 +601,6 @@
         mouse.menu_looked = Some(((80.0, 40.0), 10));
         refresh_hover(&mut mouse, 11);
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
-    }
-
-    /// Chapter Select's top-screen Layers sit where Patrick put them at the
-    /// width he edited at; the Band and the Board are hidden and stay on the
-    /// stretched backdrop; the rest keep their size and stay in the window.
-    #[test]
-    fn chapter_top_is_the_edited_layout() {
-        for (key, want) in CHAPTER_EDITED {
-            let rule = chapter_rules().into_iter().find(|&(kept, _)| kept == key).unwrap().1;
-            let got = rule.resolve(CHAPTER_EDITED_WIDTH);
-            assert!(want.iter().zip(got).all(|(a, b)| (a - b).abs() < 1e-3), "{key}: {want:?} {got:?}");
-        }
-        assert_eq!(chapter_top(400.0).len(), 6);
-        for (key, rule) in chapter_rules() { assert_eq!(rule.visible, !matches!(key, "band" | "board"), "{key}"); }
-        for width in (320..=853).map(|width| width as f32) {
-            let places = chapter_top(width);
-            for &(at, place) in &places {
-                let [x, y, w, h] = place.to;
-                if chapter_scenery(at) {
-                    let stretch = width / 400.0;
-                    let want = [place.from[0] * stretch, place.from[1], place.from[2] * stretch, place.from[3]];
-                    assert!(want.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at} at {width}: on the backdrop");
-                } else {
-                    assert!(x >= -1e-3 && x + w <= width + 1e-3 && y >= -1e-3 && y + h <= 240.0 + 1e-3, "{at} at {width}: in the window");
-                }
-            }
-            let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1.to;
-            let (label, title) = (place(CHAPTER_LABEL), place(CHAPTER_TITLE));
-            assert!(label[0] + label[2] <= title[0] + 1e-3, "{width}: the label is left of the name");
-            let (picture, stats) = (place(CHAPTER_PICTURE), place(CHAPTER_STATS));
-            assert!(picture[0] + picture[2] <= stats[0] + 1e-3, "{width}: the picture is left of the records");
-            assert!(place(CHAPTER_STATS)[1] + place(CHAPTER_STATS)[3] <= CHAPTER_ROW_BOTTOM - CHAPTER_ROW_SOURCE[1] * CHAPTER_ROW_SCALE, "{width}: the records are above the Rows");
-        }
     }
 
     #[test]
@@ -1010,6 +973,8 @@
         assert!(drawn_cut(9) && drawn_cut(10) && drawn_cut(11), "Profile and the dialogs keep their bottom-pass text");
         assert!(!part_cut(14, Some("MenEquipBt0002")), "Gear's Powers frame reaches past its box");
         assert!(part_cut(14, Some("MenEquipBt0001")), "Gear's Weapons card keeps its text at its box");
+        assert!(whole_card(14, Some("MenEquipBt0001")), "its art runs past the bottom screen it was cut from");
+        assert!(!whole_card(14, Some("MenEquipBt0002")) && !whole_card(8, Some("MenEquipBt0001")), "only that card on that Screen");
         assert!(!part_cut(20, Some("MenEquipBt0102")), "category tiles' Outlines reach past their boxes");
         assert!(part_cut(19, Some("MenEquipBt0120")), "the weapon list keeps its text at its box");
         assert!(part_cut(8, Some("MenEquipBt0002")), "Volume stays cut");
@@ -1237,6 +1202,96 @@
                 system.aim_mouse.as_mut().unwrap().menu_screen = Some((CHOICE_BOX, base, system.frames));
                 assert_eq!(scene(&mut system, top).is_none(), native, "choice box on MENUID {id}, editor {editor}");
             }
+        }
+    }
+
+    /// the Weapons card is drawn through a view twice the bottom screen's:
+    /// its words are told from the others' by where they are on the screen
+    /// itself, and are drawn at half size to come out as they were.
+    #[test]
+    fn a_whole_cards_words_keep_their_size_and_leave_the_others_out() {
+        let mut system = System::new(crate::Config::default());
+        let at = 0x14000000;
+        system.memory.map(at, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.cpu.regs[0] = at;
+        let mut mouse = shown(14);
+        mouse.menu_top.active = Some((14, 0, 0, false));
+        let card = mouse.menu_top.parts.iter().position(|part| part.model == Some("MenEquipBt0001")).unwrap();
+        mouse.menu_top.draw_order = vec![card];
+        mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(2), moved: Vec::new() });
+        system.aim_mouse = Some(mouse);
+        // the card's name, and a word under the card, as the view shows them
+        for (point, drawn) in [([175.0f32, 71.0f32], true), ([200.0, 170.0], false)] {
+            let words = [8.0, 6.0, point[0], point[1]];
+            for (index, value) in words.into_iter().enumerate() { system.memory.write_bytes(at + 0x24 + index as u32 * 4, &value.to_le_bytes()); }
+            let read = |system: &mut System| std::array::from_fn::<f32, 4, _>(|index| f32::from_bits(read_word(system, at + 0x24 + index as u32 * 4)));
+            system.cpu.regs[15] = 0x00A36FA4;
+            font(&mut system);
+            assert_eq!(system.cpu.regs[15] == 0x00A36FA4, drawn, "{point:?}");
+            assert_eq!(read(&mut system), if drawn { [4.0, 3.0, point[0], point[1]] } else { words });
+            font_done(&mut system);
+            assert_eq!(read(&mut system), words);
+        }
+    }
+
+    /// a layer's art is where its shown meshes land in its box: a node of
+    /// another layer, a hidden one and the box around it take no part.
+    #[test]
+    fn a_layers_art_is_where_its_own_shown_meshes_draw() {
+        let screen = (0..ScreenTransform::scripted_len())
+            .find(|&index| top_layers(index).iter().any(|&(name, owner, _)| (name, owner) == ("Category emblem", "MenEquipUp0121"))).unwrap();
+        let mut system = System::new(crate::Config::default());
+        let base = 0x14000000;
+        system.memory.map(base, 0x20000000, 0x10000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let (bottom, scene, camera, layers, list, model, cmdl, skeleton) =
+            (base, base + 0x200, base + 0x800, base + 0x1000, base + 0x4000, base + 0x5000, base + 0x6000, base + 0x5800);
+        let (dictionary, flags, world, table, shapes) = (cmdl + 0x200, base + 0x5600, base + 0x5900, cmdl + 0x400, cmdl + 0x500);
+        let word = |system: &mut System, at: u32, value: u32| system.memory.write_bytes(at, &value.to_le_bytes());
+        for (at, value) in [(bottom + 0x40, scene), (scene + SCENE_CAMERAS, camera), (scene + SCENE_LAYERS, layers),
+            (layers + 11 * LAYER_SIZE + 4, list), (list + 0x18, list + 0x100), (list + 0x1C, list + 0x104), (list + 0x100, model),
+            (model + 8, cmdl), (cmdl + 4, u32::from_le_bytes(*b"CMDL")), (cmdl + 0xC, 0x100),
+            (model + MODEL_NODES, flags), (model + MODEL_NODES + 4, flags + 24), (model + MODEL_SKELETON, skeleton), (skeleton + SKELETON_WORLD, world),
+            (cmdl + 0xD0, dictionary - cmdl - 0xD0), (dictionary + 8, 3),
+            (cmdl + 0xB4, 3), (cmdl + 0xB8, table - cmdl - 0xB8), (cmdl + 0xC4, 3), (cmdl + 0xC8, shapes - cmdl - 0xC8)] {
+            word(&mut system, at, value);
+        }
+        system.memory.write_bytes(cmdl + 0x10C, b"MenEquipUp0121\0");
+        // the camera looks at the 400 by 240 plane itself, turned as the game's
+        for (row, column, value) in [(0, 1, 1.0 / 120.0f32), (1, 0, -1.0 / 200.0), (3, 3, 1.0)] {
+            word(&mut system, camera + 0x6C + (row * 4 + column) * 4, value.to_bits());
+        }
+        for axis in 0..3 {
+            word(&mut system, camera + 0x3C + axis * 20, 1.0f32.to_bits());
+            word(&mut system, world + axis * 20, 1.0f32.to_bits());
+        }
+        // the emblem, another layer's weapon and a hidden emblem node: middle and size
+        for (node, name, shown, [x, y, width, height]) in [(0u32, &b"NN_U0000\0"[..], 1, [100.0f32, 60.0, 40.0, 20.0]),
+            (1, b"NN_U0001\0", 1, [0.0, 0.0, 400.0, 240.0]), (2, b"NN_U0000\0", 0, [-100.0, 0.0, 10.0, 10.0])] {
+            let (entry, text, mesh, shape) = (dictionary + 0x24 + node * 0x10, cmdl + 0x300 + node * 0x10, cmdl + 0x600 + node * 0x40, cmdl + 0x800 + node * 0x100);
+            system.memory.write_bytes(text, name);
+            for (at, value) in [(entry, text - entry), (flags + node * 8 + 4, shown), (table + node * 4, mesh - table - node * 4),
+                (shapes + node * 4, shape - shapes - node * 4), (mesh + 0x18, node), (mesh + 0x24, node << 16 | 1),
+                (shape + 0x1C, 0x64), (shape + 0x30, 0x10), (shape + 0x40, 0x10), (shape + 0x50, 1), (shape + 0x54, 0x8)] {
+                word(&mut system, at, value);
+            }
+            let obb = shape + 0x80;
+            for (at, value) in [(4, x), (8, y), (0x10, 1.0), (0x20, 1.0), (0x30, 1.0), (0x34, width), (0x38, height)] { word(&mut system, obb + at, value.to_bits()); }
+        }
+        let mut mouse = shown(screen);
+        mouse.bottom_scene = Some(bottom);
+        let at = mouse.menu_top.parts.iter().position(|part| part.model == Some("Category emblem")).unwrap();
+        // the whole screen at half size, past a box that ends sooner, then
+        // past the window's edge
+        for (place, art) in [(Placement { from: [0.0, 0.0, 400.0, 240.0], to: [10.0, 20.0, 200.0, 120.0] }, Some([150.0, 45.0, 20.0, 10.0])),
+            (Placement { from: [200.0, 0.0, 90.0, 60.0], to: [0.0, 0.0, 90.0, 60.0] }, Some([80.0, 50.0, 40.0, 20.0])),
+            (Placement { from: [0.0, 0.0, 400.0, 240.0], to: [110.0, 0.0, 400.0, 240.0] }, Some([390.0, 50.0, 10.0, 20.0])),
+            (Placement { from: [0.0, 0.0, 400.0, 240.0], to: [200.0, 0.0, 400.0, 240.0] }, None)] {
+            mouse.menu_top.parts[at].place = place;
+            system.aim_mouse = Some(mouse);
+            let arts = art_rects(&mut system);
+            let near = |got: [f32; 4], want: [f32; 4]| got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01);
+            assert!(match (arts[at], art) { (Some(got), Some(want)) => near(got, want), (got, want) => got == want }, "{:?}, not {art:?}", arts[at]);
+            mouse = system.aim_mouse.take().unwrap();
         }
     }
 

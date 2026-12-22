@@ -250,7 +250,6 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         gui: None,
         editor_window: None,
         editor_place: editor_window::EditorPlace::default(),
-        editor_cache_key: None,
         backend: None,
         window: None,
         audio: None,
@@ -652,9 +651,6 @@ struct App {
     /// where it was last this run.
     editor_window: Option<editor_window::EditorWindow>,
     editor_place: editor_window::EditorPlace,
-    /// Cache key for the layout editor's rule/metadata view so idle frames
-    /// skip rebuilding rules, missing keys, and onion-skin previews.
-    editor_cache_key: Option<(Option<usize>, usize, u32, u64, Option<usize>, bool)>,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
     // which on Wayland does a protocol round trip against the window's wl_surface
@@ -3887,39 +3883,10 @@ impl App {
         let editor_open = self.menus.editor_open;
         // folders and undo follow the Scripted Menu being edited
         self.menus.editor_screen = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_scripted_index());
+        self.menus.editor_art = self.game.as_mut().filter(|_| editor_open).map_or(Vec::new(), |game| zakuro_core::aim_mouse::art_rects(&mut game.system));
         let edited = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref());
         let editor_enabled = self.options.menu_editor;
-        let (editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen) = edited
-            .map_or((Vec::new(), Vec::new(), Vec::new(), [true; 4], 1.0), |mouse| (mouse.editor_layers(), mouse.editor_layer_visibility(), mouse.editor_navigation_controls(), mouse.editor_navigation_directions(), mouse.widen()));
-        let cache_key = edited.map(|mouse| (
-            self.menus.editor_screen,
-            editor_layers.len(),
-            editor_widen.to_bits(),
-            mouse.layout_version(),
-            self.menus.editor_layer,
-            self.menus.onion_skin,
-        ));
-        let editor_dirty = cache_key != self.editor_cache_key;
-        if editor_dirty {
-            self.editor_cache_key = cache_key;
-            self.menus.editor_order = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_order());
-            // each layer's Role and Anchor, and the saved keys the port lacks
-            self.menus.editor_layer_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
-                .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
-            self.menus.editor_missing = self.menus.editor_screen.map_or(Vec::new(), |screen| layout_file::missing_keys(&self.layout_missing, screen));
-            // each layer's rule, for the inspector and undo
-            self.menus.editor_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_edited_rules());
-            self.menus.editor_effective = edited.map_or(Vec::new(), |mouse| mouse.editor_effective_rules());
-            self.menus.editor_text_sources = edited.map_or(Vec::new(), |mouse| mouse.editor_text_sources());
-            self.menus.editor_parents = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_parents());
-            // the selected layer at the named widths, for the onion skin
-            let named: Vec<f32> = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.iter().map(|&(_, width)| width).collect();
-            self.menus.editor_onion = match (edited, self.menus.editor_layer) {
-                (Some(mouse), Some(index)) if self.menus.onion_skin => mouse.editor_layer_at_widths(index, &named),
-                _ => Vec::new(),
-            };
-        }
-        let mut editor_frame = Some((editor_layers, editor_visibility, navigation_controls));
+        let (editor_view, editor_changed) = self.menus.refresh_editor(edited, &self.layout_missing);
         let game = self.game.as_ref().map(|game| {
             let fps = menus::FpsReadout::new(high_refresh, shown, game.fps);
             (game.name.clone(), fps, game.system.recompiled.is_some())
@@ -3997,10 +3964,9 @@ impl App {
             }
             match &game {
                 Some((name, fps, recompiled)) => {
-                    let (editor_layers, editor_visibility, navigation_controls) = editor_frame.take().unwrap_or_default();
                     actions.extend(menus.game(
                     ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(),
-                    editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, editor_enabled,
+                    &editor_view, canvas, editor_open, editor_enabled,
                     settings, program_id.is_some_and(|id| settings.has_own(id)), frame_rate_display_hz,
                 ));
                     if let Some(text) = &corner {
@@ -4049,7 +4015,7 @@ impl App {
         if let Some(opened) = &mut self.editor_window {
             if opened.closing { menus.editor_popped = false; }
             if popped && !opened.closing {
-                let panel_changed = editor_dirty || !actions.is_empty();
+                let panel_changed = editor_changed || !actions.is_empty() || menus.editor_panel_waits();
                 opened.frame(&gui.ctx, panel_changed, |ui| actions.extend(menus.editor_window(ui)));
             } else {
                 self.editor_place = opened.place();
@@ -4688,13 +4654,28 @@ mod tests {
     /// the committed layout, saved by name, is the index-keyed one it was
     /// converted from: the same box at 400 wide for every edit and where
     /// `seat_override` put it at 16:9 (427), 21:9 (560) and 32:9 (853), the
-    /// same hidden layers, orders, links, folders and names.
+    /// same hidden layers, orders, links, folders and names. Chapter Select
+    /// has been arranged anew in the Layout editor since, so it is left out:
+    /// where its Layers go is the committed file's to say.
     #[test]
     fn the_committed_layout_is_the_index_keyed_one_by_name() {
-        let old: SavedLayout = toml::from_str(include_str!("testdata/menu-layout-index-keyed.toml")).expect("the old layout parses");
+        let mut old: SavedLayout = toml::from_str(include_str!("testdata/menu-layout-index-keyed.toml")).expect("the old layout parses");
         let new = default_layout();
-        let (scripted, missing) = layout_file::to_runtime(&new.screens);
+        let (mut scripted, missing) = layout_file::to_runtime(&new.screens);
         assert!(missing.is_empty());
+        let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
+        old.layers.retain(|layer| layer.screen != chapter);
+        old.hidden.retain(|&(screen, _)| screen != chapter);
+        old.orders.retain(|order| order.screen != chapter);
+        old.navigation.retain(|link| link.screen != chapter);
+        old.folders.retain(|folder| folder.screen != chapter);
+        old.names.retain(|name| name.screen != chapter);
+        scripted.overrides.retain(|&(screen, ..)| screen != chapter);
+        scripted.hidden.retain(|&(screen, _)| screen != chapter);
+        scripted.orders.retain(|&(screen, _)| screen != chapter);
+        scripted.navigation.retain(|link| link.screen != chapter);
+        scripted.folders.retain(|folder| folder.screen != chapter);
+        scripted.names.retain(|name| name.screen != chapter);
         assert!(new.pause.is_none() && new.cauldron.is_none(), "Pause and the Cauldron are kept by name");
         // the Cauldron's Layers, laid out for 427, place every part where
         // its older rules did at every width, the panel and the dial
@@ -4755,16 +4736,7 @@ mod tests {
                 }
             }
         }
-        // and Chapter Select's top-screen Layers have the rules chapter_rules
-        // gives (Patrick's editor layout)
-        let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
-        let keys = zakuro_core::aim_mouse::scripted_layer_keys(chapter);
-        let ruled = zakuro_core::aim_mouse::chapter_rules();
-        for (key, rule) in ruled {
-            let part = keys.iter().position(|kept| kept == key).expect("Chapter Select's Layer");
-            assert!(scripted.overrides.contains(&(chapter, part, rule)), "Chapter Select's {key} has the rule chapter_rules gives");
-        }
-        // and the Armory's, placed by armory_rules, too
+        // and the Armory's Layers have the rules armory_rules gives
         let mut armory = 0;
         for name in ["Armory — Convert to Hearts", "Armory — Fuse Weapons", "Armory — Powers", "Armory — Weapons", "Armory — Categories"] {
             let screen = zakuro_core::aim_mouse::scripted_screen_named(name).expect("an Armory Screen");
@@ -4785,12 +4757,10 @@ mod tests {
             let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.len() + ruled.len() + armory + 1 + added.len());
+        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
-        let chapter_hidden = ruled.iter().filter(|(_, rule)| !rule.visible)
-            .map(|&(key, _)| (chapter, keys.iter().position(|kept| kept == key).expect("Chapter Select layer")));
         let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)));
-        assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.chain(chapter_hidden).collect()));
+        assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
         let mut orders = scripted.orders.clone();
         let mut old_orders: Vec<_> = old.orders.iter()
             .map(|order| {
@@ -4822,6 +4792,18 @@ mod tests {
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));
+    }
+
+    /// the committed layout has a rule for every one of Chapter Select's
+    /// Layers: nothing in Rust arranges them for a window.
+    #[test]
+    fn the_committed_layout_places_every_chapter_select_layer() {
+        use zakuro_core::aim_mouse::{scripted_layer_keys, scripted_screen_named};
+        let chapter = scripted_screen_named("Chapter Select").expect("Chapter Select");
+        let scripted = StartLayout::of(default_layout()).scripted;
+        for (part, key) in scripted_layer_keys(chapter).iter().enumerate() {
+            assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (chapter, part)), "Chapter Select's {key} has no rule");
+        }
     }
 
     /// Check all widths over the committed layout: every Scripted Menu at

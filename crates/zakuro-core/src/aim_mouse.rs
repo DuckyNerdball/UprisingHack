@@ -29,7 +29,7 @@ pub mod single_view;
 pub mod region;
 pub mod variable_step;
 use menu_top::MenuTop;
-pub use menu_top::{armory_rules, chapter_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, layer_textures, IdolPointer, LayerTexture,
+pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, layer_textures, IdolPointer, LayerTexture,
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, Edge, LayerRule, Role, Room, RuledLayers, ScaleMode};
@@ -2206,7 +2206,7 @@ impl AimMouse {
             return true;
         }
         // Chapter Select's row scrolls by itself, with no game call
-        if index == 1 && frame <= seen + self.menu_age() && self.menu_hover && !self.captured
+        if menu_top::chapter_select(index) && frame <= seen + self.menu_age() && self.menu_hover && !self.captured
             && delta.iter().all(|value| value.is_finite()) {
             self.scroll_chapters(delta[0] + delta[1]);
             return true;
@@ -4252,7 +4252,7 @@ fn outline_menu(system: &mut System, pc: u32) {
     }
     // a Chapter Select Row can show a chapter the game scrolled off its
     // screen, out of its own hit test's reach: pick the Row's chapter
-    if let Some(chapter) = aim_mouse.hovered_chapter_row().filter(|_| index == 1) {
+    if let Some(chapter) = aim_mouse.hovered_chapter_row().filter(|_| menu_top::chapter_select(index)) {
         let found = Found { hash: CHAPTER_LIST, name: chapter - 1, element: 0, part: 0 };
         aim_mouse.menu_part = Some(found);
         let calls = outline_chapter(system, object, found).unwrap_or_default();

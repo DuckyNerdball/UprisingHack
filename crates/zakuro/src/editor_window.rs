@@ -7,6 +7,7 @@
 
 use std::num::NonZeroU32;
 use std::rc::Rc;
+use std::time::Instant;
 
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
@@ -32,6 +33,9 @@ pub struct EditorWindow {
     pub closing: bool,
     /// whether input, resize, or egui repaint requires CPU rasterization.
     dirty: bool,
+    /// when egui asked to draw again by itself: a tooltip's wait, the text
+    /// cursor's blink.
+    wake: Option<Instant>,
     last_size: PhysicalSize<u32>,
 }
 
@@ -50,7 +54,7 @@ impl EditorWindow {
         ctx.set_fonts(crate::gui::fonts(crate::gui::system_fonts()));
         follow(&ctx, main);
         let state = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, window.as_ref(), Some(window.scale_factor() as f32), None, Some(8192));
-        Ok(EditorWindow { window, ctx, state, surface, raster: SoftRaster::default(), closing: false, dirty: true, last_size: PhysicalSize::new(0, 0) })
+        Ok(EditorWindow { window, ctx, state, surface, raster: SoftRaster::default(), closing: false, dirty: true, wake: None, last_size: PhysicalSize::new(0, 0) })
     }
 
     pub fn id(&self) -> WindowId {
@@ -79,15 +83,18 @@ impl EditorWindow {
     /// runs the panel for a frame and shows it when its UI or the edited layout changed.
     pub fn frame(&mut self, main: &egui::Context, layout_changed: bool, ui: impl FnMut(&mut egui::Ui)) {
         let size = self.window.inner_size();
-        if !self.dirty && !layout_changed && size == self.last_size {
+        let woken = self.wake.is_some_and(|at| Instant::now() >= at);
+        if !self.dirty && !woken && !layout_changed && size == self.last_size {
             return;
         }
         follow(&self.ctx, main);
         let input = self.state.take_egui_input(&self.window);
         let mut output = self.ctx.run_ui(input, ui);
         self.state.handle_platform_output(&self.window, std::mem::take(&mut output.platform_output));
-        let repaint = output.viewport_output.values().any(|v| v.repaint_delay.is_zero());
-        self.dirty = repaint;
+        let delay = output.viewport_output.values().map(|viewport| viewport.repaint_delay).min();
+        self.dirty = delay.is_some_and(|delay| delay.is_zero());
+        // none for "never", a delay too long to add
+        self.wake = delay.and_then(|delay| Instant::now().checked_add(delay));
         self.last_size = size;
         self.raster.set_textures(&output.textures_delta);
         let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
