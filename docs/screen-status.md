@@ -47,8 +47,8 @@ touch screen beside the large top screen at the lower right. Launch with
 | Subtitles | ☐ | ✅ | ✅ | ☐ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | ☐ | |
 | Profile | ✅ | ✅ | ✅ | ☐ | ☐ | One top picture Layer per Control. |
-| Profile Yes/No | ◐ | ✅ | ✅ | ✅ | ☐ | Top split into layers; Yes and No side by side under the file card, Left/Right between them. Checked at 5:3, 16:9 and 21:9 from a new file's confirmation. |
-| Birthday Entry | ◐ | ? | ✅ | ✅ | ☐ | Screen 33. Its month and day columns, Cancel and Confirm are cut from the bottom (its atlas bakes in a tan panel, left out) and sit right of the file card; a click is a touch. |
+| Profile Yes/No | ◐ | ✅ | ✅ | ✅ | ☐ | Top split into its pieces, words included; Yes and No side by side under the file card, Left/Right between them. Checked at 5:3, 16:9 and 21:9 from a new file's confirmation. |
+| Birthday Entry | ◐ | ? | ✅ | ✅ | ☐ | Screen 33. Top split as Profile Yes/No's. Its month and day columns, Cancel and Confirm are cut from the bottom (its atlas bakes in a tan panel, left out) and sit right of the file card; a click is a touch. |
 | SpotPass Dialog | ◐ | ✅ | ✅ | ☐ | ☐ | One layer. |
 | Solo Hub | ✅ | ✅ | ✅ | ✅ | ☐ | Drag physics in the displayed canvas. |
 | Arms Altar | ✅ | ✅ | ✅ | ? | ☐ | |

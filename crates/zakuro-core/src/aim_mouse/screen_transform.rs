@@ -327,17 +327,25 @@ const PROFILE_TOP: &[TopLayer] = &[
     ("Title gears", "MenOptionTopUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
     ("Book", "MenOptionNameUp0001", &["Book01"]),
 ];
-/// Profile's question over the file card: lined paper, rainbow, ornaments
-/// (the black ink splat behind the words, and the file's numeral with its
-/// green ring, which must be drawn in one pass: the numeral's green fill
-/// only shows through the ring it is masked by), the birthday's zodiac sign
-/// in front of the splat, red border.
+/// Profile Yes/No's and Birthday Entry's file card, split as File Select's
+/// backdrop is: the same model. "Ornaments" is the black card behind the
+/// words with the file's numeral and its green ring, which must be drawn in
+/// one pass: the numeral's green fill only shows through the ring it is
+/// masked by. The red box is behind the field being entered.
 const PROFILE_CHOICE_TOP: &[TopLayer] = &[
     ("Paper background", "MenSelFileUp0001", &["NN_U0000"]),
-    ("Rainbow", "MenSelFileUp0001", &["NN_U0001"]),
+    ("Paper lines", "MenSelFileUp0001", &["NN_U0001"]),
+    ("Paper wash", "MenSelFileUp0001", &["NN_U0002"]),
+    ("Coloured ribbons", "MenSelFileUp0001", &["NN_U0004", "NN_U0010"]),
+    ("Coloured crest", "MenSelFileUp0001", &["NN_U0009"]),
+    ("Feather decoration", "MenSelFileUp0001", &["NN_U0007"]),
+    ("Ground", "MenSelFileUp0001", &["NN_U0003"]),
+    ("Top-left decoration", "MenSelFileUp0001", &["NN_U0005"]),
+    ("Bottom-right decoration", "MenSelFileUp0001", &["NN_U0006"]),
+    ("Right-edge decoration", "MenSelFileUp0001", &["NN_U0007_1"]),
     ("Ornaments", "MenSelFileUp0001", &[]),
     ("Zodiac sign", "MenSelFileUp0001", &["NN_B0004"]),
-    ("Red border", "MenSelFileUp0002", &[]),
+    ("Red box", "MenSelFileUp0002", &[]),
 ];
 /// Birthday Entry's Controls, cut from its one bottom mesh
 /// (`MenSelnameBt0003`, whose atlas bakes the tan panel around them): the
@@ -888,6 +896,18 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
     (Screen::ImFinished, "Hearts number", [200.0, 170.0, 140.0, 24.0]),
     (Screen::ImFinished, "Loot label", [90.0, 196.0, 90.0, 24.0]),
     (Screen::ImFinished, "Loot number", [200.0, 196.0, 140.0, 28.0]),
+    (Screen::ProfileYesNo, "Name label", [90.0, 33.0, 110.0, 24.0]),
+    (Screen::ProfileYesNo, "Player name", [60.0, 57.0, 200.0, 30.0]),
+    (Screen::ProfileYesNo, "Birthday label", [90.0, 95.0, 110.0, 24.0]),
+    (Screen::ProfileYesNo, "Birthday month", [90.0, 119.0, 30.0, 26.0]),
+    (Screen::ProfileYesNo, "Birthday slash", [120.0, 119.0, 32.0, 26.0]),
+    (Screen::ProfileYesNo, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
+    (Screen::BirthdayEntry, "Name label", [90.0, 33.0, 110.0, 24.0]),
+    (Screen::BirthdayEntry, "Player name", [60.0, 57.0, 200.0, 30.0]),
+    (Screen::BirthdayEntry, "Birthday label", [90.0, 95.0, 110.0, 24.0]),
+    (Screen::BirthdayEntry, "Birthday month", [90.0, 119.0, 30.0, 26.0]),
+    (Screen::BirthdayEntry, "Birthday slash", [120.0, 119.0, 32.0, 26.0]),
+    (Screen::BirthdayEntry, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
 ];
 
 /// The leftover top layer, as `TOP_SPLITS` names it.
@@ -978,6 +998,20 @@ pub(super) const TOP_SPLITS: &[(Screen, &str, &[&str])] = &[
     (Screen::ImFinished, LEFTOVER, &[
         "Score label", "Score number", "Hearts label", "Hearts number", "Loot label",
         "Loot number",
+    ]),
+    (Screen::ProfileYesNo, "Ornaments", &[
+        "Paper wash", "Coloured ribbons", "Coloured crest", "Feather decoration", "Ground", "Top-left decoration",
+        "Bottom-right decoration", "Right-edge decoration",
+    ]),
+    (Screen::ProfileYesNo, LEFTOVER, &[
+        "Name label", "Player name", "Birthday label", "Birthday month", "Birthday slash", "Birthday day",
+    ]),
+    (Screen::BirthdayEntry, "Ornaments", &[
+        "Paper wash", "Coloured ribbons", "Coloured crest", "Feather decoration", "Ground", "Top-left decoration",
+        "Bottom-right decoration", "Right-edge decoration",
+    ]),
+    (Screen::BirthdayEntry, LEFTOVER, &[
+        "Name label", "Player name", "Birthday label", "Birthday month", "Birthday slash", "Birthday day",
     ]),
 ];
 

@@ -460,10 +460,13 @@ struct Split {
 }
 
 /// the number of a file whose Layers are split as below: 1 for `SPLITS`, 2
-/// for the pieces the game side names (`scripted_split_layers`). Add one
+/// for the pieces the game side names (`scripted_split_layers`), 3 for those
+/// of `SPLIT_AT_3` too. Add one
 /// when a later split needs an older file's edits carried over, and have
 /// `inherit_splits` pass over what the file's number already covers.
-pub const SPLITS_KNOWN: u32 = 2;
+pub const SPLITS_KNOWN: u32 = 3;
+/// the Screens whose pieces came after a file numbered 2.
+const SPLIT_AT_3: [&str; 2] = ["Profile Yes/No", "Birthday Entry"];
 
 /// Each outlined Control's top picture, until then the leftover's.
 const SPLITS: &[Split] = &[
@@ -510,8 +513,8 @@ pub fn inherit_splits(edits: &mut [SavedScreen], port: &[SavedScreen], known: u3
             }
         }
     }
-    if known < 2 {
-        for edit in edits {
+    if known < 3 {
+        for edit in edits.iter_mut().filter(|edit| known < 2 || SPLIT_AT_3.contains(&edit.screen.as_str())) {
             let Some(screen) = scripted_screen_named(&edit.screen) else { continue };
             let mut parents: Vec<(String, Vec<String>)> = Vec::new();
             for (piece, parent) in scripted_split_layers(screen) {
@@ -657,6 +660,25 @@ mod tests {
         }
         // the words were the leftover's, not the card's
         assert!(!runtime.hidden.contains(&(screen, index("words:stats-label-1"))));
+
+        // Profile Yes/No and Birthday Entry were split after files numbered 2
+        for name in SPLIT_AT_3 {
+            let screen = scripted_screen_named(name).unwrap();
+            let (card, words) = ("MenSelFileUp0001", "top-screen");
+            let mut edits = vec![edited(name, card, Some(false), Some([20.0, 30.0])), edited("Together", "MenOnlineTopUp9999", None, Some([50.0, 60.0]))];
+            let together = edits[1].clone();
+            inherit_splits(&mut edits, &port, 2);
+            assert_eq!(edits[1], together, "a file numbered 2 knows Together's pieces");
+            let runtime = to_runtime(&overlay(&port, &edits)).0;
+            let pieces = scripted_split_layers(screen);
+            assert_eq!(pieces.iter().filter(|(_, parent)| parent == card).count(), 8, "{name}");
+            assert_eq!(pieces.iter().filter(|(_, parent)| parent == words).count(), 6, "{name}");
+            for (piece, parent) in &pieces {
+                let at = (screen, scripted_layer_index(screen, piece).unwrap());
+                let placed = runtime.overrides.iter().any(|&(at_screen, part, rule)| (at_screen, part) == at && rule.offset == [20.0, 30.0]);
+                assert_eq!((runtime.hidden.contains(&at), placed), (parent == card, parent == card), "{name}: {piece}");
+            }
+        }
 
         // a file that knows the pieces moves the card alone
         let mut edits = vec![edited("Together", card, None, Some([50.0, 60.0]))];

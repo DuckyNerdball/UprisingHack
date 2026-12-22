@@ -3706,6 +3706,19 @@ front, probed with `only` in kiutrace. The Layers are the `*_TOP` tables in
 | Idol Toss | Corner ivy | `MenColVisionUp0000` | `NN_B0007` |
 | Idol Toss | Back arrow | `MenColVisionUp0003` | the rest |
 | Idol Toss | Idol | `Dol*` | the rest |
+| Profile Yes/No, Birthday Entry | Paper background | `MenSelFileUp0001` | `NN_U0000` |
+| Profile Yes/No, Birthday Entry | Paper lines | `MenSelFileUp0001` | `NN_U0001` |
+| Profile Yes/No, Birthday Entry | Paper wash | `MenSelFileUp0001` | `NN_U0002` |
+| Profile Yes/No, Birthday Entry | Coloured ribbons | `MenSelFileUp0001` | `NN_U0004`, `NN_U0010` |
+| Profile Yes/No, Birthday Entry | Coloured crest | `MenSelFileUp0001` | `NN_U0009` |
+| Profile Yes/No, Birthday Entry | Feather decoration | `MenSelFileUp0001` | `NN_U0007` |
+| Profile Yes/No, Birthday Entry | Ground | `MenSelFileUp0001` | `NN_U0003` |
+| Profile Yes/No, Birthday Entry | Top-left decoration | `MenSelFileUp0001` | `NN_U0005` |
+| Profile Yes/No, Birthday Entry | Bottom-right decoration | `MenSelFileUp0001` | `NN_U0006` |
+| Profile Yes/No, Birthday Entry | Right-edge decoration | `MenSelFileUp0001` | `NN_U0007_1` |
+| Profile Yes/No, Birthday Entry | Ornaments | `MenSelFileUp0001` | the rest: `Bg0007` the card, `FileNum01`-`03` the numeral, `MiiDynamic0000` (drew nothing) |
+| Profile Yes/No, Birthday Entry | Zodiac sign | `MenSelFileUp0001` | `NN_B0004` |
+| Profile Yes/No, Birthday Entry | Red box | `MenSelFileUp0002` | the rest |
 
 Drawn as one, so they stay one Layer: each Together fighter with its weapon and
 trail, the nine pictures of a tally row (`MenOnlineTopUp9991`..`6`, one mesh
