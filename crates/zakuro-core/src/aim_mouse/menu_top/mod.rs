@@ -1268,6 +1268,16 @@ fn word_layer(screen: usize, model: Option<&str>) -> bool {
     model.is_some_and(|model| top_words(screen).any(|(name, _)| name == model))
 }
 
+/// Whether a part of a Screen laid out by its models is its hint's words.
+fn is_hint(part: &Part) -> bool {
+    part.top && part.model.is_none() && !part.backdrop && !part.dialog && !part.chapter && part.idol.is_none()
+}
+
+/// Whether a top layer is words taken out of the hint.
+fn hint_word(screen: usize, model: Option<&'static str>) -> bool {
+    split_from(screen, model) == Some(super::screen_transform::HINT)
+}
+
 /// The layer a top layer was split from: itself for one others came from.
 fn split_from(screen: usize, model: Option<&'static str>) -> Option<&'static str> {
     let model = model?;
@@ -1282,7 +1292,11 @@ fn split_from(screen: usize, model: Option<&'static str>) -> Option<&'static str
 fn batch_len(menu_top: &MenuTop, screen: usize, next: usize) -> usize {
     let Some(first) = menu_top.part(next).filter(|part| part.top) else { return 1 };
     let run = |keep: &dyn Fn(usize, &Part) -> bool| (next..).take_while(|&step| menu_top.part(step).is_some_and(|part| part.top && keep(step, part))).count().max(1);
-    if word_layer(screen, first.model) { return run(&|_, part| word_layer(screen, part.model)); }
+    if word_layer(screen, first.model) {
+        // the hint's words replay as the hint does, apart from the others
+        let hint = hint_word(screen, first.model);
+        return run(&|_, part| word_layer(screen, part.model) && hint_word(screen, part.model) == hint);
+    }
     let Some(family) = split_from(screen, first.model) else { return 1 };
     let place = |step: usize, part: &Part| menu_top.tile_places.get(step).copied().flatten().map_or(part.place, |to| Placement { from: part.place.from, to });
     let at = place(next, first);

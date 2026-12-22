@@ -182,33 +182,18 @@ const SOLO_TOP: &[TopLayer] = &[
 const MAIN_TOP: &[TopLayer] = &[
     ("Paper background", "MenTopUp0010", &["DN_U0000"]),
     ("Ink wash", "MenTopUp0000", &["NN_U0006"]),
+    ("Ornaments", "MenTopUp00*", &[]),
+    // Back to front as the game draws them. Each picture has its own copy of
+    // these, and `PN_` nodes their shadows.
     ("Picture wash", "MenTopUp0001", &["NN_U0000"]), // Together's globe
     ("Picture wash", "MenTopUp0002", &["NN_U0006"]), // the Vault's chest
     ("Picture wash", "MenTopUp0003", &["NN_U0006"]), // StreetPass's letter
     ("Picture wash", "MenTopUp0004", &["NN_U0006"]), // Options' gears
-    ("Ornaments", "MenTopUp00*", &[]),
-    ("Ground", "MenTopUp0010", &["NN_U0001"]),
-    // Each picture has its own copy of these, and `PN_` nodes their shadows.
-    ("Leaf sprig", "MenTopUp0000", &["NN_U0000_1", "PN_U0000_1"]),
-    ("Leaf sprig", "MenTopUp0001", &["NN_U0000_1", "PN_U0000_1"]),
-    ("Leaf sprig", "MenTopUp0002", &["NN_U0000_1", "PN_U0000_1"]),
-    ("Leaf sprig", "MenTopUp0003", &["NN_U0000_1", "PN_U0000_1"]),
-    ("Leaf sprig", "MenTopUp0004", &["NN_U0000_1", "PN_U0000_1"]),
-    ("Garland", "MenTopUp0000", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Garland", "MenTopUp0001", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Garland", "MenTopUp0002", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Garland", "MenTopUp0003", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Garland", "MenTopUp0004", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Garland", "MenTopUp0005", &["NN_U0000_2", "PN_U0000_2"]),
-    ("Thorn tree", "MenTopUp0000", &["NN_U0002", "PN_U0002"]),
-    ("Thorn tree", "MenTopUp0001", &["NN_U0002", "PN_U0002"]),
-    ("Thorn tree", "MenTopUp0003", &["NN_U0002", "PN_U0002"]),
-    ("Thorn tree", "MenTopUp0004", &["NN_U0002", "PN_U0002"]),
-    ("Thorn tree", "MenTopUp0007", &["NN_U0002", "PN_U0002"]),
-    ("Wing", "MenTopUp0000", &["NN_U0003", "PN_U0003"]),
-    ("Wing", "MenTopUp0001", &["NN_U0003", "PN_U0003"]),
-    ("Wing", "MenTopUp0003", &["NN_U0003", "PN_U0003"]),
-    ("Wing", "MenTopUp0005", &["NN_U0003", "PN_U0003"]),
+    ("Torn curtain", "MenTopUp0002", &["NN_U0003"]),
+    ("Right border", "MenTopUp0002", &["NN_U0002", "NN_U00032"]),
+    ("Right border", "MenTopUp0004", &["NN_U0008"]),
+    ("Right border", "MenTopUp0007", &["NN_U0002_1"]),
+    ("Left border", "MenTopUp0002", &["NN_U0004", "NN_U00042"]),
     ("Corner flourish", "MenTopUp0000", &["NN_U0004", "PN_U0004"]),
     ("Corner flourish", "MenTopUp0001", &["NN_U0004", "PN_U0004"]),
     ("Corner flourish", "MenTopUp0004", &["NN_U0007_1"]),
@@ -219,17 +204,33 @@ const MAIN_TOP: &[TopLayer] = &[
     ("Winged laurel", "MenTopUp0003", &["NN_U0005"]),
     ("Winged laurel", "MenTopUp0004", &["NN_U0005", "PN_U0005"]),
     ("Winged laurel", "MenTopUp0005", &["NN_U0005"]),
-    ("Right border", "MenTopUp0002", &["NN_U0002", "NN_U00032"]),
-    ("Right border", "MenTopUp0004", &["NN_U0008"]),
-    ("Right border", "MenTopUp0007", &["NN_U0002_1"]),
-    ("Torn curtain", "MenTopUp0002", &["NN_U0003"]),
+    ("Wing", "MenTopUp0000", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0001", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0003", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0005", &["NN_U0003", "PN_U0003"]),
+    ("Thorn tree", "MenTopUp0000", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0001", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0003", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0004", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0007", &["NN_U0002", "PN_U0002"]),
+    ("Garland", "MenTopUp0000", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0001", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0002", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0003", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0004", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0005", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Leaf sprig", "MenTopUp0000", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0001", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0002", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0003", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0004", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Ground", "MenTopUp0010", &["NN_U0001"]),
+    ("AR card", "MenTopUp0007", &["NN_U0020"]),
+    ("AR figure", "MenTopUp0007", &["NN_U0001", "NN_U00064"]),
     ("How to Play book", "MenTopUp0005", &["NN_U0001"]),
     ("How to Play title", "MenTopUp0005", &["NN_U0000"]),
-    ("AR figure", "MenTopUp0007", &["NN_U0001", "NN_U00064"]),
-    ("AR card", "MenTopUp0007", &["NN_U0020"]),
     ("AR title", "MenTopUp0007", &["NN_U0000"]),
     ("Back arrow", "MenTopUp0006", &["NN_U0001"]),
-    ("Left border", "MenTopUp0002", &["NN_U0004", "NN_U00042"]),
     ("Title flourish", "MenTopUp0010", &["NN_U0008"]),
     ("Page title", "MenTopUp0000", &["NN_U0007"]),
     ("Silhouette", "MenTopUp0000", &["NN_U0009"]),
@@ -328,8 +329,8 @@ const ALTAR_TOP: &[TopLayer] = &[
 /// Redeem Hearts' card by model.
 const REDEEM_TOP: &[TopLayer] = &[
     ("Paper background", "MenAlterbuyUp0100", &[]),
-    ("Weapon showcase", "MenAlterbuyUp0101", &[]),
     ("Showcase weapon shadow", "MenAlterbuyUp0101", &["NN_U0004"]),
+    ("Weapon showcase", "MenAlterbuyUp0101", &[]),
     ("Showcase emblem", "MenAlterbuyUp0101", &["NN_U0000"]),
     ("Showcase board", "MenAlterbuyUp0101", &["NN_U0007", "NN_U0008"]),
     ("Showcase stats card", "MenAlterbuyUp0101", &["NN_U0009"]),
@@ -339,8 +340,8 @@ const REDEEM_TOP: &[TopLayer] = &[
 /// Convert to Hearts' card by model.
 const CONVERT_TOP: &[TopLayer] = &[
     ("Paper background", "MenAltersoldUp0100", &[]),
-    ("Weapon", "MenAltersoldUp0101", &[]),
     ("Shadow of the weapon", "MenAltersoldUp0101", &["NN_U0002"]),
+    ("Weapon", "MenAltersoldUp0101", &[]),
     ("Category emblem", "MenAltersoldUp0101", &["NN_U0000"]),
     ("Description board", "MenAltersoldUp0101", &["NN_U0004", "NN_U0009"]),
     ("Stats card", "MenAltersoldUp0101", &["NN_U0003"]),
@@ -399,9 +400,9 @@ const MUSIC_GALLERY_TOP: &[TopLayer] = &[
     ("Backdrop right vine", "MenCollectionTopUp0000", &["Rkazari"]),
     ("Backdrop notes", "MenCollectionTopUp0000", &["onpu"]),
     ("Figure", "MenColSdtstMusicUp0001", &[]),
+    ("Hint bar", "MenColSdtstMusicUp0002", &["mesh7"]),
     ("Track box", "MenColSdtstMusicUp0002", &[]),
     ("Title icon", "MenColSdtstMusicUp0002", &["mesh4", "mesh5", "mesh6"]),
-    ("Hint bar", "MenColSdtstMusicUp0002", &["mesh7"]),
     ("Title flourish", "MenColSdtstMusicUp0002", &["mesh8"]),
     ("Page title", "MenColSdtstMusicUp0002", &["mesh9"]),
 ];
@@ -504,8 +505,8 @@ const RECORDS: &[(&str, [f32; 4])] = &[
 /// card's.
 const IM_FINISHED_TOP: &[TopLayer] = &[
     ("Backdrop", "MenContinueUp0000", &[]),
-    ("Title", "MenContinueUp0001", &["yarare", "yarare_base"]),
     ("Title plate", "MenContinueUp0001", &["yarare_base"]),
+    ("Title", "MenContinueUp0001", &["yarare", "yarare_base"]),
     ("Score card", "MenContinueUp0001", &[]),
     ("Card lines", "MenContinueUp0001", &["sen"]),
     ("Heart icon", "MenContinueUp0001", &["heart", "heartFukuro"]),
@@ -818,7 +819,8 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
     (Screen::ArmoryFuseWeapons, "Weapon B value", [0.0, 194.0, 60.0, 18.0]),
     (Screen::ArmoryFuseWeapons, "Weapon B modifiers", [100.0, 125.0, 150.0, 85.0]),
     (Screen::TreasureHunt, "Treasure Hunt title", [150.0, 0.0, 200.0, 30.0]),
-    (Screen::TreasureHunt, "Challenge description", [200.0, 50.0, 200.0, 50.0]),
+    (Screen::TreasureHunt, "Description", [200.0, 50.0, 200.0, 50.0]),
+    (Screen::TreasureHunt, "Reward kind", [20.0, 195.0, 120.0, 30.0]),
     (Screen::ImFinished, "Score label", [90.0, 65.0, 100.0, 28.0]),
     (Screen::ImFinished, "Score number", [200.0, 93.0, 140.0, 28.0]),
     (Screen::ImFinished, "Hearts label", [90.0, 170.0, 90.0, 24.0]),
@@ -829,6 +831,8 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
 
 /// The leftover top layer, as `TOP_SPLITS` names it.
 pub(super) const LEFTOVER: &str = "";
+/// The hint's part, as a parent in `TOP_SPLITS`: words taken out of it.
+pub(super) const HINT: &str = "hint";
 
 /// Layers split out of a layer the port already had: that layer (or
 /// `LEFTOVER`) and its pieces. A layout saved before the split places the
@@ -904,7 +908,9 @@ pub(super) const TOP_SPLITS: &[(Screen, &str, &[&str])] = &[
         "Weapon A name", "Weapon A ranged stars", "Weapon A melee stars", "Weapon A value", "Weapon A modifiers",
         "Weapon B name", "Weapon B ranged stars", "Weapon B melee stars", "Weapon B value", "Weapon B modifiers",
     ]),
-    (Screen::TreasureHunt, LEFTOVER, &["Treasure Hunt title", "Challenge description"]),
+    (Screen::TreasureHunt, LEFTOVER, &["Treasure Hunt title", "Description"]),
+    // the reward's name and level are one string, which stays the hint
+    (Screen::TreasureHunt, HINT, &["Reward kind"]),
     (Screen::ImFinished, LEFTOVER, &[
         "Score label", "Score number", "Hearts label", "Hearts number", "Loot label",
         "Loot number",

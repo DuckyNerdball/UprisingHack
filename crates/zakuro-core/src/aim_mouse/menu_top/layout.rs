@@ -340,7 +340,11 @@ pub fn scripted_split_layers(screen: usize) -> Vec<(String, String)> {
     let parts = layout(screen, 400.0).1;
     let keys = scripted_layer_keys(screen);
     let key = |name: &str| parts.iter().position(|part| part.top
-        && if name == super::screen_transform::LEFTOVER { part.backdrop } else { part.model == Some(name) }).map(|at| keys[at].clone());
+        && match name {
+            super::screen_transform::LEFTOVER => part.backdrop,
+            super::screen_transform::HINT => is_hint(part),
+            name => part.model == Some(name),
+        }).map(|at| keys[at].clone());
     screen_rows(super::screen_transform::TOP_SPLITS, screen)
         .flat_map(|(parent, pieces)| pieces.iter().filter_map(move |&piece| Some((piece, parent))))
         .filter_map(|(piece, parent)| Some((key(piece)?, key(parent)?))).collect()
@@ -412,6 +416,7 @@ pub(super) fn part_role(screen: usize, index: usize, part: &Part) -> Role {
     if part.top {
         if label == "MenCmnUpHeart0000" { return Role::Information; }
         if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
+        if hint_word(screen, Some(label)) { return Role::Hint; }
         // a piece is placed as the layer it was split from is
         let label = split_from(screen, Some(label)).filter(|parent| !parent.is_empty()).unwrap_or(label);
         return role_named(label, Role::Decoration);
@@ -702,7 +707,8 @@ pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: Placement { from, to: native.to_box(from) } });
     }
     for layer in pieces.into_iter().chain(top_words(index).map(|(layer, _)| layer)) {
-        parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: native });
+        let place = hint_place.filter(|_| hint_word(index, Some(layer))).unwrap_or(native);
+        parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }
     if let Some(weapon) = armory_wide(index) {
         native = arrange_armory(index, width, weapon, &mut parts);

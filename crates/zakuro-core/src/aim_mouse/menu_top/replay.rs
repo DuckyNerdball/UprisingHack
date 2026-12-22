@@ -393,9 +393,14 @@ pub(crate) fn begin(system: &mut System) -> bool {
     // name (new since it was saved) keeps its place after its neighbour.
     let mut layer_order = merge_order(&full, saved_order.as_deref());
     // a layer given the Background Role draws at the back of its Screen
-    let backgrounds: Vec<usize> = system.aim_mouse.as_ref().unwrap().menu_top.edits.screen(index)
+    let mut backgrounds: Vec<usize> = system.aim_mouse.as_ref().unwrap().menu_top.edits.screen(index)
         .map_or_else(Vec::new, ScreenEdits::background_parts);
     if !backgrounds.is_empty() {
+        // and takes along the pieces it was split with, so that one of them
+        // edited alone does not go under the rest of its picture
+        let families: Vec<&str> = backgrounds.iter().filter_map(|&at| split_from(index, parts.get(at)?.model)).collect();
+        backgrounds.extend((0..parts.len()).filter(|&at| split_from(index, parts[at].model).is_some_and(|family| families.contains(&family))
+            && part_role(index, at, &parts[at]) == Role::Background));
         let (back, front): (Vec<usize>, Vec<usize>) = layer_order.iter().partition(|part| backgrounds.contains(part));
         layer_order = back.into_iter().chain(front).collect();
     }
@@ -943,7 +948,7 @@ pub(crate) fn font(system: &mut System) {
                 return;
             }
             TopWord::Placed(scale, at) => {
-                place_font(system, scale.map(|scale| scale * 0.5), Some(at));
+                place_font(system, scale, Some(at));
                 return;
             }
             TopWord::Other => {}
@@ -1113,20 +1118,26 @@ fn top_word(system: &mut System, step: usize) -> TopWord {
     let Some((screen, ..)) = mouse.menu_top.active else { return TopWord::Other };
     let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.top) else { return TopWord::Other };
     let (words, leftover, base) = (word_layer(screen, part.model), part.backdrop, part.place);
-    if !words && !(leftover && (top_words(screen).next().is_some() || log::log_enabled!(log::Level::Debug))) { return TopWord::Other; }
+    let hint = is_hint(part) && screen_rows(super::screen_transform::TOP_SPLITS, screen).any(|(parent, _)| parent == super::screen_transform::HINT);
+    if !words && !hint && !(leftover && (top_words(screen).next().is_some() || log::log_enabled!(log::Level::Debug))) { return TopWord::Other; }
+    let native_words = hint || hint_word(screen, part.model);
     let at = system.cpu.regs[0] + 0x2C;
     let anchor = [f32::from_bits(read_word(system, at)), f32::from_bits(read_word(system, at + 4))];
-    let band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: TOP_BAND };
+    // the hint and its words replay through the native projection, the
+    // others the band's
+    let band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: if native_words { [0.0, 0.0, 400.0, 240.0] } else { TOP_BAND } };
     let native = band.map_point(anchor);
-    if leftover { log::debug!("top string anchored at {native:?}"); }
+    if leftover || hint { log::debug!("top string anchored at {native:?}{}", if hint { " in the hint" } else { "" }); }
     let owner = top_words(screen).find(|&(_, area)| inside(native, area)).map(|(name, _)| name);
-    if leftover { return if owner.is_some() { TopWord::Elsewhere } else { TopWord::Other }; }
+    if leftover || hint { return if owner.is_some() { TopWord::Elsewhere } else { TopWord::Other }; }
     let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
     let last = menu_top.batch_next.max(step / 8 + 1);
     let Some(place) = owner.and_then(|owner| (step / 8..last).filter_map(|step| menu_top.part(step))
         .find(|part| part.top && part.model == Some(owner))).map(|part| part.place) else { return TopWord::Elsewhere };
     let scale = std::array::from_fn(|axis| (place.to[axis + 2] / place.from[axis + 2]) / (base.to[axis + 2] / base.from[axis + 2]));
-    TopWord::Placed(scale, band.unmap_point(base.unmap_point(place.map_point(native))))
+    // the band halves what is drawn in it
+    let share = if native_words { 1.0 } else { 0.5 };
+    TopWord::Placed(scale.map(|scale: f32| scale * share), band.unmap_point(base.unmap_point(place.map_point(native))))
 }
 
 /// draws the string about to be drawn at a share of its size, from where it
@@ -1390,7 +1401,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     // guard band like other top parts.
     // The leftover's own pieces keep the band it draws them in.
     let banded = !node_layer || split_from(index, part.model) == Some(super::screen_transform::LEFTOVER);
-    if banded && part.top && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
+    if banded && part.top && !hint_word(index, part.model) && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
         // A centered guard band extends the camera's clip planes without
         // changing its screen transform or the font renderer's alignment.
         let p = part.place;
@@ -1403,7 +1414,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         // the screen's edge draws, and its words keep their place on it.
         let from = CARD_BAND;
         place_scene(system, top, drawing, Placement { from, to: part.place.to_box(from) }, false, true, &mut moved);
-    } else if !node_layer && !part.dialog && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
+    } else if !node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
         && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
         let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();
         let scale = [part.place.to[2] / part.place.from[2], part.place.to[3] / part.place.from[3]];

@@ -6446,6 +6446,20 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "words:reward-kind"
+role = "Hint"
+anchor = "bottom-span"
+offset = [
+    -4.0,
+    2.3488464,
+]
+size = [
+    426.79086,
+    53.348858,
+]
+scale = "Fit"
+
 [[screens]]
 screen = "Vault"
 order = [
