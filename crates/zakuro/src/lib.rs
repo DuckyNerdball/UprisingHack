@@ -5280,15 +5280,13 @@ mod tests {
         assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers + other_title.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         // and the pictures split off a leftover Top screen or Details card,
-        // drawn right under it, hidden where it was hidden or covered
+        // drawn right under it: Other's Hidden Options and Gear's Back stay hidden
         let picture = |name: &str, key: &str| {
             let screen = zakuro_core::aim_mouse::scripted_screen_named(name).expect(name);
             (screen, zakuro_core::aim_mouse::scripted_layer_index(screen, key).unwrap_or_else(|| panic!("{name}: {key}")))
         };
         let split_hidden = [
-            ("Options", "MenOptionTopUp0002"), ("Options", "MenOptionTopUp0003"), ("Options", "MenOptionTopUp0004"),
-            ("Other", "MenOptionOtherUp0002"), ("Other", "MenOptionOtherUp0003"), ("Other", "MenOptionOtherUp0004"), ("Other", "MenOptionOtherUp0005"),
-            ("Volume", "MenOptionSoundUp0002"), ("Volume", "MenOptionSoundUp0003"),
+            ("Other", "MenOptionOtherUp0003"),
             ("Armory — Gear", "MenEquipUp0003"),
         ].map(|(name, key)| picture(name, key));
         let split_order: Vec<(usize, Vec<usize>)> = [

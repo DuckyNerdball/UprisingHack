@@ -517,18 +517,6 @@ size = [
 ]
 scale = "Fit"
 
-[[screens.layers]]
-key = "MenOptionTopUp0002"
-visible = false
-
-[[screens.layers]]
-key = "MenOptionTopUp0003"
-visible = false
-
-[[screens.layers]]
-key = "MenOptionTopUp0004"
-visible = false
-
 [[screens.navigation]]
 from = "MenOptionTopBt0001"
 direction = "Up"
@@ -693,19 +681,7 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
-key = "MenOptionOtherUp0002"
-visible = false
-
-[[screens.layers]]
 key = "MenOptionOtherUp0003"
-visible = false
-
-[[screens.layers]]
-key = "MenOptionOtherUp0004"
-visible = false
-
-[[screens.layers]]
-key = "MenOptionOtherUp0005"
 visible = false
 
 [[screens]]
@@ -1022,14 +998,6 @@ size = [
     240.0,
 ]
 scale = "Fit"
-
-[[screens.layers]]
-key = "MenOptionSoundUp0002"
-visible = false
-
-[[screens.layers]]
-key = "MenOptionSoundUp0003"
-visible = false
 
 [[screens]]
 screen = "Profile"
