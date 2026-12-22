@@ -125,7 +125,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 201] = [
+pub const PLACES: [u32; 202] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -220,7 +220,7 @@ pub const PLACES: [u32; 201] = [
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
     menu_memory::PLACES[10],
-    port_arena::PLACES[0], port_arena::PLACES[1], port_arena::PLACES[2],
+    port_arena::PLACES[0], port_arena::PLACES[1], port_arena::PLACES[2], port_arena::PLACES[3],
     weapon_rows::PLACES[0], weapon_rows::PLACES[1], weapon_rows::PLACES[2], weapon_rows::PLACES[3],
     weapon_rows::PLACES[4], weapon_rows::PLACES[5], weapon_rows::PLACES[6], weapon_rows::PLACES[7],
     weapon_rows::PLACES[8], weapon_rows::PLACES[9], weapon_rows::PLACES[10], weapon_rows::PLACES[11],
