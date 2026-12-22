@@ -654,8 +654,10 @@ pub(super) type TopLayer = (&'static str, &'static str, &'static [&'static str])
 
 /// Armory Gear's top screen, split into editor layers by mesh node:
 /// (layer name, model, nodes). Ornaments are the rest of the backdrop
-/// model. Anything else on the top screen, such as the Powers grid, stays
-/// in the Details card.
+/// model. The game swaps `MenEquipUp0001` for `MenEquipUp0002` while Powers
+/// is outlined: its title is a layer, and the grid of set Powers is the rest.
+/// Anything else on the top screen stays in the Details card, which the port
+/// hides, so art the player needs must be a layer here.
 const GEAR_TOP: &[TopLayer] = &[
     ("Paper background", "MenEquipUp0000", &["NN_U0000", "NN_U0001"]),
     ("Silhouette", "MenEquipUp0000", &["NN_U0027"]),
@@ -663,6 +665,8 @@ const GEAR_TOP: &[TopLayer] = &[
     ("Ornaments", "MenEquipUp0000", &[]),
     ("Page title", "MenEquipUp0001", &["NN_U0000", "NN_U0001"]),
     ("Weapon", "MenEquipUp0001", &["NN_U0002", "NN_U00022"]),
+    ("Powers title", "MenEquipUp0002", &["NN_U0000", "NN_U0001"]),
+    ("Powers grid", "MenEquipUp0002", &[]),
 ];
 
 /// Armory Weapons' top screen, split into editor layers back to front.
