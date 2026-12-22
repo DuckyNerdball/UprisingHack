@@ -588,7 +588,10 @@ mod tests {
 
     #[test]
     fn split_layers_take_an_older_files_edit_of_the_layer_that_drew_them() {
-        let port = crate::layout_storage::default_layout().screens;
+        // read here, not through layout_storage: the Android crate builds this file alone
+        #[derive(serde::Deserialize)]
+        struct Layout { screens: Vec<SavedScreen> }
+        let port = toml::from_str::<Layout>(include_str!("../../../kiu/menu-layout.toml")).expect("the port's layout reads").screens;
         let find = |screens: &[SavedScreen], screen: &str, key: &str| screens.iter().find(|saved| saved.screen == screen)
             .and_then(|saved| saved.layers.iter().find(|entry| entry.key == key)).cloned().unwrap_or_default();
         // moved: they move with it
