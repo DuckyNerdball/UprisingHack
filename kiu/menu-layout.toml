@@ -3759,7 +3759,7 @@ offset = [
 ]
 size = [
     320.0,
-    130.0,
+    171.0,
 ]
 scale = "Fit both"
 
@@ -3791,11 +3791,11 @@ role = "Control"
 anchor = "top-left"
 offset = [
     100.0,
-    190.0,
+    193.0,
 ]
 size = [
     220.0,
-    50.0,
+    47.0,
 ]
 scale = "Fit both"
 

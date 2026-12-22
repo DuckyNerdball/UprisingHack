@@ -981,6 +981,32 @@
     }
 
     #[test]
+    fn the_weapon_list_shows_the_games_seven_rows_and_their_values() {
+        let mut system = System::new(crate::Config::default());
+        let at = 0x14000000;
+        system.memory.map(at, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let mut mouse = shown(19);
+        mouse.widen = 1.0;
+        let list = mouse.menu_top.parts.iter().position(|part| part.model == Some("MenEquipBt0120")).unwrap();
+        let place = mouse.menu_top.parts[list].place;
+        // the first row starts at 31.6 and each is 23 tall
+        assert!(place.from[1] + place.from[3] >= 31.6 + 7.0 * 23.0, "all seven rows fit the list's box");
+        mouse.menu_top.clip = Some((place, false));
+        // the game's text window, x 0..320 and y 30..192, as it writes it
+        // while drawing to the top screen: counted from the 400-wide edge
+        let raw = [48i32, 80, 162, 320];
+        system.memory.write_bytes(at, &raw.map(i32::to_le_bytes).concat());
+        system.cpu.regs[1] = 1;
+        system.cpu.regs[2] = at;
+        system.aim_mouse = Some(mouse);
+        scissor(&mut system);
+        let [_, right, _, width] = std::array::from_fn(|i| read_word(&mut system, at + i as u32 * 4) as f32);
+        let scale = place.to[2] / place.from[2];
+        assert!((400.0 - right - width - place.to[0]).abs() <= 1.0 && (width - 320.0 * scale).abs() <= 1.0,
+            "the text window spans the list, so the values at its right show");
+    }
+
+    #[test]
     fn armory_text_replay_omits_glyphs_owned_by_other_controls() {
         let mut system = System::new(crate::Config::default());
         let text = 0x14000000;

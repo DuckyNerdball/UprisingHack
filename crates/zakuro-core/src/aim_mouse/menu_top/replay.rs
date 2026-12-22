@@ -669,7 +669,7 @@ pub(super) fn set_clip(system: &mut System, drawing: Drawing, moved: Vec<(u32, V
 
 pub(crate) fn scissor(system: &mut System) {
     let Some(mouse) = system.aim_mouse.as_ref() else { return };
-    let Some((place, top)) = mouse.menu_top.clip else { return };
+    let Some((place, _)) = mouse.menu_top.clip else { return };
     let text_clip = mouse.menu_top.text_parent.is_some();
     // A Row draws only its own chapter, so it needs no cut at all: not its
     // slot, which would crop its laurel and cursor, nor the native List
@@ -721,8 +721,9 @@ pub(crate) fn scissor(system: &mut System) {
     }
     if !isolated && !own && system.cpu.regs[1] != 0 {
         let raw: Vec<f32> = old.as_chunks::<4>().0.iter().map(|word| i32::from_le_bytes(*word) as f32).collect();
-        let width = if top { 400.0 } else { 320.0 };
-        let from = [width - raw[1] - raw[3], 240.0 - raw[0] - raw[2]];
+        // Every part is drawn to the 400-wide top screen, bottom-screen ones
+        // too, and the game counts its scissor from that screen's edge.
+        let from = [400.0 - raw[1] - raw[3], 240.0 - raw[0] - raw[2]];
         let (x, y) = mapped(from, place.from, place.to);
         let end = [x + raw[3] * place.to[2] / place.from[2], y + raw[2] * place.to[3] / place.from[3]];
         rect[0] = rect[0].max(x);
