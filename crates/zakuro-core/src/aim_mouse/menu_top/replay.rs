@@ -1,5 +1,14 @@
 use super::*;
 
+/// The model and nodes the harness draws alone in place of the leftover's.
+static PROBE: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
+
+/// Draws only these nodes of a model where the leftover "Top screen" layer
+/// is, whichever layer owns them, to see what each draws. For the harness.
+pub fn probe_nodes(nodes: Option<(String, Vec<String>)>) {
+    *PROBE.lock().unwrap() = nodes;
+}
+
 pub(super) fn prepare_controls(system: &mut System, object: u32, parts: &mut [Part], controls_more: bool, models: Option<&[(String, u32)]>) {
     let mouse = system.aim_mouse.as_ref().unwrap();
     let previous_offset = mouse.menu_top.controls_list.shown;
@@ -1104,11 +1113,12 @@ fn top_word(system: &mut System, step: usize) -> TopWord {
     let Some((screen, ..)) = mouse.menu_top.active else { return TopWord::Other };
     let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.top) else { return TopWord::Other };
     let (words, leftover, base) = (word_layer(screen, part.model), part.backdrop, part.place);
-    if !words && !(leftover && top_words(screen).next().is_some()) { return TopWord::Other; }
+    if !words && !(leftover && (top_words(screen).next().is_some() || log::log_enabled!(log::Level::Debug))) { return TopWord::Other; }
     let at = system.cpu.regs[0] + 0x2C;
     let anchor = [f32::from_bits(read_word(system, at)), f32::from_bits(read_word(system, at + 4))];
     let band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: TOP_BAND };
     let native = band.map_point(anchor);
+    if leftover { log::debug!("top string anchored at {native:?}"); }
     let owner = top_words(screen).find(|&(_, area)| inside(native, area)).map(|(name, _)| name);
     if leftover { return if owner.is_some() { TopWord::Elsewhere } else { TopWord::Other }; }
     let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
@@ -1378,7 +1388,9 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     // The Details card replayed after split layers carries the top words;
     // the native viewport mapping squeezes their advance, so it takes the
     // guard band like other top parts.
-    if !node_layer && part.top && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
+    // The leftover's own pieces keep the band it draws them in.
+    let banded = !node_layer || split_from(index, part.model) == Some(super::screen_transform::LEFTOVER);
+    if banded && part.top && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
         // A centered guard band extends the camera's clip planes without
         // changing its screen transform or the font renderer's alignment.
         let p = part.place;
@@ -1444,6 +1456,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
             (next..batch_end).filter_map(|step| menu_top.part(step)?.model).collect()
         };
         let mut drew = false;
+        let probe = if part.backdrop { PROBE.lock().unwrap().clone() } else { None };
         let layers = read_word(system, scene + SCENE_LAYERS);
         for layer in 0..16 {
             let list = read_word(system, layers + layer * LAYER_SIZE + 4);
@@ -1457,10 +1470,12 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
                 // A model that is its own top part (the heart counter) is
                 // never also in the Details card.
                 let own_part = heart_layout(index) && name == "MenCmnUpHeart0000";
-                let shown = |node: &str| if part.backdrop {
+                let shown = |node: &str| if let Some((owner, nodes)) = &probe {
+                    *owner == name && (nodes.is_empty() || nodes.iter().any(|probed| probed == node))
+                } else if part.backdrop {
                     !own_part && top_layer(top_layers(index), &name, node).is_none()
                 } else if node_layer {
-                    labels.iter().any(|label| layer_draws(top_layers(index), label, &name, node))
+                    labels.iter().any(|label| layer_draws(index, label, &name, node))
                 } else { selected && (part.model != Some("MenCmnUpHeart0000") || node != "capbase") };
                 // A particle model has nothing to hide: it leaves the list.
                 if read_code(system, model) == super::PARTICLE_MODEL {

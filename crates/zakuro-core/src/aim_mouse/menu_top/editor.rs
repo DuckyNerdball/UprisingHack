@@ -19,11 +19,8 @@ pub struct LayerTexture {
 /// texture layer its whole owner, any other the model it is named for or,
 /// on File Select, the node.
 pub(super) fn layer_owns(screen: usize, label: &str, model: &str, node: &str) -> bool {
-    for layers in [top_layers(screen), bottom_layers(screen)] {
-        if layers.iter().any(|&(layer, ..)| layer == label) {
-            return layer_draws(layers, label, model, node);
-        }
-    }
+    if top_layers(screen).iter().any(|&(layer, ..)| layer == label) { return layer_draws(screen, label, model, node); }
+    if bottom_layers(screen).iter().any(|&(layer, ..)| layer == label) { return top_layer(bottom_layers(screen), model, node) == Some(label); }
     if let Some((_, owner, _)) = texture_layer(screen, Some(label)) { return owner == model; }
     model == label || node == label
 }

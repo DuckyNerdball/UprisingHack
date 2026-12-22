@@ -270,7 +270,7 @@ pub(super) fn layer_key_base(screen: usize, index: usize, part: &Part) -> String
     if part.top {
         if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) {
             // pieces cut from one mesh have only their names to tell them apart
-            return if top_cut(screen, Some(label)).is_some() { format!("{}@{}", node_key(layer), kebab(label)) } else { node_key(layer) };
+            return if split_piece(screen, label) && top_cut(screen, Some(label)).is_some() { format!("{}@{}", node_key(layer), kebab(label)) } else { node_key(layer) };
         }
         if word_layer(screen, Some(label)) { return format!("words:{}", kebab(label)); }
         if let Some((_, model, _)) = texture_layer(screen, Some(label)) { return format!("{model}:texture"); }
@@ -412,6 +412,8 @@ pub(super) fn part_role(screen: usize, index: usize, part: &Part) -> Role {
     if part.top {
         if label == "MenCmnUpHeart0000" { return Role::Information; }
         if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
+        // a piece is placed as the layer it was split from is
+        let label = split_from(screen, Some(label)).filter(|parent| !parent.is_empty()).unwrap_or(label);
         return role_named(label, Role::Decoration);
     }
     if matches!(label, "MenAltersoldBt0121" | "MenAltersoldBt0124" | "MenAltersoldBt0125" | "MenAlterbuyBt0131") {
@@ -686,13 +688,12 @@ pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     // After the backdrop, so Gear's earlier saved indices are kept; back to front.
     // A hint's backing sits under the hint's words, where the game draws it.
     let top_layers = kind.map_or(&[][..], LayoutKind::top_layers);
-    let piece = |layer: &'static str| split_from(index, Some(layer)).is_some_and(|parent| parent != layer);
     let mut pieces = Vec::new();
     for (at, &(layer, ..)) in top_layers.iter().enumerate() {
         // Several models can supply the same Layer as the Cursor moves.
         if top_layers[..at].iter().any(|&(earlier, ..)| earlier == layer) { continue; }
         // `TOP_SPLITS`: after the layers there were before
-        if piece(layer) { pieces.push(layer); continue; }
+        if split_piece(index, layer) { pieces.push(layer); continue; }
         let place = hint_place.filter(|_| super::screen_transform::HINT_BACKING.contains(&layer)).unwrap_or(native);
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }

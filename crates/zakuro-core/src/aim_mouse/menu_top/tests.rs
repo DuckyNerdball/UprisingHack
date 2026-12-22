@@ -1584,6 +1584,7 @@
             for (key, role) in scripted_layer_keys(screen).iter().zip(scripted_layer_roles(screen)) {
                 println!("    {key}  {role:?}");
             }
+            for (piece, parent) in scripted_split_layers(screen) { println!("split\t{}\t{piece}\t{parent}", scripted_screen_name(screen).unwrap()); }
         }
     }
 

@@ -754,7 +754,12 @@ fn full_order(system: &mut System, bottom: u32, parts: &[Part], details_front: b
         // it (the Vault's item picture runs under it), and the heart
         // counter over all of them (the Solo Hub's hall).
         if part.top {
-            if part.model.is_none() && details_front { return (usize::MAX, 0); }
+            let leftovers = part.model.is_none() || split_from(screen, part.model) == Some(super::screen_transform::LEFTOVER);
+            if leftovers && details_front {
+                // the leftover's own pieces under it, and its words over it
+                let words = part.model.is_some_and(|name| words.contains(&name));
+                return (usize::MAX, if part.model.is_none() { usize::MAX - 1 } else if words { usize::MAX } else { index });
+            }
             // node layers in their table's order, whatever their indices
             if let Some(at) = part.model.and_then(|name| layers_above.iter().position(|&(layer, ..)| layer == name)) { return (0, at); }
             // Chapter Select's scenery is under its words and picture
@@ -1226,12 +1231,16 @@ fn top_layers(index: usize) -> &'static [super::screen_transform::TopLayer] {
     if index < ScreenTransform::scripted_len() { ScreenTransform::scripted(index).layout.top_layers() } else { &[] }
 }
 
-/// Whether a node layer draws this mesh node of this model: it lists the
-/// node, or no layer does and it owns the model's rest.
-fn layer_draws(layers: &'static [super::screen_transform::TopLayer], label: &str, model: &str, node: &str) -> bool {
+/// Whether a top node layer draws this mesh node of this model: it lists
+/// the node, or no layer does and it owns the model's rest. A layer still
+/// lists the nodes its pieces took (`TOP_SPLITS`), as its key names them.
+fn layer_draws(screen: usize, label: &str, model: &str, node: &str) -> bool {
+    let layers = top_layers(screen);
     let owns = |owner: &str| owner.strip_suffix('*').map_or(owner == model, |prefix| model.starts_with(prefix));
-    layers.iter().any(|&(layer, owner, nodes)| layer == label && owns(owner) && nodes.contains(&node))
-        || top_layer(layers, model, node) == Some(label)
+    let lists = |label: &str| layers.iter().any(|&(layer, owner, nodes)| layer == label && owns(owner) && nodes.contains(&node));
+    if !lists(label) { return top_layer(layers, model, node) == Some(label); }
+    !screen_rows(super::screen_transform::TOP_SPLITS, screen).filter(|&(parent, _)| parent == label)
+        .any(|(_, pieces)| pieces.iter().any(|&piece| lists(piece) && top_cut(screen, Some(piece)).is_none()))
 }
 
 /// The rows `rows` has for a Screen, by name.
@@ -1248,6 +1257,11 @@ fn top_cut(screen: usize, model: Option<&str>) -> Option<[f32; 4]> {
 /// The Screen's word layers and where their anchors are (`TOP_WORDS`).
 fn top_words(screen: usize) -> impl Iterator<Item = (&'static str, [f32; 4])> {
     screen_rows(super::screen_transform::TOP_WORDS, screen)
+}
+
+/// Whether a layer is one another was split into, not one others came from.
+fn split_piece(screen: usize, model: &'static str) -> bool {
+    split_from(screen, Some(model)).is_some_and(|parent| parent != model)
 }
 
 fn word_layer(screen: usize, model: Option<&str>) -> bool {
@@ -1623,6 +1637,7 @@ pub(super) use layout::{chapter_select, screen_of_row, EIGHTH_ROW};
 pub(super) use physics::physics;
 #[cfg(test)]
 pub(super) use replay::font;
+pub use replay::probe_nodes;
 pub(super) use replay::{begin, begin_bottom_controls, bottom_text, bottom_translucent, circle_shadow, draw, draw_bottom_controls, font_done, font_draw, scissor, scissor_done, text};
 use input::*;
 use layout::*;

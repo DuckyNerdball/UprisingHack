@@ -31,7 +31,7 @@ pub mod region;
 pub mod variable_step;
 mod weapon_rows;
 use menu_top::{MenuTop, EIGHTH_ROW};
-pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, layer_textures, IdolPointer, LayerTexture,
+pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, probe_nodes, layer_textures, IdolPointer, LayerTexture,
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, Edge, LayerRule, Role, Room, RuledLayers, ScaleMode};
