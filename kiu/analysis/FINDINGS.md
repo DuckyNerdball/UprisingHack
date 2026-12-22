@@ -1067,6 +1067,18 @@ seven visible items. Category navigation uses native direction tables and
 skips unavailable categories. Part-component tree lookup terminates at
 its head sentinel; +0x10 is node color, not a leaf marker.
 
+The Weapons Screen (vtable 0x00CEE1E8) lists its weapons through a view at
++0x5C, made at 0x0017B254 with eight Rows; the view's list is at +0x80 of
+the Screen. The view's setup 0x0023EEB4, shared with Convert to Hearts,
+shows seven and leaves the eighth as the spare one a drag scrolls in. In
+the list +0xC0 is the Rows kept, +0xC8 the last one shown, +0xD0 the
+weapons, +0xDC the cursor's Row and +0xF4 the first Row past the kept
+ones. The model MenEquipBt0120 has eight of each part, so eight is the
+most without new art. On the top screen the port shows all eight
+(`weapon_rows.rs`): the setup's count, the Screen's compares with seven,
+its page numbers (0x001C6834) and the list class's page turn (0x0029C688)
+and touch (0x0029BDEC, 0x0029C144) each take one more.
+
 - Options and its submenus (states s15 Options, s16 Other, s17
   Controls, s18 Volume, s19 Profile, s20 Subtitles, s21 Reticle/Camera,
   s22 Control Configuration, s23 More Controls, s24 Music Gallery, s25

@@ -981,6 +981,87 @@
     }
 
     #[test]
+    fn the_weapon_list_shows_eight_rows_and_their_values() {
+        let mut system = System::new(crate::Config::default());
+        let at = 0x14000000;
+        system.memory.map(at, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let mut mouse = shown(19);
+        mouse.widen = 1.0;
+        let list = mouse.menu_top.parts.iter().position(|part| part.model == Some("MenEquipBt0120")).unwrap();
+        let place = mouse.menu_top.parts[list].place;
+        // the first row starts at 31.6 and each is 23 tall
+        assert!(place.from[1] + place.from[3] >= 31.6 + 8.0 * 23.0, "all eight rows fit the list's box");
+        mouse.menu_top.clip = Some((place, false));
+        mouse.menu_top.active = Some((19, 0, 0, false));
+        mouse.menu_top.draw_order = vec![list];
+        mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(1), moved: Vec::new() });
+        // the game's text window, x 0..320 and y 30..192, as it writes it
+        // while drawing to the top screen: counted from the 400-wide edge
+        let raw = [48i32, 80, 162, 320];
+        system.memory.write_bytes(at, &raw.map(i32::to_le_bytes).concat());
+        system.cpu.regs[1] = 1;
+        system.cpu.regs[2] = at;
+        system.aim_mouse = Some(mouse);
+        scissor(&mut system);
+        let [bottom, right, height, width] = std::array::from_fn(|i| read_word(&mut system, at + i as u32 * 4) as f32);
+        let scale = place.to[2] / place.from[2];
+        assert!((400.0 - right - width - place.to[0]).abs() <= 1.0 && (width - 320.0 * scale).abs() <= 1.0,
+            "the text window spans the list, so the values at its right show");
+        let end = 240.0 - bottom;
+        assert!((end - (place.to[1] + place.to[3])).abs() <= 1.0 && (height - 186.0 * scale).abs() <= 1.0,
+            "and goes on to the end of the eighth row");
+    }
+
+    #[test]
+    fn the_eighth_weapons_words_are_the_lists_not_the_page_bars() {
+        let mut system = System::new(crate::Config::default());
+        let text = 0x14000000;
+        system.memory.map(text, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let mut mouse = shown(19);
+        mouse.menu_top.active = Some((19, 0, 0, false));
+        let part = |mouse: &AimMouse, model| mouse.menu_top.parts.iter().position(|part| part.model == Some(model)).unwrap();
+        let (list, pages) = (part(&mouse, "MenEquipBt0120"), part(&mouse, "MenEquipBt0122"));
+        mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(0), moved: Vec::new() });
+        system.aim_mouse = Some(mouse);
+        system.cpu.regs[0] = text;
+        // the seventh row's value, the eighth's, and the page number
+        for (drawn, point, shown) in [
+            (list, [286.5_f32, 180.0_f32], true), (list, [286.5, 203.0], true), (list, [230.0, 217.9], false),
+            (pages, [286.5, 180.0], false), (pages, [286.5, 203.0], false), (pages, [230.0, 217.9], true),
+        ] {
+            system.aim_mouse.as_mut().unwrap().menu_top.draw_order = vec![drawn];
+            system.memory.write_bytes(text + 0x2C, &point[0].to_le_bytes());
+            system.memory.write_bytes(text + 0x30, &point[1].to_le_bytes());
+            system.cpu.regs[15] = 0x00A36FA4;
+            font(&mut system);
+            assert_eq!(system.cpu.regs[15] == 0x00A36FA4, shown, "part {drawn} at {point:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_eighth_weapon_never_reaches_the_page_bar_behind_it() {
+        let mut mouse = shown(19);
+        mouse.widen = 1.0;
+        let list = mouse.menu_top.parts.iter().find(|part| part.model == Some("MenEquipBt0120")).unwrap().place;
+        let at = |x: f32, y: f32| { let [x, y] = list.map_point([x, y]); (x, y) };
+        let (x, y) = at(120.0, 206.0);
+        // held for a second, it still waits for release
+        for frame in 10..70 {
+            mouse.menu_screen = Some((19, 0x14050000, frame));
+            mouse.menu_top.drawn = Some((frame, 19, 0x14050000, 1.0));
+            mouse.pointer = mouse.menus_top_touch(frame, x, y, true);
+            assert!(mouse.over_eighth_weapon());
+            assert_eq!(mouse.menu_touch(frame, true), None);
+        }
+        // moved, it drags the list from the row above
+        let (x, y) = at(120.0, 150.0);
+        mouse.menu_screen = Some((19, 0x14050000, 70));
+        mouse.pointer = mouse.menus_top_touch(70, x, y, true);
+        let (_, touched) = mouse.menu_touch(70, true).expect("a drag touches the list");
+        assert!((touched - 182.0).abs() < 0.1, "{touched}");
+    }
+
+    #[test]
     fn armory_text_replay_omits_glyphs_owned_by_other_controls() {
         let mut system = System::new(crate::Config::default());
         let text = 0x14000000;
@@ -1545,7 +1626,7 @@
         mouse.menu_top.duration = 6;
         mouse.menu_button_down = true;
         mouse.pointer = Some((36.0, 84.0));
-        mouse.menu_press = Some(MenuPress { pointer: (12.0, 60.0), object: 0x14050000, since: 10, dragging: Some(10) });
+        mouse.menu_press = Some(MenuPress { pointer: (12.0, 60.0), object: 0x14050000, since: 10, dragging: Some(10), eighth: false });
         assert_eq!(mouse.menu_touch(18, true), Some((12.0, 60.0)));
         assert_eq!(mouse.menu_touch(19, true), Some((36.0, 84.0)));
     }
