@@ -46,6 +46,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes.
 - When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
 - The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 - Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
