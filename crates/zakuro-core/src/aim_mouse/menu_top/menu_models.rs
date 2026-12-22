@@ -17,8 +17,6 @@ const UNREVIEWED: &str = "unreviewed";
 /// the bottom screen's background is not drawn there.
 const BOTTOM_BACKGROUND: &str = "the bottom screen's background, left out of the top screen";
 const CHOICE_BOX_LAYER: &str = "the shared choice box, drawn by its Dialog's own layer (`CHOICE_BOX_DIALOG`)";
-/// To take out once those Layers are in (branch claude/project-thread-iofhvz).
-const TOGETHER_PICTURES: &str = "the pictures of Together's outlined Controls, whose Layers are being added separately";
 
 /// Models no Layer owns, by MENUID, each with why. A model that gains a
 /// Layer may stay listed; a new model without one may not be left out.
@@ -30,13 +28,11 @@ const UNOWNED: &[(u8, &str, &[&str])] = &[
     (4, BOTTOM_BACKGROUND, &["MenTopBtBg0000"]),
     (10, BOTTOM_BACKGROUND, &["MenTrymissionBt0000"]),
     (11, BOTTOM_BACKGROUND, &["MenAlterBt0000"]),
-    (12, UNREVIEWED, &["MenAlterbuyBt0121", "MenAlterbuyBt0122", "MenAlterbuyBt0132", "MenAlterbuyUp0104"]),
+    (12, UNREVIEWED, &["MenAlterbuyBt0121", "MenAlterbuyBt0122", "MenAlterbuyBt0132"]),
     (13, BOTTOM_BACKGROUND, &["MenStockroomBt0000"]),
     (13, UNREVIEWED, &["MenStockroomUp0010", "MenStockroomUp0011", "MenStockroomUp0012", "MenStockroomUp0013", "MenStockroomUp9999"]),
     (14, BOTTOM_BACKGROUND, &["MenEquipBt0000"]),
     (15, BOTTOM_BACKGROUND, &["MenCmnBg0000"]),
-    (15, TOGETHER_PICTURES, &["MenOnlineTopUp0002", "MenOnlineTopUp0003", "MenOnlineTopUp0004"]),
-    (15, UNREVIEWED, &["MenOnlineTopUp9991", "MenOnlineTopUp9992", "MenOnlineTopUp9993", "MenOnlineTopUp9994", "MenOnlineTopUp9995", "MenOnlineTopUp9996"]),
     (16, BOTTOM_BACKGROUND, &["MenCmnBg0000"]),
     (17, BOTTOM_BACKGROUND, &["MenOptionTopBt0000"]),
     (18, BOTTOM_BACKGROUND, &["MenEquipBt0200"]),
@@ -51,11 +47,11 @@ const UNOWNED: &[(u8, &str, &[&str])] = &[
     (37, CHOICE_BOX_LAYER, &["MenCmnWindowBt0000"]),
     (39, BOTTOM_BACKGROUND, &["MenOptionNameBt0000"]),
     (42, BOTTOM_BACKGROUND, &["MenEquipBt0100"]),
-    (42, UNREVIEWED, &["MenEquipBt0101", "MenEquipUp0003"]),
+    (42, UNREVIEWED, &["MenEquipBt0101"]),
     (43, BOTTOM_BACKGROUND, &["MenEquipBt0100"]),
     (43, UNREVIEWED, &["MenEquipBt0101", "MenEquipBt0132", "MenEquipUp0003"]),
     (44, CHOICE_BOX_LAYER, &["MenCmnWindowBt0000"]),
-    (44, UNREVIEWED, &["MenColVisionBt0004", "MenColVisionUp0001", "MenColVisionUp0003", "MenColVisionUp0004"]),
+    (44, UNREVIEWED, &["MenColVisionBt0004", "MenColVisionUp0001", "MenColVisionUp0004"]),
     (45, BOTTOM_BACKGROUND, &["MenSelnameBt0000"]),
     (46, UNREVIEWED, &["EnmOctos00", "maru_kage"]),
     (48, UNREVIEWED, &["MenColGifBt0005", "MenColGifUp0001"]),

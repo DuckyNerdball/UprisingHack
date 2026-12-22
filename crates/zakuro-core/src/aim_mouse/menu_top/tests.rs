@@ -25,7 +25,14 @@
         let screen = scripted_screen_named("Main Menu").unwrap();
         let layers = top_layers(screen);
         let keys = scripted_layer_keys(screen);
-        assert_eq!(&keys[13..], ["MenTopUp0010:NN_U0008", "MenTopUp0000:NN_U0007", "MenTopUp0000:NN_U0009"]);
+        assert_eq!(&keys[13..16], ["MenTopUp0010:NN_U0008", "MenTopUp0000:NN_U0007", "MenTopUp0000:NN_U0009"]);
+        // and the ornaments' own pictures after them, each a piece of theirs
+        let ornaments = keys[..13].last().unwrap();
+        let mut split = scripted_split_layers(screen);
+        let mut pieces: Vec<_> = keys[16..].iter().map(|key| (key.clone(), ornaments.clone())).collect();
+        split.sort();
+        pieces.sort();
+        assert_eq!(pieces, split);
         for (model, title, silhouette) in [
             ("MenTopUp0000", "NN_U0007", "NN_U0009"),
             ("MenTopUp0001", "NN_U0007", "NN_U0300"),
@@ -35,7 +42,8 @@
         ] {
             assert_eq!(top_layer(layers, model, title), Some("Page title"));
             assert_eq!(top_layer(layers, model, silhouette), Some("Silhouette"));
-            assert_eq!(top_layer(layers, model, "NN_U0000_1"), Some("Ornaments"));
+            // the ornaments, or one of the pieces they were split into
+            assert_eq!(split_from(screen, top_layer(layers, model, "NN_U0000_1")), Some("Ornaments"));
         }
         assert_eq!(top_layer(layers, "MenTopUp0006", "NN_U0006"), Some("Page title"));
         assert_eq!(top_layer(layers, "MenTopUp0010", "NN_U0008"), Some("Title flourish"));
@@ -310,13 +318,13 @@
         system.memory.write_bytes(scene + SCENE_LAYERS, &(bottom + 0x200).to_le_bytes());
         for (screen, details) in [(14, 4), (18, 6)] {
             let parts = layout(screen, 400.0).1;
-            assert_eq!(draw_order(&mut system, bottom, &parts, true, true, &[]).last(), Some(&details));
-            assert!(!draw_order(&mut system, bottom, &parts, false, true, &[]).contains(&details));
+            assert_eq!(draw_order(&mut system, bottom, &parts, true, true, usize::MAX).last(), Some(&details));
+            assert!(!draw_order(&mut system, bottom, &parts, false, true, usize::MAX).contains(&details));
 
             // A Group's leftover top (the Vault's item picture) stays behind
             // its Controls, over its own top layers.
             let parts = layout(24, 400.0).1;
-            let order = draw_order(&mut system, bottom, &parts, true, armory_board(24), &[]);
+            let order = draw_order(&mut system, bottom, &parts, true, armory_board(24), usize::MAX);
             let at = |index: usize| order.iter().position(|&drawn| drawn == index).unwrap();
             let leftover = at(parts.iter().position(|part| part.backdrop).unwrap());
             assert!(parts.iter().enumerate().filter(|(index, part)| !part.top && order.contains(index)).all(|(index, _)| at(index) > leftover));
@@ -341,7 +349,7 @@
         system.memory.write_bytes(bottom + 0x40, &scene.to_le_bytes());
         system.memory.write_bytes(scene + SCENE_LAYERS, &(bottom + 0x200).to_le_bytes());
         let parts = layout(26, 400.0).1;
-        let order = full_order(&mut system, bottom, &parts, false, bottom_layers(26));
+        let order = full_order(&mut system, bottom, &parts, false, 26);
         let names: Vec<_> = order.iter().filter_map(|&index| parts[index].model).filter(|model| bottom_layer_part(26, Some(model))).collect();
         assert_eq!(names, ["Background", "Controls hint", "Description", "Title bar", "Zoom bar", "Page counter"]);
     }
@@ -518,7 +526,7 @@
                     assert_eq!(native.to, [0.0, 0.0, width, 240.0], "background fills the viewport");
                 }
                 // the Armory's paper is scenery stretched across
-                let scenery = |part: &Part| armory_wide(index).is_some() && part.model == Some("Paper background");
+                let scenery = |part: &Part| armory_wide(index).is_some() && armory_paper(index, part);
                 let places = parts.into_iter().map(|part| (scenery(&part), part.place));
                 for (stretched, part) in std::iter::once((false, native)).chain(places) {
                     assert!(part.to.iter().all(|value| value.is_finite()));
@@ -622,7 +630,7 @@
                 let left = board.iter().map(|to| to[0]).fold(f32::MAX, f32::min);
                 assert!(left <= 16.0, "{index} at {width}: the Board starts at the left edge");
                 assert!(board.iter().all(|to| to[0] + to[2] <= width * 0.5 + 0.01), "{index} at {width}: the Board keeps to the left half");
-                for part in parts.iter().filter(|part| part.top && part.model != Some("Paper background")) {
+                for part in parts.iter().filter(|part| part.top && !armory_paper(index, part)) {
                     for to in board.iter().chain([&back]) {
                         assert!(!overlap(part.place.to, *to), "{index} at {width}: {:?} overlaps the Board or Back", part.model);
                     }
@@ -1584,6 +1592,7 @@
             for (key, role) in scripted_layer_keys(screen).iter().zip(scripted_layer_roles(screen)) {
                 println!("    {key}  {role:?}");
             }
+            for (piece, parent) in scripted_split_layers(screen) { println!("split\t{}\t{piece}\t{parent}", scripted_screen_name(screen).unwrap()); }
         }
     }
 

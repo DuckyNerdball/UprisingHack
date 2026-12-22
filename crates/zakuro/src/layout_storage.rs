@@ -144,7 +144,8 @@ pub(crate) fn over_defaults(saved: SavedLayout, defaults: SavedLayout) -> SavedL
         .chain(SHIPPED_SECTIONS.iter().map(|&hash| format!("{hash:016x}"))).collect();
     let port = defaults.keyed_screens();
     let mut edits = if saved.legacy() { legacy_edits(&saved, &known, &port) } else { saved.screens.clone() };
-    if saved.splits.unwrap_or(0) < crate::layout_file::SPLITS_KNOWN { crate::layout_file::inherit_splits(&mut edits, &port); }
+    if saved.legacy() { crate::layout_file::forget_pieces(&mut edits); }
+    crate::layout_file::inherit_splits(&mut edits, &port, saved.splits.unwrap_or(0));
     // a file without a set of rules was saved before they were kept
     let unset = |key: &SectionKey, layout: &SavedLayout| match key {
         SectionKey::Screen(_) => true,

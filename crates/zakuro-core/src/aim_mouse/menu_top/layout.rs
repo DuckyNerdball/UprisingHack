@@ -268,7 +268,11 @@ pub(super) fn layer_key_base(screen: usize, index: usize, part: &Part) -> String
         if nodes.is_empty() { model.to_owned() } else { format!("{model}:{}", nodes.join("+")) }
     };
     if part.top {
-        if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) { return node_key(layer); }
+        if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) {
+            // pieces cut from one mesh have only their names to tell them apart
+            return if split_piece(screen, label) && top_cut(screen, Some(label)).is_some() { format!("{}@{}", node_key(layer), kebab(label)) } else { node_key(layer) };
+        }
+        if word_layer(screen, Some(label)) { return format!("words:{}", kebab(label)); }
         if let Some((_, model, _)) = texture_layer(screen, Some(label)) { return format!("{model}:texture"); }
     } else if let Some(layer) = bottom_layers(screen).iter().find(|&&(name, ..)| name == label) {
         return node_key(layer);
@@ -328,6 +332,22 @@ pub(super) fn screen_meta(screen: usize) -> Option<&'static ScreenMeta> {
 /// Chapter Select's Rows come after these (`scripted_layer_key`).
 pub fn scripted_layer_keys(screen: usize) -> Vec<String> {
     screen_meta(screen).map_or_else(Vec::new, |meta| meta.keys.clone())
+}
+
+/// a Scripted Menu's Layers split out of another, in the order they came
+/// (`TOP_SPLITS`): each one's key and the key of the Layer it came from.
+pub fn scripted_split_layers(screen: usize) -> Vec<(String, String)> {
+    let parts = layout(screen, 400.0).1;
+    let keys = scripted_layer_keys(screen);
+    let key = |name: &str| parts.iter().position(|part| part.top
+        && match name {
+            super::screen_transform::LEFTOVER => part.backdrop,
+            super::screen_transform::HINT => is_hint(part),
+            name => part.model == Some(name),
+        }).map(|at| keys[at].clone());
+    screen_rows(super::screen_transform::TOP_SPLITS, screen)
+        .flat_map(|(parent, pieces)| pieces.iter().filter_map(move |&piece| Some((piece, parent))))
+        .filter_map(|(piece, parent)| Some((key(piece)?, key(parent)?))).collect()
 }
 
 /// one Layer's key, Chapter Select's Rows (`row`, `row#2`, ...) included.
@@ -396,6 +416,10 @@ pub(super) fn part_role(screen: usize, index: usize, part: &Part) -> Role {
     if part.top {
         if label == "MenCmnUpHeart0000" { return Role::Information; }
         if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
+        if hint_word(screen, Some(label)) { return Role::Hint; }
+        if word_layer(screen, Some(label)) { return Role::Information; }
+        // a piece is placed as the layer it was split from is
+        let label = split_from(screen, Some(label)).filter(|parent| !parent.is_empty()).unwrap_or(label);
         return role_named(label, Role::Decoration);
     }
     if matches!(label, "MenAltersoldBt0121" | "MenAltersoldBt0124" | "MenAltersoldBt0125" | "MenAlterbuyBt0131") {
@@ -670,15 +694,22 @@ pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     // After the backdrop, so Gear's earlier saved indices are kept; back to front.
     // A hint's backing sits under the hint's words, where the game draws it.
     let top_layers = kind.map_or(&[][..], LayoutKind::top_layers);
+    let mut pieces = Vec::new();
     for (at, &(layer, ..)) in top_layers.iter().enumerate() {
         // Several models can supply the same Layer as the Cursor moves.
         if top_layers[..at].iter().any(|&(earlier, ..)| earlier == layer) { continue; }
+        // `TOP_SPLITS`: after the layers there were before
+        if split_piece(index, layer) { pieces.push(layer); continue; }
         let place = hint_place.filter(|_| super::screen_transform::HINT_BACKING.contains(&layer)).unwrap_or(native);
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }
     // After the node layers, so their saved indices are kept.
     for &(layer, _, from) in kind.map_or(&[][..], LayoutKind::texture_layers) {
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: Placement { from, to: native.to_box(from) } });
+    }
+    for layer in pieces.into_iter().chain(top_words(index).map(|(layer, _)| layer)) {
+        let place = hint_place.filter(|_| hint_word(index, Some(layer))).unwrap_or(native);
+        parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }
     if let Some(weapon) = armory_wide(index) {
         native = arrange_armory(index, width, weapon, &mut parts);
@@ -760,7 +791,7 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
     let column = |left: Edge, right: Edge, top: f32, size: [f32; 2]| Room { left, top: Edge { share: 0.0, px: top }, right, bottom: Edge { share: 1.0, px: -margin }, size };
     let role = |index: usize, part: &Part| match part_role(screen, index, part) {
         // only the paper is drawn at the back
-        Role::Background if part.model != Some("Paper background") => Role::Decoration,
+        Role::Background if !armory_paper(screen, part) => Role::Decoration,
         role => role,
     };
     let mut rules = Vec::new();
@@ -794,7 +825,7 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
             let anchor = Anchor { h: Horizontal::Left, v: Vertical::Bottom };
             LayerRule::new(role(index, part), anchor, [0.0; 2], [w * 0.6, h * 0.6], ScaleMode::FitBoth, true)
                 .in_room(Room { size: room.size.map(|size| size * 0.6), ..room })
-        } else if part.model == Some("Paper background") {
+        } else if armory_paper(screen, part) {
             let span = Anchor { h: Horizontal::Span, v: Vertical::Span };
             LayerRule::new(Role::Background, span, [0.0; 2], [400.0, 240.0], ScaleMode::Fit, true)
         } else if armory_driven(screen, weapon, part) {
@@ -833,12 +864,17 @@ pub fn armory_rules(screen: usize) -> Vec<(String, LayerRule)> {
     armory_part_rules(screen, weapon, &parts).into_iter().map(|(index, rule)| (keys[index].clone(), rule)).collect()
 }
 
+/// The paper an Armory Screen spans the window with, and what is split off it.
+pub(super) fn armory_paper(screen: usize, part: &Part) -> bool {
+    part.top && (part.model == Some("Paper background") || split_from(screen, part.model) == Some("Paper background"))
+}
+
 /// Lays an Armory Screen out across the window by its rules and returns the
 /// Details card's place: each part's source (the card's for what is on it,
 /// the weapon's for the weapon), its rule's box, and the Armory Driver.
 pub(super) fn arrange_armory(screen: usize, width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part]) -> Placement {
     let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
-    for part in parts.iter_mut().filter(|part| part.top && part.model != Some("Paper background")) {
+    for part in parts.iter_mut().filter(|part| part.top && !armory_paper(screen, part)) {
         let is_hint_backing = part.model.is_some_and(|name| super::screen_transform::HINT_BACKING.contains(&name));
         part.place.from = match part.model {
             Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon.unwrap_or(body),

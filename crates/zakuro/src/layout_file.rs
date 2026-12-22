@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
-    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
+    scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
     LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, Room, RuledLayers, ScaleMode,
 };
 
@@ -402,6 +402,17 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
     edits
 }
 
+/// `edits` of an index-keyed file without the pieces, which it could not
+/// have named: the port's own rules for them read as taken away.
+pub fn forget_pieces(edits: &mut Vec<SavedScreen>) {
+    for saved in edits.iter_mut() {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        let pieces = scripted_split_layers(screen);
+        saved.layers.retain(|entry| !pieces.iter().any(|(piece, _)| *piece == entry.key));
+    }
+    edits.retain(|saved| *saved != SavedScreen { screen: saved.screen.clone(), ..SavedScreen::default() });
+}
+
 /// `base`, a whole layout, with `edits` (`diff`'s) over it.
 pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> {
     let mut screens = base.to_vec();
@@ -448,10 +459,14 @@ struct Split {
     new: &'static [&'static str],
 }
 
-/// the number of a file whose Layers are split as below. Add one when a
-/// later split needs an older file's edits carried over, and give `Split` the
-/// number each row came with.
-pub const SPLITS_KNOWN: u32 = 1;
+/// the number of a file whose Layers are split as below: 1 for `SPLITS`, 2
+/// for the pieces the game side names (`scripted_split_layers`), 3 for those
+/// of `SPLIT_AT_3` too. Add one
+/// when a later split needs an older file's edits carried over, and have
+/// `inherit_splits` pass over what the file's number already covers.
+pub const SPLITS_KNOWN: u32 = 3;
+/// the Screens whose pieces came after a file numbered 2.
+const SPLIT_AT_3: [&str; 2] = ["Profile Yes/No", "Birthday Entry"];
 
 /// Each outlined Control's top picture, until then the leftover's.
 const SPLITS: &[Split] = &[
@@ -482,36 +497,66 @@ const SPLITS: &[Split] = &[
 ];
 
 /// gives the Layers split off since a data-folder file was saved (`edits`,
-/// over the port's `port`) the place, visibility and stacking of the Layer
-/// that drew them, so the file looks as it did. A split Layer the file
-/// already names is left alone.
-pub fn inherit_splits(edits: &mut [SavedScreen], port: &[SavedScreen]) {
-    for split in SPLITS {
-        for edit in edits.iter_mut().filter(|edit| edit.screen == split.screen) {
-            let names = |key: &str| edit.layers.iter().any(|entry| entry.key == key);
-            let missing: Vec<&str> = split.new.iter().copied().filter(|key| !names(key)).collect();
-            if names(split.from) || split.under.is_some_and(names) {
-                let whole = overlay(port, std::slice::from_ref(edit));
-                let from = whole.iter().find(|saved| saved.screen == split.screen)
-                    .and_then(|saved| saved.layers.iter().find(|entry| entry.key == split.from)).cloned().unwrap_or_default();
-                for &key in &missing {
-                    let mut entry = SavedLayerEntry { key: key.to_owned(), visible: Some(from.visible != Some(false)), board: from.board.clone(), ..SavedLayerEntry::default() };
-                    entry.set_geometry(from.geometry());
-                    if from.geometry().is_none() { entry.unmoved = Some(true); }
-                    edit.layers.push(entry);
-                }
-            }
-            // The leftover draws over the pictures named beside it, a piece
-            // over the rest of its model.
-            let leftover = matches!(split.from, "top-screen" | "details-card");
-            for list in edit.order.iter_mut().chain(edit.folders.iter_mut().flatten().map(|folder| &mut folder.parts)) {
-                let Some(at) = list.iter().position(|key| key == split.from) else { continue };
-                let new: Vec<String> = split.new.iter().filter(|&&key| !list.iter().any(|kept| kept == key)).map(|&key| key.to_owned()).collect();
-                let at = if leftover { at } else { at + 1 };
-                list.splice(at..at, new);
+/// over the port's `port`, by a build that knew the splits up to `known`)
+/// the place, visibility and stacking of the Layer that drew them, so the
+/// file looks as it did. A split Layer the file already names is left alone.
+pub fn inherit_splits(edits: &mut [SavedScreen], port: &[SavedScreen], known: u32) {
+    if known < 1 {
+        for split in SPLITS {
+            for edit in edits.iter_mut().filter(|edit| edit.screen == split.screen) {
+                inherit(edit, port, split.from, split.under, split.new);
+                // The leftover draws over the pictures named beside it, a
+                // piece over the rest of its model.
+                let leftover = matches!(split.from, "top-screen" | "details-card");
+                if let Some(order) = &mut edit.order { list_beside(order, split.from, split.new, leftover); }
+                for folder in edit.folders.iter_mut().flatten() { list_beside(&mut folder.parts, split.from, split.new, leftover); }
             }
         }
     }
+    if known < 3 {
+        for edit in edits.iter_mut().filter(|edit| known < 2 || SPLIT_AT_3.contains(&edit.screen.as_str())) {
+            let Some(screen) = scripted_screen_named(&edit.screen) else { continue };
+            let mut parents: Vec<(String, Vec<String>)> = Vec::new();
+            for (piece, parent) in scripted_split_layers(screen) {
+                match parents.iter_mut().find(|(known, _)| *known == parent) {
+                    Some((_, pieces)) => pieces.push(piece),
+                    None => parents.push((parent, vec![piece])),
+                }
+            }
+            for (parent, pieces) in &parents {
+                let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+                inherit(edit, port, parent, None, &pieces);
+                // Some pieces go under the rest and some over it: an order
+                // that does not name them leaves that to the game side.
+                for folder in edit.folders.iter_mut().flatten() { list_beside(&mut folder.parts, parent, &pieces, false); }
+            }
+        }
+    }
+}
+
+/// gives each of `new` that `edit` does not name the place and visibility of
+/// `from`, if `edit` names that one or the paper it is `under`.
+fn inherit(edit: &mut SavedScreen, port: &[SavedScreen], from: &str, under: Option<&str>, new: &[&str]) {
+    let names = |key: &str| edit.layers.iter().any(|entry| entry.key == key);
+    if !names(from) && !under.is_some_and(names) { return; }
+    let missing: Vec<&str> = new.iter().copied().filter(|key| !names(key)).collect();
+    let whole = overlay(port, std::slice::from_ref(edit));
+    let from = whole.iter().find(|saved| saved.screen == edit.screen)
+        .and_then(|saved| saved.layers.iter().find(|entry| entry.key == from)).cloned().unwrap_or_default();
+    for key in missing {
+        let mut entry = SavedLayerEntry { key: key.to_owned(), visible: Some(from.visible != Some(false)), board: from.board.clone(), ..SavedLayerEntry::default() };
+        entry.set_geometry(from.geometry());
+        if from.geometry().is_none() { entry.unmoved = Some(true); }
+        edit.layers.push(entry);
+    }
+}
+
+/// names those of `new` that `list` leaves out right before or after `from`.
+fn list_beside(list: &mut Vec<String>, from: &str, new: &[&str], before: bool) {
+    let Some(at) = list.iter().position(|key| key == from) else { return };
+    let new: Vec<String> = new.iter().filter(|&&key| !list.iter().any(|kept| kept == key)).map(|&key| key.to_owned()).collect();
+    let at = if before { at } else { at + 1 };
+    list.splice(at..at, new);
 }
 
 /// the Rust-placed Screens kept by name beside the Scripted Menus, each
@@ -569,6 +614,79 @@ mod tests {
         (screen, keys[0].clone(), keys[1].clone())
     }
 
+    /// The committed layout, read here and not through layout_storage: the
+    /// Android crate builds this file alone.
+    fn port_layout() -> Vec<SavedScreen> {
+        #[derive(serde::Deserialize)]
+        struct Layout { screens: Vec<SavedScreen> }
+        toml::from_str::<Layout>(include_str!("../../../kiu/menu-layout.toml")).expect("the port's layout reads").screens
+    }
+
+    /// a file saved before Together's Stats card was split, moving, hiding
+    /// and foldering it, places its pieces with it; once saved again, the
+    /// card moves alone.
+    #[test]
+    fn a_split_layers_pieces_follow_what_it_was_given_until_edited() {
+        let port = port_layout();
+        let card = "MenOnlineTopUp9999";
+        let old: Wrapper = toml::from_str(r#"
+            [[screens]]
+            screen = "Together"
+            folders = [{ name = "Stats", parts = ["MenOnlineTopUp9999"] }]
+            [[screens.layers]]
+            key = "MenOnlineTopUp9999"
+            name = "My card"
+            visible = false
+            role = "Information"
+            anchor = "top-left"
+            offset = [20.0, 30.0]
+            size = [200.0, 120.0]
+            scale = "Fit"
+        "#).unwrap();
+        let screen = scripted_screen_named("Together").unwrap();
+        let pieces: Vec<String> = scripted_split_layers(screen).into_iter().filter(|(_, parent)| parent == card).map(|(piece, _)| piece).collect();
+        assert_eq!(pieces.len(), 8);
+        let mut edits = old.screens;
+        inherit_splits(&mut edits, &port, 1);
+        let runtime = to_runtime(&overlay(&port, &edits)).0;
+        let index = |key: &str| scripted_layer_index(screen, key).unwrap();
+        let rule = |scripted: &Scripted, key: &str| scripted.overrides.iter().find(|&&(at, part, _)| (at, part) == (screen, index(key))).unwrap().2;
+        assert_eq!(rule(&runtime, card).offset, [20.0, 30.0]);
+        for piece in &pieces {
+            assert_eq!(rule(&runtime, piece), rule(&runtime, card), "{piece}");
+            assert!(runtime.hidden.contains(&(screen, index(piece))), "{piece}");
+            assert!(runtime.folders.iter().any(|folder| folder.parts.contains(&index(piece))), "{piece}");
+            assert!(!runtime.names.iter().any(|name| name.part == index(piece)), "{piece} keeps its own name");
+        }
+        // the words were the leftover's, not the card's
+        assert!(!runtime.hidden.contains(&(screen, index("words:stats-label-1"))));
+
+        // Profile Yes/No and Birthday Entry were split after files numbered 2
+        for name in SPLIT_AT_3 {
+            let screen = scripted_screen_named(name).unwrap();
+            let (card, words) = ("MenSelFileUp0001", "top-screen");
+            let mut edits = vec![edited(name, card, Some(false), Some([20.0, 30.0])), edited("Together", "MenOnlineTopUp9999", None, Some([50.0, 60.0]))];
+            let together = edits[1].clone();
+            inherit_splits(&mut edits, &port, 2);
+            assert_eq!(edits[1], together, "a file numbered 2 knows Together's pieces");
+            let runtime = to_runtime(&overlay(&port, &edits)).0;
+            let pieces = scripted_split_layers(screen);
+            assert_eq!(pieces.iter().filter(|(_, parent)| parent == card).count(), 8, "{name}");
+            assert_eq!(pieces.iter().filter(|(_, parent)| parent == words).count(), 6, "{name}");
+            for (piece, parent) in &pieces {
+                let at = (screen, scripted_layer_index(screen, piece).unwrap());
+                let placed = runtime.overrides.iter().any(|&(at_screen, part, rule)| (at_screen, part) == at && rule.offset == [20.0, 30.0]);
+                assert_eq!((runtime.hidden.contains(&at), placed), (parent == card, parent == card), "{name}: {piece}");
+            }
+        }
+
+        // a file that knows the pieces moves the card alone
+        let mut edits = vec![edited("Together", card, None, Some([50.0, 60.0]))];
+        let before = edits.clone();
+        inherit_splits(&mut edits, &port, SPLITS_KNOWN);
+        assert_eq!(edits, before);
+    }
+
     fn edited(screen: &str, key: &str, visible: Option<bool>, offset: Option<[f32; 2]>) -> SavedScreen {
         let mut entry = SavedLayerEntry { key: key.to_owned(), visible, ..SavedLayerEntry::default() };
         if let Some(offset) = offset { entry.set_rule(LayerRule::new(Role::Background, Anchor::TOP_LEFT, offset, [200.0, 120.0], ScaleMode::Fit, true)); }
@@ -588,15 +706,12 @@ mod tests {
 
     #[test]
     fn split_layers_take_an_older_files_edit_of_the_layer_that_drew_them() {
-        // read here, not through layout_storage: the Android crate builds this file alone
-        #[derive(serde::Deserialize)]
-        struct Layout { screens: Vec<SavedScreen> }
-        let port = toml::from_str::<Layout>(include_str!("../../../kiu/menu-layout.toml")).expect("the port's layout reads").screens;
+        let port = port_layout();
         let find = |screens: &[SavedScreen], screen: &str, key: &str| screens.iter().find(|saved| saved.screen == screen)
             .and_then(|saved| saved.layers.iter().find(|entry| entry.key == key)).cloned().unwrap_or_default();
         // moved: they move with it
         let mut edits = vec![edited("Vault", "top-screen", None, Some([10.0, 20.0]))];
-        inherit_splits(&mut edits, &port);
+        inherit_splits(&mut edits, &port, 0);
         let whole = overlay(&port, &edits);
         for key in ["MenCollectionTopUp0002", "MenCollectionTopUp0010"] {
             assert_eq!(find(&whole, "Vault", key).geometry(), find(&whole, "Vault", "top-screen").geometry(), "{key}");
@@ -605,31 +720,31 @@ mod tests {
         // hidden, and shown again where the port hides it
         for (screen, key, visible) in [("Controls", "MenOptionControlUp0002", false), ("Other", "MenOptionOtherUp0002", true)] {
             let mut edits = vec![edited(screen, "top-screen", Some(visible), None)];
-            inherit_splits(&mut edits, &port);
+            inherit_splits(&mut edits, &port, 0);
             assert_eq!(find(&overlay(&port, &edits), screen, key).visible, (!visible).then_some(false), "{screen}");
         }
         // the paper that covered them is moved: they show where they were
         let mut edits = vec![edited("Options", "MenOptionTopUp0000:NN_U1000", None, Some([0.0, 0.0]))];
-        inherit_splits(&mut edits, &port);
+        inherit_splits(&mut edits, &port, 0);
         let whole = overlay(&port, &edits);
         assert_eq!(find(&whole, "Options", "MenOptionTopUp0002").geometry(), find(&port, "Options", "top-screen").geometry());
         assert_eq!(find(&whole, "Options", "MenOptionTopUp0002").visible, None);
         // an unrelated edit, or one that names the Layer itself, is left as it is
         for mut edits in [vec![edited("Vault", "hint", Some(false), None)], vec![edited("Vault", "MenCollectionTopUp0002", Some(false), None)]] {
             let before = edits.clone();
-            inherit_splits(&mut edits, &port);
+            inherit_splits(&mut edits, &port, 0);
             assert_eq!(edits, before);
         }
         // a title drawn in one model with its picture moves and hides with it
         let mut edits = vec![edited("Arms Altar", "MenAlterUp0001", Some(false), Some([10.0, 20.0]))];
-        inherit_splits(&mut edits, &port);
+        inherit_splits(&mut edits, &port, 0);
         let whole = overlay(&port, &edits);
         assert_eq!(find(&whole, "Arms Altar", "MenAlterUp0001:NN_U0000").geometry(), find(&whole, "Arms Altar", "MenAlterUp0001").geometry());
         assert_eq!(find(&whole, "Arms Altar", "MenAlterUp0001:NN_U0000").visible, Some(false));
         // stacked right under the leftover, once
         let mut edits = vec![SavedScreen { screen: "Profile".into(), order: Some(vec!["hint".into(), "top-screen".into()]), ..SavedScreen::default() }];
-        inherit_splits(&mut edits, &port);
-        inherit_splits(&mut edits, &port);
+        inherit_splits(&mut edits, &port, 0);
+        inherit_splits(&mut edits, &port, 0);
         assert_eq!(edits[0].order.as_deref().unwrap(), ["hint", "MenOptionNameUp0002", "top-screen"]);
     }
 

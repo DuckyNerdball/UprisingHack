@@ -63,6 +63,8 @@
 //!   mfrom <x> <y> [button hash]   hover there using an original bottom-screen point
 //!   mdrag <x0> <y0> <x1> <y1> <frames> drag those native points through the top-screen mapping
 //!   models                        list the menu scene's models by layer, with their mesh nodes and which are off
+//!   only [<model> [<node>...]]    draw just these nodes of a top model, or all of them, where the leftover
+//!                                 layer is and hide every other layer, to see what each draws; no model ends it
 //!   textures <index>              list a Scripted Menu layer's textures and write them to out as 4x pack PNGs
 //!   layer <index> <x> <y> <w> <h> move/resize a Scripted Menu layer through the editor
 //!   visible <index> <0|1>         hide/show a Scripted Menu editor item, without changing its geometry
@@ -786,6 +788,17 @@ fn main() {
                     let nodes: Vec<String> = nodes.iter().map(|(node, shown)| format!("{node}{}", if *shown { "" } else { "(off)" })).collect();
                     println!("  layer {layer:#X} {model:08X} {name}: {}", nodes.join(" "));
                 }
+            }
+            "only" => {
+                let probe = words.get(1).map(|model| (model.to_string(), words[2..].iter().map(|node| node.to_string()).collect()));
+                if let Some(mouse) = system.aim_mouse.as_mut() {
+                    let names: Vec<String> = mouse.editor_layers().into_iter().map(|(name, _)| name).collect();
+                    for (index, name) in names.iter().enumerate() {
+                        let leftover = name.starts_with("Top screen") || name.starts_with("Details card");
+                        mouse.set_editor_layer_visible(index, probe.is_none() || leftover);
+                    }
+                }
+                zakuro_core::aim_mouse::probe_nodes(probe);
             }
             "rects" => for (name, rect) in zakuro_core::aim_mouse::layer_rects(&mut system) { println!("  {name}: {rect:?}"); },
             "art" => {

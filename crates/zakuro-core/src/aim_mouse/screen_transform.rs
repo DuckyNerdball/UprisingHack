@@ -183,6 +183,54 @@ const MAIN_TOP: &[TopLayer] = &[
     ("Paper background", "MenTopUp0010", &["DN_U0000"]),
     ("Ink wash", "MenTopUp0000", &["NN_U0006"]),
     ("Ornaments", "MenTopUp00*", &[]),
+    // Back to front as the game draws them. Each picture has its own copy of
+    // these, and `PN_` nodes their shadows.
+    ("Picture wash", "MenTopUp0001", &["NN_U0000"]), // Together's globe
+    ("Picture wash", "MenTopUp0002", &["NN_U0006"]), // the Vault's chest
+    ("Picture wash", "MenTopUp0003", &["NN_U0006"]), // StreetPass's letter
+    ("Picture wash", "MenTopUp0004", &["NN_U0006"]), // Options' gears
+    ("Torn curtain", "MenTopUp0002", &["NN_U0003"]),
+    ("Right border", "MenTopUp0002", &["NN_U0002", "NN_U00032"]),
+    ("Right border", "MenTopUp0004", &["NN_U0008"]),
+    ("Right border", "MenTopUp0007", &["NN_U0002_1"]),
+    ("Left border", "MenTopUp0002", &["NN_U0004", "NN_U00042"]),
+    ("Corner flourish", "MenTopUp0000", &["NN_U0004", "PN_U0004"]),
+    ("Corner flourish", "MenTopUp0001", &["NN_U0004", "PN_U0004"]),
+    ("Corner flourish", "MenTopUp0004", &["NN_U0007_1"]),
+    ("Corner flourish", "MenTopUp0007", &["NN_U0007"]),
+    ("Winged laurel", "MenTopUp0000", &["NN_U0005"]),
+    ("Winged laurel", "MenTopUp0001", &["NN_U0005"]),
+    ("Winged laurel", "MenTopUp0002", &["NN_U0005", "NN_U00052"]),
+    ("Winged laurel", "MenTopUp0003", &["NN_U0005"]),
+    ("Winged laurel", "MenTopUp0004", &["NN_U0005", "PN_U0005"]),
+    ("Winged laurel", "MenTopUp0005", &["NN_U0005"]),
+    ("Wing", "MenTopUp0000", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0001", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0003", &["NN_U0003", "PN_U0003"]),
+    ("Wing", "MenTopUp0005", &["NN_U0003", "PN_U0003"]),
+    ("Thorn tree", "MenTopUp0000", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0001", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0003", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0004", &["NN_U0002", "PN_U0002"]),
+    ("Thorn tree", "MenTopUp0007", &["NN_U0002", "PN_U0002"]),
+    ("Garland", "MenTopUp0000", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0001", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0002", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0003", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0004", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Garland", "MenTopUp0005", &["NN_U0000_2", "PN_U0000_2"]),
+    ("Leaf sprig", "MenTopUp0000", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0001", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0002", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0003", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Leaf sprig", "MenTopUp0004", &["NN_U0000_1", "PN_U0000_1"]),
+    ("Ground", "MenTopUp0010", &["NN_U0001"]),
+    ("AR card", "MenTopUp0007", &["NN_U0020"]),
+    ("AR figure", "MenTopUp0007", &["NN_U0001", "NN_U00064"]),
+    ("How to Play book", "MenTopUp0005", &["NN_U0001"]),
+    ("How to Play title", "MenTopUp0005", &["NN_U0000"]),
+    ("AR title", "MenTopUp0007", &["NN_U0000"]),
+    ("Back arrow", "MenTopUp0006", &["NN_U0001"]),
     ("Title flourish", "MenTopUp0010", &["NN_U0008"]),
     ("Page title", "MenTopUp0000", &["NN_U0007"]),
     ("Silhouette", "MenTopUp0000", &["NN_U0009"]),
@@ -279,17 +327,25 @@ const PROFILE_TOP: &[TopLayer] = &[
     ("Title gears", "MenOptionTopUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
     ("Book", "MenOptionNameUp0001", &["Book01"]),
 ];
-/// Profile's question over the file card: lined paper, rainbow, ornaments
-/// (the black ink splat behind the words, and the file's numeral with its
-/// green ring, which must be drawn in one pass: the numeral's green fill
-/// only shows through the ring it is masked by), the birthday's zodiac sign
-/// in front of the splat, red border.
+/// Profile Yes/No's and Birthday Entry's file card, split as File Select's
+/// backdrop is: the same model. "Ornaments" is the black card behind the
+/// words with the file's numeral and its green ring, which must be drawn in
+/// one pass: the numeral's green fill only shows through the ring it is
+/// masked by. The red box is behind the field being entered.
 const PROFILE_CHOICE_TOP: &[TopLayer] = &[
     ("Paper background", "MenSelFileUp0001", &["NN_U0000"]),
-    ("Rainbow", "MenSelFileUp0001", &["NN_U0001"]),
+    ("Paper lines", "MenSelFileUp0001", &["NN_U0001"]),
+    ("Paper wash", "MenSelFileUp0001", &["NN_U0002"]),
+    ("Coloured ribbons", "MenSelFileUp0001", &["NN_U0004", "NN_U0010"]),
+    ("Coloured crest", "MenSelFileUp0001", &["NN_U0009"]),
+    ("Feather decoration", "MenSelFileUp0001", &["NN_U0007"]),
+    ("Ground", "MenSelFileUp0001", &["NN_U0003"]),
+    ("Top-left decoration", "MenSelFileUp0001", &["NN_U0005"]),
+    ("Bottom-right decoration", "MenSelFileUp0001", &["NN_U0006"]),
+    ("Right-edge decoration", "MenSelFileUp0001", &["NN_U0007_1"]),
     ("Ornaments", "MenSelFileUp0001", &[]),
     ("Zodiac sign", "MenSelFileUp0001", &["NN_B0004"]),
-    ("Red border", "MenSelFileUp0002", &[]),
+    ("Red box", "MenSelFileUp0002", &[]),
 ];
 /// Birthday Entry's Controls, cut from its one bottom mesh
 /// (`MenSelnameBt0003`, whose atlas bakes the tan panel around them): the
@@ -327,25 +383,41 @@ const ALTAR_TOP: &[TopLayer] = &[
 /// Redeem Hearts' card by model.
 const REDEEM_TOP: &[TopLayer] = &[
     ("Paper background", "MenAlterbuyUp0100", &[]),
+    ("Showcase weapon shadow", "MenAlterbuyUp0101", &["NN_U0004"]),
     ("Weapon showcase", "MenAlterbuyUp0101", &[]),
+    ("Showcase emblem", "MenAlterbuyUp0101", &["NN_U0000"]),
+    ("Showcase board", "MenAlterbuyUp0101", &["NN_U0007", "NN_U0008"]),
+    ("Showcase stats card", "MenAlterbuyUp0101", &["NN_U0009"]),
     ("Hearts", "MenAlterbuyUp0102", &[]),
     ("Price tag", "MenAlterbuyUp0103", &[]),
+    ("Back arrow", "MenAlterbuyUp0104", &[]),
 ];
 /// Convert to Hearts' card by model.
 const CONVERT_TOP: &[TopLayer] = &[
     ("Paper background", "MenAltersoldUp0100", &[]),
+    ("Shadow of the weapon", "MenAltersoldUp0101", &["NN_U0002"]),
     ("Weapon", "MenAltersoldUp0101", &[]),
+    ("Category emblem", "MenAltersoldUp0101", &["NN_U0000"]),
+    ("Description board", "MenAltersoldUp0101", &["NN_U0004", "NN_U0009"]),
+    ("Stats card", "MenAltersoldUp0101", &["NN_U0003"]),
     ("Value card", "MenAltersoldUp0103", &[]),
     ("Heart bar", "MenAltersoldUp0104", &[]),
+    ("Arrow 1", "MenAltersoldUp0104", &["NN_U0001"]),
+    ("Arrow 2", "MenAltersoldUp0104", &["NN_U0002"]),
+    ("Arrow 3", "MenAltersoldUp0104", &["NN_U0003"]),
+    ("Heart value", "MenAltersoldUp0104", &["NN_U0004", "NN_U00010"]),
+    ("Heart cup", "MenAltersoldUp0104", &["HeartmakerM", "IklsM", "red"]),
     ("Heart total", "MenAltersoldUp0105", &[]),
     ("Bonus board", "MenAltersoldUp0106", &[]),
 ];
 /// Armory Categories: paper, category emblem, weapon shadow, weapon.
 const CATEGORIES_TOP: &[TopLayer] = &[
     ("Paper background", "MenEquipUp0100", &[]),
+    ("Hint bar", "MenEquipUp0100", &["nn_b0001"]),
     ("Category emblem", "MenEquipUp0101", &["NN_U0000"]),
     ("Weapon shadow", "MenEquipUp0101", &["NN_U0002"]),
     ("Weapon", "MenEquipUp0101", &["NN_U0001"]),
+    ("Back arrow", "MenEquipUp0003", &[]),
 ];
 /// Practice Range: paper, emblem, arrows and the outlined Control's picture
 /// with its title.
@@ -364,10 +436,11 @@ const PRACTICE_TOP: &[TopLayer] = &[
 /// Treasure Hunt: frame, Palutena, description paper, Power bar and reward icon.
 const TREASURE_TOP: &[TopLayer] = &[
     ("Frame", "MenStockroomUp0000", &[]),
-    ("Palutena", "MenStockroomUp0014", &["NN_U0000"]),
+    ("Reward icon", "MenStockroomUp0014", &["NN_U0000"]),
     ("Description paper", "MenStockroomUp0002", &[]),
     ("Power bar", "MenStockroomUp0001", &[]),
-    ("Reward icon", "MenStockroomUp0014", &[]),
+    ("Title frame", "MenStockroomUp0001", &["NN_U0000"]),
+    ("Reward icon backing", "MenStockroomUp0014", &[]),
 ];
 /// The Vault: background, ornaments, the title and the outlined Control's picture.
 const VAULT_TOP: &[TopLayer] = &[
@@ -389,8 +462,18 @@ const VAULT_TOP: &[TopLayer] = &[
 /// words stay with the Details card.
 const MUSIC_GALLERY_TOP: &[TopLayer] = &[
     ("Backdrop", "MenCollectionTopUp0000", &[]),
+    ("Backdrop chest and key", "MenCollectionTopUp0000", &["box"]),
+    ("Backdrop left leaves", "MenCollectionTopUp0000", &["Lkage"]),
+    ("Backdrop right leaves", "MenCollectionTopUp0000", &["Rkage"]),
+    ("Backdrop left vine", "MenCollectionTopUp0000", &["Lkazari"]),
+    ("Backdrop right vine", "MenCollectionTopUp0000", &["Rkazari"]),
+    ("Backdrop notes", "MenCollectionTopUp0000", &["onpu"]),
     ("Figure", "MenColSdtstMusicUp0001", &[]),
+    ("Hint bar", "MenColSdtstMusicUp0002", &["mesh7"]),
     ("Track box", "MenColSdtstMusicUp0002", &[]),
+    ("Title icon", "MenColSdtstMusicUp0002", &["mesh4", "mesh5", "mesh6"]),
+    ("Title flourish", "MenColSdtstMusicUp0002", &["mesh8"]),
+    ("Page title", "MenColSdtstMusicUp0002", &["mesh9"]),
 ];
 
 /// The Music Gallery's page reaches past the bottom screen on both sides,
@@ -416,6 +499,10 @@ const MUSIC_GALLERY: &[(&str, [f32; 4])] = &[
 /// offered hearts' bar.
 const OFFERING_TOP: &[TopLayer] = &[
     ("Sky", "MenColGifUp0000", &[]),
+    ("Sky beams", "MenColGifUp0000", &["NN_U0001", "NN_U0007"]),
+    ("Sky rainbow", "MenColGifUp0000", &["NN_U0004"]),
+    ("Sky halo", "MenColGifUp0000", &["cir", "cir1"]),
+    ("Sky light", "MenColGifUp0000", &["NN_U0005", "NN_U0006"]),
     ("Palutena", "BosPalu00", &[]),
     ("Heart bar", "MenColGifUp0002", &[]),
 ];
@@ -442,9 +529,19 @@ const OFFERING: &[(&str, [f32; 4])] = &[
 /// under the title. `MenCollectionTopUp0004` draws nothing on this page.
 const RECORDS_TOP: &[TopLayer] = &[
     ("Backdrop", "MenCollectionTopUp0000", &[]),
+    ("Backdrop chest and key", "MenCollectionTopUp0000", &["box"]),
+    ("Backdrop left leaves", "MenCollectionTopUp0000", &["Lkage"]),
+    ("Backdrop right leaves", "MenCollectionTopUp0000", &["Rkage"]),
+    ("Backdrop left vine", "MenCollectionTopUp0000", &["Lkazari"]),
+    ("Backdrop right vine", "MenCollectionTopUp0000", &["Rkazari"]),
+    ("Backdrop notes", "MenCollectionTopUp0000", &["onpu"]),
     ("Picture", "MenCollectionTopUp0003", &[]),
+    ("Quill", "MenCollectionTopUp0003", &["mesh1"]),
     ("Up0004", "MenCollectionTopUp0004", &[]),
     ("Emblem", "MenCollectionTopUp0005", &[]),
+    ("Hint bar", "MenCollectionTopUp0005", &["mesh3"]),
+    ("Title flourish", "MenCollectionTopUp0005", &["mesh4"]),
+    ("Page title", "MenCollectionTopUp0005", &["mesh5"]),
 ];
 
 /// The Records page, the List's frame (its section bars run hundreds of
@@ -477,8 +574,12 @@ const RECORDS: &[(&str, [f32; 4])] = &[
 /// card's.
 const IM_FINISHED_TOP: &[TopLayer] = &[
     ("Backdrop", "MenContinueUp0000", &[]),
+    ("Title plate", "MenContinueUp0001", &["yarare_base"]),
     ("Title", "MenContinueUp0001", &["yarare", "yarare_base"]),
     ("Score card", "MenContinueUp0001", &[]),
+    ("Card lines", "MenContinueUp0001", &["sen"]),
+    ("Heart icon", "MenContinueUp0001", &["heart", "heartFukuro"]),
+    ("Loot icon", "MenContinueUp0001", &["takaraBox"]),
 ];
 
 /// I'm Finished!'s bottom, back to front: the plane behind, the pot (its
@@ -549,11 +650,16 @@ const RESULTS: &[(&str, [f32; 4])] = &[
 ];
 /// Idol Toss's top screen (both rows): the backdrop (the sky and rays in a
 /// reveal) and the new Idol (`Dol*`), drawn only while it is revealed.
-/// `MenColVisionUp0001`, `...Up0003` and `...Up0004` drew nothing idle or
-/// in a reveal. `MenColVisionUp0001`
-/// draws nothing.
+/// `MenColVisionUp0003` is the return picture, shown while Back is outlined;
+/// `...Up0001` and `...Up0004` drew nothing idle, on Back or in a reveal.
 const IDOL_TOSS_TOP: &[TopLayer] = &[
     ("Backdrop", "MenColVisionUp0000", &[]),
+    ("Light beam", "MenColVisionUp0000", &["pPlane1"]),
+    ("Tower", "MenColVisionUp0000", &["NN_B0008"]),
+    ("Hanging tower", "MenColVisionUp0000", &["NN_B0009"]),
+    ("Left vine", "MenColVisionUp0000", &["polySurface1"]),
+    ("Corner ivy", "MenColVisionUp0000", &["NN_B0007"]),
+    ("Back arrow", "MenColVisionUp0003", &[]),
     ("Idol", "Dol*", &[]),
 ];
 /// Redeem Hearts' bottom Board, back to front, with native boxes: the
@@ -712,7 +818,202 @@ pub(super) const CIRCLE_SHADOW: &str = "CircleShadow";
 
 /// Editor label, owning model and mesh nodes; an empty list owns the rest.
 /// An owner ending in `*` owns every model whose name starts with the rest.
+/// A model without mesh nodes has its meshes instead, `mesh0`, `mesh1`, ...
+/// in its file's order. Several layers may list the same node, each cut at its
+/// `TOP_CUTS` box.
 pub(super) type TopLayer = (&'static str, &'static str, &'static [&'static str]);
+
+/// Top layers that show one part of a mesh other layers show the rest of
+/// (three icons drawn as one mesh): the native box each is cut at. Every
+/// layer of that mesh has one, and the gaps between the boxes hold no art.
+pub(super) const TOP_CUTS: &[(Screen, &str, [f32; 4])] = &[
+    (Screen::Together, "Stats bar 1", [0.0, 60.0, 400.0, 50.0]),
+    (Screen::Together, "Stats bar 2", [0.0, 110.0, 400.0, 40.0]),
+    (Screen::Together, "Stats bar 3", [0.0, 150.0, 400.0, 50.0]),
+    (Screen::Together, "Stats icon 1", [0.0, 60.0, 400.0, 49.0]),
+    (Screen::Together, "Stats icon 2", [0.0, 109.0, 400.0, 41.0]),
+    (Screen::Together, "Stats icon 3", [0.0, 150.0, 400.0, 50.0]),
+    (Screen::Together, "Paper right leaves", [300.0, 0.0, 100.0, 90.0]),
+    (Screen::Together, "Paper sword", [300.0, 90.0, 100.0, 150.0]),
+    (Screen::Together, "Paper right ornament", [300.0, 0.0, 100.0, 97.0]),
+    (Screen::Together, "Paper black sword", [300.0, 97.0, 100.0, 143.0]),
+    (Screen::ArmoryPowers, "Power preview", [178.0, 0.0, 222.0, 240.0]),
+    (Screen::ArmoryPowers, "Power grid", [0.0, 0.0, 178.0, 240.0]),
+];
+
+/// Words of a Screen's top text pass that are layers of their own: the
+/// layer's name and the native box their anchors are in (a string is one
+/// anchor: its left end, middle or right end). They leave the leftover top
+/// layer, which draws every other string.
+pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
+    (Screen::Together, "Stats label 1", [60.0, 75.0, 140.0, 30.0]),
+    (Screen::Together, "Stats label 2", [60.0, 115.0, 140.0, 30.0]),
+    (Screen::Together, "Stats label 3", [60.0, 156.0, 140.0, 30.0]),
+    (Screen::Together, "Stats number 1", [200.0, 75.0, 200.0, 30.0]),
+    (Screen::Together, "Stats number 2", [200.0, 115.0, 200.0, 30.0]),
+    (Screen::Together, "Stats number 3", [200.0, 156.0, 200.0, 30.0]),
+    (Screen::ArmoryRedeemHearts, "Weapon name", [100.0, 0.0, 200.0, 25.0]),
+    (Screen::ArmoryRedeemHearts, "Ranged stars", [240.0, 25.0, 160.0, 22.0]),
+    (Screen::ArmoryRedeemHearts, "Melee stars", [240.0, 47.0, 160.0, 23.0]),
+    (Screen::ArmoryRedeemHearts, "Weapon value", [240.0, 70.0, 160.0, 22.0]),
+    (Screen::ArmoryRedeemHearts, "Modifiers", [200.0, 92.0, 200.0, 120.0]),
+    (Screen::ArmoryRedeemHearts, "Heart total number", [300.0, 212.0, 100.0, 28.0]),
+    (Screen::ArmoryConvertToHearts, "Weapon name", [100.0, 0.0, 200.0, 25.0]),
+    (Screen::ArmoryConvertToHearts, "Ranged stars", [0.0, 27.0, 100.0, 21.0]),
+    (Screen::ArmoryConvertToHearts, "Melee stars", [0.0, 48.0, 100.0, 21.0]),
+    (Screen::ArmoryConvertToHearts, "Weapon value", [0.0, 69.0, 100.0, 22.0]),
+    (Screen::ArmoryConvertToHearts, "Modifiers", [200.0, 40.0, 200.0, 110.0]),
+    (Screen::ArmoryConvertToHearts, "Weapon Hearts number", [100.0, 195.0, 150.0, 30.0]),
+    (Screen::ArmoryConvertToHearts, "Heart total number", [300.0, 210.0, 100.0, 30.0]),
+    (Screen::ArmoryCategories, "Category name", [0.0, 140.0, 150.0, 40.0]),
+    (Screen::ArmoryCategories, "Category caption", [100.0, 212.0, 200.0, 28.0]),
+    (Screen::ArmoryWeapons, "Weapon name", [100.0, 0.0, 200.0, 25.0]),
+    (Screen::ArmoryWeapons, "Ranged stars", [0.0, 27.0, 100.0, 21.0]),
+    (Screen::ArmoryWeapons, "Melee stars", [0.0, 48.0, 100.0, 21.0]),
+    (Screen::ArmoryWeapons, "Weapon value", [0.0, 69.0, 100.0, 22.0]),
+    (Screen::ArmoryWeapons, "Modifiers", [200.0, 45.0, 200.0, 120.0]),
+    (Screen::ArmoryPowers, "Power name", [60.0, 0.0, 110.0, 28.0]),
+    (Screen::ArmoryPowers, "Power level", [200.0, 0.0, 80.0, 28.0]),
+    (Screen::ArmoryPowers, "Power uses", [290.0, 0.0, 110.0, 28.0]),
+    (Screen::ArmoryPowers, "Power description", [100.0, 170.0, 200.0, 45.0]),
+    (Screen::ArmoryPowers, "Rotate hint", [100.0, 217.0, 150.0, 23.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon A name", [10.0, 0.0, 90.0, 24.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon A ranged stars", [0.0, 55.0, 60.0, 18.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon A melee stars", [0.0, 73.0, 60.0, 14.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon A value", [0.0, 87.0, 60.0, 18.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon A modifiers", [100.0, 20.0, 150.0, 95.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon B name", [10.0, 107.0, 90.0, 22.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon B ranged stars", [0.0, 163.0, 60.0, 17.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon B melee stars", [0.0, 180.0, 60.0, 14.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon B value", [0.0, 194.0, 60.0, 18.0]),
+    (Screen::ArmoryFuseWeapons, "Weapon B modifiers", [100.0, 125.0, 150.0, 85.0]),
+    (Screen::TreasureHunt, "Treasure Hunt title", [150.0, 0.0, 200.0, 30.0]),
+    (Screen::TreasureHunt, "Description", [200.0, 50.0, 200.0, 50.0]),
+    (Screen::TreasureHunt, "Reward kind", [20.0, 195.0, 120.0, 30.0]),
+    (Screen::ImFinished, "Score label", [90.0, 65.0, 100.0, 28.0]),
+    (Screen::ImFinished, "Score number", [200.0, 93.0, 140.0, 28.0]),
+    (Screen::ImFinished, "Hearts label", [90.0, 170.0, 90.0, 24.0]),
+    (Screen::ImFinished, "Hearts number", [200.0, 170.0, 140.0, 24.0]),
+    (Screen::ImFinished, "Loot label", [90.0, 196.0, 90.0, 24.0]),
+    (Screen::ImFinished, "Loot number", [200.0, 196.0, 140.0, 28.0]),
+    (Screen::ProfileYesNo, "Name label", [90.0, 33.0, 110.0, 24.0]),
+    (Screen::ProfileYesNo, "Player name", [60.0, 57.0, 200.0, 30.0]),
+    (Screen::ProfileYesNo, "Birthday label", [90.0, 95.0, 110.0, 24.0]),
+    (Screen::ProfileYesNo, "Birthday month", [90.0, 119.0, 30.0, 26.0]),
+    (Screen::ProfileYesNo, "Birthday slash", [120.0, 119.0, 32.0, 26.0]),
+    (Screen::ProfileYesNo, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
+    (Screen::BirthdayEntry, "Name label", [90.0, 33.0, 110.0, 24.0]),
+    (Screen::BirthdayEntry, "Player name", [60.0, 57.0, 200.0, 30.0]),
+    (Screen::BirthdayEntry, "Birthday label", [90.0, 95.0, 110.0, 24.0]),
+    (Screen::BirthdayEntry, "Birthday month", [90.0, 119.0, 30.0, 26.0]),
+    (Screen::BirthdayEntry, "Birthday slash", [120.0, 119.0, 32.0, 26.0]),
+    (Screen::BirthdayEntry, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
+];
+
+/// The leftover top layer, as `TOP_SPLITS` names it.
+pub(super) const LEFTOVER: &str = "";
+/// The hint's part, as a parent in `TOP_SPLITS`: words taken out of it.
+pub(super) const HINT: &str = "hint";
+
+/// Layers split out of a layer the port already had: that layer (or
+/// `LEFTOVER`) and its pieces. A layout saved before the split places the
+/// pieces where it placed the layer they came from. Pieces take part
+/// indices after all the others', so index-keyed layouts still hold, and
+/// while they sit together they draw in one replay. A row added after these
+/// have shipped needs an older file's edits carried over again: see
+/// `SPLITS_KNOWN` in the frontend's `layout_file.rs`.
+pub(super) const TOP_SPLITS: &[(Screen, &str, &[&str])] = &[
+    (Screen::Together, "Paper background", &[
+        "Paper left leaves", "Paper right leaves", "Paper sword", "Paper left ornament", "Paper wing",
+        "Paper right ornament", "Paper black sword", "Paper emblem",
+    ]),
+    (Screen::Together, "Far Away globe", &[
+        "Far Away fighter 1", "Far Away fighter 2", "Far Away fighter 3",
+    ]),
+    (Screen::Together, "Page title", &[
+        "Hint bar", "Title icon", "Title icon lines", "Corner decoration", "Title flourish",
+    ]),
+    (Screen::Together, "Stats card", &[
+        "Stats bar 1", "Stats bar 2", "Stats bar 3", "Stats icon 1", "Stats icon 2", "Stats icon 3", "Stats crown",
+        "Battle Stats title",
+    ]),
+    (Screen::Together, LEFTOVER, &[
+        "Nearby house", "Nearby fighter 1", "Nearby fighter 2", "Gear fighter 1", "Gear fighter 2", "Gear fighter 3",
+        "Back arrow", "Stick tally", "Knife tally", "Sword tally", "Medal tally", "Gem tally", "Crown tally",
+        "Stats label 1", "Stats label 2", "Stats label 3", "Stats number 1", "Stats number 2", "Stats number 3",
+    ]),
+    (Screen::MainMenu, "Ornaments", &[
+        "Picture wash", "Ground", "Leaf sprig", "Garland", "Thorn tree", "Wing", "Corner flourish", "Winged laurel",
+        "Right border", "Torn curtain", "Left border", "How to Play book", "How to Play title", "AR figure", "AR card",
+        "AR title", "Back arrow",
+    ]),
+    (Screen::ArmoryRedeemHearts, "Weapon showcase", &[
+        "Showcase weapon shadow", "Showcase emblem", "Showcase board", "Showcase stats card",
+    ]),
+    (Screen::ArmoryConvertToHearts, "Weapon", &["Shadow of the weapon", "Category emblem", "Description board", "Stats card"]),
+    (Screen::ArmoryConvertToHearts, "Heart bar", &["Arrow 1", "Arrow 2", "Arrow 3", "Heart value", "Heart cup"]),
+    (Screen::ArmoryCategories, "Paper background", &["Hint bar"]),
+    (Screen::ArmoryCategories, LEFTOVER, &["Back arrow"]),
+    (Screen::TreasureHunt, "Power bar", &["Title frame"]),
+    (Screen::MusicGallery, "Backdrop", &[
+        "Backdrop chest and key", "Backdrop left leaves", "Backdrop right leaves", "Backdrop left vine",
+        "Backdrop right vine", "Backdrop notes",
+    ]),
+    (Screen::MusicGallery, "Track box", &["Title icon", "Hint bar", "Title flourish", "Page title"]),
+    (Screen::Offering, "Sky", &["Sky beams", "Sky rainbow", "Sky halo", "Sky light"]),
+    (Screen::Records, "Backdrop", &[
+        "Backdrop chest and key", "Backdrop left leaves", "Backdrop right leaves", "Backdrop left vine",
+        "Backdrop right vine", "Backdrop notes",
+    ]),
+    (Screen::Records, "Picture", &["Quill"]),
+    (Screen::Records, "Emblem", &["Hint bar", "Title flourish", "Page title"]),
+    (Screen::ImFinished, "Title", &["Title plate"]),
+    (Screen::ImFinished, "Score card", &["Card lines", "Heart icon", "Loot icon"]),
+    (Screen::IdolTossSolo, "Backdrop", &["Light beam", "Tower", "Hanging tower", "Left vine", "Corner ivy"]),
+    (Screen::IdolTossVault, "Backdrop", &["Light beam", "Tower", "Hanging tower", "Left vine", "Corner ivy"]),
+    (Screen::ArmoryRedeemHearts, LEFTOVER, &["Back arrow"]),
+    (Screen::IdolTossSolo, LEFTOVER, &["Back arrow"]),
+    (Screen::IdolTossVault, LEFTOVER, &["Back arrow"]),
+    (Screen::ArmoryPowers, "Power preview", &["Power grid"]),
+    (Screen::ArmoryPowers, LEFTOVER, &["Rotate piece"]),
+    (Screen::ArmoryFuseWeapons, LEFTOVER, &["Weapon A shade", "Weapon B shade"]),
+    (Screen::ArmoryRedeemHearts, LEFTOVER, &[
+        "Weapon name", "Ranged stars", "Melee stars", "Weapon value", "Modifiers",
+        "Heart total number",
+    ]),
+    (Screen::ArmoryConvertToHearts, LEFTOVER, &[
+        "Weapon name", "Ranged stars", "Melee stars", "Weapon value", "Modifiers",
+        "Weapon Hearts number", "Heart total number",
+    ]),
+    (Screen::ArmoryCategories, LEFTOVER, &["Category name", "Category caption"]),
+    (Screen::ArmoryWeapons, LEFTOVER, &["Weapon name", "Ranged stars", "Melee stars", "Weapon value", "Modifiers"]),
+    (Screen::ArmoryPowers, LEFTOVER, &["Power name", "Power level", "Power uses", "Power description", "Rotate hint"]),
+    (Screen::ArmoryFuseWeapons, LEFTOVER, &[
+        "Weapon A name", "Weapon A ranged stars", "Weapon A melee stars", "Weapon A value", "Weapon A modifiers",
+        "Weapon B name", "Weapon B ranged stars", "Weapon B melee stars", "Weapon B value", "Weapon B modifiers",
+    ]),
+    (Screen::TreasureHunt, LEFTOVER, &["Treasure Hunt title", "Description"]),
+    // the reward's name and level are one string, which stays the hint
+    (Screen::TreasureHunt, HINT, &["Reward kind"]),
+    (Screen::ImFinished, LEFTOVER, &[
+        "Score label", "Score number", "Hearts label", "Hearts number", "Loot label",
+        "Loot number",
+    ]),
+    (Screen::ProfileYesNo, "Ornaments", &[
+        "Paper wash", "Coloured ribbons", "Coloured crest", "Feather decoration", "Ground", "Top-left decoration",
+        "Bottom-right decoration", "Right-edge decoration",
+    ]),
+    (Screen::ProfileYesNo, LEFTOVER, &[
+        "Name label", "Player name", "Birthday label", "Birthday month", "Birthday slash", "Birthday day",
+    ]),
+    (Screen::BirthdayEntry, "Ornaments", &[
+        "Paper wash", "Coloured ribbons", "Coloured crest", "Feather decoration", "Ground", "Top-left decoration",
+        "Bottom-right decoration", "Right-edge decoration",
+    ]),
+    (Screen::BirthdayEntry, LEFTOVER, &[
+        "Name label", "Player name", "Birthday label", "Birthday month", "Birthday slash", "Birthday day",
+    ]),
+];
 
 /// Armory Gear's top screen, split into editor layers by mesh node:
 /// (layer name, model, nodes). Ornaments are the rest of the backdrop
@@ -752,8 +1053,10 @@ const POWERS_TOP: &[TopLayer] = &[
     ("Paper background", "MenEquipUp0200", &[]),
     ("Power set board", "MenEquipUp0202", &[]),
     ("Power preview", "MenEquipUp0210", &["NN_U0000"]),
+    ("Power grid", "MenEquipUp0210", &["NN_U0000"]),
     ("Power shape", "MenEquipUp0210", &["ML_B0000"]),
     ("Description background", "MenEquipUp0210", &["Wbase"]),
+    ("Rotate piece", "MenEquipUp0211", &[]),
 ];
 
 /// Armory — Fuse Weapons' top screen, back to front. Identified by moving
@@ -780,6 +1083,8 @@ const FUSE_TOP: &[TopLayer] = &[
     ("Result shadow", "MenAltermixUp0000", &["NN_U0001"]),
     ("Result weapon", "MenAltermixUp0000", &["NN_U0002"]),
     ("Sparkles", "PtcCmnMenuAlterMix", &[]),
+    ("Weapon A shade", "MenAltermixUp0000", &["NN_U0006"]),
+    ("Weapon B shade", "MenAltermixUp0000", &["NN_U0007"]),
 ];
 
 /// Armory — Fuse Weapons' bottom models split by mesh node, probed from
@@ -1090,12 +1395,53 @@ impl ScreenSpec {
 
 /// the update function of each Scripted Menu, in registry order. Kept
 /// separately so `PLACES` can read it in a const context.
-/// Together (`MENUID_ONLINE_TOP`, MENUID 15): top-screen artwork and stats card.
+/// Together (`MENUID_ONLINE_TOP`, MENUID 15): the paper and title, one
+/// silhouette scene per Control (only the outlined one's shows), the Battle
+/// Stats card, and the rows of pictures that count opponents defeated while
+/// the card is hidden. The paper's, title's, arrow's and tallies' models
+/// have no mesh nodes. The card's words are glyphs (`TOP_WORDS`).
 const TOGETHER_TOP: &[TopLayer] = &[
     ("Paper background", "MenOnlineTopUp0000", &[]),
-    ("Silhouette", "MenOnlineTopUp0001", &[]),
+    ("Paper left leaves", "MenOnlineTopUp0000", &["mesh1"]),
+    ("Paper right leaves", "MenOnlineTopUp0000", &["mesh2"]),
+    ("Paper sword", "MenOnlineTopUp0000", &["mesh2"]),
+    ("Paper left ornament", "MenOnlineTopUp0000", &["mesh3"]),
+    ("Paper wing", "MenOnlineTopUp0000", &["mesh4"]),
+    ("Paper right ornament", "MenOnlineTopUp0000", &["mesh5"]),
+    ("Paper black sword", "MenOnlineTopUp0000", &["mesh5"]),
+    ("Paper emblem", "MenOnlineTopUp0000", &["mesh6"]),
+    ("Far Away globe", "MenOnlineTopUp0001", &[]),
+    ("Far Away fighter 1", "MenOnlineTopUp0001", &["fighter_01", "f01L", "f01_ctr", "f01R"]),
+    ("Far Away fighter 2", "MenOnlineTopUp0001", &["fighter_02", "f02L", "f01_ctr1", "f02R"]),
+    ("Far Away fighter 3", "MenOnlineTopUp0001", &["fighter_03", "f03L", "f01_ctr2", "f03R"]),
+    ("Hint bar", "MenOnlineTopUp8888", &["mesh0"]),
+    ("Title icon", "MenOnlineTopUp8888", &["mesh1"]),
+    ("Title icon lines", "MenOnlineTopUp8888", &["mesh2"]),
+    ("Corner decoration", "MenOnlineTopUp8888", &["mesh3"]),
+    ("Title flourish", "MenOnlineTopUp8888", &["mesh4"]),
     ("Page title", "MenOnlineTopUp8888", &[]),
     ("Stats card", "MenOnlineTopUp9999", &[]),
+    ("Stats bar 1", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats bar 2", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats bar 3", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats icon 1", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats icon 2", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats icon 3", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats crown", "MenOnlineTopUp9999", &["king_99"]),
+    ("Battle Stats title", "MenOnlineTopUp9999", &["lang_99"]),
+    ("Nearby house", "MenOnlineTopUp0002", &[]),
+    ("Nearby fighter 1", "MenOnlineTopUp0002", &["fighter_04", "cc4L", "ctr6", "cc4R"]),
+    ("Nearby fighter 2", "MenOnlineTopUp0002", &["fighter_05", "cc5L", "cc5R", "ctr5"]),
+    ("Gear fighter 1", "MenOnlineTopUp0003", &["buki1", "cc1", "cc1L", "cc1R", "kiseki1"]),
+    ("Gear fighter 2", "MenOnlineTopUp0003", &["buki2", "cc2", "cc2L", "cc2R", "kiseki2"]),
+    ("Gear fighter 3", "MenOnlineTopUp0003", &["buki3", "cc3", "cc3L", "cc3R", "kiseki3"]),
+    ("Back arrow", "MenOnlineTopUp0004", &[]),
+    ("Stick tally", "MenOnlineTopUp9991", &[]),
+    ("Knife tally", "MenOnlineTopUp9992", &[]),
+    ("Sword tally", "MenOnlineTopUp9993", &[]),
+    ("Medal tally", "MenOnlineTopUp9994", &[]),
+    ("Gem tally", "MenOnlineTopUp9995", &[]),
+    ("Crown tally", "MenOnlineTopUp9996", &[]),
 ];
 /// Together (`MENUID_ONLINE_TOP`, MENUID 15): Far Away, Nearby, Gear, Show/Hide Stats, Back.
 const TOGETHER: &[(&str, [f32; 4])] = &[

@@ -1,5 +1,14 @@
 use super::*;
 
+/// The model and nodes the harness draws alone in place of the leftover's.
+static PROBE: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
+
+/// Draws only these nodes of a model where the leftover "Top screen" layer
+/// is, whichever layer owns them, to see what each draws. For the harness.
+pub fn probe_nodes(nodes: Option<(String, Vec<String>)>) {
+    *PROBE.lock().unwrap() = nodes;
+}
+
 pub(super) fn prepare_controls(system: &mut System, object: u32, parts: &mut [Part], controls_more: bool, models: Option<&[(String, u32)]>) {
     let mouse = system.aim_mouse.as_ref().unwrap();
     let previous_offset = mouse.menu_top.controls_list.shown;
@@ -378,15 +387,20 @@ pub(crate) fn begin(system: &mut System) -> bool {
         // Background and information first; interactive Controls above them.
         FILE_SELECT_ORDER.into_iter().chain((0..parts.len()).filter(|index| !FILE_SELECT_ORDER.contains(index))).collect()
     } else {
-        full_order(system, bottom, &parts, armory_board(index), bottom_layers(index))
+        full_order(system, bottom, &parts, armory_board(index), index)
     };
     // The editor's saved order comes over the game's; a part it does not
     // name (new since it was saved) keeps its place after its neighbour.
     let mut layer_order = merge_order(&full, saved_order.as_deref());
     // a layer given the Background Role draws at the back of its Screen
-    let backgrounds: Vec<usize> = system.aim_mouse.as_ref().unwrap().menu_top.edits.screen(index)
+    let mut backgrounds: Vec<usize> = system.aim_mouse.as_ref().unwrap().menu_top.edits.screen(index)
         .map_or_else(Vec::new, ScreenEdits::background_parts);
     if !backgrounds.is_empty() {
+        // and takes along the pieces it was split with, so that one of them
+        // edited alone does not go under the rest of its picture
+        let families: Vec<&str> = backgrounds.iter().filter_map(|&at| split_from(index, parts.get(at)?.model)).collect();
+        backgrounds.extend((0..parts.len()).filter(|&at| split_from(index, parts[at].model).is_some_and(|family| families.contains(&family))
+            && part_role(index, at, &parts[at]) == Role::Background));
         let (back, front): (Vec<usize>, Vec<usize>) = layer_order.iter().partition(|part| backgrounds.contains(part));
         layer_order = back.into_iter().chain(front).collect();
     }
@@ -682,13 +696,20 @@ pub(crate) fn scissor(system: &mut System) {
     let at = system.cpu.regs[2];
     let mut old = [0; 16];
     system.memory.read_bytes(at, &mut old);
+    // A layer showing part of a mesh is cut there, unless the whole mesh's
+    // layers draw together.
+    let cut = match drawing(system) {
+        Some(Drawing::MenuTop(step)) => mouse.menu_top.part(step / 8).filter(|part| part.top && mouse.menu_top.batch_next <= step / 8 + 1)
+            .and_then(|part| top_cut(mouse.menu_top.active?.0, part.model)),
+        _ => None,
+    };
     // An isolated hub model can animate outside its nominal hit box.
     // Only grouped lists/boards need their native scrolling clips.
     let isolated = if text_clip { !mouse.menu_top.drawing_text && mouse.menu_top.text_parent.as_ref().is_some_and(|saved| !matches!(saved.drawing, Drawing::MenuClip(_))) } else if mouse.menu_top.drawing_text { false } else if row { true } else { match drawing(system) {
         Some(Drawing::MenuTop(step)) => (!mouse.menu_top.file_select()
             || mouse.menu_top.part(step / 8).is_some_and(|part| part.file_book().is_some()))
             && mouse.menu_top.part(step / 8).is_some_and(|part| part.idol.is_some_and(IdolGroup::uncut)
-                || part.model.is_some() && !mouse.menu_top.active.is_some_and(|(index, ..)| part_cut(index, part.model) && !whole_card(index, part.model))
+                || part.model.is_some() && cut.is_none() && !mouse.menu_top.active.is_some_and(|(index, ..)| part_cut(index, part.model) && !whole_card(index, part.model))
                 || mouse.menu_top.active.is_some_and(|(index, ..)| uncut_layer(index, part))),
         _ => false,
     } };
@@ -704,6 +725,7 @@ pub(crate) fn scissor(system: &mut System) {
         None if isolated => mouse.top_size().bounds(),
         None => place.to,
     };
+    if let Some(cut) = cut { rect = intersection(place.to_box(cut), mouse.top_size().bounds()).unwrap_or_default(); }
     if let Some(Drawing::MenuTop(step)) = drawing(system) {
         if let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.file_book().is_some()) {
             // The model also contains its open, upper-screen representation
@@ -864,6 +886,15 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
                     }
                 }
             }
+            // Word layers go anywhere in the window, one replay for several.
+            if place == TOP_TEXT {
+                if let (Some((index, ..)), Some(part)) = (mouse.menu_top.active, mouse.menu_top.part(step / 8)) {
+                    if part.top && word_layer(index, part.model) {
+                        let window = mouse.top_size().bounds();
+                        mouse.menu_top.clip = Some((Placement { from: window, to: window }, true));
+                    }
+                }
+            }
             mouse.menu_top.text_parent = mouse.saved.take().map(Box::new);
             set_clip(system, Drawing::Viewport(place), Vec::new());
             return true;
@@ -905,6 +936,22 @@ pub(crate) fn font(system: &mut System) {
             // These layers own meshes only; native Details and Hint own glyphs.
             system.cpu.regs[15] += 4;
             return;
+        }
+        match top_word(system, step) {
+            TopWord::Elsewhere => {
+                system.cpu.regs[15] += 4;
+                return;
+            }
+            // the bold effect's offset copy, as in the leftover's words below
+            TopWord::Placed(..) if region::usa(system, system.cpu.regs[15]) == 0x00A36F74 => {
+                system.cpu.regs[15] = region::game(system, 0x00A36F78);
+                return;
+            }
+            TopWord::Placed(scale, at) => {
+                place_font(system, scale, Some(at));
+                return;
+            }
+            TopWord::Other => {}
         }
         match dialog_word(system, step) {
             Some(false) => {
@@ -1051,15 +1098,63 @@ fn card_text(system: &System, replay: Option<Drawing>) -> bool {
         mouse.menu_top.part(step / 8).is_some_and(|part| !part.top && whole_card(index, part.model))))
 }
 
+/// what a replay does with a string about to be drawn, for word layers.
+enum TopWord {
+    /// not a string of theirs, or not a replay of the top's words.
+    Other,
+    /// another replay's: a word layer's in the leftover's, or not one of
+    /// the layers this replay draws.
+    Elsewhere,
+    /// drawn here at this share of its size and anchored there.
+    Placed([f32; 2], [f32; 2]),
+}
+
+/// whose the string about to be drawn is, on a Screen with word layers
+/// (`TOP_WORDS`). Its anchor is a point of `TOP_BAND`, in shares of the
+/// screen; the replay's Placement is the first layer's, and each other
+/// layer's strings are moved from there to their own.
+fn top_word(system: &mut System, step: usize) -> TopWord {
+    let Some(mouse) = system.aim_mouse.as_ref() else { return TopWord::Other };
+    let Some((screen, ..)) = mouse.menu_top.active else { return TopWord::Other };
+    let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.top) else { return TopWord::Other };
+    let (words, leftover, base) = (word_layer(screen, part.model), part.backdrop, part.place);
+    let hint = is_hint(part) && screen_rows(super::screen_transform::TOP_SPLITS, screen).any(|(parent, _)| parent == super::screen_transform::HINT);
+    if !words && !hint && !(leftover && (top_words(screen).next().is_some() || log::log_enabled!(log::Level::Debug))) { return TopWord::Other; }
+    let native_words = hint || hint_word(screen, part.model);
+    let at = system.cpu.regs[0] + 0x2C;
+    let anchor = [f32::from_bits(read_word(system, at)), f32::from_bits(read_word(system, at + 4))];
+    // the hint and its words replay through the native projection, the
+    // others the band's
+    let band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: if native_words { [0.0, 0.0, 400.0, 240.0] } else { TOP_BAND } };
+    let native = band.map_point(anchor);
+    if leftover || hint { log::debug!("top string anchored at {native:?}{}", if hint { " in the hint" } else { "" }); }
+    let owner = top_words(screen).find(|&(_, area)| inside(native, area)).map(|(name, _)| name);
+    if leftover || hint { return if owner.is_some() { TopWord::Elsewhere } else { TopWord::Other }; }
+    let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
+    let last = menu_top.batch_next.max(step / 8 + 1);
+    let Some(place) = owner.and_then(|owner| (step / 8..last).filter_map(|step| menu_top.part(step))
+        .find(|part| part.top && part.model == Some(owner))).map(|part| part.place) else { return TopWord::Elsewhere };
+    let scale = std::array::from_fn(|axis| (place.to[axis + 2] / place.from[axis + 2]) / (base.to[axis + 2] / base.from[axis + 2]));
+    // the band halves what is drawn in it
+    let share = if native_words { 1.0 } else { 0.5 };
+    TopWord::Placed(scale.map(|scale: f32| scale * share), band.unmap_point(base.unmap_point(place.map_point(native))))
+}
+
 /// draws the string about to be drawn at a share of its size, from where it
 /// is anchored, until `font_done`.
 fn scale_font(system: &mut System, share: f32) {
+    place_font(system, [share; 2], None);
+}
+
+/// `scale_font` by axis, and from another anchor when given.
+fn place_font(system: &mut System, share: [f32; 2], anchor: Option<[f32; 2]>) {
     let at = system.cpu.regs[0] + 0x24;
     let mut old = [0; 16];
     system.memory.read_bytes(at, &mut old);
     let values: Vec<f32> = old.as_chunks::<4>().0.iter().map(|word| f32::from_le_bytes(*word)).collect();
     if values.iter().any(|value| !value.is_finite()) { return; }
-    let values = [values[0] * share, values[1] * share, values[2], values[3]];
+    let [x, y] = anchor.unwrap_or([values[2], values[3]]);
+    let values = [values[0] * share[0], values[1] * share[1], x, y];
     let bytes: Vec<u8> = values.into_iter().flat_map(f32::to_le_bytes).collect();
     system.memory.write_bytes(at, &bytes);
     system.aim_mouse.as_mut().unwrap().menu_top.font_back = Some((at, old));
@@ -1304,12 +1399,14 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     // The Details card replayed after split layers carries the top words;
     // the native viewport mapping squeezes their advance, so it takes the
     // guard band like other top parts.
-    if !node_layer && part.top && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
+    // The leftover's own pieces keep the band it draws them in.
+    let banded = !node_layer || split_from(index, part.model) == Some(super::screen_transform::LEFTOVER);
+    if banded && part.top && !hint_word(index, part.model) && (part.model.is_some() || part.backdrop) && !system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
         // A centered guard band extends the camera's clip planes without
         // changing its screen transform or the font renderer's alignment.
         let p = part.place;
         let scale = [p.to[2] / p.from[2], p.to[3] / p.from[3]];
-        let from = [-200.0, -120.0, 800.0, 480.0];
+        let from = TOP_BAND;
         let to = [p.to[0] + (from[0] - p.from[0]) * scale[0], p.to[1] + (from[1] - p.from[1]) * scale[1], from[2] * scale[0], from[3] * scale[1]];
         place_scene(system, top, drawing, Placement { from, to }, true, true, &mut moved);
     } else if whole_card(index, part.model) {
@@ -1317,7 +1414,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         // the screen's edge draws, and its words keep their place on it.
         let from = CARD_BAND;
         place_scene(system, top, drawing, Placement { from, to: part.place.to_box(from) }, false, true, &mut moved);
-    } else if !node_layer && !part.dialog && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
+    } else if !node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
         && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
         let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();
         let scale = [part.place.to[2] / part.place.from[2], part.place.to[3] / part.place.from[3]];
@@ -1364,10 +1461,17 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
     } else if part.top {
         // Keep the layers present so their text renderers still run, but
         // hide unrelated meshes instead of replaying scenery in each item.
+        batch_end = next + batch_len(&system.aim_mouse.as_ref().unwrap().menu_top, index, next);
+        let labels: Vec<&'static str> = {
+            let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
+            (next..batch_end).filter_map(|step| menu_top.part(step)?.model).collect()
+        };
+        let mut drew = false;
+        let probe = if part.backdrop { PROBE.lock().unwrap().clone() } else { None };
         let layers = read_word(system, scene + SCENE_LAYERS);
         // The game shows one Control's picture at a time: a layer whose menu
         // models are all away has nothing to replay.
-        let owners: Vec<&str> = top_layers(index).iter().filter(|&&(layer, ..)| node_layer && Some(layer) == part.model).map(|&(_, owner, _)| owner).collect();
+        let owners: Vec<&str> = top_layers(index).iter().filter(|&&(layer, ..)| node_layer && labels.contains(&layer)).map(|&(_, owner, _)| owner).collect();
         let mut away = !owners.is_empty() && owners.iter().all(|owner| owner.starts_with("Men") || owner.starts_with("Ptc"));
         for layer in 0..16 {
             let list = read_word(system, layers + layer * LAYER_SIZE + 4);
@@ -1382,18 +1486,21 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
                 // A model that is its own top part (the heart counter) is
                 // never also in the Details card.
                 let own_part = heart_layout(index) && name == "MenCmnUpHeart0000";
-                let shown = |node: &str| if part.backdrop {
+                let shown = |node: &str| if let Some((owner, nodes)) = &probe {
+                    *owner == name && (nodes.is_empty() || nodes.iter().any(|probed| probed == node))
+                } else if part.backdrop {
                     !own_part && top_layer(top_layers(index), &name, node).is_none()
-                } else if part.model.is_some_and(|layer| top_layers(index).iter().any(|&(name, ..)| name == layer)) {
-                    top_layer(top_layers(index), &name, node) == part.model
+                } else if node_layer {
+                    labels.iter().any(|label| layer_draws(index, label, &name, node))
                 } else { selected && (part.model != Some("MenCmnUpHeart0000") || node != "capbase") };
                 // A particle model has nothing to hide: it leaves the list.
                 if read_code(system, model) == super::PARTICLE_MODEL {
-                    if shown("") { kept.push(model); }
+                    if shown("") { kept.push(model); drew = true; }
                     continue;
                 }
                 kept.push(model);
                 show_parts(system, &mut moved, model, shown);
+                drew |= super::draws_any(system, model);
             }
             if kept.len() as u32 != (end - start) / 4 {
                 let bytes: Vec<u8> = kept.iter().flat_map(|model| model.to_le_bytes()).collect();
@@ -1401,7 +1508,8 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
                 change(system, &mut moved, list + 0x1C, &(start + bytes.len() as u32).to_le_bytes());
             }
         }
-        if away {
+        // Pieces of a picture the game is not showing need no replay.
+        if away || !drew && node_layer && split_from(index, part.model).is_some() {
             put_back(system, &moved);
             return draw_part(system, top, batch_end);
         }

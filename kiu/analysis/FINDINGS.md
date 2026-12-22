@@ -3487,3 +3487,242 @@ address translation resolve `SharedFont` glyph sheets cleanly. Expanding
 `crates/zakuro-core/src/aim_mouse/port_arena.rs` allows both the enlarged
 `menuResource` (`0x2C_0000`) and both 2 MiB GPU command lists to allocate
 natively inside KIU's own heap with zero out-of-heap stand-in swapping.
+
+## Top-screen pieces by node (22 December)
+
+What each node (`meshN`: the Nth unnamed mesh) of a top model draws, back to
+front, probed with `only` in kiutrace. The Layers are the `*_TOP` tables in
+`screen_transform.rs`; `TOP_CUTS` holds the boxes of pieces that share a mesh,
+`TOP_WORDS` the strings by where they are anchored.
+
+| Screen | Layer | Model | Nodes |
+| --- | --- | --- | --- |
+| Together | Paper background | `MenOnlineTopUp0000` | the rest |
+| Together | Paper left leaves | `MenOnlineTopUp0000` | `mesh1` |
+| Together | Paper right leaves | `MenOnlineTopUp0000` | `mesh2` |
+| Together | Paper sword | `MenOnlineTopUp0000` | `mesh2` |
+| Together | Paper left ornament | `MenOnlineTopUp0000` | `mesh3` |
+| Together | Paper wing | `MenOnlineTopUp0000` | `mesh4` |
+| Together | Paper right ornament | `MenOnlineTopUp0000` | `mesh5` |
+| Together | Paper black sword | `MenOnlineTopUp0000` | `mesh5` |
+| Together | Paper emblem | `MenOnlineTopUp0000` | `mesh6` |
+| Together | Far Away globe | `MenOnlineTopUp0001` | the rest |
+| Together | Far Away fighter 1 | `MenOnlineTopUp0001` | `fighter_01`, `f01L`, `f01_ctr`, `f01R` |
+| Together | Far Away fighter 2 | `MenOnlineTopUp0001` | `fighter_02`, `f02L`, `f01_ctr1`, `f02R` |
+| Together | Far Away fighter 3 | `MenOnlineTopUp0001` | `fighter_03`, `f03L`, `f01_ctr2`, `f03R` |
+| Together | Hint bar | `MenOnlineTopUp8888` | `mesh0` |
+| Together | Title icon | `MenOnlineTopUp8888` | `mesh1` |
+| Together | Title icon lines | `MenOnlineTopUp8888` | `mesh2` |
+| Together | Corner decoration | `MenOnlineTopUp8888` | `mesh3` |
+| Together | Title flourish | `MenOnlineTopUp8888` | `mesh4` |
+| Together | Page title | `MenOnlineTopUp8888` | the rest |
+| Together | Stats card | `MenOnlineTopUp9999` | the rest |
+| Together | Stats bar 1 | `MenOnlineTopUp9999` | `subBase_99` |
+| Together | Stats bar 2 | `MenOnlineTopUp9999` | `subBase_99` |
+| Together | Stats bar 3 | `MenOnlineTopUp9999` | `subBase_99` |
+| Together | Stats icon 1 | `MenOnlineTopUp9999` | `icon_99` |
+| Together | Stats icon 2 | `MenOnlineTopUp9999` | `icon_99` |
+| Together | Stats icon 3 | `MenOnlineTopUp9999` | `icon_99` |
+| Together | Stats crown | `MenOnlineTopUp9999` | `king_99` |
+| Together | Battle Stats title | `MenOnlineTopUp9999` | `lang_99` |
+| Together | Nearby house | `MenOnlineTopUp0002` | the rest |
+| Together | Nearby fighter 1 | `MenOnlineTopUp0002` | `fighter_04`, `cc4L`, `ctr6`, `cc4R` |
+| Together | Nearby fighter 2 | `MenOnlineTopUp0002` | `fighter_05`, `cc5L`, `cc5R`, `ctr5` |
+| Together | Gear fighter 1 | `MenOnlineTopUp0003` | `buki1`, `cc1`, `cc1L`, `cc1R`, `kiseki1` |
+| Together | Gear fighter 2 | `MenOnlineTopUp0003` | `buki2`, `cc2`, `cc2L`, `cc2R`, `kiseki2` |
+| Together | Gear fighter 3 | `MenOnlineTopUp0003` | `buki3`, `cc3`, `cc3L`, `cc3R`, `kiseki3` |
+| Together | Back arrow | `MenOnlineTopUp0004` | the rest |
+| Together | Stick tally | `MenOnlineTopUp9991` | the rest |
+| Together | Knife tally | `MenOnlineTopUp9992` | the rest |
+| Together | Sword tally | `MenOnlineTopUp9993` | the rest |
+| Together | Medal tally | `MenOnlineTopUp9994` | the rest |
+| Together | Gem tally | `MenOnlineTopUp9995` | the rest |
+| Together | Crown tally | `MenOnlineTopUp9996` | the rest |
+| Main Menu (split off the Ornaments) | Paper background | `MenTopUp0010` | `DN_U0000` |
+| Main Menu (split off the Ornaments) | Ink wash | `MenTopUp0000` | `NN_U0006` |
+| Main Menu (split off the Ornaments) | Ornaments | `MenTopUp00*` | the rest |
+| Main Menu (split off the Ornaments) | Picture wash | `MenTopUp0001` | `NN_U0000` |
+| Main Menu (split off the Ornaments) | Picture wash | `MenTopUp0002` | `NN_U0006` |
+| Main Menu (split off the Ornaments) | Picture wash | `MenTopUp0003` | `NN_U0006` |
+| Main Menu (split off the Ornaments) | Picture wash | `MenTopUp0004` | `NN_U0006` |
+| Main Menu (split off the Ornaments) | Torn curtain | `MenTopUp0002` | `NN_U0003` |
+| Main Menu (split off the Ornaments) | Right border | `MenTopUp0002` | `NN_U0002`, `NN_U00032` |
+| Main Menu (split off the Ornaments) | Right border | `MenTopUp0004` | `NN_U0008` |
+| Main Menu (split off the Ornaments) | Right border | `MenTopUp0007` | `NN_U0002_1` |
+| Main Menu (split off the Ornaments) | Left border | `MenTopUp0002` | `NN_U0004`, `NN_U00042` |
+| Main Menu (split off the Ornaments) | Corner flourish | `MenTopUp0000` | `NN_U0004`, `PN_U0004` |
+| Main Menu (split off the Ornaments) | Corner flourish | `MenTopUp0001` | `NN_U0004`, `PN_U0004` |
+| Main Menu (split off the Ornaments) | Corner flourish | `MenTopUp0004` | `NN_U0007_1` |
+| Main Menu (split off the Ornaments) | Corner flourish | `MenTopUp0007` | `NN_U0007` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0000` | `NN_U0005` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0001` | `NN_U0005` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0002` | `NN_U0005`, `NN_U00052` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0003` | `NN_U0005` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0004` | `NN_U0005`, `PN_U0005` |
+| Main Menu (split off the Ornaments) | Winged laurel | `MenTopUp0005` | `NN_U0005` |
+| Main Menu (split off the Ornaments) | Wing | `MenTopUp0000` | `NN_U0003`, `PN_U0003` |
+| Main Menu (split off the Ornaments) | Wing | `MenTopUp0001` | `NN_U0003`, `PN_U0003` |
+| Main Menu (split off the Ornaments) | Wing | `MenTopUp0003` | `NN_U0003`, `PN_U0003` |
+| Main Menu (split off the Ornaments) | Wing | `MenTopUp0005` | `NN_U0003`, `PN_U0003` |
+| Main Menu (split off the Ornaments) | Thorn tree | `MenTopUp0000` | `NN_U0002`, `PN_U0002` |
+| Main Menu (split off the Ornaments) | Thorn tree | `MenTopUp0001` | `NN_U0002`, `PN_U0002` |
+| Main Menu (split off the Ornaments) | Thorn tree | `MenTopUp0003` | `NN_U0002`, `PN_U0002` |
+| Main Menu (split off the Ornaments) | Thorn tree | `MenTopUp0004` | `NN_U0002`, `PN_U0002` |
+| Main Menu (split off the Ornaments) | Thorn tree | `MenTopUp0007` | `NN_U0002`, `PN_U0002` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0000` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0001` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0002` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0003` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0004` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Garland | `MenTopUp0005` | `NN_U0000_2`, `PN_U0000_2` |
+| Main Menu (split off the Ornaments) | Leaf sprig | `MenTopUp0000` | `NN_U0000_1`, `PN_U0000_1` |
+| Main Menu (split off the Ornaments) | Leaf sprig | `MenTopUp0001` | `NN_U0000_1`, `PN_U0000_1` |
+| Main Menu (split off the Ornaments) | Leaf sprig | `MenTopUp0002` | `NN_U0000_1`, `PN_U0000_1` |
+| Main Menu (split off the Ornaments) | Leaf sprig | `MenTopUp0003` | `NN_U0000_1`, `PN_U0000_1` |
+| Main Menu (split off the Ornaments) | Leaf sprig | `MenTopUp0004` | `NN_U0000_1`, `PN_U0000_1` |
+| Main Menu (split off the Ornaments) | Ground | `MenTopUp0010` | `NN_U0001` |
+| Main Menu (split off the Ornaments) | AR card | `MenTopUp0007` | `NN_U0020` |
+| Main Menu (split off the Ornaments) | AR figure | `MenTopUp0007` | `NN_U0001`, `NN_U00064` |
+| Main Menu (split off the Ornaments) | How to Play book | `MenTopUp0005` | `NN_U0001` |
+| Main Menu (split off the Ornaments) | How to Play title | `MenTopUp0005` | `NN_U0000` |
+| Main Menu (split off the Ornaments) | AR title | `MenTopUp0007` | `NN_U0000` |
+| Main Menu (split off the Ornaments) | Back arrow | `MenTopUp0006` | `NN_U0001` |
+| Main Menu (split off the Ornaments) | Title flourish | `MenTopUp0010` | `NN_U0008` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0000` | `NN_U0007` |
+| Main Menu (split off the Ornaments) | Silhouette | `MenTopUp0000` | `NN_U0009` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0001` | `NN_U0007` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0002` | `NN_U0007` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0003` | `NN_U0000` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0004` | `NN_U0007` |
+| Main Menu (split off the Ornaments) | Page title | `MenTopUp0006` | `NN_U0006` |
+| Main Menu (split off the Ornaments) | Silhouette | `MenTopUp0001` | `NN_U0300`, `NN_U0000_3` |
+| Main Menu (split off the Ornaments) | Silhouette | `MenTopUp0002` | `NN_U1005` |
+| Main Menu (split off the Ornaments) | Silhouette | `MenTopUp0003` | `NN_U0107`, `NN_U00063` |
+| Main Menu (split off the Ornaments) | Silhouette | `MenTopUp0004` | `NN_U0009`, `NN_U00058`, `NN_U00059`, `NN_U00060` |
+| Armory — Redeem Hearts | Paper background | `MenAlterbuyUp0100` | the rest |
+| Armory — Redeem Hearts | Showcase weapon shadow | `MenAlterbuyUp0101` | `NN_U0004` |
+| Armory — Redeem Hearts | Weapon showcase | `MenAlterbuyUp0101` | the rest |
+| Armory — Redeem Hearts | Showcase emblem | `MenAlterbuyUp0101` | `NN_U0000` |
+| Armory — Redeem Hearts | Showcase board | `MenAlterbuyUp0101` | `NN_U0007`, `NN_U0008` |
+| Armory — Redeem Hearts | Showcase stats card | `MenAlterbuyUp0101` | `NN_U0009` |
+| Armory — Redeem Hearts | Hearts | `MenAlterbuyUp0102` | the rest |
+| Armory — Redeem Hearts | Price tag | `MenAlterbuyUp0103` | the rest |
+| Armory — Redeem Hearts | Back arrow | `MenAlterbuyUp0104` | the rest |
+| Armory — Convert to Hearts | Paper background | `MenAltersoldUp0100` | the rest |
+| Armory — Convert to Hearts | Shadow of the weapon | `MenAltersoldUp0101` | `NN_U0002` |
+| Armory — Convert to Hearts | Weapon | `MenAltersoldUp0101` | the rest |
+| Armory — Convert to Hearts | Category emblem | `MenAltersoldUp0101` | `NN_U0000` |
+| Armory — Convert to Hearts | Description board | `MenAltersoldUp0101` | `NN_U0004`, `NN_U0009` |
+| Armory — Convert to Hearts | Stats card | `MenAltersoldUp0101` | `NN_U0003` |
+| Armory — Convert to Hearts | Value card | `MenAltersoldUp0103` | the rest |
+| Armory — Convert to Hearts | Heart bar | `MenAltersoldUp0104` | the rest |
+| Armory — Convert to Hearts | Arrow 1 | `MenAltersoldUp0104` | `NN_U0001` |
+| Armory — Convert to Hearts | Arrow 2 | `MenAltersoldUp0104` | `NN_U0002` |
+| Armory — Convert to Hearts | Arrow 3 | `MenAltersoldUp0104` | `NN_U0003` |
+| Armory — Convert to Hearts | Heart value | `MenAltersoldUp0104` | `NN_U0004`, `NN_U00010` |
+| Armory — Convert to Hearts | Heart cup | `MenAltersoldUp0104` | `HeartmakerM`, `IklsM`, `red` |
+| Armory — Convert to Hearts | Heart total | `MenAltersoldUp0105` | the rest |
+| Armory — Convert to Hearts | Bonus board | `MenAltersoldUp0106` | the rest |
+| Armory — Categories | Paper background | `MenEquipUp0100` | the rest |
+| Armory — Categories | Hint bar | `MenEquipUp0100` | `nn_b0001` |
+| Armory — Categories | Category emblem | `MenEquipUp0101` | `NN_U0000` |
+| Armory — Categories | Weapon shadow | `MenEquipUp0101` | `NN_U0002` |
+| Armory — Categories | Weapon | `MenEquipUp0101` | `NN_U0001` |
+| Armory — Categories | Back arrow | `MenEquipUp0003` | the rest |
+| Armory — Fuse Weapons | Paper background | `MenAltermixUp0000` | `NN_U0000` |
+| Armory — Fuse Weapons | Ornament | `MenAltermixUp0000` | `NN_U01` |
+| Armory — Fuse Weapons | Weapon A | `MenAltermixUp0000` | `NN_U0003` |
+| Armory — Fuse Weapons | Weapon B | `MenAltermixUp0000` | `NN_U0005` |
+| Armory — Fuse Weapons | Filled bonus slots | `MenAltermixUp0000` | `NN_U0009` |
+| Armory — Fuse Weapons | Weapon A bonus slots | `MenAltermixUp0000` | `MN_U0001`, `MN_U0002`, `MN_U0003`, `MN_U0004`, `MN_U0005`, `MN_U0006` |
+| Armory — Fuse Weapons | Weapon B bonus slots | `MenAltermixUp0000` | `MN_U0007`, `MN_U0008`, `MN_U0009`, `MN_U0010`, `MN_U0011`, `MN_U0012` |
+| Armory — Fuse Weapons | Result bar | `MenAltermixUp0000` | `NN_U0008` |
+| Armory — Fuse Weapons | Result rings | `MenAltermixUp0000` | `cir`, `cir1` |
+| Armory — Fuse Weapons | Result rays | `MenAltermixUp0000` | `light`, `light1`, `light2`, `light3` |
+| Armory — Fuse Weapons | Result shadow | `MenAltermixUp0000` | `NN_U0001` |
+| Armory — Fuse Weapons | Result weapon | `MenAltermixUp0000` | `NN_U0002` |
+| Armory — Fuse Weapons | Sparkles | `PtcCmnMenuAlterMix` | the rest |
+| Armory — Fuse Weapons | Weapon A shade | `MenAltermixUp0000` | `NN_U0006` |
+| Armory — Fuse Weapons | Weapon B shade | `MenAltermixUp0000` | `NN_U0007` |
+| Armory — Powers | Paper background | `MenEquipUp0200` | the rest |
+| Armory — Powers | Power set board | `MenEquipUp0202` | the rest |
+| Armory — Powers | Power preview | `MenEquipUp0210` | `NN_U0000` |
+| Armory — Powers | Power grid | `MenEquipUp0210` | `NN_U0000` |
+| Armory — Powers | Power shape | `MenEquipUp0210` | `ML_B0000` |
+| Armory — Powers | Description background | `MenEquipUp0210` | `Wbase` |
+| Armory — Powers | Rotate piece | `MenEquipUp0211` | the rest |
+| Treasure Hunt | Frame | `MenStockroomUp0000` | the rest |
+| Treasure Hunt | Reward icon | `MenStockroomUp0014` | `NN_U0000` |
+| Treasure Hunt | Description paper | `MenStockroomUp0002` | the rest |
+| Treasure Hunt | Power bar | `MenStockroomUp0001` | the rest |
+| Treasure Hunt | Title frame | `MenStockroomUp0001` | `NN_U0000` |
+| Treasure Hunt | Reward icon backing | `MenStockroomUp0014` | the rest |
+| Music Gallery | Backdrop | `MenCollectionTopUp0000` | the rest |
+| Music Gallery | Backdrop chest and key | `MenCollectionTopUp0000` | `box` |
+| Music Gallery | Backdrop left leaves | `MenCollectionTopUp0000` | `Lkage` |
+| Music Gallery | Backdrop right leaves | `MenCollectionTopUp0000` | `Rkage` |
+| Music Gallery | Backdrop left vine | `MenCollectionTopUp0000` | `Lkazari` |
+| Music Gallery | Backdrop right vine | `MenCollectionTopUp0000` | `Rkazari` |
+| Music Gallery | Backdrop notes | `MenCollectionTopUp0000` | `onpu` |
+| Music Gallery | Figure | `MenColSdtstMusicUp0001` | the rest |
+| Music Gallery | Hint bar | `MenColSdtstMusicUp0002` | `mesh7` |
+| Music Gallery | Track box | `MenColSdtstMusicUp0002` | the rest |
+| Music Gallery | Title icon | `MenColSdtstMusicUp0002` | `mesh4`, `mesh5`, `mesh6` |
+| Music Gallery | Title flourish | `MenColSdtstMusicUp0002` | `mesh8` |
+| Music Gallery | Page title | `MenColSdtstMusicUp0002` | `mesh9` |
+| Offering | Sky | `MenColGifUp0000` | the rest |
+| Offering | Sky beams | `MenColGifUp0000` | `NN_U0001`, `NN_U0007` |
+| Offering | Sky rainbow | `MenColGifUp0000` | `NN_U0004` |
+| Offering | Sky halo | `MenColGifUp0000` | `cir`, `cir1` |
+| Offering | Sky light | `MenColGifUp0000` | `NN_U0005`, `NN_U0006` |
+| Offering | Palutena | `BosPalu00` | the rest |
+| Offering | Heart bar | `MenColGifUp0002` | the rest |
+| Records | Backdrop | `MenCollectionTopUp0000` | the rest |
+| Records | Backdrop chest and key | `MenCollectionTopUp0000` | `box` |
+| Records | Backdrop left leaves | `MenCollectionTopUp0000` | `Lkage` |
+| Records | Backdrop right leaves | `MenCollectionTopUp0000` | `Rkage` |
+| Records | Backdrop left vine | `MenCollectionTopUp0000` | `Lkazari` |
+| Records | Backdrop right vine | `MenCollectionTopUp0000` | `Rkazari` |
+| Records | Backdrop notes | `MenCollectionTopUp0000` | `onpu` |
+| Records | Picture | `MenCollectionTopUp0003` | the rest |
+| Records | Quill | `MenCollectionTopUp0003` | `mesh1` |
+| Records | Up0004 | `MenCollectionTopUp0004` | the rest |
+| Records | Emblem | `MenCollectionTopUp0005` | the rest |
+| Records | Hint bar | `MenCollectionTopUp0005` | `mesh3` |
+| Records | Title flourish | `MenCollectionTopUp0005` | `mesh4` |
+| Records | Page title | `MenCollectionTopUp0005` | `mesh5` |
+| I'm Finished! | Backdrop | `MenContinueUp0000` | the rest |
+| I'm Finished! | Title plate | `MenContinueUp0001` | `yarare_base` |
+| I'm Finished! | Title | `MenContinueUp0001` | `yarare`, `yarare_base` |
+| I'm Finished! | Score card | `MenContinueUp0001` | the rest |
+| I'm Finished! | Card lines | `MenContinueUp0001` | `sen` |
+| I'm Finished! | Heart icon | `MenContinueUp0001` | `heart`, `heartFukuro` |
+| I'm Finished! | Loot icon | `MenContinueUp0001` | `takaraBox` |
+| Idol Toss | Backdrop | `MenColVisionUp0000` | the rest |
+| Idol Toss | Light beam | `MenColVisionUp0000` | `pPlane1` |
+| Idol Toss | Tower | `MenColVisionUp0000` | `NN_B0008` |
+| Idol Toss | Hanging tower | `MenColVisionUp0000` | `NN_B0009` |
+| Idol Toss | Left vine | `MenColVisionUp0000` | `polySurface1` |
+| Idol Toss | Corner ivy | `MenColVisionUp0000` | `NN_B0007` |
+| Idol Toss | Back arrow | `MenColVisionUp0003` | the rest |
+| Idol Toss | Idol | `Dol*` | the rest |
+| Profile Yes/No, Birthday Entry | Paper background | `MenSelFileUp0001` | `NN_U0000` |
+| Profile Yes/No, Birthday Entry | Paper lines | `MenSelFileUp0001` | `NN_U0001` |
+| Profile Yes/No, Birthday Entry | Paper wash | `MenSelFileUp0001` | `NN_U0002` |
+| Profile Yes/No, Birthday Entry | Coloured ribbons | `MenSelFileUp0001` | `NN_U0004`, `NN_U0010` |
+| Profile Yes/No, Birthday Entry | Coloured crest | `MenSelFileUp0001` | `NN_U0009` |
+| Profile Yes/No, Birthday Entry | Feather decoration | `MenSelFileUp0001` | `NN_U0007` |
+| Profile Yes/No, Birthday Entry | Ground | `MenSelFileUp0001` | `NN_U0003` |
+| Profile Yes/No, Birthday Entry | Top-left decoration | `MenSelFileUp0001` | `NN_U0005` |
+| Profile Yes/No, Birthday Entry | Bottom-right decoration | `MenSelFileUp0001` | `NN_U0006` |
+| Profile Yes/No, Birthday Entry | Right-edge decoration | `MenSelFileUp0001` | `NN_U0007_1` |
+| Profile Yes/No, Birthday Entry | Ornaments | `MenSelFileUp0001` | the rest: `Bg0007` the card, `FileNum01`-`03` the numeral, `MiiDynamic0000` (drew nothing) |
+| Profile Yes/No, Birthday Entry | Zodiac sign | `MenSelFileUp0001` | `NN_B0004` |
+| Profile Yes/No, Birthday Entry | Red box | `MenSelFileUp0002` | the rest |
+
+Drawn as one, so they stay one Layer: each Together fighter with its weapon and
+trail, the nine pictures of a tally row (`MenOnlineTopUp9991`..`6`, one mesh
+each), Treasure Hunt's Palutena with the sky and frame (`MenStockroomUp0000`),
+both filled bonus slots of Fuse Weapons, and Treasure Hunt's reward name with
+its level (one string). `MenCollectionTopUp0004` on Records and Music Gallery drew
+nothing where probed, nor did `MenEquipUp0003` on Armory — Weapons with Back outlined.

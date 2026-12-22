@@ -5277,7 +5277,26 @@ mod tests {
                 .unwrap_or_else(|| panic!("{key} is placed")).2;
             assert_eq!(rule(key), rule("MenOptionTopUp0000"), "{key}");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers + other_title.len());
+        // and the pieces other Layers were split into, each placed and shown as
+        // the one it came from; the Armory's and Together's are counted above
+        let mut split_pieces = 0;
+        let mut split_hidden_pieces = Vec::new();
+        for screen in 0..zakuro_core::aim_mouse::scripted_screens() {
+            if screen == together || screen == chapter { continue; }
+            let counted = !zakuro_core::aim_mouse::armory_rules(screen).is_empty();
+            for (piece, parent) in zakuro_core::aim_mouse::scripted_split_layers(screen) {
+                let part = |key: &str| zakuro_core::aim_mouse::scripted_layer_index(screen, key).expect("a split Layer");
+                let rule = |key: &str| scripted.overrides.iter().find(|&&(at, kept, _)| (at, kept) == (screen, part(key))).map(|&(.., rule)| rule);
+                if scripted.hidden.contains(&(screen, part(&piece))) {
+                    assert!(scripted.hidden.contains(&(screen, part(&parent))), "{piece} hides with {parent}");
+                    split_hidden_pieces.push((screen, part(&piece)));
+                }
+                if counted { continue; }
+                assert_eq!(rule(&piece), rule(&parent), "{piece} is placed as {parent}");
+                split_pieces += usize::from(rule(&piece).is_some());
+            }
+        }
+        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers + other_title.len() + split_pieces);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         // and the pictures split off a leftover Top screen or Details card,
         // drawn right under it: Other's Hidden Options and Gear's Back stay hidden
@@ -5297,7 +5316,7 @@ mod tests {
             ("Vault", &["MenCollectionTopUp0002", "MenCollectionTopUp0003", "MenCollectionTopUp0004", "MenCollectionTopUp0007",
                 "MenCollectionTopUp0008", "MenCollectionTopUp0009", "MenCollectionTopUp0010"]),
         ].into_iter().map(|(name, keys)| (picture(name, keys[0]).0, keys.iter().map(|key| picture(name, key).1).collect())).collect();
-        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).chain(split_hidden);
+        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).chain(split_hidden).chain(split_hidden_pieces);
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
         let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
