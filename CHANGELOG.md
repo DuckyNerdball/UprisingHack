@@ -12,6 +12,12 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.
+- **Import** on the Mod List (picker or drag-and-drop for folders and ZIP archives): previews detected Mod roots, duplicate names, conflicts, and restart requirements, and reloads textures-only Mods immediately when the game is running.
+- **Voice language** on the Settings Window (Sound & interface): install and select an optional local voice pack overlay for USA and European games without replacing saves or text language, while preserving the Undub boot path.
+- **Check for updates** on the Settings Window (Sound & interface): discover Stable or Nightly releases with release notes, SHA-256 and signature-gated installation, rollback, and automatic launcher-managed detection.
+- **Together** single-screen layout: Far Away, Nearby, Gear, Show/Hide Stats, and Back now draw and respond on the top screen alongside the Together artwork and stats card at 5:3, 16:9, and 21:9.
+- **Multiplayer stability**: opening the Settings Window or Frontend Menu no longer pauses connected local-wireless sessions, abrupt peer disconnects are pruned cleanly, and pause, fast-forward, and save states are disabled while connected.
 - **Bindings** in Solo **Pause → Options → Controls**: see the controller button for each battle action and change it in the game. Pick a row, then press the new button; an action that already had it takes the old one. The buttons that work the menus don't change. (#154)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 
@@ -51,6 +57,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
+- Together now follows mouse hover on Far Away, Nearby, Gear and Back. Moving across one button no longer selects its neighbors.
+
 - Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
 - The Armory's weapon list shows eight full rows, one more than the 3DS, instead of cutting the sixth short. Its pages, scrolling, keys and mouse all count eight, and each weapon's value shows at the right of its row. The Armory's Powers list shows full names and levels, which were cut off the same way. (#152)
 

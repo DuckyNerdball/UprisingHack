@@ -16,6 +16,90 @@ use crate::kernel::thread::{nanos_to_ticks, ThreadId};
 use crate::room::{Mac, BROADCAST};
 use crate::System;
 
+/// The console's current local-wireless role, derived from room and UDS state.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WirelessRole {
+    /// No open room link is attached.
+    #[default]
+    Offline,
+    /// Connected to a room, but not hosting, joining, or participating in a UDS network.
+    InRoom,
+    /// Hosting a UDS network.
+    Hosting,
+    /// Waiting for a UDS host to accept a join request.
+    Connecting,
+    /// Connected to a UDS network as a player client.
+    Client,
+    /// Connected to a UDS network as a spectator.
+    Spectator,
+}
+
+/// Privacy-safe summary of the console's local-wireless session state.
+///
+/// Derived directly from the active room link and UDS service state without
+/// storing extra mutable state or exposing IPs, ports, room names, passwords,
+/// MAC addresses, or nicknames.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionState {
+    pub role: WirelessRole,
+    /// Current node count in the active UDS network (0 outside a UDS network).
+    pub peer_count: u8,
+    /// Maximum node capacity of the active UDS network (0 outside a UDS network).
+    pub max_peers: u8,
+}
+
+impl SessionState {
+    /// True whenever the console is connected to a room or an active UDS session.
+    pub fn is_multiplayer(self) -> bool {
+        self.role != WirelessRole::Offline
+    }
+
+    /// True whenever the console is hosting, joining, or participating in a UDS network.
+    pub fn in_uds_network(self) -> bool {
+        matches!(
+            self.role,
+            WirelessRole::Hosting
+                | WirelessRole::Connecting
+                | WirelessRole::Client
+                | WirelessRole::Spectator
+        )
+    }
+}
+
+/// Derives the privacy-safe session state directly from `system.room` and `system.services.uds`.
+pub(crate) fn session_state(system: &System) -> SessionState {
+    if system.room.as_ref().is_none_or(|room| !room.open()) {
+        return SessionState::default();
+    }
+    let uds = &system.services.uds;
+    if !uds.initialized {
+        return SessionState { role: WirelessRole::InRoom, peer_count: 0, max_peers: 0 };
+    }
+    match uds.status.status {
+        HOST => SessionState {
+            role: WirelessRole::Hosting,
+            peer_count: uds.status.total,
+            max_peers: uds.status.max,
+        },
+        CONNECTING => SessionState {
+            role: WirelessRole::Connecting,
+            peer_count: 0,
+            max_peers: 0,
+        },
+        CLIENT => SessionState {
+            role: WirelessRole::Client,
+            peer_count: uds.status.total,
+            max_peers: uds.status.max,
+        },
+        SPECTATOR => SessionState {
+            role: WirelessRole::Spectator,
+            peer_count: uds.status.total,
+            max_peers: uds.status.max,
+        },
+        _ => SessionState { role: WirelessRole::InRoom, peer_count: 0, max_peers: 0 },
+    }
+}
+
 // what GetConnectionStatus says the console is
 const NOT_CONNECTED: u32 = 3;
 const HOST: u32 = 6;
@@ -849,6 +933,32 @@ pub fn tick(system: &mut System) {
         log::info!("uds: the room is gone, and the network with it");
         end(system, NOT_CONNECTED, LOST);
         return;
+    }
+    if let Some(present) = room.member_macs() {
+        match system.services.uds.status.status {
+            HOST => {
+                let gone: Vec<Mac> = system
+                    .services
+                    .uds
+                    .peers
+                    .iter()
+                    .filter(|peer| peer.node_id != HOST_NODE && !present.contains(&peer.mac))
+                    .map(|peer| peer.mac)
+                    .collect();
+                for mac in gone {
+                    log::info!("uds: peer {} left the room abruptly", mac_text(&mac));
+                    drop_peer(system, mac);
+                }
+            }
+            CLIENT | SPECTATOR => {
+                if system.services.uds.host.is_some_and(|host| !present.contains(&host)) {
+                    log::info!("uds: the host left the room abruptly");
+                    end(system, NOT_CONNECTED, LOST);
+                    return;
+                }
+            }
+            _ => {}
+        }
     }
     let now = system.cpu.cycles;
     let uds = &mut system.services.uds;

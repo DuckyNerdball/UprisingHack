@@ -43,6 +43,35 @@ pub struct DebugView {
     pub warping: bool,
 }
 
+/// a pending local Mod import preview shown inside the Mod List window
+#[derive(Debug, Clone)]
+pub struct PendingModImport {
+    pub preview: crate::mod_import::ModImportPreview,
+    pub selected_candidate: usize,
+    pub mod_name: String,
+    pub replace_existing: bool,
+    pub enable: bool,
+}
+
+impl PendingModImport {
+    pub fn new(preview: crate::mod_import::ModImportPreview) -> PendingModImport {
+        let mod_name = preview.candidates.first().map(|c| c.suggested_name.clone()).unwrap_or_default();
+        PendingModImport { preview, selected_candidate: 0, mod_name, replace_existing: false, enable: true }
+    }
+}
+
+/// state of the Manage saves Frontend Menu window
+#[derive(Debug, Clone)]
+pub struct SaveManager {
+    pub program_id: u64,
+    pub save_dir: PathBuf,
+    pub backups_dir: PathBuf,
+    pub backups: Vec<crate::save_transfer::BackupInfo>,
+    pub pending_source: Option<crate::save_transfer::SaveSource>,
+    pub pending_preview: Option<crate::save_transfer::ImportPreview>,
+    pub status: Option<String>,
+}
+
 /// a game's Mods as its Mod List shows them
 #[derive(Debug, Clone)]
 pub struct ModList {
@@ -55,13 +84,15 @@ pub struct ModList {
     pub code_at_open: Vec<String>,
     /// the name the loose files' Mod gets when they're moved into one
     pub gather_name: String,
+    /// a local Mod archive or folder waiting to be confirmed before installation
+    pub pending_import: Option<PendingModImport>,
 }
 
 impl ModList {
     pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>) -> ModList {
         let conflicts = zakuro_core::mods::conflicts(&mods);
         let code_at_open = code_mods(&mods);
-        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new() }
+        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new(), pending_import: None }
     }
 }
 
@@ -107,6 +138,30 @@ pub enum Action {
     DownloadCompiler(Vec<Wanted>),
     /// recompile these games w/ the slower compiler there is, not downloading one
     KeepCompiler(Vec<Wanted>),
+    /// open the Manage saves Frontend Menu window for this game
+    ManageSaves(u64),
+    /// pick a save folder to preview for import
+    SavePickImportFolder(u64),
+    /// pick one or more save files to preview for import
+    SavePickImportFiles(u64),
+    /// pick a ZIP archive of saves to preview for import
+    SavePickImportZip(u64),
+    /// confirm importing the currently previewed saves
+    SaveConfirmImport(u64),
+    /// export current saves to a chosen folder
+    SaveExport(u64),
+    /// restore a previously created save backup
+    SaveRestoreBackup(u64, PathBuf),
+    /// pick a local ZIP archive to install as a voice pack
+    VoicePackPickZip,
+    /// pick a local folder to install as a voice pack
+    VoicePackPickFolder,
+    /// remove an installed voice pack by name
+    VoicePackRemove(String),
+    /// check GitHub Releases for a newer standalone build
+    CheckForUpdates,
+    /// roll back a previously staged standalone update
+    RollbackUpdate,
     /// open the Mod List of this game of the library
     Mods(Wanted),
     /// show the mods folder of the game w/ this program id
@@ -115,6 +170,12 @@ pub enum Action {
     SaveMods(u64, Vec<zakuro_core::mods::Mod>),
     /// move the loose files of this game's mods folder into a Mod of this name
     GatherLoose(Wanted, String),
+    /// pick a local ZIP archive to preview and import as a Mod
+    ImportModPickZip(Wanted),
+    /// pick a local folder to preview and import as a Mod
+    ImportModPickFolder(Wanted),
+    /// install a previewed local Mod into this game's mods folder
+    ConfirmModImport(Wanted, crate::mod_import::ModImportPreview, crate::mod_import::InstallChoice),
     /// stop recompiling the game w/ this id, or waiting to
     CancelRecompile(u64),
     /// leave only the game recompiling now, none of those waiting
@@ -313,6 +374,8 @@ pub struct Menus {
     pub game_settings: Option<(u64, String)>,
     /// the Mod List open over the library
     pub mod_list: Option<ModList>,
+    /// the Manage saves Frontend Menu window, when open
+    pub save_manager: Option<SaveManager>,
     /// Kid Icarus's Action Binding waiting for an input: the action, the
     /// device and the slot, 0 primary or 1 secondary.
     pub rebinding_action: Option<(crate::bindings::Action, crate::bindings::Device, usize)>,
@@ -350,6 +413,17 @@ pub struct Menus {
     background: Background,
     /// the Setup Screen, shown while no game runs
     pub setup: Setup,
+    /// installed local voice packs for the Settings Window Voice language Control
+    pub voice_packs: Vec<crate::voice_pack::VoicePackInfo>,
+    /// true when changing voice language while a game is running requires a restart
+    pub voice_pack_restart: bool,
+    /// optional note or conflict summary for the active voice pack
+    pub voice_pack_note: Option<String>,
+    /// standalone updater status and release notes shown on the Settings Window
+    pub update_status: Option<String>,
+    pub update_notes: Option<String>,
+    pub update_checking: bool,
+    pub update_can_rollback: bool,
 }
 
 /// the room the player is in, as the multiplayer window shows it
@@ -497,7 +571,7 @@ impl SettingsTab {
 impl Menus {
     /// is something open that stops the game while it is
     pub fn over_game(&self) -> bool {
-        self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some()
+        self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some() || self.save_manager.is_some()
     }
 
     /// whether a window the Frontend Menu opens is open, which hides the
@@ -515,6 +589,7 @@ impl Menus {
             || self.message.take().is_some()
             || self.game_settings.take().is_some()
             || self.mod_list.take().is_some()
+            || self.save_manager.take().is_some()
             || std::mem::take(&mut self.settings_open)
             || std::mem::take(&mut self.cheats_open)
             || std::mem::take(&mut self.debug_open)
@@ -1209,7 +1284,7 @@ impl Menus {
             }
             SettingsTab::KeyboardMouse => self.controls(ui, settings, crate::bindings::Device::KeyboardMouse),
             SettingsTab::Controller => self.controls(ui, settings, crate::bindings::Device::Controller),
-            SettingsTab::SoundInterface => sound_interface_tab(ui, settings),
+            SettingsTab::SoundInterface => self.sound_interface_tab(ui, settings, actions),
             SettingsTab::Paused | SettingsTab::More => {}
         }
         if *settings != before && self.menu_open && !self.settings_open {
@@ -1618,16 +1693,85 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
 }
 
 /// the Sound & interface tab
-fn sound_interface_tab(ui: &mut egui::Ui, settings: &mut Settings) {
-    heading(ui, "Sound");
-    ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
-    ui.checkbox(&mut settings.mute, "Mute");
-    heading(ui, "Interface");
-    ui.checkbox(&mut settings.show_fps, "Show the frame rate");
-    ui.checkbox(&mut settings.developer_tools, "Developer tools")
-        .on_hover_text("The Debug window, on F7 while playing: warp to any part of a chapter, invincibility and hearts. The game saves what it changes.");
-    if cfg!(windows) {
-        ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+impl Menus {
+    fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+        heading(ui, "Sound");
+        ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
+        ui.checkbox(&mut settings.mute, "Mute");
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_label("Voice language")
+                .selected_text(settings.voice_pack.label())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Original, "Original");
+                    for pack in &self.voice_packs {
+                        let sel = crate::voice_pack::VoiceSelection::Pack(pack.name.clone());
+                        ui.selectable_value(&mut settings.voice_pack, sel, &pack.name);
+                    }
+                });
+            ui.menu_button("Add voice pack…", |ui| {
+                if ui.button("From ZIP…").clicked() {
+                    actions.push(Action::VoicePackPickZip);
+                    ui.close();
+                }
+                if ui.button("From folder…").clicked() {
+                    actions.push(Action::VoicePackPickFolder);
+                    ui.close();
+                }
+            });
+            if let Some(name) = settings.voice_pack.pack_name() {
+                if ui.button("Remove").clicked() {
+                    actions.push(Action::VoicePackRemove(name.to_owned()));
+                }
+            }
+        });
+        if let Some(note) = &self.voice_pack_note {
+            ui.label(RichText::new(note).weak());
+        }
+        if self.voice_pack_restart {
+            ui.label(RichText::new("Restart the game to apply the voice language change.").color(Color32::from_rgb(220, 180, 100)));
+        }
+
+        heading(ui, "Interface");
+        ui.checkbox(&mut settings.show_fps, "Show the frame rate");
+        ui.checkbox(&mut settings.developer_tools, "Developer tools")
+            .on_hover_text("The Debug window, on F7 while playing: warp to any part of a chapter, invincibility and hearts. The game saves what it changes.");
+        if cfg!(windows) {
+            ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+        }
+
+        heading(ui, "Updates");
+        let management = crate::updater::InstallManagement::detect();
+        if let Some(reason) = management.self_update_blocked_reason() {
+            ui.label(RichText::new(reason).weak());
+        } else {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Update channel")
+                    .selected_text(settings.update_channel.name())
+                    .show_ui(ui, |ui| {
+                        for channel in crate::updater::UpdateChannel::ALL {
+                            ui.selectable_value(&mut settings.update_channel, channel, channel.name());
+                        }
+                    });
+                if ui.add_enabled(!self.update_checking, egui::Button::new("Check for updates")).clicked() {
+                    actions.push(Action::CheckForUpdates);
+                }
+                if self.update_can_rollback && ui.button("Roll back update").clicked() {
+                    actions.push(Action::RollbackUpdate);
+                }
+            });
+            if let Some(status) = &self.update_status {
+                ui.label(status);
+            }
+            if let Some(notes) = &self.update_notes {
+                if !notes.trim().is_empty() {
+                    egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                        ui.label(RichText::new(notes).weak());
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -1724,8 +1868,18 @@ impl Menus {
                 if code_changed {
                     ui.label(RichText::new("The Mods changing the code are different now. Recompile the game so they run at full speed: until then the code they change runs in the interpreter.").color(Color32::from_rgb(220, 180, 100)));
                 }
-                ui.label(RichText::new("Changes take effect the next time the game starts.").weak());
+                ui.label(RichText::new("Changes take effect the next time the game starts, except textures-only Mods which reload immediately.").weak());
                 ui.horizontal(|ui| {
+                    ui.menu_button("Import…", |ui| {
+                        if ui.button("Import ZIP…").clicked() {
+                            actions.push(Action::ImportModPickZip(list.wanted.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Import folder…").clicked() {
+                            actions.push(Action::ImportModPickFolder(list.wanted.clone()));
+                            ui.close();
+                        }
+                    });
                     if ui.button("Open folder").clicked() {
                         actions.push(Action::ModsFolder(list.wanted.program_id));
                     }
@@ -1737,12 +1891,184 @@ impl Menus {
                         list.code_at_open = code_mods(&list.mods);
                     }
                 });
+                ui.label(RichText::new("Or drop a Mod folder or ZIP onto this window.").weak());
+                if let Some(pending) = &mut list.pending_import {
+                    ui.separator();
+                    ui.strong(format!("Import preview: {}", pending.preview.source.file_name().and_then(|n| n.to_str()).unwrap_or("Mod")));
+                    if pending.preview.is_ambiguous() {
+                        ui.label(RichText::new("Multiple Mod roots found — pick which one to install:").color(Color32::from_rgb(220, 180, 100)));
+                        for (index, cand) in pending.preview.candidates.iter().enumerate() {
+                            let root_label = if cand.root_prefix.as_os_str().is_empty() {
+                                "(archive root)".to_owned()
+                            } else {
+                                cand.root_prefix.display().to_string()
+                            };
+                            let kind = if cand.requires_restart { "restart required" } else { "textures-only" };
+                            let label = format!("{} — {} ({} files, {})", cand.suggested_name, root_label, cand.file_count, kind);
+                            if ui.radio(pending.selected_candidate == index, label).clicked() {
+                                pending.selected_candidate = index;
+                                pending.mod_name = cand.suggested_name.clone();
+                                pending.replace_existing = false;
+                            }
+                        }
+                    }
+                    if let Some(cand) = pending.preview.candidates.get(pending.selected_candidate) {
+                        ui.horizontal(|ui| {
+                            ui.label("Mod name:");
+                            ui.text_edit_singleline(&mut pending.mod_name);
+                        });
+                        let dup = list.mods.iter().any(|m| !m.loose() && m.name.eq_ignore_ascii_case(pending.mod_name.trim()));
+                        if dup {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("A Mod with that name already exists.").color(Color32::from_rgb(220, 180, 100)));
+                                ui.checkbox(&mut pending.replace_existing, "Replace existing");
+                                if ui.button("Suggest unique name").clicked() {
+                                    pending.mod_name = crate::mod_import::suggest_unique_name(&pending.mod_name, &list.mods);
+                                    pending.replace_existing = false;
+                                }
+                            });
+                        }
+                        if !cand.conflicts.is_empty() {
+                            ui.label(RichText::new(format!("Conflicts with enabled Mods ({}):", cand.conflicts.len())).color(Color32::from_rgb(220, 180, 100)));
+                            for conflict in cand.conflicts.iter().take(6) {
+                                ui.label(RichText::new(format!("  {} (overlaps {})", conflict.path, conflict.existing_mods.join(", "))).weak());
+                            }
+                            if cand.conflicts.len() > 6 {
+                                ui.label(RichText::new(format!("  and {} more", cand.conflicts.len() - 6)).weak());
+                            }
+                        }
+                        if cand.requires_restart {
+                            let note = if cand.changes_code {
+                                "Changes game code: requires restart (and recompile for full speed)."
+                            } else {
+                                "Takes effect the next time the game starts."
+                            };
+                            ui.label(RichText::new(note).color(Color32::from_rgb(220, 180, 100)));
+                        } else {
+                            ui.label(RichText::new("Textures-only: reloads immediately if the game is running.").weak());
+                        }
+                        ui.checkbox(&mut pending.enable, "Enable after install");
+                        let mut close_preview = false;
+                        ui.horizontal(|ui| {
+                            let can_install = !pending.mod_name.trim().is_empty() && (!dup || pending.replace_existing);
+                            if ui.add_enabled(can_install, egui::Button::new("Install")).clicked() {
+                                let choice = crate::mod_import::InstallChoice {
+                                    candidate_index: pending.selected_candidate,
+                                    mod_name: Some(pending.mod_name.trim().to_owned()),
+                                    duplicate_action: if pending.replace_existing {
+                                        crate::mod_import::DuplicateAction::Replace
+                                    } else {
+                                        crate::mod_import::DuplicateAction::Reject
+                                    },
+                                    enable: pending.enable,
+                                };
+                                actions.push(Action::ConfirmModImport(list.wanted.clone(), pending.preview.clone(), choice));
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close_preview = true;
+                            }
+                        });
+                        if close_preview {
+                            list.pending_import = None;
+                        }
+                    }
+                }
             });
         if list.mods != before {
             actions.push(Action::SaveMods(list.wanted.program_id, list.mods.clone()));
         }
         if !open {
             self.mod_list = None;
+        }
+        actions
+    }
+
+    /// the Manage saves Frontend Menu window, when open
+    pub fn save_manager(&mut self, ctx: &egui::Context, is_playing: bool) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(manager) = &mut self.save_manager else { return actions };
+        let mut open = true;
+        let room = ctx.content_rect().height() - 16.0;
+        egui::Window::new(format!("Manage saves ({:016X})", manager.program_id))
+            .id(egui::Id::new("manage saves"))
+            .open(&mut open)
+            .vscroll(true)
+            .default_size([500.0, room.min(500.0)])
+            .max_height(room)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("Save folder: {}", manager.save_dir.display())).weak());
+                if is_playing {
+                    ui.label(RichText::new("Stop the running game before importing or restoring saves.").color(Color32::from_rgb(220, 180, 100)));
+                }
+                if let Some(status) = &manager.status {
+                    ui.label(status);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import folder…")).clicked() {
+                        actions.push(Action::SavePickImportFolder(manager.program_id));
+                    }
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import file(s)…")).clicked() {
+                        actions.push(Action::SavePickImportFiles(manager.program_id));
+                    }
+                    if ui.add_enabled(!is_playing, egui::Button::new("Import ZIP…")).clicked() {
+                        actions.push(Action::SavePickImportZip(manager.program_id));
+                    }
+                    if ui.button("Export saves…").clicked() {
+                        actions.push(Action::SaveExport(manager.program_id));
+                    }
+                });
+                if let Some(preview) = &manager.pending_preview {
+                    ui.separator();
+                    ui.strong(format!("Import preview ({} files, {} bytes)", preview.files.len(), preview.total_bytes));
+                    ui.label(RichText::new(format!("Destination: {}", preview.destination.display())).weak());
+                    if preview.will_backup_existing {
+                        ui.label(RichText::new(format!(
+                            "Existing saves ({} files) will be backed up automatically before replacement.",
+                            preview.existing_file_count
+                        )).weak());
+                    }
+                    if !preview.conflicts.is_empty() {
+                        ui.label(RichText::new(format!("{} file(s) will overwrite existing save files.", preview.conflicts.len())).color(Color32::from_rgb(220, 180, 100)));
+                    }
+                    for entry in preview.files.iter().take(12) {
+                        let tag = if entry.conflicts { " [overwrite]" } else { "" };
+                        ui.label(format!("  {} ({} B){}", entry.relative_path.display(), entry.size, tag));
+                    }
+                    if preview.files.len() > 12 {
+                        ui.label(RichText::new(format!("  and {} more", preview.files.len() - 12)).weak());
+                    }
+                    let mut clear_preview = false;
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!is_playing, egui::Button::new("Confirm import")).clicked() {
+                            actions.push(Action::SaveConfirmImport(manager.program_id));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_preview = true;
+                        }
+                    });
+                    if clear_preview {
+                        manager.pending_source = None;
+                        manager.pending_preview = None;
+                    }
+                }
+                ui.separator();
+                ui.strong("Backups");
+                if manager.backups.is_empty() {
+                    ui.label(RichText::new("No backups yet. Importing over existing saves creates one automatically.").weak());
+                } else {
+                    for backup in &manager.backups {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} — {} files ({} B)", backup.name, backup.file_count, backup.total_bytes));
+                            if ui.add_enabled(!is_playing, egui::Button::new("Restore")).clicked() {
+                                actions.push(Action::SaveRestoreBackup(manager.program_id, backup.path.clone()));
+                            }
+                        });
+                    }
+                }
+            });
+        if !open {
+            self.save_manager = None;
         }
         actions
     }

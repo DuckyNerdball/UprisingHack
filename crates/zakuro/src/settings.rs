@@ -853,6 +853,12 @@ pub struct Settings {
     /// 0 to 1
     pub volume: f32,
     pub mute: bool,
+    /// optional local voice overlay ("original" or installed voice pack name)
+    #[serde(default)]
+    pub voice_pack: crate::voice_pack::VoiceSelection,
+    /// standalone release discovery channel
+    #[serde(default, deserialize_with = "or_default")]
+    pub update_channel: crate::updater::UpdateChannel,
     pub show_fps: bool,
     /// the Debug window on F7 (warp, invincibility, hearts), for testing
     pub developer_tools: bool,
@@ -918,6 +924,8 @@ impl Default for Settings {
             swap_eyes: false,
             volume: 1.0,
             mute: false,
+            voice_pack: crate::voice_pack::VoiceSelection::Original,
+            update_channel: crate::updater::UpdateChannel::Stable,
             show_fps: false,
             developer_tools: false,
             show_log: true,

@@ -301,6 +301,17 @@ impl AimMouse {
             return None;
         }
         let point = [x * self.widen, y];
+        // Together's native touch regions overlap. Send one stable point
+        // per Control for both hover and press, even at its visible edges.
+        let together = self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::Together);
+        let target = |part: &Part| {
+            if together && !part.dialog && part.model.is_some_and(|name| name.starts_with("MenOnlineTopBt") || name == "CmnBack0000") {
+                let [x, y, w, h] = part.place.from;
+                (x + w * 0.5, y + h * 0.5)
+            } else {
+                mapped(point, part.place.to, part.place.from)
+            }
+        };
         // An Orbit owns its drag until release, wherever the pointer goes.
         if self.idol_view.dragging() {
             if pressed { self.idol_view.drag(point); return None; }
@@ -350,10 +361,13 @@ impl AimMouse {
                     None => part.hit(point),
                 };
                 if part.dialog && !hit { return None; }
+                // Together uses native touches. An off-button candidate (especially
+                // Back) must never take a press meant for another Placement.
+                if !hit && together { return None; }
                 let isolated = addressable && !cropped && on_screen && (!file || part.file_book().is_some());
                 if !hit && (!self.menus_on_top || !isolated || self.menu_top.controls_list.track.is_some()
                     && part.model.is_some_and(|model| self.menu_top.controls_list.rows.contains(&model))) { return None; }
-                let native = mapped(point, part.place.to, part.place.from);
+                let native = target(part);
                 if file && !hit && !inside([native.0, native.1], [0.0, 0.0, 320.0, 240.0]) { return None; }
                 Some((index, native))
             }).collect();
@@ -388,7 +402,7 @@ impl AimMouse {
             self.menu_part.is_some_and(|found| found.hash == expected)
                 && self.menu_looked.is_some_and(|(point, _)| Some(point) == self.pointer));
         self.menu_top.grab = (pressed && (self.menu_top.grab.is_some() || validated)).then_some(index);
-        let native = mapped(point, part.place.to, part.place.from);
+        let native = target(part);
         Some(if part.model.and_then(button_hash).is_some() { native } else { touch_point(native) })
     }
 

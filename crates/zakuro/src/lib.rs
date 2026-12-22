@@ -2,6 +2,7 @@
 //! plus the loop that drives the emulated console one frame at a time
 
 mod app_dir;
+pub mod archive;
 mod audio;
 mod bindings;
 mod camera;
@@ -16,15 +17,19 @@ mod layout_storage;
 mod library;
 mod menu_pad;
 mod menus;
+pub mod mod_import;
 mod move_data;
 mod preferences;
 mod microphone;
 mod present;
 mod recompile;
 mod report;
+pub mod save_transfer;
 mod settings;
 mod soft_raster;
+pub mod voice_pack;
 mod compiler;
+pub mod updater;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -245,6 +250,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         android_export: None,
         waiting: Vec::new(),
         compiler_check: None,
+        update_check: None,
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -645,6 +651,7 @@ struct App {
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
+    update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
     compiler_choice: CompilerChoice,
     /// the remembered dump boots once its recompile is done
@@ -1175,11 +1182,13 @@ impl ApplicationHandler for App {
                 if self.idol_panning { self.idol_pan(true); }
                 self.tilt();
             }
-            WindowEvent::HoveredFile(_) => self.menus.setup.dropping = self.game.is_none(),
+            WindowEvent::HoveredFile(_) => self.menus.setup.dropping = self.game.is_none() && self.menus.mod_list.is_none(),
             WindowEvent::HoveredFileCancelled => self.menus.setup.dropping = false,
             WindowEvent::DroppedFile(path) => {
                 self.menus.setup.dropping = false;
-                if self.game.is_none() && self.menus.move_data.is_none() {
+                if let Some(wanted) = self.menus.mod_list.as_ref().map(|list| list.wanted.clone()) {
+                    self.preview_mod_import(&wanted, &path);
+                } else if self.game.is_none() && self.menus.move_data.is_none() {
                     self.choose_dump(path, true);
                 }
             }
@@ -1231,9 +1240,15 @@ impl App {
     /// the console's settings for a game, from the command line and the settings it plays w/
     fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
+        let voice_pack_dir = self
+            .data_dir
+            .as_deref()
+            .zip(program_id)
+            .and_then(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack).pack_dir);
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
+            voice_pack_dir,
             // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked
             language: settings.language.for_title(program_id).code(),
             recompiled: self.options.recompiled.clone().filter(|_| !interpret).map(Into::into),
@@ -1668,7 +1683,7 @@ impl App {
         };
         if code == KeyCode::Tab && !event.repeat && !tab_bound {
             // fast forward while it is held; a Zakuro window owns the keyboard
-            self.fast_forward_key = pressed && self.game.is_some() && !self.menus.any_open();
+            self.fast_forward_key = pressed && self.game.is_some() && !self.menus.any_open() && !self.in_multiplayer();
         }
         if pressed && !event.repeat {
             match code {
@@ -1699,8 +1714,13 @@ impl App {
                     return;
                 }
                 KeyCode::F1 => {
-                    self.paused = !self.paused;
-                    log::info!("{}", if self.paused { "paused" } else { "resumed" });
+                    if self.in_multiplayer() {
+                        self.paused = false;
+                        self.menus.toast = Some(("Pause is disabled in multiplayer.".into(), Instant::now()));
+                    } else {
+                        self.paused = !self.paused;
+                        log::info!("{}", if self.paused { "paused" } else { "resumed" });
+                    }
                 }
                 KeyCode::F9 => self.set_layout(self.active.layout.next()),
                 KeyCode::F10 if self.active.layout.other_screen() != self.active.layout => self.set_layout(self.active.layout.other_screen()),
@@ -3095,6 +3115,150 @@ impl App {
             Action::Recompile(games) => self.recompile(games, CompilerChoice::Ask),
             Action::DownloadCompiler(games) => self.recompile(games, CompilerChoice::Download),
             Action::KeepCompiler(games) => self.recompile(games, CompilerChoice::Keep),
+            Action::ManageSaves(program_id) => {
+                let Some(data_dir) = &self.data_dir else {
+                    self.menus.message = Some("Save management needs a data folder.".to_owned());
+                    return;
+                };
+                let save_dir = save_transfer::save_dir(data_dir, program_id);
+                let backups_dir = save_transfer::backups_dir(data_dir, program_id);
+                let backups = save_transfer::list_backups(&backups_dir).unwrap_or_default();
+                self.menus.save_manager = Some(menus::SaveManager {
+                    program_id,
+                    save_dir,
+                    backups_dir,
+                    backups,
+                    pending_source: None,
+                    pending_preview: None,
+                    status: None,
+                });
+            }
+            Action::SavePickImportFolder(program_id) => {
+                let Some(folder) = rfd::FileDialog::new().set_title("Choose a save folder to import").pick_folder() else { return };
+                self.preview_save_import(program_id, save_transfer::SaveSource::folder(folder));
+            }
+            Action::SavePickImportFiles(program_id) => {
+                let Some(files) = rfd::FileDialog::new().set_title("Choose save file(s) to import").pick_files() else { return };
+                self.preview_save_import(program_id, save_transfer::SaveSource::files(files));
+            }
+            Action::SavePickImportZip(program_id) => {
+                let Some(zip_path) = rfd::FileDialog::new()
+                    .set_title("Choose a save ZIP archive to import")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                match self.load_zip_save_entries(&zip_path) {
+                    Ok(entries) => self.preview_save_import(program_id, save_transfer::SaveSource::entries(entries)),
+                    Err(error) => {
+                        if let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) {
+                            manager.status = Some(format!("Could not read save ZIP: {error}"));
+                        }
+                    }
+                }
+            }
+            Action::VoicePackPickZip => {
+                let Some(zip_path) = rfd::FileDialog::new()
+                    .set_title("Choose a voice pack ZIP archive")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                self.install_voice_pack_from(&zip_path);
+            }
+            Action::VoicePackPickFolder => {
+                let Some(folder) = rfd::FileDialog::new().set_title("Choose a voice pack folder").pick_folder() else { return };
+                self.install_voice_pack_from(&folder);
+            }
+            Action::VoicePackRemove(name) => {
+                let Some(data_dir) = &self.data_dir else { return };
+                match voice_pack::remove_pack(data_dir, &name) {
+                    Ok(()) => {
+                        if self.settings.voice_pack.pack_name() == Some(name.as_str()) {
+                            self.settings.voice_pack = voice_pack::VoiceSelection::Original;
+                            self.save_settings();
+                        }
+                        self.refresh_voice_packs();
+                        self.menus.toast = Some((format!("Removed voice pack {name}"), Instant::now()));
+                    }
+                    Err(error) => self.menus.message = Some(format!("Could not remove voice pack: {error}")),
+                }
+            }
+            Action::CheckForUpdates => {
+                if self.menus.update_checking {
+                    return;
+                }
+                let channel = self.settings.update_channel;
+                let Some(target) = updater::PlatformTarget::current() else {
+                    self.menus.update_status = Some("Automatic update checks are not supported on this platform.".into());
+                    return;
+                };
+                self.menus.update_checking = true;
+                self.menus.update_status = Some("Checking for updates…".into());
+                self.menus.update_notes = None;
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.update_check = Some(rx);
+                std::thread::spawn(move || {
+                    let source = updater::GitHubReleaseSource::default();
+                    let _ = tx.send(updater::discover_release(&source, channel, target, env!("CARGO_PKG_VERSION")));
+                });
+            }
+            Action::RollbackUpdate => {
+                match updater::InstallPaths::for_current_exe(self.data_dir.clone())
+                    .and_then(|paths| updater::rollback(&paths, &updater::InstallManagement::detect()))
+                {
+                    Ok(report) => {
+                        self.menus.update_can_rollback = false;
+                        self.menus.update_status = Some(format!("Rolled back update ({}). Restart to use the restored build.", report.restored_path.display()));
+                    }
+                    Err(error) => {
+                        self.menus.update_status = Some(format!("Rollback failed: {error}"));
+                    }
+                }
+            }
+            Action::SaveConfirmImport(program_id) => {
+                let is_playing = self.game.is_some();
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                let Some(source) = manager.pending_source.clone() else { return };
+                match save_transfer::import_saves(&source, &manager.save_dir, &manager.backups_dir, is_playing, None) {
+                    Ok(report) => {
+                        manager.pending_source = None;
+                        manager.pending_preview = None;
+                        manager.backups = save_transfer::list_backups(&manager.backups_dir).unwrap_or_default();
+                        let backed = report.backup_created.as_ref().map(|p| format!(" (backup: {})", p.file_name().and_then(|n| n.to_str()).unwrap_or("saved"))).unwrap_or_default();
+                        manager.status = Some(format!("Imported {} file(s) ({} B){backed}.", report.files_imported, report.total_bytes));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Import failed: {error}"));
+                    }
+                }
+            }
+            Action::SaveExport(program_id) => {
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                let Some(dest) = rfd::FileDialog::new().set_title("Choose where to export saves").pick_folder() else { return };
+                match save_transfer::export_saves(&manager.save_dir, &dest) {
+                    Ok(report) => {
+                        manager.status = Some(format!("Exported {} file(s) ({} B) to {}.", report.files_exported, report.total_bytes, report.destination.display()));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Export failed: {error}"));
+                    }
+                }
+            }
+            Action::SaveRestoreBackup(program_id, backup_path) => {
+                let is_playing = self.game.is_some();
+                let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+                match save_transfer::restore_backup(&backup_path, &manager.save_dir, is_playing) {
+                    Ok(report) => {
+                        manager.status = Some(format!("Restored {} file(s) ({} B).", report.files_restored, report.total_bytes));
+                    }
+                    Err(error) => {
+                        manager.status = Some(format!("Restore failed: {error}"));
+                    }
+                }
+            }
             Action::Mods(wanted) => {
                 let Some(data_dir) = &self.data_dir else {
                     self.menus.message = Some("Mods need a data folder.".to_owned());
@@ -3147,6 +3311,53 @@ impl App {
                     match std::fs::create_dir_all(&folder) {
                         Ok(()) => show_folder(&folder),
                         Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
+                    }
+                }
+            }
+            Action::ImportModPickZip(wanted) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Choose a Mod ZIP archive")
+                    .add_filter("ZIP archives", &["zip"])
+                    .pick_file();
+                if let Some(path) = picked {
+                    self.preview_mod_import(&wanted, &path);
+                }
+            }
+            Action::ImportModPickFolder(wanted) => {
+                if let Some(path) = rfd::FileDialog::new().set_title("Choose a Mod folder").pick_folder() {
+                    self.preview_mod_import(&wanted, &path);
+                }
+            }
+            Action::ConfirmModImport(wanted, preview, choice) => {
+                let Some(data_dir) = self.data_dir.clone() else {
+                    self.menus.message = Some("Mods need a data folder.".to_owned());
+                    return;
+                };
+                match mod_import::install_mod(&preview, &choice, &data_dir, wanted.program_id) {
+                    Ok(report) => {
+                        self.act(Action::Mods(wanted.clone()), event_loop);
+                        let modded = zakuro_core::mods::present(&data_dir, wanted.program_id);
+                        for game in self.library.games.iter_mut().filter(|game| game.program_id == wanted.program_id) {
+                            game.modded = modded;
+                        }
+                        if report.reload_textures {
+                            if let Some(game) = &mut self.game {
+                                if game.system.title.as_ref().map(|t| t.program_id()) == Some(wanted.program_id)
+                                    && game.system.config.texture_packs
+                                {
+                                    let dirs = zakuro_core::mods::texture_packs(&data_dir, wanted.program_id);
+                                    let pack = zakuro_gpu::pack::Pack::stack(&dirs).map(std::sync::Arc::new);
+                                    if game.system.gpu.set_texture_pack(pack) {
+                                        self.menus.toast = Some((format!("Imported {} — texture pack reloaded", report.mod_name), Instant::now()));
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        self.menus.toast = Some((format!("Imported {}", report.mod_name), Instant::now()));
+                    }
+                    Err(error) => {
+                        self.menus.message = Some(format!("Could not import Mod: {error}"));
                     }
                 }
             }
@@ -3322,6 +3533,7 @@ impl App {
         self.library.poll();
         self.adopt_dump();
         self.poll_jobs();
+        self.poll_update_check();
         self.watch_textures();
         self.poll_gamepads();
         self.update_prompts();
@@ -3334,8 +3546,13 @@ impl App {
 
         // a game waiting on its keyboard waits for the user, not running
         let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
+        let multiplayer = self.in_multiplayer();
+        if multiplayer {
+            self.paused = false;
+            self.fast_forward_key = false;
+        }
         let playing =
-            self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
+            self.game.is_some() && !(self.paused && !multiplayer) && (!self.menus.over_game() || multiplayer) && !typing;
         // Tab or a controller's right trigger, or the right stick's click
         // while ZR has the trigger, whichever no binding is on
         let free = |button: gamepad::Button| match self.keyboard.acting() {
@@ -3344,7 +3561,7 @@ impl App {
         };
         let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
-        let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
+        let fast = playing && !multiplayer && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
             // the output waits out fast forward instead of running dry
             if let Some(audio) = &self.audio {
@@ -3755,7 +3972,118 @@ impl App {
         let Some(game) = &mut self.game else { return };
         game.system.room = self.room.as_ref().map(|room| room.link());
         if let Some(room) = &self.room {
+            self.paused = false;
+            self.fast_forward_key = false;
             room.playing(&game.name);
+        }
+    }
+
+    fn in_multiplayer(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.system.session_state().is_multiplayer())
+    }
+
+    fn refresh_voice_packs(&mut self) {
+        let Some(data_dir) = &self.data_dir else {
+            self.menus.voice_packs.clear();
+            self.menus.voice_pack_note = None;
+            self.menus.voice_pack_restart = false;
+            return;
+        };
+        self.menus.voice_packs = voice_pack::list_packs(data_dir);
+        let program_id = self.program_id().or(self.menus.setup.program_id);
+        self.menus.voice_pack_note = program_id.and_then(|id| {
+            let resolved = voice_pack::resolve_overlay(data_dir, id, &self.settings.voice_pack);
+            if !resolved.mod_conflicts.is_empty() {
+                Some(format!("{} voice file(s) overlap enabled Mods.", resolved.mod_conflicts.len()))
+            } else {
+                resolved.note
+            }
+        });
+        self.menus.voice_pack_restart = voice_pack::selection_change_requires_restart(
+            &self.active.voice_pack,
+            &self.settings.voice_pack,
+            self.game.is_some(),
+        );
+    }
+
+    fn install_voice_pack_from(&mut self, source: &Path) {
+        let Some(data_dir) = self.data_dir.clone() else {
+            self.menus.message = Some("Voice packs need a data folder.".to_owned());
+            return;
+        };
+        if let Err(error) = voice_pack::inspect_archive(source) {
+            self.menus.message = Some(format!("Could not read voice pack: {error}"));
+            return;
+        }
+        let name = voice_pack::suggest_pack_name(source);
+        match voice_pack::install_pack(source, &data_dir, &name, true) {
+            Ok(info) => {
+                self.settings.voice_pack = voice_pack::VoiceSelection::Pack(info.name.clone());
+                self.save_settings();
+                self.refresh_voice_packs();
+                self.menus.toast = Some((format!("Installed voice pack {}", info.name), Instant::now()));
+            }
+            Err(error) => {
+                self.menus.message = Some(format!("Could not install voice pack: {error}"));
+            }
+        }
+    }
+
+    fn load_zip_save_entries(&self, zip_path: &Path) -> Result<Vec<save_transfer::SaveEntryData>, String> {
+        let limits = archive::ExtractLimits::default();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let staging = std::env::temp_dir().join(format!("uprisinghack-save-zip-{}-{nonce}", std::process::id()));
+        archive::extract_to(zip_path, &staging, &limits).map_err(|e| e.to_string())?;
+        let mut entries = Vec::new();
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<save_transfer::SaveEntryData>) -> std::io::Result<()> {
+            for item in std::fs::read_dir(dir)? {
+                let item = item?;
+                let path = item.path();
+                if item.file_type()?.is_dir() {
+                    walk(root, &path, out)?;
+                } else if item.file_type()?.is_file() {
+                    let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                    out.push(save_transfer::SaveEntryData { relative_path: rel, data: std::fs::read(&path)? });
+                }
+            }
+            Ok(())
+        }
+        let res = walk(&staging, &staging, &mut entries);
+        let _ = std::fs::remove_dir_all(&staging);
+        res.map_err(|e| e.to_string())?;
+        Ok(entries)
+    }
+
+    fn poll_update_check(&mut self) {
+        let Some(rx) = &self.update_check else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.update_check = None;
+        self.menus.update_checking = false;
+        self.menus.update_can_rollback = updater::InstallPaths::for_current_exe(self.data_dir.clone())
+            .is_ok_and(|paths| paths.backup_executable().is_file());
+        match result {
+            Ok(updater::UpdateCheck::UpToDate { current, .. }) => {
+                self.menus.update_status = Some(format!("UprisingHack {current} is up to date."));
+                self.menus.update_notes = None;
+            }
+            Ok(updater::UpdateCheck::Available { release, .. }) => {
+                self.menus.update_status = Some(format!(
+                    "Update available: {} (download at {}; automatic replacement awaits signed releases).",
+                    release.tag, release.html_url
+                ));
+                self.menus.update_notes = Some(release.notes);
+            }
+            Ok(updater::UpdateCheck::UnsupportedPlatform { release, target, .. }) => {
+                self.menus.update_status = Some(format!("Release {} has no asset for {}.", release.tag, target.package_id()));
+                self.menus.update_notes = None;
+            }
+            Err(error) => {
+                self.menus.update_status = Some(format!("Could not check for updates: {error}"));
+                self.menus.update_notes = None;
+            }
         }
     }
 
@@ -3858,8 +4186,47 @@ impl App {
         Some(self.data_dir.as_ref()?.join("states").join(format!("{program_id:016X}")).join(format!("{slot}.state")))
     }
 
+    /// inspects a local Mod folder or ZIP and opens the inline preview inside the Mod List
+    fn preview_mod_import(&mut self, wanted: &recompile::Wanted, source: &Path) {
+        let Some(data_dir) = &self.data_dir else {
+            self.menus.message = Some("Mods need a data folder.".to_owned());
+            return;
+        };
+        match mod_import::preview_import(source, data_dir, wanted.program_id) {
+            Ok(preview) => {
+                if let Some(list) = self.menus.mod_list.as_mut().filter(|list| list.wanted.program_id == wanted.program_id) {
+                    list.pending_import = Some(menus::PendingModImport::new(preview));
+                }
+            }
+            Err(error) => {
+                self.menus.message = Some(format!("Could not read Mod: {error}"));
+            }
+        }
+    }
+
+    /// previews a save import inside the open Manage saves Frontend Menu window
+    fn preview_save_import(&mut self, program_id: u64, source: save_transfer::SaveSource) {
+        let Some(manager) = self.menus.save_manager.as_mut().filter(|m| m.program_id == program_id) else { return };
+        match save_transfer::preview_import(&source, &manager.save_dir) {
+            Ok(preview) => {
+                manager.pending_source = Some(source);
+                manager.pending_preview = Some(preview);
+                manager.status = None;
+            }
+            Err(error) => {
+                manager.pending_source = None;
+                manager.pending_preview = None;
+                manager.status = Some(format!("Could not preview saves: {error}"));
+            }
+        }
+    }
+
     /// saves the running game's state to the slot chosen
     fn save_state(&mut self) {
+        if self.in_multiplayer() {
+            self.menus.toast = Some(("Save states are disabled in multiplayer.".into(), Instant::now()));
+            return;
+        }
         let slot = self.menus.slot;
         let Some(path) = self.state_path(slot) else { return };
         let Some(game) = &mut self.game else { return };
@@ -3880,10 +4247,18 @@ impl App {
         }
         // the time it took isn't the game's to make up
         self.next_frame = Instant::now();
+        self.next_host = self.next_frame;
+        self.last_vblank = self.next_frame;
+        self.variable_carry = 0.0;
+        self.repeats_left = 0;
     }
 
     /// loads the running game's state from the slot chosen
     fn load_state(&mut self) {
+        if self.in_multiplayer() {
+            self.menus.toast = Some(("Save states are disabled in multiplayer.".into(), Instant::now()));
+            return;
+        }
         let slot = self.menus.slot;
         let Some(path) = self.state_path(slot) else { return };
         let Some(game) = &mut self.game else { return };
@@ -3915,6 +4290,10 @@ impl App {
             Err(error) => self.menus.message = Some(error),
         }
         self.next_frame = Instant::now();
+        self.next_host = self.next_frame;
+        self.last_vblank = self.next_frame;
+        self.variable_carry = 0.0;
+        self.repeats_left = 0;
     }
 
     /// the file of the running game's cheats
@@ -3934,6 +4313,9 @@ impl App {
     /// the menus, and the actions they asked for, done
     fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
         self.poll_move_data();
+        if self.menus.settings_open || self.menus.menu_open {
+            self.refresh_voice_packs();
+        }
         // while the mouse aims the pointer stays hidden; the overlay would
         // otherwise show it again whenever it sets its own cursor
         let idol_icon = if self.aim_captured { Some(egui::CursorIcon::None) } else { self.idol_pointer_look() };
@@ -4067,6 +4449,7 @@ impl App {
             actions.extend(menus.settings(ui.ctx(), settings, own, frame_rate_display_hz));
             actions.extend(menus.game_settings(ui.ctx(), settings));
             actions.extend(menus.mod_list(ui.ctx()));
+            actions.extend(menus.save_manager(ui.ctx(), game.is_some()));
             if menus.multiplayer_open {
                 actions.extend(menus.multiplayer(ui.ctx(), settings, room.as_ref()));
             }
@@ -4841,6 +5224,10 @@ mod tests {
             let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
         });
+        // and Together (Screen 34), added since the index-keyed snapshot
+        let together = zakuro_core::aim_mouse::scripted_screen_named("Together").expect("Together");
+        let together_layers = scripted.overrides.iter().filter(|&&(screen, _, _)| screen == together).count();
+        assert!(together_layers > 0, "Together has committed layout rules");
         // and Armory Gear's Powers art, once left to its hidden Details card
         let gear = zakuro_core::aim_mouse::scripted_screen_named("Armory — Gear").expect("Armory Gear");
         let powers = ["MenEquipUp0002:NN_U0000+NN_U0001", "MenEquipUp0002"].map(|key| {
@@ -4848,11 +5235,11 @@ mod tests {
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (gear, part)), "{key} is placed");
             assert!(!scripted.hidden.contains(&(gear, part)), "{key} shows");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len());
+        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)));
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
-        let mut orders = scripted.orders.clone();
+        let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
             .map(|order| {
                 let mut parts: Vec<_> = order.parts.iter().filter_map(|&p| shift(order.screen, p)).collect();

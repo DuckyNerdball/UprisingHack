@@ -274,6 +274,16 @@ impl Menus {
                                         {
                                             actions.push(Action::ExportAndroid);
                                         }
+                                        if let Some(wanted) = &wanted {
+                                            ui.label(RichText::new("·").color(SOFT));
+                                            if ui
+                                                .link("Manage saves…")
+                                                .on_hover_text("Preview, import, export, or restore saves for this game.")
+                                                .clicked()
+                                            {
+                                                actions.push(Action::ManageSaves(wanted.program_id));
+                                            }
+                                        }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui
                                                 .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
