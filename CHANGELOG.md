@@ -40,7 +40,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
-- When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close.
+- When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
 - The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 - Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
 - **Faster recompiles**: Kid Icarus: Uprising now optimizes its hot functions at `-O1` and compiles the rest at `-O0` with parallel codegen, cutting a fresh recompile from about 6 minutes to under 4 on Windows (even in low-power mode).
