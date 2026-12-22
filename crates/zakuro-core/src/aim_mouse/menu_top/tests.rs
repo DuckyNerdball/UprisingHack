@@ -446,7 +446,12 @@
         assert_eq!(top_layer(layers, "MenEquipUp0001", "NN_U0000"), Some("Page title"));
         assert_eq!(top_layer(layers, "MenEquipUp0001", "NN_U00022"), Some("Weapon"));
         assert_eq!(top_layer(layers, "MenEquipUp0001", "powers"), None, "unowned nodes stay in the native Details card");
-        for part in 5..11 {
+        // The port hides Gear's Details card, so the grid outlining Powers
+        // brings up must not be left to it.
+        for (node, layer) in [("NN_U0000", "Powers title"), ("NN_U0001", "Powers title"), ("NN_U0003", "Powers grid"), ("ML_B0000", "Powers grid"), ("tabbase", "Powers grid")] {
+            assert_eq!(top_layer(layers, "MenEquipUp0002", node), Some(layer));
+        }
+        for part in 5..5 + layers.len() {
             for viewport in [false, true] {
                 let mut mouse = shown(14);
                 mouse.menu_top.active = Some((14, 0x14050000, 0, false));

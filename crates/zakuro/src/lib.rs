@@ -4841,7 +4841,14 @@ mod tests {
             let part = zakuro_core::aim_mouse::scripted_layer_keys(5).iter().position(|kept| *kept == key).expect("a Controls button");
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (5, part)), "{key} is placed");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len());
+        // and Armory Gear's Powers art, once left to its hidden Details card
+        let gear = zakuro_core::aim_mouse::scripted_screen_named("Armory — Gear").expect("Armory Gear");
+        let powers = ["MenEquipUp0002:NN_U0000+NN_U0001", "MenEquipUp0002"].map(|key| {
+            let part = zakuro_core::aim_mouse::scripted_layer_keys(gear).iter().position(|kept| *kept == key).expect("a Powers layer");
+            assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (gear, part)), "{key} is placed");
+            assert!(!scripted.hidden.contains(&(gear, part)), "{key} shows");
+        });
+        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)));
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
