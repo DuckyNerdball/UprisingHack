@@ -60,12 +60,10 @@ const LATE_NATIVE: [[f32; 4]; 10] = [
 ];
 /// an added title's box in the atlas
 const TITLE_HEIGHT: f32 = 17.0;
-/// the bottom-screen x a Row's left arrow takes a click from: from where
-/// the label's box ends to the value plate (the Row at x 26: arrow at
-/// x + 148, plate from x + 167)
-const LEFT_ARROW: std::ops::Range<i32> = 26 + 140..26 + 167;
-/// how many frames after a touch began its Row may still take it
-const TOUCH_FRAMES: u64 = 30;
+/// the bottom-screen x a Row's left arrow takes a click from: from after
+/// the longest title to the value plate (the Row's x is 27: the title ends
+/// by x + 148, the arrow is drawn from x + 151, the plate from x + 167)
+const LEFT_ARROW: std::ops::Range<i32> = 27 + 149..27 + 167;
 /// the widest box a title gets: a longer one the font narrows to it, so it
 /// ends before the arrow left of the Row's value
 const TITLE_WIDEST: f32 = 110.0;
@@ -569,8 +567,8 @@ pub(super) struct PauseSettings {
     around: [(bool, bool); VALUE_COUNT],
     /// the steps the player asked for, until the frontend takes them
     steps: Vec<(&'static str, RowStep)>,
-    /// where and on which frame the last touch on a Row began
-    touched: Option<(i32, u64)>,
+    /// the x of the last touch on a Row, for the ROW_APPLY it makes
+    touch_x: i32,
     /// the Row waiting for the frontend's new value, by its key
     waiting: Option<&'static str>,
     /// the titles whole in the atlas, each in its box in `places`
@@ -1289,10 +1287,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 .filter(|&slot| slot < VISIBLE && slot + first < count);
             if let Some(row) = row {
                 let index = row + first;
-                if began {
-                    let frame = system.frames;
-                    system.aim_mouse.as_mut().unwrap().pause_settings.touched = Some((x, frame));
-                }
+                system.aim_mouse.as_mut().unwrap().pause_settings.touch_x = x;
                 let opens_page = custom_row(system, owner, page, index)
                     .is_some_and(|(_, row)| matches!(row.action, Action::Open(_) | Action::NativePage(_)));
                 system.cpu.regs[4] = (index + 1) as u32;
@@ -1437,22 +1432,20 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                         }
                     }
                     Action::Step(key) => {
-                        let frame = system.frames;
                         let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-                        // a click on the left arrow steps back, one on the
-                        // value or the right arrow forward
-                        let touched = state.touched.take().filter(|&(_, at)| frame.saturating_sub(at) <= TOUCH_FRAMES);
                         let step = match r3 {
                             0 => Some(RowStep::Back),
                             1 => Some(RowStep::Forward),
-                            4 | 6 | 9 | u32::MAX => Some(match touched {
-                                Some((x, _)) if LEFT_ARROW.contains(&x) => RowStep::Back,
-                                Some((x, _)) if x >= LEFT_ARROW.end => RowStep::Forward,
-                                _ => RowStep::Around,
-                            }),
+                            4 | 6 | 9 => Some(RowStep::Around),
+                            // a touch, in the call that found its Row: the
+                            // left arrow steps back, the value and the right
+                            // arrow forward, the title around
+                            u32::MAX if LEFT_ARROW.contains(&state.touch_x) => Some(RowStep::Back),
+                            u32::MAX if state.touch_x >= LEFT_ARROW.end => Some(RowStep::Forward),
+                            u32::MAX => Some(RowStep::Around),
                             _ => None,
                         };
-                        system.aim_mouse.as_mut().unwrap().pause_settings.steps.extend(step.map(|step| (key, step)));
+                        state.steps.extend(step.map(|step| (key, step)));
                     }
                     Action::Open(_) | Action::NativePage(_) => return true,
                 }
@@ -2015,16 +2008,14 @@ mod tests {
     fn a_click_steps_the_way_of_the_arrow_it_lands_on() {
         let (mut system, owner) = page_system(Page::Aim);
         let key = "land_mouse_sensitivity";
-        for (x, expected) in [(LEFT_ARROW.start, RowStep::Back), (LEFT_ARROW.end, RowStep::Forward), (280, RowStep::Forward), (80, RowStep::Around)] {
-            let frame = system.frames;
-            system.aim_mouse.as_mut().unwrap().pause_settings.touched = Some((x, frame));
+        for (x, expected) in [(LEFT_ARROW.start - 1, RowStep::Around), (LEFT_ARROW.start, RowStep::Back), (LEFT_ARROW.end - 1, RowStep::Back), (LEFT_ARROW.end, RowStep::Forward), (280, RowStep::Forward), (80, RowStep::Around)] {
+            system.aim_mouse.as_mut().unwrap().pause_settings.touch_x = x;
             system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 2, u32::MAX]);
             assert!(apply(&mut system, ROW_APPLY));
             assert_eq!(system.aim_mouse.as_mut().unwrap().take_row_steps(), [(key, expected)], "x {x}");
         }
-        // a touch long gone leaves A as it was
-        system.aim_mouse.as_mut().unwrap().pause_settings.touched = Some((LEFT_ARROW.start, 0));
-        system.frames = TOUCH_FRAMES + 1;
+        // A goes around, wherever the last touch was
+        system.aim_mouse.as_mut().unwrap().pause_settings.touch_x = LEFT_ARROW.start;
         system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 2, 4]);
         assert!(apply(&mut system, ROW_APPLY));
         assert_eq!(system.aim_mouse.as_mut().unwrap().take_row_steps(), [(key, RowStep::Around)]);
