@@ -17,7 +17,6 @@ mod menu_top;
 mod pause_settings;
 mod generated_rows;
 mod hud_display;
-mod portrait_dim;
 mod idol_award;
 mod menu_memory;
 pub mod port_arena;
@@ -27,6 +26,7 @@ pub use generated_rows::RowSettings;
 pub use pause_settings::{RowStep, BINDING_ROWS, SETTING_ROWS};
 mod screen_transform;
 mod script_fades;
+mod top_dim;
 pub mod single_view;
 pub mod region;
 pub mod variable_step;
@@ -217,7 +217,7 @@ pub const PLACES: [u32; 203] = [
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
     hud_display::PLACES[8], hud_display::PLACES[9], hud_display::PLACES[10],
-    portrait_dim::BOXES,
+    top_dim::BOXES,
     idol_award::PLACES[0], idol_award::PLACES[1], idol_award::PLACES[2], idol_award::PLACES[3], idol_award::PLACES[4],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
@@ -1794,8 +1794,8 @@ pub struct AimMouse {
     /// the constant colour the mirrored call under way last drew with,
     /// faded, and what the game had set, see fade_constant.
     faded_constant: Option<(u32, u32)>,
-    /// how far the top screen's portraits are dimmed.
-    portrait_dim: portrait_dim::PortraitDim,
+    /// how far what the port adds to the top screen in a battle is dimmed.
+    top_dim: top_dim::TopDim,
     /// the frame the bottom pass last had the controls video's Quit to
     /// draw, see QUIT.
     quit_seen: Option<u64>,
@@ -1995,7 +1995,7 @@ impl Default for AimMouse {
             mirror_bottom: false,
             recorded: [None; MIRRORED.len()],
             faded_constant: None,
-            portrait_dim: Default::default(),
+            top_dim: Default::default(),
             quit_seen: None,
             extras_pass: 0,
             pause_on_top: false,
@@ -2860,7 +2860,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
     hud_display::apply(system, pc);
-    portrait_dim::apply(system, pc);
+    top_dim::apply(system, pc);
     idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
     weapon_rows::apply(system, pc);
@@ -2919,6 +2919,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                 }
             }
             shrink_hud(system);
+            top_dim::dim_narration(system);
         }
         RETICLE_DRAW => shrink_reticle(system),
         TOP_UI_AFTER_HUD => top_screen_extras(system),
@@ -3117,9 +3118,9 @@ impl AimMouse {
         self.dodge = dodge::Dodge::default();
     }
 
-    /// a state loaded: the portraits it shows are not dimmed yet.
-    pub(crate) fn reset_portraits_after_load(&mut self) {
-        self.portrait_dim = Default::default();
+    /// a state loaded: nothing it shows on the top screen is dimmed yet.
+    pub(crate) fn reset_top_dim_after_load(&mut self) {
+        self.top_dim = Default::default();
     }
 
     /// a state loaded: the lenses widened before are not known any more,
@@ -3655,9 +3656,11 @@ fn top_screen_extras(system: &mut System) {
         system.cpu.cpsr = back.cpsr;
         system.cpu.vfp.regs = back.vfp;
         put_back(system, &back.moved);
-        if matches!(back.drawing, Drawing::Mirrored(_)) {
-            if let Some(context) = context(system) {
+        if let Some(context) = context(system) {
+            if matches!(back.drawing, Drawing::Mirrored(_)) {
                 dirty_material(system, context);
+            }
+            if matches!(back.drawing, Drawing::Mirrored(_) | Drawing::Narration) {
                 if system.aim_mouse.as_mut().is_some_and(|aim_mouse| aim_mouse.faded_constant.take().is_some()) {
                     let flags = read_word(system, context + 0x50) | CONSTANT_CHANGED;
                     system.memory.write_bytes(context + 0x50, &flags.to_le_bytes());
@@ -4910,7 +4913,7 @@ fn context(system: &System) -> Option<u32> {
 /// starts drawing the portraits on the top screen, whether it did.
 fn start_portraits(system: &mut System) -> bool {
     if let Some(aim_mouse) = &mut system.aim_mouse {
-        aim_mouse.portrait_dim.start_pass();
+        aim_mouse.top_dim.start_pass();
     }
     // hidden (the Portraits Row), as on the bottom screen
     let scale = system.aim_mouse.as_ref()
@@ -5205,9 +5208,8 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
 }
 
 /// the corner of the top screen's own HUD a mirrored element's flush is in,
-/// which it fades with. Dialogue, its pictures and boss cards have none, as
-/// the game keeps them on through such a fade, nor has the pickup's box in
-/// the middle, which goes by itself, or Quit, which must stay to be clicked.
+/// which it fades with. The others have none beside them: `dimmed_mirrored`
+/// has those that dim by a box of their own.
 fn mirrored_corner(index: usize, caller: u32) -> Option<hud_display::HudCorner> {
     match index {
         CHAPTER_STRIP => Some(hud_display::HudCorner::Score),
@@ -5218,21 +5220,42 @@ fn mirrored_corner(index: usize, caller: u32) -> Option<hud_display::HudCorner> 
     }
 }
 
-/// fades a mirrored element's sprites as the game fades its own HUD element
-/// in that corner, on top of the fade they were drawn with.
+/// what of a mirrored element dims while someone is behind it, by its own
+/// box: the illustration and the pickup's box in the middle. The bosses'
+/// keep their own fades, and Quit must stay to be clicked.
+fn dimmed_mirrored(index: usize, caller: u32) -> Option<top_dim::Element> {
+    match index {
+        ILLUSTRATION => Some(top_dim::Element::Illustration),
+        PICKUP if caller != TOP_UI_AFTER_HUD => Some(top_dim::Element::Pickup),
+        _ => None,
+    }
+}
+
+/// fades a mirrored element's sprites, once placed, on top of the fade they
+/// were drawn with: as the game fades its own HUD element in that corner, or
+/// while someone is behind them.
 fn fade_mirrored(system: &mut System, index: usize) {
     let caller = region::usa(system, system.cpu.regs[14]);
+    if let Some(element) = dimmed_mirrored(index, caller) {
+        return top_dim::dim_flush(system, element);
+    }
     let Some(corner) = mirrored_corner(index, caller) else { return };
     let Some(context) = context(system) else { return };
     let alpha = hud_display::native_alpha(system, context, corner);
-    if alpha >= 1.0 {
+    fade_flush(system, alpha);
+}
+
+/// fades the sprites a flush is about to draw, wherever its material takes
+/// its alpha from (0x00CB19A4): the texture times the constant colour for
+/// 3, as the Powers' icons are drawn, a blend of the constant and the
+/// vertices for 4, else the vertices.
+fn fade_flush(system: &mut System, alpha: f32) {
+    // a constant faded for an earlier flush of the call is still put right
+    let faded = system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.faded_constant.is_some());
+    if alpha >= 1.0 && !faded {
         return;
     }
     let batch = system.cpu.regs[0];
-    // where the flush's material takes its alpha from (0x00CB19A4): the
-    // texture times the constant colour for 3, as the Powers' icons are
-    // drawn, a blend of the constant and the vertices for 4, else the
-    // vertices.
     let selector = read_word(system, batch + ALPHA_SELECTOR) & 0x3F;
     if selector != 3 {
         if let Some((at, mut quads)) = flushed_quads(system) {
@@ -5505,7 +5528,7 @@ fn place_pause_top(system: &mut System, widen: f32) -> bool {
 /// HUD the game does not dim.
 fn place_portraits(system: &mut System, widen: f32) {
     let versus = context(system).is_some_and(|context| read_word(system, context + hud_display::VERSUS_HUD) & 1 != 0);
-    let mut dim = system.aim_mouse.as_ref().map(|aim_mouse| aim_mouse.portrait_dim).unwrap_or_default();
+    let mut dim = system.aim_mouse.as_ref().map(|aim_mouse| aim_mouse.top_dim).unwrap_or_default();
     let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.portrait_scale);
     let top = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
     let Some((at, mut quads)) = flushed_quads(system) else { return };
@@ -5523,14 +5546,15 @@ fn place_portraits(system: &mut System, widen: f32) {
             set(&mut quads, corner + 4, y);
         }
         let placed = &mut quads[quad..quad + 0x60];
-        dim.placed(side, placed);
+        let element = [top_dim::Element::LeftPortrait, top_dim::Element::RightPortrait][side];
+        dim.placed(element, placed);
         if !versus {
-            hud_display::fade(placed, dim.alpha(side));
+            hud_display::fade(placed, dim.alpha(element));
         }
     }
     system.memory.write_bytes(at, &quads);
     if let Some(aim_mouse) = &mut system.aim_mouse {
-        aim_mouse.portrait_dim = dim;
+        aim_mouse.top_dim = dim;
     }
 }
 
@@ -5870,10 +5894,16 @@ mod tests {
         use hud_display::HudCorner::{Health, Score};
         let corners = |caller| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|index| mirrored_corner(index, caller));
         let elsewhere = [Some(Score), Some(Health), Some(Health), None, None, None, None, None, None];
-        assert_eq!(corners(0x009E_A550), elsewhere, "the pickup's box, dialogue, bosses and Quit stay");
+        assert_eq!(corners(0x009E_A550), elsewhere, "the pickup's box, dialogue, bosses and Quit have no corner");
         let mut held = elsewhere;
         held[PICKUP] = Some(Health);
         assert_eq!(corners(TOP_UI_AFTER_HUD), held, "the item held goes with the health bar");
+        let dimmed = |caller| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|index| dimmed_mirrored(index, caller));
+        use top_dim::Element::{Illustration, Pickup};
+        let mut own = [None, None, None, Some(Illustration), None, None, None, Some(Pickup), None];
+        assert_eq!(dimmed(0x009E_A550), own);
+        own[PICKUP] = None;
+        assert_eq!(dimmed(TOP_UI_AFTER_HUD), own, "the item held has the health bar's fade alone");
         assert_eq!(MIRRORED[CHAPTER_STRIP].site, 0x00A1_81CC);
         assert_eq!(MIRRORED[POWERS_LIST].site, 0x00A1_8400);
         assert_eq!(MIRRORED[SPECIAL_ORB].site, 0x00A1_8430);

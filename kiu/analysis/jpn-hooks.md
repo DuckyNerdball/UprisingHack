@@ -497,7 +497,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00A30D00 | 0x00A30DEC | 17/17 | in | code | UI_COMMANDS | `crates/zakuro-core/src/aim_mouse.rs:1467` |
 | 0x00A3115C | 0x00A31248 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1498` (+1) |
 | 0x00A31530 | 0x00A3161C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:29` |
-| 0x00A3250C | 0x00A325F8 | 17/17 | in | code | BOXES | `crates/zakuro-core/src/aim_mouse/portrait_dim.rs:18` |
+| 0x00A3250C | 0x00A325F8 | 17/17 | in | code | BOXES | `crates/zakuro-core/src/aim_mouse/top_dim.rs:18` |
 | 0x00A35638 | 0x00A35724 | 17/17 | in | test | TEXT_LOOP | `crates/zakuro-core/src/aim_mouse.rs:4901` |
 | 0x00A35684 | 0x00A35770 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/single_view.rs:57` |
 | 0x00A35750 | 0x00A3583C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:971` |
