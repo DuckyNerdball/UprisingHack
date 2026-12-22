@@ -25,6 +25,11 @@
 //! (`CMDLIST_SIZE`) allocate natively inside KIU's own heap without stand-in
 //! pointer swapping. See `kiu/analysis/FINDINGS.md` for the code anchors.
 //!
+//! The game reads the same size once more, to decide whether a library applet
+//! (the software keyboard, the Mii picker, the error screens) fits beside it:
+//! it allows them only up to 80 MiB. Zakuro runs them outside the guest's
+//! memory, so `APPLETS_ALLOWED` keeps them allowed on expanded boots.
+//!
 //! When loading a legacy 64 MiB save state (or booting with
 //! `ZAKURO_KIU_HEAP=native`), `expanded_heap(system)` returns `false` and
 //! `PortArena` manages all port allocations in `MemoryRegion::System` through
@@ -57,8 +62,17 @@ pub(super) const CMDLIST_SIZE: u32 = 0x0010_18EC;
 /// Anchor recorded in `kiu/analysis/FINDINGS.md`.
 pub(super) const SET_QUOTA: u32 = 0x0046_3634;
 
+/// The main loop's first read of the applet manager's `allowed` byte
+/// (`r5 = manager`), once a frame. Stopping here rather than at the startup
+/// check also repairs save states made while the byte was wrong.
+/// Anchor recorded in `kiu/analysis/FINDINGS.md`.
+pub(super) const APPLETS_ALLOWED: u32 = 0x0010_3968;
+
+/// Whether the applet manager may start library applets, a byte in it.
+const MANAGER_ALLOWED: u32 = 1;
+
 /// Hook sites owned by `port_arena`, for `aim_mouse::PLACES`.
-pub(super) const PLACES: [u32; 3] = [CREATE_PARTITION, CMDLIST_SIZE, SET_QUOTA];
+pub(super) const PLACES: [u32; 4] = [CREATE_PARTITION, CMDLIST_SIZE, SET_QUOTA, APPLETS_ALLOWED];
 
 /// Extra capacity added to KIU `MemoryCenter` partitions on expanded-heap boots.
 const PARTITION_BONUSES: [(&str, u32); 3] = [
@@ -177,6 +191,14 @@ pub(super) fn apply(system: &mut System, pc: u32) {
                         "expanded KIU policy quota {name}: {orig:#X} -> {scaled:#X} (+{} MiB)",
                         bonus >> 20
                     );
+                }
+            }
+        }
+        APPLETS_ALLOWED => {
+            if expanded_heap(system) {
+                let allowed = system.cpu.regs[5].wrapping_add(MANAGER_ALLOWED);
+                if system.memory.is_writable(allowed, 1) {
+                    system.memory.write_bytes(allowed, &[1]);
                 }
             }
         }
@@ -323,6 +345,26 @@ mod tests {
         let extra_app = KIU_APP_BYTES - NATIVE_APP_BYTES;
         let total_bonus: u32 = PARTITION_BONUSES.iter().map(|&(_, b)| b).sum();
         assert!(total_bonus + (16 << 20) <= extra_app, "leave >=16 MiB linear headroom");
+    }
+
+    #[test]
+    fn library_applets_stay_allowed_on_an_expanded_heap() {
+        const MANAGER: u32 = 0x0800_0000;
+        for (app_bytes, allowed) in [(KIU_APP_BYTES, 1), (NATIVE_APP_BYTES, 0)] {
+            let mut system = System::new(crate::Config::default());
+            system.memory = crate::memory::Memory::new_with_regions(app_bytes, KIU_SYS_BYTES, KIU_BASE_BYTES);
+            let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).expect("a page");
+            system.memory.map(MANAGER, block.addr, 0x1000, Permission::RW, MemoryState::Private);
+            system.memory.write_bytes(MANAGER, &[1, 0, 5, 2]);
+            system.cpu.regs[5] = MANAGER;
+
+            apply(&mut system, APPLETS_ALLOWED);
+
+            // only the byte itself, and the native heap keeps the game's own answer
+            let mut manager = [0; 4];
+            system.memory.read_bytes(MANAGER, &mut manager);
+            assert_eq!(manager, [1, allowed, 5, 2]);
+        }
     }
 
     #[test]

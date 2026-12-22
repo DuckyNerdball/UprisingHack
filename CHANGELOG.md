@@ -61,6 +61,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Fixed
 
 - Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none. (#158)
+- The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug. (#160)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Together now follows mouse hover on Far Away, Nearby, Gear and Back. Moving across one button no longer selects its neighbors.

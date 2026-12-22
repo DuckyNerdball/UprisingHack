@@ -3534,6 +3534,19 @@ Old3DS `kernel_version = 0x220`, linear base `0x1400_0000`). At startup:
 - `0x0010_18E8`: `mov r5, #0x4B000` (`E3A05A4B`), stored to `[sp, #0x34]` at
   `0x0010_18F8` as the startup GPU command-list buffer size. Stopping at
   `0x0010_18EC` (EUR `+28`, JPN `-36`) sets `r5 = 0x20_0000` (2 MiB).
+- `FUN_00102c50(manager)`: the only other reader of `app_bytes`, once at
+  startup. It sets the applet manager's byte `+1` when the size is at most
+  `0x500_0000` (80 MiB), so 112 MiB turned library applets off.
+
+The applet manager is a static at `0x00D6_389C` (instance `FUN_00155284`,
+pointer `0x00D6_3894`): `+0` checked, `+1` applets allowed, `+2` the applet
+asked for, `+3` the last one that ran. Byte `+1` gates nothing but applets:
+the software keyboard (`FUN_001eb7f0`, its result `FUN_001eca40`), the Mii
+picker (`FUN_001eb6a4`), the two error screens (`FUN_00919d24`,
+`FUN_00919da4`, their results `FUN_00b49968`, `FUN_00b499a0`), and the main
+loop's launch of a requested one (`0x0010_3968`, `0x0010_39A8`; EUR `+28`,
+JPN `-36`). The port stops at `0x0010_3968` (`r5` = manager) and sets the
+byte on expanded boots.
 
 Booting KIU with 128 MiB FCRAM redistributed as 112 MiB Application / 8 MiB
 System / 8 MiB Base keeps all three regions (including `Base` / `SharedFont` at
