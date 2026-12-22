@@ -2826,7 +2826,7 @@ impl App {
                             }
                         });
                         match swapped {
-                            Ok(()) => self.menus.message = Some(format!("{name} is recompiled, and it runs on the new code now.")),
+                            Ok(()) => self.menus.toast = Some(("Recompiled, now running the new code".to_owned(), Instant::now())),
                             Err(error) => {
                                 log::warn!("could not switch {name} to its new code, {error}");
                                 self.menus.message = Some(format!("{name} is recompiled. Reset it from the menu, Esc, to run it on the new code."));
