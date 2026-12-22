@@ -30,8 +30,15 @@ Armory — Gear | Off-screen: MenEquipUp0002:NN_U0000+NN_U0001 at 320–853 wide
 Armory — Powers | Off-screen: MenEquipUp0202 at 828–853 wide
 Armory — Powers | Off-screen: MenEquipUp0210:ML_B0000 at 828–853 wide
 Armory — Powers | Off-screen: MenEquipUp0210:NN_U0000 at 828–853 wide
+Armory — Powers | Off-screen: MenEquipUp0210:NN_U0000@power-grid at 828–853 wide
 Armory — Powers | Off-screen: MenEquipUp0210:Wbase at 828–853 wide
+Armory — Powers | Off-screen: MenEquipUp0211 at 828–853 wide
 Armory — Powers | Off-screen: details-card at 828–853 wide
+Armory — Powers | Off-screen: words:power-description at 828–853 wide
+Armory — Powers | Off-screen: words:power-level at 828–853 wide
+Armory — Powers | Off-screen: words:power-name at 828–853 wide
+Armory — Powers | Off-screen: words:power-uses at 828–853 wide
+Armory — Powers | Off-screen: words:rotate-hint at 828–853 wide
 Armory — Powers | Overlap: MenEquipBt0203, MenEquipBt0205 at 320–853 wide
 Armory — Powers | Overlap: MenEquipBt0203, MenEquipBt0211 at 320–853 wide
 Armory — Powers | Overlap: MenEquipBt0211, MenEquipBt0205 at 320–853 wide
@@ -126,7 +133,16 @@ Controls | Overlap: MenOptionControlBt0020, MenOptionControlBt0021 at 320–477 
 Fiend's Cauldron | Overlap: moveout, rest at 362–853 wide
 File Select | Off-screen: NN_U0007 at 320–853 wide
 I'm Finished! | Off-screen: MenContinueUp0001 at 320–853 wide
+I'm Finished! | Off-screen: MenContinueUp0001:heart+heartFukuro at 320–853 wide
+I'm Finished! | Off-screen: MenContinueUp0001:sen at 320–853 wide
+I'm Finished! | Off-screen: MenContinueUp0001:takaraBox at 320–853 wide
 I'm Finished! | Off-screen: details-card at 320–853 wide
+I'm Finished! | Off-screen: words:hearts-label at 320–853 wide
+I'm Finished! | Off-screen: words:hearts-number at 320–853 wide
+I'm Finished! | Off-screen: words:loot-label at 320–853 wide
+I'm Finished! | Off-screen: words:loot-number at 320–853 wide
+I'm Finished! | Off-screen: words:score-label at 320–853 wide
+I'm Finished! | Off-screen: words:score-number at 320–853 wide
 I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
 I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:kama_heart+heart_base+lostheart_base at 320–853 wide
 I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, PtcCmnMenuKamaMizu at 320–853 wide
@@ -167,8 +183,12 @@ Pause | Overlap: row5, row6 at 320–853 wide
 Practice Range | Off-screen: MenTrymissionBt0003 at 320–853 wide
 Practice Range | Off-screen: hint at 320–853 wide
 Records | Off-screen: MenCollectionTopUp0003 at 320–853 wide
+Records | Off-screen: MenCollectionTopUp0003:mesh1 at 320–853 wide
 Records | Off-screen: MenCollectionTopUp0004 at 320–853 wide
 Records | Off-screen: MenCollectionTopUp0005 at 320–853 wide
+Records | Off-screen: MenCollectionTopUp0005:mesh3 at 320–853 wide
+Records | Off-screen: MenCollectionTopUp0005:mesh4 at 320–853 wide
+Records | Off-screen: MenCollectionTopUp0005:mesh5 at 320–853 wide
 Records | Off-screen: details-card at 320–853 wide
 Solo Hub | Off-screen: MenSgHomeBt0005 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0002 at 320–853 wide
@@ -176,6 +196,7 @@ Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0006 at 320–389 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0002 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0005 at 320–365 wide
 Treasure Hunt | Off-screen: hint at 320–853 wide
+Treasure Hunt | Off-screen: words:reward-kind at 320–853 wide
 Vault | Overlap: MenCollectionTopBt0002, MenCollectionTopBt0007 at 320–416 wide
 Vault | Overlap: MenCollectionTopBt0003, MenCollectionTopBt0009 at 320–394 wide
 Vault | Overlap: MenCollectionTopBt0005, MenCollectionTopBt0001 at 320–454 wide

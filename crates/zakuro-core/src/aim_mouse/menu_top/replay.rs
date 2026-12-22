@@ -1469,6 +1469,10 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         let mut drew = false;
         let probe = if part.backdrop { PROBE.lock().unwrap().clone() } else { None };
         let layers = read_word(system, scene + SCENE_LAYERS);
+        // The game shows one Control's picture at a time: a layer whose menu
+        // models are all away has nothing to replay.
+        let owners: Vec<&str> = top_layers(index).iter().filter(|&&(layer, ..)| node_layer && labels.contains(&layer)).map(|&(_, owner, _)| owner).collect();
+        let mut away = !owners.is_empty() && owners.iter().all(|owner| owner.starts_with("Men") || owner.starts_with("Ptc"));
         for layer in 0..16 {
             let list = read_word(system, layers + layer * LAYER_SIZE + 4);
             let (start, end) = (read_word(system, list + 0x18), read_word(system, list + 0x1C));
@@ -1477,6 +1481,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
             for at in (start..end).step_by(4) {
                 let model = read_word(system, at);
                 let name = model_name(system, model);
+                away &= !owners.iter().any(|owner| owner.strip_suffix('*').map_or(*owner == name, |prefix| name.starts_with(prefix)));
                 let selected = part.model.is_some_and(|layer| layer == name);
                 // A model that is its own top part (the heart counter) is
                 // never also in the Details card.
@@ -1504,7 +1509,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
             }
         }
         // Pieces of a picture the game is not showing need no replay.
-        if !drew && node_layer && split_from(index, part.model).is_some() {
+        if away || !drew && node_layer && split_from(index, part.model).is_some() {
             put_back(system, &moved);
             return draw_part(system, top, batch_end);
         }

@@ -1,3 +1,5 @@
+splits = 2
+
 [[screens]]
 screen = "File Select"
 
@@ -430,8 +432,13 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionTopUp0001",
+    "MenOptionTopUp0002",
+    "MenOptionTopUp0003",
+    "MenOptionTopUp0004",
     "top-screen",
     "hint",
     "MenOptionTopBt0002",
@@ -531,8 +538,14 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionOtherUp0001",
+    "MenOptionOtherUp0002",
+    "MenOptionOtherUp0003",
+    "MenOptionOtherUp0004",
+    "MenOptionOtherUp0005",
     "top-screen",
     "hint",
     "MenOptionOtherBt9999",
@@ -639,14 +652,56 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenOptionTopUp0000:PN_U00035"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionOtherUp0003"
+visible = false
+
 [[screens]]
 screen = "Controls"
 order = [
     "MenOptionControlUp0000:NN_U1000",
     "MenOptionControlUp0000:NN_U0100",
     "MenOptionControlUp0000",
+    "MenOptionControlUp0000:PN_U0003",
+    "MenOptionControlUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionControlUp0000:NN_U0005",
     "MenOptionControlUp0001",
+    "MenOptionControlUp0002",
+    "MenOptionControlUp0003",
+    "MenOptionControlUp0004",
+    "MenOptionControlUp0005",
+    "MenOptionControlUp0006",
+    "MenOptionControlUp0007",
+    "MenOptionControlUp0008",
+    "MenOptionControlUp0009",
     "top-screen",
     "hint",
     "MenOptionControlBt0001",
@@ -1435,6 +1490,10 @@ size = [
     148.8,
 ]
 scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0003"
+visible = false
 
 [[screens.navigation]]
 from = "MenEquipBt0001"
@@ -3505,7 +3564,7 @@ size = [
 
 [[screens.layers]]
 key = "MenAltermixUp0000:NN_U0006"
-role = "Information"
+role = "Decoration"
 anchor = "top-left"
 offset = [
     0.0,
@@ -3541,7 +3600,7 @@ size = [
 
 [[screens.layers]]
 key = "MenAltermixUp0000:NN_U0007"
-role = "Information"
+role = "Decoration"
 anchor = "top-left"
 offset = [
     0.0,
@@ -4638,7 +4697,7 @@ size = [
 
 [[screens.layers]]
 key = "MenEquipUp0211"
-role = "Information"
+role = "Decoration"
 anchor = "middle-left"
 offset = [
     0.0,
@@ -6004,7 +6063,7 @@ size = [
 
 [[screens.layers]]
 key = "MenEquipUp0003"
-role = "Information"
+role = "Decoration"
 anchor = "top-left"
 offset = [
     0.0,
@@ -6466,6 +6525,13 @@ order = [
     "MenCollectionTopUp0000:back_00",
     "MenCollectionTopUp0000",
     "MenCollectionTopUp0001",
+    "MenCollectionTopUp0002",
+    "MenCollectionTopUp0003",
+    "MenCollectionTopUp0004",
+    "MenCollectionTopUp0007",
+    "MenCollectionTopUp0008",
+    "MenCollectionTopUp0009",
+    "MenCollectionTopUp0010",
     "top-screen",
     "MenCollectionTopUp0005",
     "hint",

@@ -417,6 +417,7 @@ pub(super) fn part_role(screen: usize, index: usize, part: &Part) -> Role {
         if label == "MenCmnUpHeart0000" { return Role::Information; }
         if super::screen_transform::HINT_BACKING.contains(&label) { return Role::Hint; }
         if hint_word(screen, Some(label)) { return Role::Hint; }
+        if word_layer(screen, Some(label)) { return Role::Information; }
         // a piece is placed as the layer it was split from is
         let label = split_from(screen, Some(label)).filter(|parent| !parent.is_empty()).unwrap_or(label);
         return role_named(label, Role::Decoration);
@@ -790,7 +791,7 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
     let column = |left: Edge, right: Edge, top: f32, size: [f32; 2]| Room { left, top: Edge { share: 0.0, px: top }, right, bottom: Edge { share: 1.0, px: -margin }, size };
     let role = |index: usize, part: &Part| match part_role(screen, index, part) {
         // only the paper is drawn at the back
-        Role::Background if part.model != Some("Paper background") => Role::Decoration,
+        Role::Background if !armory_paper(screen, part) => Role::Decoration,
         role => role,
     };
     let mut rules = Vec::new();
@@ -824,7 +825,7 @@ pub(super) fn armory_part_rules(screen: usize, weapon: Option<[f32; 4]>, parts: 
             let anchor = Anchor { h: Horizontal::Left, v: Vertical::Bottom };
             LayerRule::new(role(index, part), anchor, [0.0; 2], [w * 0.6, h * 0.6], ScaleMode::FitBoth, true)
                 .in_room(Room { size: room.size.map(|size| size * 0.6), ..room })
-        } else if part.model == Some("Paper background") {
+        } else if armory_paper(screen, part) {
             let span = Anchor { h: Horizontal::Span, v: Vertical::Span };
             LayerRule::new(Role::Background, span, [0.0; 2], [400.0, 240.0], ScaleMode::Fit, true)
         } else if armory_driven(screen, weapon, part) {
@@ -863,12 +864,17 @@ pub fn armory_rules(screen: usize) -> Vec<(String, LayerRule)> {
     armory_part_rules(screen, weapon, &parts).into_iter().map(|(index, rule)| (keys[index].clone(), rule)).collect()
 }
 
+/// The paper an Armory Screen spans the window with, and what is split off it.
+pub(super) fn armory_paper(screen: usize, part: &Part) -> bool {
+    part.top && (part.model == Some("Paper background") || split_from(screen, part.model) == Some("Paper background"))
+}
+
 /// Lays an Armory Screen out across the window by its rules and returns the
 /// Details card's place: each part's source (the card's for what is on it,
 /// the weapon's for the weapon), its rule's box, and the Armory Driver.
 pub(super) fn arrange_armory(screen: usize, width: f32, weapon: Option<[f32; 4]>, parts: &mut [Part]) -> Placement {
     let body = parts.iter().find(|part| part.backdrop).map_or([0.0, 0.0, 400.0, 240.0], |part| part.place.from);
-    for part in parts.iter_mut().filter(|part| part.top && part.model != Some("Paper background")) {
+    for part in parts.iter_mut().filter(|part| part.top && !armory_paper(screen, part)) {
         let is_hint_backing = part.model.is_some_and(|name| super::screen_transform::HINT_BACKING.contains(&name));
         part.place.from = match part.model {
             Some("Weapon" | "Weapon shadow" | "Equip flash") => weapon.unwrap_or(body),

@@ -1636,6 +1636,8 @@ impl AimMouse {
 mod editor;
 mod input;
 mod layout;
+#[cfg(test)]
+mod menu_models;
 mod physics;
 mod replay;
 #[cfg(test)]

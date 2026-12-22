@@ -13,6 +13,10 @@ pub(crate) struct SavedLayout {
     /// edited and follows the port's Layers. Read, never written.
     #[serde(default, skip_serializing)]
     pub(crate) base: Vec<String>,
+    /// which split Layers the file knows (`layout_file::SPLITS_KNOWN`); a
+    /// file without it was saved while older Layers drew them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) splits: Option<u32>,
     /// index-keyed Scripted Menu edits, as files before ADR 0019 kept them:
     /// read once and converted to `screens`, never written.
     #[serde(default, skip_serializing)]
@@ -141,7 +145,7 @@ pub(crate) fn over_defaults(saved: SavedLayout, defaults: SavedLayout) -> SavedL
     let port = defaults.keyed_screens();
     let mut edits = if saved.legacy() { legacy_edits(&saved, &known, &port) } else { saved.screens.clone() };
     if saved.legacy() { crate::layout_file::forget_pieces(&mut edits); }
-    crate::layout_file::carry_splits(&mut edits);
+    crate::layout_file::inherit_splits(&mut edits, &port, saved.splits.unwrap_or(0));
     // a file without a set of rules was saved before they were kept
     let unset = |key: &SectionKey, layout: &SavedLayout| match key {
         SectionKey::Screen(_) => true,
@@ -349,10 +353,8 @@ pub(crate) fn save_layout(
     full.push(crate::layout_file::ruled_saved(&dialog));
     full.push(crate::layout_file::ruled_saved(&loading));
     full.push(crate::layout_file::ruled_saved(&cauldron));
-    let rules = |screens| SavedLayout { screens, ..SavedLayout::default() };
-    let mut edits = crate::layout_file::diff(&full, &port);
-    crate::layout_file::mark_pieces(&mut edits);
-    let saved = rules(edits);
+    let rules = |screens| SavedLayout { screens, splits: Some(crate::layout_file::SPLITS_KNOWN), ..SavedLayout::default() };
+    let saved = rules(crate::layout_file::diff(&full, &port));
     let path = layout_path(data_dir);
     let text = toml::to_string_pretty(&saved).map_err(|error| error.to_string())?;
     std::fs::write(&path, text).map_err(|error| error.to_string())?;
