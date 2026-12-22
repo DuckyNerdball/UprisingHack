@@ -1373,6 +1373,31 @@
     }
 
     #[test]
+    fn together_nearby_edges_keep_one_hover_and_click_target() {
+        let mut mouse = shown(34);
+        let parts = &mut mouse.menu_top.parts;
+        parts.retain(|p| p.model == Some("MenOnlineTopBt0002"));
+        parts[0].place.to = [210.0, 104.0, 180.0, 66.0];
+        for (y, pressed) in [(105.0, false), (137.0, false), (168.0, true)] {
+            assert_eq!(mouse.menus_top_touch(10, 315.0, y, pressed), Some((167.5, 146.0)));
+        }
+    }
+
+    #[test]
+    fn together_back_does_not_capture_a_press_on_gear() {
+        let mut mouse = shown(34);
+        let parts = &mut mouse.menu_top.parts;
+        let gear = parts.iter().position(|p| p.model == Some("MenOnlineTopBt0003")).unwrap();
+        let back = parts.iter().position(|p| p.model == Some("CmnBack0000")).unwrap();
+        parts[gear].place.to = [280.0, 174.0, 110.0, 42.0];
+        parts[back].place.to = [6.0, 182.0, 40.0, 34.0];
+        mouse.menu_top.ordered = true;
+        mouse.menu_top.layer_order = vec![gear, back];
+        assert_eq!(mouse.menus_top_touch(10, 335.0, 195.0, true), Some((241.0, 210.0)));
+        assert_eq!(mouse.menus_top_touch(10, 26.0, 199.0, false), Some((27.0, 219.0)));
+    }
+
+    #[test]
     fn projected_books_keep_only_their_own_name_and_shadow() {
         let mut system = System::new(crate::Config::default());
         system.memory.map(0x14000000, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);

@@ -11,7 +11,7 @@ use super::layer_rule::{horizontal_at, vertical_at, Anchor, Horizontal, LayerRul
 use super::{
     outline_altar, outline_armory, outline_buttons, outline_chapter, outline_controls, outline_dialog, outline_file,
     outline_continue, outline_idol, outline_none, outline_other, outline_practice, outline_profile, outline_queued, outline_solo, outline_subtitles,
-    outline_treasure, outline_vault, outline_volume, outline_yes_no, Found, MenuCall, Recorded, System, ToTop,
+    outline_together, outline_treasure, outline_vault, outline_volume, outline_yes_no, Found, MenuCall, Recorded, System, ToTop,
     CAULDRON, PAUSE_MENU, PAUSE_MENU_OFFSET,
 };
 
@@ -1117,7 +1117,7 @@ pub(super) static SCREENS: &[ScreenSpec] = &[
     // Profile Yes/No's class (MENUID_SELNAME) with its own object: its
     // Controls cut from the bottom beside the file card, a click a touch
     scripted!(33, BirthdayEntry, 0x00CA046C, outline_none, Activate::Touch, LayoutKind::Group { group: BIRTHDAY, hint: HINT_BOTTOM, details: false, heart: false, top_layers: PROFILE_CHOICE_TOP }),
-    scripted!(34, Together, 0x00CEECCC, outline_none, Activate::Touch, LayoutKind::Group { group: TOGETHER, hint: HINT_BOTTOM, details: false, heart: false, top_layers: TOGETHER_TOP }),
+    scripted!(34, Together, 0x00CEECCC, outline_together, Activate::Touch, LayoutKind::Group { group: TOGETHER, hint: HINT_BOTTOM, details: false, heart: false, top_layers: TOGETHER_TOP }),
     ScreenSpec {
         id: Screen::FiendsCauldron,
         family: Family::Cauldron,

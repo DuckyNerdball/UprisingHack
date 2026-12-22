@@ -99,6 +99,7 @@ const SHARED_FUNCTION_HOOKS: [u32; 15] = [
 pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
     PLACES
         .into_iter()
+        .chain(screen_transform::SCRIPTED_UPDATES)
         .chain(SHARED_FUNCTION_HOOKS)
         .chain(pause_settings::PLACES)
         .chain(variable_step::SIXTY_FPS_HOOKS)
@@ -122,7 +123,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 220] = [
+pub const PLACES: [u32; 186] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -187,40 +188,6 @@ pub const PLACES: [u32; 220] = [
     menu_top::FINISHED,
     menu_top::CIRCLE_SHADOW_DRAW,
     MENU_NO_TOUCH,
-    screen_transform::SCRIPTED_UPDATES[0],
-    screen_transform::SCRIPTED_UPDATES[1],
-    screen_transform::SCRIPTED_UPDATES[2],
-    screen_transform::SCRIPTED_UPDATES[3],
-    screen_transform::SCRIPTED_UPDATES[4],
-    screen_transform::SCRIPTED_UPDATES[5],
-    screen_transform::SCRIPTED_UPDATES[6],
-    screen_transform::SCRIPTED_UPDATES[7],
-    screen_transform::SCRIPTED_UPDATES[8],
-    screen_transform::SCRIPTED_UPDATES[9],
-    screen_transform::SCRIPTED_UPDATES[10],
-    screen_transform::SCRIPTED_UPDATES[11],
-    screen_transform::SCRIPTED_UPDATES[12],
-    screen_transform::SCRIPTED_UPDATES[13],
-    screen_transform::SCRIPTED_UPDATES[14],
-    screen_transform::SCRIPTED_UPDATES[15],
-    screen_transform::SCRIPTED_UPDATES[16],
-    screen_transform::SCRIPTED_UPDATES[17],
-    screen_transform::SCRIPTED_UPDATES[18],
-    screen_transform::SCRIPTED_UPDATES[19],
-    screen_transform::SCRIPTED_UPDATES[20],
-    screen_transform::SCRIPTED_UPDATES[21],
-    screen_transform::SCRIPTED_UPDATES[22],
-    screen_transform::SCRIPTED_UPDATES[23],
-    screen_transform::SCRIPTED_UPDATES[24],
-    screen_transform::SCRIPTED_UPDATES[25],
-    screen_transform::SCRIPTED_UPDATES[26],
-    screen_transform::SCRIPTED_UPDATES[27],
-    screen_transform::SCRIPTED_UPDATES[28],
-    screen_transform::SCRIPTED_UPDATES[29],
-    screen_transform::SCRIPTED_UPDATES[30],
-    screen_transform::SCRIPTED_UPDATES[31],
-    screen_transform::SCRIPTED_UPDATES[32],
-    screen_transform::SCRIPTED_UPDATES[33],
     0x003506C4,
     0x00321720, 0x0032178C, 0x003217F8, 0x00321864,
     0x0026E0A0, 0x0026E114, 0x0026E18C, 0x0026E204,
@@ -607,6 +574,21 @@ fn outline_queued(system: &mut System, object: u32, found: Found) -> Option<Vec<
     system.memory.read_bytes(object + QUEUED, &mut queued);
     system.memory.write_bytes(object + QUEUED, &[queued[0] & !2 | 1]);
     Some(vec![(LEAVE_PART, [object + LEAVE_FROM, found.name, 0]), (QUEUE_PART, [object + QUEUED_PART, found.name, 0])])
+}
+
+/// Together queues cursor moves like Options, with its own field offsets.
+/// Stats is a touch-only toggle and does not replace the selected button.
+fn outline_together(system: &mut System, object: u32, found: Found) -> Option<Vec<MenuCall>> {
+    if !matches!(found.hash, 0x44DE270A | 0x48B0D8AA | 0x71966FCC | 0x9A07E025) {
+        return None;
+    }
+    if read_word(system, object + 0xA0) == found.hash {
+        return Some(Vec::new());
+    }
+    let mut flags = [0u8];
+    system.memory.read_bytes(object + 0x130, &mut flags);
+    system.memory.write_bytes(object + 0x130, &[(flags[0] & !2) | 1]);
+    Some(vec![(LEAVE_PART, [object + 0x90, found.name, 0]), (QUEUE_PART, [object + 0xF8, found.name, 0])])
 }
 
 /// Solo's Move Out, Arms Altar, Practice Range, Idol Toss, Gear,

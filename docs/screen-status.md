@@ -71,7 +71,7 @@ touch screen beside the large top screen at the lower right. Launch with
 | Offering | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. |
 | Records | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 31. A click picks a Row; the wheel scrolls the List. |
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
-| Together | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 34 (`MENUID 15`). Far Away, Nearby, Gear, Show/Hide Stats, and Back arranged on the right/bottom with Paper background, Pit globe silhouette, Page title, and Stats card on the left/top; checked at 5:3, 16:9, and 21:9. |
+| Together | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 34 (`MENUID 15`). Mouse hover moves the Outline on the navigation Controls. Hover and clicks share one native target per Control, including the edges. Show/Hide Stats uses native touch. Far Away, Nearby, Gear, Show/Hide Stats, and Back arranged on the right/bottom with Paper background, Pit globe silhouette, Page title, and Stats card on the left/top; checked at 5:3, 16:9, and 21:9. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | ☐ | Ten Layers with rules laid out for 427 (ADR 0019 step 5), the panel and dial a Driver on the bar; edited in the one Menu editor window. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. The same 4:3 Placements drive the panel, dial and pointer. |
 
 ## Battle Overlays
