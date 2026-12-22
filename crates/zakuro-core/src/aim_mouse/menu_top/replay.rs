@@ -267,9 +267,10 @@ pub(crate) fn begin(system: &mut System) -> bool {
                     .then_some((("MenSelfileBt0100", &["BBG2"], Some(&["BBG2"])), [0.0, 176.0, 320.0, 48.0]))
             })
     };
-    let lens = if index == 1 { ListLens::of(system, bottom) } else { None };
+    let chapter_select = chapter_select(index);
+    let lens = if chapter_select { ListLens::of(system, bottom) } else { None };
     let chapters = lens.map_or_else(Vec::new, |lens| chapter_list(system, bottom, lens));
-    let outlined = (index == 1 && object != 0).then(|| read_word(system, object + CHAPTER) + 1);
+    let outlined = (chapter_select && object != 0).then(|| read_word(system, object + CHAPTER) + 1);
     log::debug!("menu begin index {index} dialog {window:?}");
     // the native fallback screens past the registry draw themselves and have
     // no Screen row to cap
@@ -318,7 +319,7 @@ pub(crate) fn begin(system: &mut System) -> bool {
     let menu_top = &mut mouse.menu_top;
     menu_top.chapter_rows.clear();
     menu_top.chapter_lens = lens;
-    if index == 1 {
+    if chapter_select {
         let width = 400.0 * mouse.widen;
         let count = chapters.len();
         let fit = chapter_slots(width, 0, 0.0).1;
@@ -446,7 +447,7 @@ pub(crate) fn begin(system: &mut System) -> bool {
             }
         }
     }
-    if index == 1 { chapter_models(system, top, true, false, None, &mut moved); }
+    if chapter_select { chapter_models(system, top, true, false, None, &mut moved); }
     place_textures(system, index, top);
     let mouse = system.aim_mouse.as_mut().unwrap();
     mouse.menu_top.native = moved;
@@ -775,7 +776,7 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
     }
     if place == TOP_TEXT && drawing(system).is_none()
         && system.aim_mouse.as_ref().is_some_and(|mouse| (mouse.menu_top.file_select()
-            || mouse.menu_top.active.is_some_and(|(index, _, _, _)| index == 1))
+            || mouse.menu_top.active.is_some_and(|(index, _, _, _)| chapter_select(index)))
             && !mouse.menu_top.native.is_empty()) {
         system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return true;

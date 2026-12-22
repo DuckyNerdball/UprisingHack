@@ -170,7 +170,8 @@ pub(super) const BOARD_TEXT: &[&str] = &[
 /// its dark rule between the corner decorations, stretched across the
 /// window behind the Title. The Board is the grey board the 3DS hides
 /// behind its picture, widened into a card behind the picture and records
-/// so that it covers its own 3DS place.
+/// so that it covers its own 3DS place. `kiu/menu-layout.toml` alone says
+/// where they go; unruled, `layout` shows them as the 3DS arranges them.
 pub(super) const CHAPTER_LAYERS: [(&str, bool, [f32; 4]); 8] = [
     ("Title", true, [110.0, 18.0, 233.15, 50.0]),
     ("Picture", true, [54.0, 68.0, 304.0, 98.0]),
@@ -195,52 +196,11 @@ pub(super) const CHAPTER_LABEL: usize = 7;
 pub(super) fn chapter_scenery(index: usize) -> bool {
     matches!(index, CHAPTER_BAND | CHAPTER_BOARD)
 }
-/// The window width Patrick laid Chapter Select out at in the Layout
-/// editor (2026-12-09), and the boxes he gave its top-screen Layers there.
-pub(super) const CHAPTER_EDITED_WIDTH: f32 = 456.6898;
-pub(super) const CHAPTER_EDITED: [(&str, [f32; 4]); 4] = [
-    ("title", [180.2247, 28.64, 159.60492, 34.227947]),
-    ("picture", [36.087997, 86.11432, 187.35867, 60.39852]),
-    ("stats", [260.19458, 100.66642, 126.51662, 37.486404]),
-    ("label", [109.68089, 28.64, 66.26531, 34.227947]),
-];
 
-/// Chapter Select's top-screen Layers as rules the Layout editor can
-/// change, by key (`kiu/menu-layout.toml` holds them;
-/// `the_committed_layout_is_the_index_keyed_one_by_name` checks they are
-/// these). The label ("Chapter N" with its laurels) beside the title, the
-/// picture and the records sit where Patrick put them in the editor
-/// (CHAPTER_EDITED), each keeping its size (shrinking below 400), its
-/// place across from the window's middle, so they keep their arrangement
-/// and gaps at every width, and its share of the room down. The Band and
-/// the Board, scenery cut from the backdrop, are hidden: the stretched
-/// backdrop already shows them; shown again, they Span across on it.
-pub fn chapter_rules() -> [(&'static str, LayerRule); 6] {
-    let at = |index: usize| CHAPTER_LAYERS[index].2;
-    let edited = |key: &str| {
-        let [x, y, w, h] = CHAPTER_EDITED.iter().find(|&&(kept, _)| kept == key).expect("an edited Layer").1;
-        let anchor = Anchor { h: Horizontal::Centre, v: Vertical::Share(y / (240.0 - h)) };
-        LayerRule::new(Role::Information, anchor, [x - (CHAPTER_EDITED_WIDTH - w) * 0.5, 0.0], [w, h], ScaleMode::Fit, true)
-    };
-    let span = |from: [f32; 4]| LayerRule::new(Role::Decoration, Anchor { h: Horizontal::Span, v: Vertical::Top }, [from[0], from[1]], [from[2], from[3]], ScaleMode::Fixed, false);
-    [
-        ("title", edited("title")),
-        ("picture", edited("picture")),
-        // The 9.0 difficulty name extends past the original records box.
-        ("stats", LayerRule { clip_padding: [0.0, 0.0, 48.0, 0.0], ..edited("stats") }),
-        ("band", span(at(CHAPTER_BAND))),
-        ("board", span(at(CHAPTER_BOARD))),
-        ("label", edited("label")),
-    ]
-}
-
-/// where `chapter_rules` puts Chapter Select's top-screen Layers at `width`.
-pub(super) fn chapter_top(width: f32) -> Vec<(usize, Placement)> {
-    let index = |key: &str| CHAPTER_LAYERS.iter().position(|&(name, ..)| kebab(name) == key).expect("a Chapter Select layer");
-    chapter_rules().into_iter().map(|(key, rule)| {
-        let at = index(key);
-        (at, Placement { from: CHAPTER_LAYERS[at].2, to: rule.resolve(width) })
-    }).collect()
+/// whether `index` is a Screen laid out as Chapter Select: a scrolling row
+/// of chapters under Layers cut from its own top screen.
+pub(crate) fn chapter_select(index: usize) -> bool {
+    index < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(index).layout, LayoutKind::Chapter)
 }
 
 /// Editor overrides are kept for a 400-wide top screen. Wider, a box keeps
@@ -374,15 +334,14 @@ pub fn scripted_layer_keys(screen: usize) -> Vec<String> {
 pub fn scripted_layer_key(screen: usize, index: usize) -> Option<String> {
     let meta = screen_meta(screen)?;
     if let Some(key) = meta.keys.get(index) { return Some(key.clone()); }
-    let chapter = matches!(ScreenTransform::scripted(screen).layout, LayoutKind::Chapter);
-    chapter.then(|| match index - meta.keys.len() { 0 => "row".to_owned(), row => format!("row#{}", row + 1) })
+    chapter_select(screen).then(|| match index - meta.keys.len() { 0 => "row".to_owned(), row => format!("row#{}", row + 1) })
 }
 
 /// the part index a saved key means on the port's layout now, if it has it.
 pub fn scripted_layer_index(screen: usize, key: &str) -> Option<usize> {
     let meta = screen_meta(screen)?;
     if let Some(index) = meta.keys.iter().position(|known| known == key) { return Some(index); }
-    if !matches!(ScreenTransform::scripted(screen).layout, LayoutKind::Chapter) { return None; }
+    if !chapter_select(screen) { return None; }
     let row = match key.strip_prefix("row") {
         Some("") => 1,
         Some(number) => number.strip_prefix('#')?.parse::<usize>().ok().filter(|&row| row >= 2)?,
@@ -547,7 +506,7 @@ pub(super) fn seat_parts(screen: usize, top: impl Into<zakuro_gpu::TopSize>, par
 pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     let extra = index.checked_sub(ScreenTransform::scripted_len());
     let kind = extra.is_none().then(|| ScreenTransform::scripted(index).layout);
-    if matches!(kind, Some(LayoutKind::Chapter)) {
+    if chapter_select(index) {
         let native = Placement { from: [0.0, 0.0, 400.0, 240.0], to: [0.0, 0.0, width, 240.0] };
         let scale = 0.48_f32.min((width - 16.0) / 400.0);
         let details = [(width - 400.0 * scale) * 0.5, 4.0];
@@ -558,8 +517,7 @@ pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
             from, to: [origin[0] + from[0] * scale, origin[1] + from[1] * scale, from[2] * scale, from[3] * scale],
         };
         let part = |top: bool, place: Placement| Part { visible: true, backdrop: false, chapter: true, dialog: false, idol: None, top, model: None, place };
-        let mut parts: Vec<Part> = CHAPTER_LAYERS.iter().map(|&(_, top, from)| part(top, cut(if top { details } else { controls }, from))).collect();
-        for (index, place) in chapter_top(width) { parts[index].place = place; }
+        let parts = CHAPTER_LAYERS.iter().map(|&(_, top, from)| part(top, cut(if top { details } else { controls }, from))).collect();
         return (native, parts);
     }
     let hint = match extra {

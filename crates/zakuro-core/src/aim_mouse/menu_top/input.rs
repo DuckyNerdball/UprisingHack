@@ -498,7 +498,7 @@ pub(crate) fn refresh_hover(mouse: &mut AimMouse, frame: u64) {
     // Chapter selection scrolls its list as it outlines a thumbnail. Keep
     // that native selection until the pointer moves; re-querying every
     // refresh clears the completed hit before a click can consume it.
-    if mouse.menu_top.drawn.is_some_and(|(_, index, _, _)| index == 1) { return; }
+    if mouse.menu_top.drawn.is_some_and(|(_, index, _, _)| chapter_select(index)) { return; }
     // A hit query can span a refresh. Finish its candidate chain before
     // starting another query for the same stationary host pointer.
     if std::mem::take(&mut mouse.menu_top.retrying_hit) { return; }

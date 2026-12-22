@@ -512,13 +512,9 @@
                     assert_eq!(native.from, [0.0, 0.0, 400.0, 240.0], "keep the whole top scene");
                     assert_eq!(native.to, [0.0, 0.0, width, 240.0], "background fills the viewport");
                 }
-                // Chapter Select's band and board and the Armory's paper are
-                // scenery stretched across
-                // Patrick's editor layout squeezes Chapter Select's records
-                // across, which he chose, so they may change shape too
-                let scenery = |at: usize, part: &Part| index == 1 && (chapter_scenery(at) || at == CHAPTER_STATS)
-                    || armory_wide(index).is_some() && part.model == Some("Paper background");
-                let places = parts.into_iter().enumerate().map(|(at, part)| (scenery(at, &part), part.place));
+                // the Armory's paper is scenery stretched across
+                let scenery = |part: &Part| armory_wide(index).is_some() && part.model == Some("Paper background");
+                let places = parts.into_iter().map(|part| (scenery(&part), part.place));
                 for (stretched, part) in std::iter::once((false, native)).chain(places) {
                     assert!(part.to.iter().all(|value| value.is_finite()));
                     assert!(part.to[0] >= -0.001 && part.to[1] >= -0.001);
@@ -605,39 +601,6 @@
         mouse.menu_looked = Some(((80.0, 40.0), 10));
         refresh_hover(&mut mouse, 11);
         assert_eq!(mouse.menu_looked, Some(((80.0, 40.0), 10)));
-    }
-
-    /// Chapter Select's top-screen Layers sit where Patrick put them at the
-    /// width he edited at; the Band and the Board are hidden and stay on the
-    /// stretched backdrop; the rest keep their size and stay in the window.
-    #[test]
-    fn chapter_top_is_the_edited_layout() {
-        for (key, want) in CHAPTER_EDITED {
-            let rule = chapter_rules().into_iter().find(|&(kept, _)| kept == key).unwrap().1;
-            let got = rule.resolve(CHAPTER_EDITED_WIDTH);
-            assert!(want.iter().zip(got).all(|(a, b)| (a - b).abs() < 1e-3), "{key}: {want:?} {got:?}");
-        }
-        assert_eq!(chapter_top(400.0).len(), 6);
-        for (key, rule) in chapter_rules() { assert_eq!(rule.visible, !matches!(key, "band" | "board"), "{key}"); }
-        for width in (320..=853).map(|width| width as f32) {
-            let places = chapter_top(width);
-            for &(at, place) in &places {
-                let [x, y, w, h] = place.to;
-                if chapter_scenery(at) {
-                    let stretch = width / 400.0;
-                    let want = [place.from[0] * stretch, place.from[1], place.from[2] * stretch, place.from[3]];
-                    assert!(want.iter().zip(place.to).all(|(a, b)| (a - b).abs() < 1e-3), "{at} at {width}: on the backdrop");
-                } else {
-                    assert!(x >= -1e-3 && x + w <= width + 1e-3 && y >= -1e-3 && y + h <= 240.0 + 1e-3, "{at} at {width}: in the window");
-                }
-            }
-            let place = |index: usize| places.iter().find(|&&(at, _)| at == index).unwrap().1.to;
-            let (label, title) = (place(CHAPTER_LABEL), place(CHAPTER_TITLE));
-            assert!(label[0] + label[2] <= title[0] + 1e-3, "{width}: the label is left of the name");
-            let (picture, stats) = (place(CHAPTER_PICTURE), place(CHAPTER_STATS));
-            assert!(picture[0] + picture[2] <= stats[0] + 1e-3, "{width}: the picture is left of the records");
-            assert!(place(CHAPTER_STATS)[1] + place(CHAPTER_STATS)[3] <= CHAPTER_ROW_BOTTOM - CHAPTER_ROW_SOURCE[1] * CHAPTER_ROW_SCALE, "{width}: the records are above the Rows");
-        }
     }
 
     #[test]
