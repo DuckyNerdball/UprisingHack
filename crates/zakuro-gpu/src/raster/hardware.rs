@@ -6778,6 +6778,8 @@ mod tests {
             // SAFETY: the staged pixels exactly cover the scaled source image.
             unsafe { gpu.device.cmd_copy_buffer_to_image(gpu.commands, gpu.ring.buffer,
                 gpu.surfaces[source].image.image, vk::ImageLayout::GENERAL, &regions) };
+            // like the renderer's own writes, or make_twin's barrier does nothing and its copy races this one
+            gpu.unfenced = true;
             gpu.surfaces[source].changed();
             gpu.surfaces[source].twinned = false;
             gpu.make_twin(source).unwrap();
