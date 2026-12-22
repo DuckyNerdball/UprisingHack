@@ -584,6 +584,64 @@ intro and the native Remove Display control left the hearts hidden, and
 the Hearts Row in Solo Pause changed the same setting used by the title's
 More Controls.
 
+## Battle HUD fade
+
+The game dims its top HUD by what is behind it on screen, not by an action
+or a button. USA addresses; the 2D context is the top battle pass's r4.
+
+- The UI object (0x00EE3098) keeps a list of regions at +0x134/+0x138. A
+  region has its box at +0xC (x, y, width, height), its level at +0x1C and
+  its speed at +0x20. There are two: the health bar's at context +0x8AC
+  (10, 6, 123 x 24) and the score's at +0x8FC (332, 0, 68 x 40), both at
+  3.3333 a second. The context's constructor (0x0060E234) sets both levels
+  to 1.
+- 0x00A321A0 (from 0x00B6FB88, s0 the game time step, so slow motion slows
+  it) projects the player's position, a box 4 units each way, and that of a
+  second object found through the player's component at +0x1EC, taken to be
+  the current target. While either box overlaps a region its level falls to
+  0, else it rises to 1: 0.3 seconds each way. It writes at 0x00A32614.
+  Versus play is left out.
+- The health draw (0x009F438C) uses the level at context +0x8C8 and the
+  score draw (0x009F0038) the one at +0x918, each as `0.2 + 0.8 * level`, so
+  the HUD never goes below a fifth. They fade separately.
+- The health bar's alpha is also multiplied by its own (+0x150; 0.6 seconds
+  to appear, 0x009F55F8) and by one less the pause level 0x00A018AC works out
+  from the pause object (+0x243C): opening and closing take 1/6 second. The
+  score stays while paused. In the Practice Range +0x150 is 0 and the
+  bar's flags (+0x138) have 0x1000: no bar is drawn.
+- In a cutscene the HUD flags (+0x31BC) hide health and score at once.
+
+`hud_display::native_alpha` reads those values in the existing flush hook,
+so those need no hook of their own. The Powers, the Special Attack orb and the
+held item take the health bar's; the hearts box takes the score's. The
+illustrations, boss cards, pickup box, narration and Quit keep their own
+fades: they have no top HUD element beside them, and Quit must stay clickable.
+
+The top screen's portraits have boxes and levels of their own
+(`portrait_dim`), left and right apart. The hook at 0x00A3250C is past
+0x00A321A0's projections and before its loop over the regions: r5 is the
+number of boxes (0 when the game tests nobody), the boxes are at sp + 0x18
+(left, top, right, bottom in 400x240) and s16 is the time step. A portrait's
+box is its tile as the last top pass placed it, less the empty top quarter.
+The projection already covers a widened view; the game uses an object's half
+height as its half width, so on a wider screen the port narrows that. The
+levels are the port's, so no region is added to the game's list and a saved
+state holds nothing new. The portraits' flush takes its alpha from the
+vertices (selector 9), so the dimming multiplies their own fade.
+
+A flush's alpha comes from its alpha selector (context +0xF0; stages in the
+table at 0x00CB19A4): 3 is texture times the constant colour at +0xE8, 4
+blends the constant and the vertices, the rest use the vertices (+0xC of
+each, alpha in the top byte, not premultiplied). The Powers' icons use 3, so
+fading vertices alone leaves them opaque. Flag 0x40 of +0x50 has the next
+flush send the constant.
+
+Checked with kiutrace: Chapter 1's Air Battle, flying up-left and up-right
+(natural fades); Chapter 8's Land Battle with the levels poked, and pausing
+there naturally. With mirroring off both screens match the previous build
+exactly, and so does the bottom screen with it on (Land Battle). A natural
+overlap in a Land Battle, the held item and Together were not reproduced.
+
 ## Bottom-screen UI inventory (from your save states, PLAN phase 1)
 
 Sprite flush callers (return addresses into 0x0092F408), by element:

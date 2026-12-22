@@ -17,6 +17,7 @@ mod menu_top;
 mod pause_settings;
 mod generated_rows;
 mod hud_display;
+mod portrait_dim;
 mod idol_award;
 mod menu_memory;
 pub mod port_arena;
@@ -125,7 +126,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 201] = [
+pub const PLACES: [u32; 202] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -216,6 +217,7 @@ pub const PLACES: [u32; 201] = [
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
     hud_display::PLACES[8], hud_display::PLACES[9], hud_display::PLACES[10],
+    portrait_dim::BOXES,
     idol_award::PLACES[0], idol_award::PLACES[1], idol_award::PLACES[2], idol_award::PLACES[3], idol_award::PLACES[4],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
@@ -1444,6 +1446,9 @@ struct Apart {
 /// right corner, bigger under the power icon, without the tab behind it
 /// (0x009EAC80). the chapter title is left off.
 const BOTTOM_BATTLE_UI: u32 = 0x00A17F70;
+const CHAPTER_STRIP: usize = 0;
+const POWERS_LIST: usize = 1;
+const SPECIAL_ORB: usize = 2;
 const ILLUSTRATION: usize = 3;
 const BOSS_CARD: usize = 4;
 const BOSS_EFFECT: usize = 5;
@@ -1786,6 +1791,11 @@ pub struct AimMouse {
     /// order.
     recorded: [Option<MirroredCall>; MIRRORED.len()],
     extras_pass: u64,
+    /// the constant colour the mirrored call under way last drew with,
+    /// faded, and what the game had set, see fade_constant.
+    faded_constant: Option<(u32, u32)>,
+    /// how far the top screen's portraits are dimmed.
+    portrait_dim: portrait_dim::PortraitDim,
     /// the frame the bottom pass last had the controls video's Quit to
     /// draw, see QUIT.
     quit_seen: Option<u64>,
@@ -1984,6 +1994,8 @@ impl Default for AimMouse {
             saved: None,
             mirror_bottom: false,
             recorded: [None; MIRRORED.len()],
+            faded_constant: None,
+            portrait_dim: Default::default(),
             quit_seen: None,
             extras_pass: 0,
             pause_on_top: false,
@@ -2848,6 +2860,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
     hud_display::apply(system, pc);
+    portrait_dim::apply(system, pc);
     idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
     weapon_rows::apply(system, pc);
@@ -3102,6 +3115,11 @@ pub(crate) fn rewiden_lenses(system: &mut System, widened: &[(u32, u32, f32)]) {
 impl AimMouse {
     pub(crate) fn reset_dodge_after_load(&mut self) {
         self.dodge = dodge::Dodge::default();
+    }
+
+    /// a state loaded: the portraits it shows are not dimmed yet.
+    pub(crate) fn reset_portraits_after_load(&mut self) {
+        self.portrait_dim = Default::default();
     }
 
     /// a state loaded: the lenses widened before are not known any more,
@@ -3638,7 +3656,13 @@ fn top_screen_extras(system: &mut System) {
         system.cpu.vfp.regs = back.vfp;
         put_back(system, &back.moved);
         if matches!(back.drawing, Drawing::Mirrored(_)) {
-            if let Some(context) = context(system) { dirty_material(system, context); }
+            if let Some(context) = context(system) {
+                dirty_material(system, context);
+                if system.aim_mouse.as_mut().is_some_and(|aim_mouse| aim_mouse.faded_constant.take().is_some()) {
+                    let flags = read_word(system, context + 0x50) | CONSTANT_CHANGED;
+                    system.memory.write_bytes(context + 0x50, &flags.to_le_bytes());
+                }
+            }
         }
         let next = match back.drawing {
             Drawing::Portraits => 0,
@@ -4885,6 +4909,9 @@ fn context(system: &System) -> Option<u32> {
 
 /// starts drawing the portraits on the top screen, whether it did.
 fn start_portraits(system: &mut System) -> bool {
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.portrait_dim.start_pass();
+    }
     // hidden (the Portraits Row), as on the bottom screen
     let scale = system.aim_mouse.as_ref()
         .filter(|aim_mouse| aim_mouse.row_settings.portraits)
@@ -5177,6 +5204,73 @@ fn place_mirrored(system: &mut System, mirrored: &Mirrored, widen: f32) {
     }
 }
 
+/// the corner of the top screen's own HUD a mirrored element's flush is in,
+/// which it fades with. Dialogue, its pictures and boss cards have none, as
+/// the game keeps them on through such a fade, nor has the pickup's box in
+/// the middle, which goes by itself, or Quit, which must stay to be clicked.
+fn mirrored_corner(index: usize, caller: u32) -> Option<hud_display::HudCorner> {
+    match index {
+        CHAPTER_STRIP => Some(hud_display::HudCorner::Score),
+        POWERS_LIST | SPECIAL_ORB => Some(hud_display::HudCorner::Health),
+        // the item held, the call's last flush, is under the power icon
+        PICKUP if caller == TOP_UI_AFTER_HUD => Some(hud_display::HudCorner::Health),
+        _ => None,
+    }
+}
+
+/// fades a mirrored element's sprites as the game fades its own HUD element
+/// in that corner, on top of the fade they were drawn with.
+fn fade_mirrored(system: &mut System, index: usize) {
+    let caller = region::usa(system, system.cpu.regs[14]);
+    let Some(corner) = mirrored_corner(index, caller) else { return };
+    let Some(context) = context(system) else { return };
+    let alpha = hud_display::native_alpha(system, context, corner);
+    if alpha >= 1.0 {
+        return;
+    }
+    let batch = system.cpu.regs[0];
+    // where the flush's material takes its alpha from (0x00CB19A4): the
+    // texture times the constant colour for 3, as the Powers' icons are
+    // drawn, a blend of the constant and the vertices for 4, else the
+    // vertices.
+    let selector = read_word(system, batch + ALPHA_SELECTOR) & 0x3F;
+    if selector != 3 {
+        if let Some((at, mut quads)) = flushed_quads(system) {
+            hud_display::fade(&mut quads, alpha);
+            system.memory.write_bytes(at, &quads);
+        }
+    }
+    if matches!(selector, 3 | 4) {
+        fade_constant(system, batch, alpha);
+    }
+}
+
+/// a 2D context's alpha selector, its constant colour and the bit of its
+/// flags (+0x50) that has the next flush set the constant.
+const ALPHA_SELECTOR: u32 = 0xF0;
+const CONSTANT_COLOUR: u32 = 0xE8;
+const CONSTANT_CHANGED: u32 = 0x40;
+
+/// fades the constant colour a flush is about to draw with. a call sets it
+/// once for several flushes, so one still faded is faded from what it was;
+/// it is put back, for the GPU too, when the call returns.
+fn fade_constant(system: &mut System, batch: u32, alpha: f32) {
+    let now = read_word(system, batch + CONSTANT_COLOUR);
+    let was = match system.aim_mouse.as_ref().and_then(|aim_mouse| aim_mouse.faded_constant) {
+        Some((faded, was)) if faded == now => was,
+        _ => now,
+    };
+    let faded = was & 0x00FF_FFFF | (((was >> 24) as f32 * alpha.clamp(0.0, 1.0)) as u32) << 24;
+    let mut moved = Vec::new();
+    change(system, &mut moved, batch + CONSTANT_COLOUR, &faded.to_le_bytes());
+    let flags = read_word(system, batch + 0x50) | CONSTANT_CHANGED;
+    system.memory.write_bytes(batch + 0x50, &flags.to_le_bytes());
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.faded_constant = Some((faded, was));
+        if let Some(saved) = aim_mouse.saved.as_mut() { saved.moved.extend(moved); }
+    }
+}
+
 /// Map a native HUD point to the framebuffer, following a top or bottom edge.
 fn edge_y(size: zakuro_gpu::TopSize, y: f32, anchor: f32) -> f32 {
     anchor + (y - anchor) / size.stretch()
@@ -5406,8 +5500,12 @@ fn place_pause_top(system: &mut System, widen: f32) -> bool {
 
 /// puts the portraits, drawn for the bottom screen, in the top screen's
 /// bottom corners, smaller: a speaker on the left half of the bottom screen
-/// in the bottom left corner, one on the right in the bottom right.
+/// in the bottom left corner, one on the right in the bottom right. each
+/// side is dimmed while someone is behind it, except in Together, whose
+/// HUD the game does not dim.
 fn place_portraits(system: &mut System, widen: f32) {
+    let versus = context(system).is_some_and(|context| read_word(system, context + hud_display::VERSUS_HUD) & 1 != 0);
+    let mut dim = system.aim_mouse.as_ref().map(|aim_mouse| aim_mouse.portrait_dim).unwrap_or_default();
     let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.portrait_scale);
     let top = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
     let Some((at, mut quads)) = flushed_quads(system) else { return };
@@ -5417,15 +5515,23 @@ fn place_portraits(system: &mut System, widen: f32) {
             return;
         }
         // the bottom screen's edge the speaker is by, and the top screen's
-        let (from, to) = if middle < 160.0 { (0.0, 0.0) } else { (320.0, 400.0) };
+        let (side, from, to) = if middle < 160.0 { (0, 0.0, 0.0) } else { (1, 320.0, 400.0) };
         for corner in (quad..quad + 0x60).step_by(0x18) {
             let x = to + (get(&quads, corner) - from) * scale / widen;
             let y = edge_y(top, 240.0 + (get(&quads, corner + 4) - 240.0) * scale, 240.0);
             set(&mut quads, corner, x);
             set(&mut quads, corner + 4, y);
         }
+        let placed = &mut quads[quad..quad + 0x60];
+        dim.placed(side, placed);
+        if !versus {
+            hud_display::fade(placed, dim.alpha(side));
+        }
     }
     system.memory.write_bytes(at, &quads);
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.portrait_dim = dim;
+    }
 }
 
 /// the top screen's battle HUD, by where its sprite flushes return to:
@@ -5502,6 +5608,7 @@ fn shrink_hud(system: &mut System) {
             if !place_battle_panel(system, index, widen) {
                 place_mirrored(system, &MIRRORED[index], widen);
             }
+            fade_mirrored(system, index);
             return;
         }
         Some(Drawing::PauseMenu(index)) => return place_pause_menu(system, widen, index),
@@ -5717,6 +5824,60 @@ fn finish_file_delete_chord(system: &mut System) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mirrored_flush_fades_the_colour_its_alpha_comes_from() {
+        use crate::memory::{MemoryState, Permission};
+        let mut system = System::new(crate::Config::default());
+        let context = 0x1400_0000u32;
+        let quad = context + 0x3000 + 0x400;
+        system.memory.map(context, 0x2000_0000, 0x4000, Permission::RW, MemoryState::Private);
+        fn put(system: &mut System, at: u32, value: u32) { system.memory.write_bytes(0x1400_0000 + at, &value.to_le_bytes()); }
+        let one = 1.0f32.to_bits();
+        // the score's corner shown, the health bar's faded to a fifth
+        for (at, value) in [(0x31B8, 1), (0x31BC, 3), (0x138, 0x38000), (0x150, one), (0x918, one), (0x38, quad + 0x60), (0x3C, 1)] {
+            put(&mut system, at, value);
+        }
+        system.aim_mouse = Some(AimMouse { context: Some(context), ..AimMouse::default() });
+        system.cpu.regs[0] = context;
+        call_here(&mut system, 0, context, context, Drawing::Mirrored(POWERS_LIST), Vec::new());
+        system.cpu.regs[14] = 0x00A1_1954;
+        for (selector, vertex, constant) in [(2, 40, 200), (3, 200, 40), (4, 40, 40)] {
+            for corner in 0..4 { system.memory.write_bytes(quad + corner * 0x18 + 0xC, &0xC8FF_FFFFu32.to_le_bytes()); }
+            put(&mut system, CONSTANT_COLOUR, 0xC812_3456);
+            put(&mut system, ALPHA_SELECTOR, selector);
+            fade_mirrored(&mut system, POWERS_LIST);
+            if selector != 2 {
+                // the next flush of the call, with the same constant
+                put(&mut system, ALPHA_SELECTOR, 3);
+                fade_mirrored(&mut system, POWERS_LIST);
+                assert_ne!(read_word(&mut system, context + 0x50) & CONSTANT_CHANGED, 0);
+            }
+            assert_eq!(read_word(&mut system, quad + 0xC), vertex << 24 | 0x00FF_FFFF);
+            assert_eq!(read_word(&mut system, context + CONSTANT_COLOUR), constant << 24 | 0x0012_3456);
+            let moved = std::mem::take(&mut system.aim_mouse.as_mut().unwrap().saved.as_mut().unwrap().moved);
+            put_back(&mut system, &moved);
+            assert_eq!(read_word(&mut system, context + CONSTANT_COLOUR), 0xC812_3456);
+            system.aim_mouse.as_mut().unwrap().faded_constant = None;
+        }
+        // the hearts are in the other corner
+        fade_mirrored(&mut system, CHAPTER_STRIP);
+        assert_eq!(read_word(&mut system, context + CONSTANT_COLOUR), 0xC812_3456);
+    }
+
+    #[test]
+    fn only_the_mirrored_hud_beside_native_elements_fades_with_them() {
+        use hud_display::HudCorner::{Health, Score};
+        let corners = |caller| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|index| mirrored_corner(index, caller));
+        let elsewhere = [Some(Score), Some(Health), Some(Health), None, None, None, None, None, None];
+        assert_eq!(corners(0x009E_A550), elsewhere, "the pickup's box, dialogue, bosses and Quit stay");
+        let mut held = elsewhere;
+        held[PICKUP] = Some(Health);
+        assert_eq!(corners(TOP_UI_AFTER_HUD), held, "the item held goes with the health bar");
+        assert_eq!(MIRRORED[CHAPTER_STRIP].site, 0x00A1_81CC);
+        assert_eq!(MIRRORED[POWERS_LIST].site, 0x00A1_8400);
+        assert_eq!(MIRRORED[SPECIAL_ORB].site, 0x00A1_8430);
+    }
 
     #[test]
     fn every_region_boots_and_is_hooked() {
