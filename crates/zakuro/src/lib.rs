@@ -5272,7 +5272,27 @@ mod tests {
         });
         assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers);
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
-        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)));
+        // and the pictures split off a leftover Top screen or Details card,
+        // drawn right under it, hidden where it was hidden or covered
+        let picture = |name: &str, key: &str| {
+            let screen = zakuro_core::aim_mouse::scripted_screen_named(name).expect(name);
+            (screen, zakuro_core::aim_mouse::scripted_layer_index(screen, key).unwrap_or_else(|| panic!("{name}: {key}")))
+        };
+        let split_hidden = [
+            ("Options", "MenOptionTopUp0002"), ("Options", "MenOptionTopUp0003"), ("Options", "MenOptionTopUp0004"),
+            ("Other", "MenOptionOtherUp0002"), ("Other", "MenOptionOtherUp0003"), ("Other", "MenOptionOtherUp0004"), ("Other", "MenOptionOtherUp0005"),
+            ("Volume", "MenOptionSoundUp0002"), ("Volume", "MenOptionSoundUp0003"),
+            ("Armory — Gear", "MenEquipUp0003"),
+        ].map(|(name, key)| picture(name, key));
+        let split_order: Vec<(usize, Vec<usize>)> = [
+            ("Options", &["MenOptionTopUp0002", "MenOptionTopUp0003", "MenOptionTopUp0004"][..]),
+            ("Other", &["MenOptionOtherUp0002", "MenOptionOtherUp0003", "MenOptionOtherUp0004", "MenOptionOtherUp0005"]),
+            ("Controls", &["MenOptionControlUp0002", "MenOptionControlUp0003", "MenOptionControlUp0004", "MenOptionControlUp0005",
+                "MenOptionControlUp0006", "MenOptionControlUp0007", "MenOptionControlUp0008", "MenOptionControlUp0009"]),
+            ("Vault", &["MenCollectionTopUp0002", "MenCollectionTopUp0003", "MenCollectionTopUp0004", "MenCollectionTopUp0007",
+                "MenCollectionTopUp0008", "MenCollectionTopUp0009", "MenCollectionTopUp0010"]),
+        ].into_iter().map(|(name, keys)| (picture(name, keys[0]).0, keys.iter().map(|key| picture(name, key).1).collect())).collect();
+        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).chain(split_hidden);
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
         let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
@@ -5281,6 +5301,11 @@ mod tests {
                 if order.screen == other {
                     let after_back = parts.iter().position(|&p| p == 3).expect("Other's Back") + 1;
                     parts.insert(after_back, hidden_options);
+                }
+                if let Some((_, pictures)) = split_order.iter().find(|&&(screen, _)| screen == order.screen) {
+                    let leftover = zakuro_core::aim_mouse::scripted_layer_index(order.screen, "top-screen").expect("the leftover");
+                    let under = parts.iter().position(|&p| p == leftover).expect("its place");
+                    parts.splice(under..under, pictures.iter().copied());
                 }
                 (order.screen, parts)
             })

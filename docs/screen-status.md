@@ -43,10 +43,10 @@ touch screen beside the large top screen at the lower right. Launch with
 | Options | ✅ | ✅ | ✅ | ? | ☐ | |
 | Other | ✅ | ✅ | ✅ | ? | ☐ | Labels are baked textures. Hidden Options has its own Control and hit target when the game shows it. |
 | Controls | ✅ | ✅ | ✅ | ? | ☐ | In both single-screen and Dual Screen modes the first page has HUD and System buttons below More Controls, copied from Reticle/Camera, which open the More Controls page on Rows of their own. More Controls: the native four, Motion Control, Flick to Dash, Walk by Default and the mouse, stick and gyro inversions. HUD: Health, Score, Battery and View Display, Portraits, Special Orb, Powers, Hearts, Wi-Fi Icon, Autosave Display and Show FPS. System: Dual Screen, Integer Scale and Mute. Eleven Rows copied from Autofire are shared by the three, with Darkshade's art for his (Motion Control, Autosave, Health, Score, Battery and View Display) and the game's own lettering, from a USA or European English dump, for the rest; with any other dump there are no buttons, and More Controls lists what has art. Each setting and button has its own hint, added at launch to the stock messages of all six languages (a modded message archive keeps the source Row's hint). The page shows four Rows at a time when they overflow, Try It! below them. A submenu opens on its first Row and Back returns to its button. Up and Down follow the visible Controls in order, including Back. Hidden Rows are skipped. The Outline follows pad and keyboard navigation even when the mouse is parked over a different Row. The wheel and scrollbar move the List. |
-| Reticle/Camera | ☐ | ✅ | ✅ | ☐ | ☐ | No layers. |
+| Reticle/Camera | ✅ | ✅ | ✅ | ☐ | ☐ | One top picture Layer per Control. |
 | Subtitles | ☐ | ✅ | ✅ | ☐ | ☐ | No layers; label is a model texture. |
 | Volume | ✅ | ✅ | ✅ | ? | ☐ | |
-| Profile | ◐ | ✅ | ✅ | ☐ | ☐ | One layer only. |
+| Profile | ✅ | ✅ | ✅ | ☐ | ☐ | One top picture Layer per Control. |
 | Profile Yes/No | ◐ | ✅ | ✅ | ✅ | ☐ | Top split into layers; Yes and No side by side under the file card, Left/Right between them. Checked at 5:3, 16:9 and 21:9 from a new file's confirmation. |
 | Birthday Entry | ◐ | ? | ✅ | ✅ | ☐ | Screen 33. Its month and day columns, Cancel and Confirm are cut from the bottom (its atlas bakes in a tan panel, left out) and sit right of the file card; a click is a touch. |
 | SpotPass Dialog | ◐ | ✅ | ✅ | ☐ | ☐ | One layer. |

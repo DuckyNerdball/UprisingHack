@@ -197,34 +197,54 @@ const MAIN_TOP: &[TopLayer] = &[
     ("Silhouette", "MenTopUp0003", &["NN_U0107", "NN_U00063"]),
     ("Silhouette", "MenTopUp0004", &["NN_U0009", "NN_U00058", "NN_U00059", "NN_U00060"]),
 ];
-/// Options pages share one backdrop mesh (`...Up0000`) and a page picture (`...Up0001`).
+/// Options pages share one backdrop mesh (`...Up0000`). Over it the game shows
+/// one picture model, the outlined Control's, so each has a layer of its own;
+/// one without would be drawn by the leftover ("Top screen"), which goes
+/// behind the paper as soon as it is moved. New layers go last, so
+/// index-keyed files stay valid (`menu_models` checks none is missing).
 const OPTIONS_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionTopUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionTopUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionTopUp0000", &[]),
-    ("Picture", "MenOptionTopUp0001", &[]),
+    ("Controls picture", "MenOptionTopUp0001", &[]),
+    ("Volume picture", "MenOptionTopUp0002", &[]),
+    ("Other picture", "MenOptionTopUp0003", &[]),
+    ("Back picture", "MenOptionTopUp0004", &[]),
 ];
 const OTHER_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionTopUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionTopUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionTopUp0000", &[]),
-    ("Picture", "MenOptionOtherUp0001", &[]),
+    ("Profile picture", "MenOptionOtherUp0001", &[]),
+    ("Subtitles picture", "MenOptionOtherUp0002", &[]),
+    ("Hidden Options picture", "MenOptionOtherUp0003", &[]),
+    ("Back picture", "MenOptionOtherUp0004", &[]),
+    ("SpotPass picture", "MenOptionOtherUp0005", &[]),
 ];
 const CONTROLS_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionControlUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionControlUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionControlUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionControlUp0000", &[]),
-    ("Picture", "MenOptionControlUp0001", &[]),
+    ("Control Configuration picture", "MenOptionControlUp0001", &[]),
+    ("Reticle/Camera picture", "MenOptionControlUp0002", &[]),
+    ("Autofire picture", "MenOptionControlUp0003", &[]),
+    ("Guide Arrow picture", "MenOptionControlUp0004", &[]),
+    ("Back picture", "MenOptionControlUp0005", &[]),
+    ("Try It! picture", "MenOptionControlUp0006", &[]),
+    ("More Controls picture", "MenOptionControlUp0007", &[]),
+    ("Aim Assist picture", "MenOptionControlUp0008", &[]),
+    ("Shot Homing picture", "MenOptionControlUp0009", &[]),
 ];
 const RETICLE_CAMERA_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionCtlTpnUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionCtlTpnUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionCtlTpnUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionCtlTpnUp0000", &[]),
-    ("Picture", "MenOptionCtlTpnUp0001", &[]),
+    ("Air and Land Battle picture", "MenOptionCtlTpnUp0001", &[]),
+    ("Back picture", "MenOptionCtlTpnUp0003", &[]),
 ];
 const SUBTITLES_TOP: &[TopLayer] = &[
     ("Picture", "MenOptionOtherCaptionUp0001", &[]),
@@ -234,14 +254,17 @@ const VOLUME_TOP: &[TopLayer] = &[
     ("Corner flourish", "MenOptionSoundUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionSoundUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionSoundUp0000", &[]),
-    ("Picture", "MenOptionSoundUp0001", &[]),
+    ("Volume sliders picture", "MenOptionSoundUp0001", &[]),
+    ("Music Gallery picture", "MenOptionSoundUp0002", &[]),
+    ("Back picture", "MenOptionSoundUp0003", &[]),
 ];
 const PROFILE_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
     ("Corner flourish", "MenOptionTopUp0000", &["NN_U0100"]),
     ("Lower ornaments", "MenOptionTopUp0000", &["NN_U0005"]),
     ("Ornaments", "MenOptionTopUp0000", &[]),
-    ("Picture", "MenOptionNameUp0001", &[]),
+    ("Profile picture", "MenOptionNameUp0001", &[]),
+    ("Back picture", "MenOptionNameUp0002", &[]),
 ];
 /// Profile's question over the file card: lined paper, rainbow, ornaments
 /// (the black ink splat behind the words, and the file's numeral with its
@@ -272,11 +295,17 @@ const SPOTPASS_TOP: &[TopLayer] = &[
     ("Ornaments", "MenOptionTopUp0000", &[]),
     ("Picture", "MenOptionOtherUp0005", &[]),
 ];
-/// The Arms Altar: the hall, its ink frame and the floating weapons.
+/// The Arms Altar: the hall, its ink frame and the outlined Control's picture.
+/// Fuse Weapons' sparkles are a particle model of their own.
 const ALTAR_TOP: &[TopLayer] = &[
     ("Hall", "MenAlterUp0000", &["NN_U0100"]),
     ("Ink frame", "MenAlterUp0000", &[]),
-    ("Weapons", "MenAlterUp0001", &[]),
+    ("Redeem Hearts picture", "MenAlterUp0001", &[]),
+    ("Fuse Weapons picture", "MenAlterUp0002", &[]),
+    ("Convert to Hearts picture", "MenAlterUp0003", &[]),
+    ("Gear picture", "MenAlterUp0004", &[]),
+    ("Back picture", "MenAlterUp0005", &[]),
+    ("Fuse Weapons picture", "PtcCmnMenuAlterMix", &[]),
 ];
 /// Redeem Hearts' card by model.
 const REDEEM_TOP: &[TopLayer] = &[
@@ -301,12 +330,16 @@ const CATEGORIES_TOP: &[TopLayer] = &[
     ("Weapon shadow", "MenEquipUp0101", &["NN_U0002"]),
     ("Weapon", "MenEquipUp0101", &["NN_U0001"]),
 ];
-/// Practice Range: paper, emblem, arrows and the title plate.
+/// Practice Range: paper, emblem, arrows and the outlined Control's picture
+/// with its title.
 const PRACTICE_TOP: &[TopLayer] = &[
     ("Paper background", "MenTrymissionUp0000", &["NN_U0000"]),
     ("Emblem", "MenTrymissionUp0000", &["NN_U0001", "NN_U0003"]),
     ("Arrows", "MenTrymissionUp0000", &["NN_U0002"]),
-    ("Title plate", "MenTrymissionUp0002", &[]),
+    ("Land Battle picture", "MenTrymissionUp0002", &[]),
+    ("Air Battle picture", "MenTrymissionUp0001", &[]),
+    ("Back picture", "MenTrymissionUp0005", &[]),
+    ("Gear picture", "MenTrymissionUp0003", &[]),
 ];
 /// Treasure Hunt: frame, Palutena, description paper, Power bar and reward icon.
 const TREASURE_TOP: &[TopLayer] = &[
@@ -316,12 +349,19 @@ const TREASURE_TOP: &[TopLayer] = &[
     ("Power bar", "MenStockroomUp0001", &[]),
     ("Reward icon", "MenStockroomUp0014", &[]),
 ];
-/// The Vault: background, ornaments, Pit's silhouette and the title.
+/// The Vault: background, ornaments, the title and the outlined Control's picture.
 const VAULT_TOP: &[TopLayer] = &[
     ("Paper background", "MenCollectionTopUp0000", &["back_00"]),
     ("Ornaments", "MenCollectionTopUp0000", &[]),
-    ("Silhouette", "MenCollectionTopUp0001", &[]),
+    ("Idols picture", "MenCollectionTopUp0001", &[]),
     ("Page title", "MenCollectionTopUp0005", &[]),
+    ("Music Gallery picture", "MenCollectionTopUp0002", &[]),
+    ("Records picture", "MenCollectionTopUp0003", &[]),
+    ("Back picture", "MenCollectionTopUp0004", &[]),
+    ("Power Portrait picture", "MenCollectionTopUp0007", &[]),
+    ("Offering picture", "MenCollectionTopUp0008", &[]),
+    ("Idol Toss picture", "MenCollectionTopUp0009", &[]),
+    ("AR Cards picture", "MenCollectionTopUp0010", &[]),
 ];
 /// The Vault's Music Gallery (MENUID 38; `trace/musicgallery.state`),
 /// top back to front: the Vault's shared backdrop, Palutena's figure, and
@@ -669,6 +709,7 @@ const GEAR_TOP: &[TopLayer] = &[
     ("Weapon", "MenEquipUp0001", &["NN_U0002", "NN_U00022"]),
     ("Powers title", "MenEquipUp0002", &["NN_U0000", "NN_U0001"]),
     ("Powers grid", "MenEquipUp0002", &[]),
+    ("Back picture", "MenEquipUp0003", &[]),
 ];
 
 /// Armory Weapons' top screen, split into editor layers back to front.

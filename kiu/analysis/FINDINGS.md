@@ -2884,10 +2884,29 @@ u8 MENUID = [[[0x00E6F98C] + 0xC] + 0x72C]
 - Holder `+0xC` points at the menu body (0x848 bytes, vtable `0x00CFC314`).
   Holder `+8` (u8) is 1 once the menu has ended and is waiting to be
   replaced.
-- Body `+0x72C` (u8) is the MENUID. Body `+0x724` points at that menu's
-  static record, `0x00EFD814 + MENUID * 0x44` (`0x00EFD858` Chapter Select,
-  `0x00EFD8E0` hub), so it identifies the menu as well. Body `+0x728` is
-  `0x00EFD528`.
+- Body `+0x72C` (u8) is the MENUID. Body `+0x724` points at a static record
+  (`0x00EFD858` in Chapter Select, `0x00EFD8E0` in the hub), but not one per
+  MENUID: MENUIDs 43 and 1 both hold `0x00EFD8E0`, so it does not identify
+  the menu, and `0x00EFD814 + MENUID * 0x44`, claimed here before, is wrong.
+  Body `+0x728` is `0x00EFD528`.
+- The models a menu can load are listed by its MENUID in the dump's menu
+  files; `scripts/menu_models.py <rom>` writes their names to
+  `crates/zakuro-core/src/aim_mouse/menu_top/menu_models.txt`, and a test
+  fails for a model no Layer of that menu's Screen owns.
+- A hub's top screen loads one picture model per Control and draws only the
+  outlined one's, over the shared `...Up0000` backdrop: Options
+  `MenOptionTopUp0001`..`4` (Controls, Volume, Other, Back), Other
+  `MenOptionOtherUp0001`..`5` (Profile, Subtitles, Hidden Options, Back,
+  SpotPass), Controls `MenOptionControlUp0001`..`9` (Control Configuration,
+  Reticle/Camera, Autofire, Guide Arrow, Back, Try It!, More Controls, Aim
+  Assist, Shot Homing), Reticle/Camera `MenOptionCtlTpnUp0003` Back, Volume
+  `MenOptionSoundUp0001`..`3` (the sliders, Music Gallery, Back), Profile
+  `MenOptionNameUp0002` Back, Arms Altar `MenAlterUp0001`..`5` (Redeem
+  Hearts, Fuse Weapons with the sparkles `PtcCmnMenuAlterMix`, Convert to
+  Hearts, Gear, Back), Gear `MenEquipUp0003` Back, Practice Range
+  `MenTrymissionUp0001` Air Battle, `0005` Back and `0003` Gear, Vault
+  `MenCollectionTopUp0002`, `0003`, `0004`, `0007`..`0010` (Music Gallery,
+  Records, Back, Power Portrait, Offering, Idol Toss, AR Cards).
 - The bytes after `+0x72C` are not cleared (`+0x72D…` held stale text);
   read one byte. Check for a null slot and the two vtables before trusting
   the value: other game modes were not examined.

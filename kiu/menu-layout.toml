@@ -432,6 +432,9 @@ order = [
     "MenOptionTopUp0000",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionTopUp0001",
+    "MenOptionTopUp0002",
+    "MenOptionTopUp0003",
+    "MenOptionTopUp0004",
     "top-screen",
     "hint",
     "MenOptionTopBt0002",
@@ -510,6 +513,18 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenOptionTopUp0002"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionTopUp0003"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionTopUp0004"
+visible = false
+
 [[screens.navigation]]
 from = "MenOptionTopBt0001"
 direction = "Up"
@@ -533,6 +548,10 @@ order = [
     "MenOptionTopUp0000",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionOtherUp0001",
+    "MenOptionOtherUp0002",
+    "MenOptionOtherUp0003",
+    "MenOptionOtherUp0004",
+    "MenOptionOtherUp0005",
     "top-screen",
     "hint",
     "MenOptionOtherBt9999",
@@ -639,6 +658,22 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenOptionOtherUp0002"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionOtherUp0003"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionOtherUp0004"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionOtherUp0005"
+visible = false
+
 [[screens]]
 screen = "Controls"
 order = [
@@ -647,6 +682,14 @@ order = [
     "MenOptionControlUp0000",
     "MenOptionControlUp0000:NN_U0005",
     "MenOptionControlUp0001",
+    "MenOptionControlUp0002",
+    "MenOptionControlUp0003",
+    "MenOptionControlUp0004",
+    "MenOptionControlUp0005",
+    "MenOptionControlUp0006",
+    "MenOptionControlUp0007",
+    "MenOptionControlUp0008",
+    "MenOptionControlUp0009",
     "top-screen",
     "hint",
     "MenOptionControlBt0001",
@@ -943,6 +986,14 @@ size = [
     240.0,
 ]
 scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionSoundUp0002"
+visible = false
+
+[[screens.layers]]
+key = "MenOptionSoundUp0003"
+visible = false
 
 [[screens]]
 screen = "Profile"
@@ -1435,6 +1486,10 @@ size = [
     148.8,
 ]
 scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0003"
+visible = false
 
 [[screens.navigation]]
 from = "MenEquipBt0001"
@@ -4806,6 +4861,13 @@ order = [
     "MenCollectionTopUp0000:back_00",
     "MenCollectionTopUp0000",
     "MenCollectionTopUp0001",
+    "MenCollectionTopUp0002",
+    "MenCollectionTopUp0003",
+    "MenCollectionTopUp0004",
+    "MenCollectionTopUp0007",
+    "MenCollectionTopUp0008",
+    "MenCollectionTopUp0009",
+    "MenCollectionTopUp0010",
     "top-screen",
     "MenCollectionTopUp0005",
     "hint",

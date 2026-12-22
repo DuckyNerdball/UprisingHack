@@ -71,6 +71,8 @@
 //!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
 //!                                 launch of the frontend starts from (without them the rule-placed Layers
 //!                                 fall back to unruled boxes no player sees)
+//!   portlook                      portlayout, and that file's hidden Layers and orders too: a Scripted Menu as
+//!                                 a player sees it
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
 //!   ptouch <x> <y>       touch where a top-screen point lands on Pause (untouch releases)
 //!   pausevisible <span|center|left|right|corner|band|options|loot|row1..row4|back|hint_bar|hint|label> <0|1>  hide/show one Pause part
@@ -927,6 +929,13 @@ fn main() {
                     overrides.push((screen, part, rule));
                 }
                 mouse.set_editor_overrides(overrides);
+            }
+            "portlook" => {
+                let mouse = system.aim_mouse.as_mut().expect("menutop before portlook");
+                let (hidden, orders) = port_stacking();
+                mouse.set_editor_overrides(port_layout());
+                mouse.set_editor_hidden_layers(hidden);
+                mouse.set_editor_orders(orders);
             }
             "textpad" => {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before textpad");
@@ -1848,4 +1857,29 @@ fn port_layout() -> Vec<(usize, usize, zakuro_core::aim_mouse::LayerRule)> {
         }
     }
     rules
+}
+
+/// The hidden Layers and the Layer orders of the port's
+/// `kiu/menu-layout.toml`, by screen and part index, which `port_layout`
+/// leaves out.
+#[allow(clippy::type_complexity)]
+fn port_stacking() -> (Vec<(usize, usize)>, Vec<(usize, Vec<usize>)>) {
+    use zakuro_core::aim_mouse::{scripted_layer_index, scripted_screen_named};
+    #[derive(serde::Deserialize)]
+    struct Layout { #[serde(default)] screens: Vec<Screen> }
+    #[derive(serde::Deserialize)]
+    struct Screen { screen: String, #[serde(default)] order: Vec<String>, #[serde(default)] layers: Vec<Layer> }
+    #[derive(serde::Deserialize)]
+    struct Layer { key: String, visible: Option<bool> }
+    let layout: Layout = toml::from_str(include_str!("../../../menu-layout.toml")).expect("kiu/menu-layout.toml is a layout");
+    let (mut hidden, mut orders) = (Vec::new(), Vec::new());
+    for saved in layout.screens {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        hidden.extend(saved.layers.iter().filter(|layer| layer.visible == Some(false))
+            .filter_map(|layer| Some((screen, scripted_layer_index(screen, &layer.key)?))));
+        if !saved.order.is_empty() {
+            orders.push((screen, saved.order.iter().filter_map(|key| scripted_layer_index(screen, key)).collect()));
+        }
+    }
+    (hidden, orders)
 }
