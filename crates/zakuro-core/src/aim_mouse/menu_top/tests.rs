@@ -310,13 +310,13 @@
         system.memory.write_bytes(scene + SCENE_LAYERS, &(bottom + 0x200).to_le_bytes());
         for (screen, details) in [(14, 4), (18, 6)] {
             let parts = layout(screen, 400.0).1;
-            assert_eq!(draw_order(&mut system, bottom, &parts, true, true, &[]).last(), Some(&details));
-            assert!(!draw_order(&mut system, bottom, &parts, false, true, &[]).contains(&details));
+            assert_eq!(draw_order(&mut system, bottom, &parts, true, true, usize::MAX).last(), Some(&details));
+            assert!(!draw_order(&mut system, bottom, &parts, false, true, usize::MAX).contains(&details));
 
             // A Group's leftover top (the Vault's item picture) stays behind
             // its Controls, over its own top layers.
             let parts = layout(24, 400.0).1;
-            let order = draw_order(&mut system, bottom, &parts, true, armory_board(24), &[]);
+            let order = draw_order(&mut system, bottom, &parts, true, armory_board(24), usize::MAX);
             let at = |index: usize| order.iter().position(|&drawn| drawn == index).unwrap();
             let leftover = at(parts.iter().position(|part| part.backdrop).unwrap());
             assert!(parts.iter().enumerate().filter(|(index, part)| !part.top && order.contains(index)).all(|(index, _)| at(index) > leftover));
@@ -341,7 +341,7 @@
         system.memory.write_bytes(bottom + 0x40, &scene.to_le_bytes());
         system.memory.write_bytes(scene + SCENE_LAYERS, &(bottom + 0x200).to_le_bytes());
         let parts = layout(26, 400.0).1;
-        let order = full_order(&mut system, bottom, &parts, false, bottom_layers(26));
+        let order = full_order(&mut system, bottom, &parts, false, 26);
         let names: Vec<_> = order.iter().filter_map(|&index| parts[index].model).filter(|model| bottom_layer_part(26, Some(model))).collect();
         assert_eq!(names, ["Background", "Controls hint", "Description", "Title bar", "Zoom bar", "Page counter"]);
     }

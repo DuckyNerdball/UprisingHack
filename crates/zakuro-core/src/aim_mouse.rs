@@ -32,7 +32,7 @@ pub mod variable_step;
 mod weapon_rows;
 use menu_top::{MenuTop, EIGHTH_ROW};
 pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, layer_textures, IdolPointer, LayerTexture,
-    scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
+    scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, Edge, LayerRule, Role, Room, RuledLayers, ScaleMode};
 pub use screen_transform::{CauldronRole, CauldronRules, LegacyCauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, LegacyPauseRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
@@ -4647,22 +4647,51 @@ fn meshes_up_to(system: &mut System, model: u32, limit: u32) -> Vec<u32> {
     (0..count).map(|mesh| table + mesh * 4).map(|at| at.wrapping_add(read_word(system, at))).collect()
 }
 
-/// show_nodes, and also hides a model whose meshes belong to no node (such
-/// as `maru_kage`, the Idols' shadow) when shown refuses the empty node
-/// name. Its meshes ignore node visibility and the draw loop (0x00BA67A4)
-/// does not take it from the layer lists, so it drew in every layer's
-/// replay; that loop skips a model whose +0x1F6 byte is clear.
+/// the name a layer table gives mesh index of a model without mesh nodes,
+/// so that each of its meshes can be a layer of its own.
+fn mesh_label(index: usize) -> String {
+    format!("mesh{index}")
+}
+
+/// whether a model's meshes, all of them, belong to no node.
+fn nodeless(system: &mut System, meshes: &[u32]) -> bool {
+    !meshes.is_empty() && meshes.iter().all(|&mesh| (read_word(system, mesh + 0x26) as i16) < 0)
+}
+
+/// show_nodes, and the same for a model whose meshes belong to no node
+/// (such as `maru_kage`, the Idols' shadow), which go by mesh_label. They
+/// ignore node visibility: a refused mesh is hidden by its own +0x24 byte.
+/// With all of them refused the model is, by its +0x1F6 byte: the draw loop
+/// (0x00BA67A4) does not take it from the layer lists, but skips a model
+/// whose byte is clear.
 fn show_parts(system: &mut System, moved: &mut Vec<(u32, Vec<u8>)>, model: u32, shown: impl Fn(&str) -> bool) {
     show_nodes(system, moved, model, &shown);
     let meshes = model_meshes(system, model);
-    if !shown("") && !meshes.is_empty() && meshes.iter().all(|&mesh| (read_word(system, mesh + 0x26) as i16) < 0) {
-        log::debug!("hide nodeless {model:08X}"); change(system, moved, model + 0x1F6, &[0]);
+    if !nodeless(system, &meshes) { return; }
+    let refused: Vec<u32> = meshes.iter().enumerate().filter(|&(index, _)| !shown(&mesh_label(index))).map(|(_, &mesh)| mesh).collect();
+    if refused.len() == meshes.len() {
+        change(system, moved, model + 0x1F6, &[0]);
+        return;
     }
+    for mesh in refused { change(system, moved, mesh + 0x24, &[0]); }
+}
+
+/// whether a model shows any of its meshes now.
+fn draws_any(system: &mut System, model: u32) -> bool {
+    let mut drawn = [0u8];
+    system.memory.read_bytes(model + 0x1F6, &mut drawn);
+    let flags = read_word(system, model + MODEL_NODES);
+    let count = read_word(system, model + MODEL_NODES + 4).wrapping_sub(flags) / 8;
+    drawn[0] != 0 && model_meshes(system, model).into_iter().any(|mesh| {
+        let node = read_word(system, mesh + 0x26) as i16;
+        read_word(system, mesh + 0x24) & 0xFF != 0
+            && (node < 0 || node as u32 >= count || read_word(system, flags + node as u32 * 8 + 4) & 0xFF != 0)
+    })
 }
 
 /// the scene models the menus' bottom drawing has, for the harness: each
-/// layer's models by address and name, with their mesh nodes and whether
-/// each shows.
+/// layer's models by address and name, with their mesh nodes (mesh_label's
+/// names where it has none) and whether each shows.
 pub fn scene_models(system: &mut System) -> Vec<(u32, u32, String, Vec<(String, bool)>)> {
     let Some(bottom) = system.aim_mouse.as_ref().and_then(|mouse| mouse.bottom_scene) else { return Vec::new() };
     let scene = read_word(system, bottom + 0x40);
@@ -4687,6 +4716,14 @@ pub fn scene_models(system: &mut System) -> Vec<(u32, u32, String, Vec<(String, 
                     let name = dictionary + 0x24 + node * 0x10;
                     let name = name.wrapping_add(read_word(system, name));
                     nodes.push((c_string(system, name), read_word(system, flags + node * 8 + 4) & 0xFF != 0));
+                }
+            }
+            let meshes = model_meshes(system, model);
+            if nodeless(system, &meshes) {
+                let mut drawn = [0u8];
+                system.memory.read_bytes(model + 0x1F6, &mut drawn);
+                for (index, mesh) in meshes.into_iter().enumerate() {
+                    nodes.push((mesh_label(index), drawn[0] != 0 && read_word(system, mesh + 0x24) & 0xFF != 0));
                 }
             }
             models.push((layer, model, model_name(system, model), nodes));

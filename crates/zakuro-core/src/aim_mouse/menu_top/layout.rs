@@ -268,7 +268,11 @@ pub(super) fn layer_key_base(screen: usize, index: usize, part: &Part) -> String
         if nodes.is_empty() { model.to_owned() } else { format!("{model}:{}", nodes.join("+")) }
     };
     if part.top {
-        if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) { return node_key(layer); }
+        if let Some(layer) = top_layers(screen).iter().find(|&&(name, ..)| name == label) {
+            // pieces cut from one mesh have only their names to tell them apart
+            return if top_cut(screen, Some(label)).is_some() { format!("{}@{}", node_key(layer), kebab(label)) } else { node_key(layer) };
+        }
+        if word_layer(screen, Some(label)) { return format!("words:{}", kebab(label)); }
         if let Some((_, model, _)) = texture_layer(screen, Some(label)) { return format!("{model}:texture"); }
     } else if let Some(layer) = bottom_layers(screen).iter().find(|&&(name, ..)| name == label) {
         return node_key(layer);
@@ -328,6 +332,18 @@ pub(super) fn screen_meta(screen: usize) -> Option<&'static ScreenMeta> {
 /// Chapter Select's Rows come after these (`scripted_layer_key`).
 pub fn scripted_layer_keys(screen: usize) -> Vec<String> {
     screen_meta(screen).map_or_else(Vec::new, |meta| meta.keys.clone())
+}
+
+/// a Scripted Menu's Layers split out of another, in the order they came
+/// (`TOP_SPLITS`): each one's key and the key of the Layer it came from.
+pub fn scripted_split_layers(screen: usize) -> Vec<(String, String)> {
+    let parts = layout(screen, 400.0).1;
+    let keys = scripted_layer_keys(screen);
+    let key = |name: &str| parts.iter().position(|part| part.top
+        && if name == super::screen_transform::LEFTOVER { part.backdrop } else { part.model == Some(name) }).map(|at| keys[at].clone());
+    screen_rows(super::screen_transform::TOP_SPLITS, screen)
+        .flat_map(|(parent, pieces)| pieces.iter().filter_map(move |&piece| Some((piece, parent))))
+        .filter_map(|(piece, parent)| Some((key(piece)?, key(parent)?))).collect()
 }
 
 /// one Layer's key, Chapter Select's Rows (`row`, `row#2`, ...) included.
@@ -670,15 +686,22 @@ pub(super) fn layout(index: usize, width: f32) -> (Placement, Vec<Part>) {
     // After the backdrop, so Gear's earlier saved indices are kept; back to front.
     // A hint's backing sits under the hint's words, where the game draws it.
     let top_layers = kind.map_or(&[][..], LayoutKind::top_layers);
+    let piece = |layer: &'static str| split_from(index, Some(layer)).is_some_and(|parent| parent != layer);
+    let mut pieces = Vec::new();
     for (at, &(layer, ..)) in top_layers.iter().enumerate() {
         // Several models can supply the same Layer as the Cursor moves.
         if top_layers[..at].iter().any(|&(earlier, ..)| earlier == layer) { continue; }
+        // `TOP_SPLITS`: after the layers there were before
+        if piece(layer) { pieces.push(layer); continue; }
         let place = hint_place.filter(|_| super::screen_transform::HINT_BACKING.contains(&layer)).unwrap_or(native);
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place });
     }
     // After the node layers, so their saved indices are kept.
     for &(layer, _, from) in kind.map_or(&[][..], LayoutKind::texture_layers) {
         parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: Placement { from, to: native.to_box(from) } });
+    }
+    for layer in pieces.into_iter().chain(top_words(index).map(|(layer, _)| layer)) {
+        parts.push(Part { visible: true, backdrop: false, chapter: false, dialog: false, idol: None, top: true, model: Some(layer), place: native });
     }
     if let Some(weapon) = armory_wide(index) {
         native = arrange_armory(index, width, weapon, &mut parts);

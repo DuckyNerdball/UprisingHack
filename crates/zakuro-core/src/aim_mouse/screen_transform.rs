@@ -652,7 +652,70 @@ pub(super) const CIRCLE_SHADOW: &str = "CircleShadow";
 
 /// Editor label, owning model and mesh nodes; an empty list owns the rest.
 /// An owner ending in `*` owns every model whose name starts with the rest.
+/// A model without mesh nodes has its meshes instead, `mesh0`, `mesh1`, ...
+/// in its file's order. Several layers may list the same node, each cut at its
+/// `TOP_CUTS` box.
 pub(super) type TopLayer = (&'static str, &'static str, &'static [&'static str]);
+
+/// Top layers that show one part of a mesh other layers show the rest of
+/// (three icons drawn as one mesh): the native box each is cut at. Every
+/// layer of that mesh has one, and the gaps between the boxes hold no art.
+pub(super) const TOP_CUTS: &[(Screen, &str, [f32; 4])] = &[
+    (Screen::Together, "Stats bar 1", [0.0, 60.0, 400.0, 50.0]),
+    (Screen::Together, "Stats bar 2", [0.0, 110.0, 400.0, 40.0]),
+    (Screen::Together, "Stats bar 3", [0.0, 150.0, 400.0, 50.0]),
+    (Screen::Together, "Stats icon 1", [0.0, 60.0, 400.0, 49.0]),
+    (Screen::Together, "Stats icon 2", [0.0, 109.0, 400.0, 41.0]),
+    (Screen::Together, "Stats icon 3", [0.0, 150.0, 400.0, 50.0]),
+    (Screen::Together, "Paper right leaves", [300.0, 0.0, 100.0, 90.0]),
+    (Screen::Together, "Paper sword", [300.0, 90.0, 100.0, 150.0]),
+    (Screen::Together, "Paper right ornament", [300.0, 0.0, 100.0, 97.0]),
+    (Screen::Together, "Paper black sword", [300.0, 97.0, 100.0, 143.0]),
+];
+
+/// Words of a Screen's top text pass that are layers of their own: the
+/// layer's name and the native box their anchors are in (a string is one
+/// anchor: its left end, middle or right end). They leave the leftover top
+/// layer, which draws every other string.
+pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
+    (Screen::Together, "Stats label 1", [60.0, 75.0, 140.0, 30.0]),
+    (Screen::Together, "Stats label 2", [60.0, 115.0, 140.0, 30.0]),
+    (Screen::Together, "Stats label 3", [60.0, 156.0, 140.0, 30.0]),
+    (Screen::Together, "Stats number 1", [200.0, 75.0, 200.0, 30.0]),
+    (Screen::Together, "Stats number 2", [200.0, 115.0, 200.0, 30.0]),
+    (Screen::Together, "Stats number 3", [200.0, 156.0, 200.0, 30.0]),
+];
+
+/// The leftover top layer, as `TOP_SPLITS` names it.
+pub(super) const LEFTOVER: &str = "";
+
+/// Layers split out of a layer the port already had: that layer (or
+/// `LEFTOVER`) and its pieces. A layout saved before the split places the
+/// pieces where it placed the layer they came from. Pieces take part
+/// indices after all the others', so index-keyed layouts still hold, and
+/// while they sit together they draw in one replay. Only ever append to a
+/// Screen's pieces: a saved layout records how many of them it knew.
+pub(super) const TOP_SPLITS: &[(Screen, &str, &[&str])] = &[
+    (Screen::Together, "Paper background", &[
+        "Paper left leaves", "Paper right leaves", "Paper sword", "Paper left ornament", "Paper wing",
+        "Paper right ornament", "Paper black sword", "Paper emblem",
+    ]),
+    (Screen::Together, "Far Away globe", &[
+        "Far Away fighter 1", "Far Away fighter 2", "Far Away fighter 3",
+    ]),
+    (Screen::Together, "Page title", &[
+        "Hint bar", "Title icon", "Title icon lines", "Corner decoration", "Title flourish",
+    ]),
+    (Screen::Together, "Stats card", &[
+        "Stats bar 1", "Stats bar 2", "Stats bar 3", "Stats icon 1", "Stats icon 2", "Stats icon 3", "Stats crown",
+        "Battle Stats title",
+    ]),
+    (Screen::Together, LEFTOVER, &[
+        "Nearby house", "Nearby fighter 1", "Nearby fighter 2", "Gear fighter 1", "Gear fighter 2", "Gear fighter 3",
+        "Back arrow", "Stick tally", "Knife tally", "Sword tally", "Medal tally", "Gem tally", "Crown tally",
+        "Stats label 1", "Stats label 2", "Stats label 3", "Stats number 1", "Stats number 2", "Stats number 3",
+    ]),
+];
 
 /// Armory Gear's top screen, split into editor layers by mesh node:
 /// (layer name, model, nodes). Ornaments are the rest of the backdrop
@@ -1029,12 +1092,53 @@ impl ScreenSpec {
 
 /// the update function of each Scripted Menu, in registry order. Kept
 /// separately so `PLACES` can read it in a const context.
-/// Together (`MENUID_ONLINE_TOP`, MENUID 15): top-screen artwork and stats card.
+/// Together (`MENUID_ONLINE_TOP`, MENUID 15): the paper and title, one
+/// silhouette scene per Control (only the outlined one's shows), the Battle
+/// Stats card, and the rows of pictures that count opponents defeated while
+/// the card is hidden. The paper's, title's, arrow's and tallies' models
+/// have no mesh nodes. The card's words are glyphs (`TOP_WORDS`).
 const TOGETHER_TOP: &[TopLayer] = &[
     ("Paper background", "MenOnlineTopUp0000", &[]),
-    ("Silhouette", "MenOnlineTopUp0001", &[]),
+    ("Paper left leaves", "MenOnlineTopUp0000", &["mesh1"]),
+    ("Paper right leaves", "MenOnlineTopUp0000", &["mesh2"]),
+    ("Paper sword", "MenOnlineTopUp0000", &["mesh2"]),
+    ("Paper left ornament", "MenOnlineTopUp0000", &["mesh3"]),
+    ("Paper wing", "MenOnlineTopUp0000", &["mesh4"]),
+    ("Paper right ornament", "MenOnlineTopUp0000", &["mesh5"]),
+    ("Paper black sword", "MenOnlineTopUp0000", &["mesh5"]),
+    ("Paper emblem", "MenOnlineTopUp0000", &["mesh6"]),
+    ("Far Away globe", "MenOnlineTopUp0001", &[]),
+    ("Far Away fighter 1", "MenOnlineTopUp0001", &["fighter_01", "f01L", "f01_ctr", "f01R"]),
+    ("Far Away fighter 2", "MenOnlineTopUp0001", &["fighter_02", "f02L", "f01_ctr1", "f02R"]),
+    ("Far Away fighter 3", "MenOnlineTopUp0001", &["fighter_03", "f03L", "f01_ctr2", "f03R"]),
+    ("Hint bar", "MenOnlineTopUp8888", &["mesh0"]),
+    ("Title icon", "MenOnlineTopUp8888", &["mesh1"]),
+    ("Title icon lines", "MenOnlineTopUp8888", &["mesh2"]),
+    ("Corner decoration", "MenOnlineTopUp8888", &["mesh3"]),
+    ("Title flourish", "MenOnlineTopUp8888", &["mesh4"]),
     ("Page title", "MenOnlineTopUp8888", &[]),
     ("Stats card", "MenOnlineTopUp9999", &[]),
+    ("Stats bar 1", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats bar 2", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats bar 3", "MenOnlineTopUp9999", &["subBase_99"]),
+    ("Stats icon 1", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats icon 2", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats icon 3", "MenOnlineTopUp9999", &["icon_99"]),
+    ("Stats crown", "MenOnlineTopUp9999", &["king_99"]),
+    ("Battle Stats title", "MenOnlineTopUp9999", &["lang_99"]),
+    ("Nearby house", "MenOnlineTopUp0002", &[]),
+    ("Nearby fighter 1", "MenOnlineTopUp0002", &["fighter_04", "cc4L", "ctr6", "cc4R"]),
+    ("Nearby fighter 2", "MenOnlineTopUp0002", &["fighter_05", "cc5L", "cc5R", "ctr5"]),
+    ("Gear fighter 1", "MenOnlineTopUp0003", &["buki1", "cc1", "cc1L", "cc1R", "kiseki1"]),
+    ("Gear fighter 2", "MenOnlineTopUp0003", &["buki2", "cc2", "cc2L", "cc2R", "kiseki2"]),
+    ("Gear fighter 3", "MenOnlineTopUp0003", &["buki3", "cc3", "cc3L", "cc3R", "kiseki3"]),
+    ("Back arrow", "MenOnlineTopUp0004", &[]),
+    ("Stick tally", "MenOnlineTopUp9991", &[]),
+    ("Knife tally", "MenOnlineTopUp9992", &[]),
+    ("Sword tally", "MenOnlineTopUp9993", &[]),
+    ("Medal tally", "MenOnlineTopUp9994", &[]),
+    ("Gem tally", "MenOnlineTopUp9995", &[]),
+    ("Crown tally", "MenOnlineTopUp9996", &[]),
 ];
 /// Together (`MENUID_ONLINE_TOP`, MENUID 15): Far Away, Nearby, Gear, Show/Hide Stats, Back.
 const TOGETHER: &[(&str, [f32; 4])] = &[

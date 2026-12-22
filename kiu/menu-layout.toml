@@ -6637,10 +6637,53 @@ scale = "Fixed"
 screen = "Together"
 order = [
     "MenOnlineTopUp0000",
+    "MenOnlineTopUp0000:mesh1",
+    "MenOnlineTopUp0000:mesh2@paper-right-leaves",
+    "MenOnlineTopUp0000:mesh2@paper-sword",
+    "MenOnlineTopUp0000:mesh3",
+    "MenOnlineTopUp0000:mesh4",
+    "MenOnlineTopUp0000:mesh5@paper-right-ornament",
+    "MenOnlineTopUp0000:mesh5@paper-black-sword",
+    "MenOnlineTopUp0000:mesh6",
     "MenOnlineTopUp0001",
+    "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R",
+    "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R",
+    "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R",
+    "MenOnlineTopUp8888:mesh0",
+    "MenOnlineTopUp8888:mesh1",
+    "MenOnlineTopUp8888:mesh2",
+    "MenOnlineTopUp8888:mesh3",
+    "MenOnlineTopUp8888:mesh4",
     "MenOnlineTopUp8888",
     "MenOnlineTopUp9999",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-1",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-2",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-3",
+    "MenOnlineTopUp9999:icon_99@stats-icon-1",
+    "MenOnlineTopUp9999:icon_99@stats-icon-2",
+    "MenOnlineTopUp9999:icon_99@stats-icon-3",
+    "MenOnlineTopUp9999:king_99",
+    "MenOnlineTopUp9999:lang_99",
+    "MenOnlineTopUp0002",
+    "MenOnlineTopUp0002:fighter_04+cc4L+ctr6+cc4R",
+    "MenOnlineTopUp0002:fighter_05+cc5L+cc5R+ctr5",
+    "MenOnlineTopUp0003:buki1+cc1+cc1L+cc1R+kiseki1",
+    "MenOnlineTopUp0003:buki2+cc2+cc2L+cc2R+kiseki2",
+    "MenOnlineTopUp0003:buki3+cc3+cc3L+cc3R+kiseki3",
+    "MenOnlineTopUp0004",
+    "MenOnlineTopUp9991",
+    "MenOnlineTopUp9992",
+    "MenOnlineTopUp9993",
+    "MenOnlineTopUp9994",
+    "MenOnlineTopUp9995",
+    "MenOnlineTopUp9996",
     "top-screen",
+    "words:stats-label-1",
+    "words:stats-label-2",
+    "words:stats-label-3",
+    "words:stats-number-1",
+    "words:stats-number-2",
+    "words:stats-number-3",
     "hint",
     "MenOnlineTopBt0004",
     "MenOnlineTopBt0001",
@@ -6658,11 +6701,139 @@ size = [400.0, 240.0]
 scale = "Stretch"
 
 [[screens.layers]]
+key = "MenOnlineTopUp0000:mesh1"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-right-leaves"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-sword"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh3"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh4"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-right-ornament"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-black-sword"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh6"
+role = "Background"
+anchor = "span-span"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Stretch"
+
+[[screens.layers]]
 key = "MenOnlineTopUp0001"
 role = "Decoration"
 anchor = "middle-left"
 offset = [14.0, -4.0]
 size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [14.0, -4.0]
+size = [170.0, 145.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh0"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh1"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh2"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh3"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh4"
+role = "Information"
+anchor = "top-left"
+offset = [8.0, 4.0]
+size = [190.0, 56.0]
 scale = "Fit"
 
 [[screens.layers]]
@@ -6675,6 +6846,70 @@ scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineTopUp9999"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-1"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-2"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-3"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-1"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-2"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-3"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:king_99"
+role = "Information"
+anchor = "top-left"
+offset = [0.0, 0.0]
+size = [400.0, 240.0]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:lang_99"
 role = "Information"
 anchor = "top-left"
 offset = [0.0, 0.0]

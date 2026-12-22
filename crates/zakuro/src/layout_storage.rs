@@ -140,6 +140,8 @@ pub(crate) fn over_defaults(saved: SavedLayout, defaults: SavedLayout) -> SavedL
         .chain(SHIPPED_SECTIONS.iter().map(|&hash| format!("{hash:016x}"))).collect();
     let port = defaults.keyed_screens();
     let mut edits = if saved.legacy() { legacy_edits(&saved, &known, &port) } else { saved.screens.clone() };
+    if saved.legacy() { crate::layout_file::forget_pieces(&mut edits); }
+    crate::layout_file::carry_splits(&mut edits);
     // a file without a set of rules was saved before they were kept
     let unset = |key: &SectionKey, layout: &SavedLayout| match key {
         SectionKey::Screen(_) => true,
@@ -348,7 +350,9 @@ pub(crate) fn save_layout(
     full.push(crate::layout_file::ruled_saved(&loading));
     full.push(crate::layout_file::ruled_saved(&cauldron));
     let rules = |screens| SavedLayout { screens, ..SavedLayout::default() };
-    let saved = rules(crate::layout_file::diff(&full, &port));
+    let mut edits = crate::layout_file::diff(&full, &port);
+    crate::layout_file::mark_pieces(&mut edits);
+    let saved = rules(edits);
     let path = layout_path(data_dir);
     let text = toml::to_string_pretty(&saved).map_err(|error| error.to_string())?;
     std::fs::write(&path, text).map_err(|error| error.to_string())?;

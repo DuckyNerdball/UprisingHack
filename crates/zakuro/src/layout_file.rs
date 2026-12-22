@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
-    scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
+    scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
     LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, Room, RuledLayers, ScaleMode,
 };
 
@@ -57,6 +57,11 @@ pub struct SavedScreen {
     /// default (`SAFE_MARGIN`; in the data folder's file, the port's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safe_margin: Option<f32>,
+    /// in the data folder's file, how many of the Screen's split pieces
+    /// (`scripted_split_layers`) the port had when it was saved. The rest
+    /// were still part of another Layer then (`carry_splits`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pieces: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<SavedLayerEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -402,6 +407,46 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
     edits
 }
 
+/// gives the pieces a Layer was split into since `edits` were saved what
+/// that Layer was given: its rule, Board and visibility, and its place in a
+/// folder. A piece `edits` name keeps its own. Where pieces go in an order
+/// that does not name them, the game works out from the Layers around them.
+pub fn carry_splits(edits: &mut [SavedScreen]) {
+    for saved in edits {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        for (piece, parent) in scripted_split_layers(screen).into_iter().skip(saved.pieces.unwrap_or(0)) {
+            if !saved.layers.iter().any(|entry| entry.key == piece) {
+                if let Some(whole) = saved.layers.iter().find(|entry| entry.key == parent) {
+                    let entry = SavedLayerEntry { key: piece.clone(), name: None, ..whole.clone() };
+                    if !entry.is_empty() { saved.layers.push(entry); }
+                }
+            }
+            for folder in saved.folders.iter_mut().flatten() {
+                if folder.parts.contains(&parent) && !folder.parts.contains(&piece) { folder.parts.push(piece.clone()); }
+            }
+        }
+    }
+}
+
+/// `edits` marked as knowing every piece the port has now (`carry_splits`).
+pub fn mark_pieces(edits: &mut [SavedScreen]) {
+    for saved in edits {
+        let count = scripted_screen_named(&saved.screen).map_or(0, |screen| scripted_split_layers(screen).len());
+        saved.pieces = (count > 0).then_some(count);
+    }
+}
+
+/// `edits` of an index-keyed file without the pieces, which it could not
+/// have named: the port's own rules for them read as taken away.
+pub fn forget_pieces(edits: &mut Vec<SavedScreen>) {
+    for saved in edits.iter_mut() {
+        let Some(screen) = scripted_screen_named(&saved.screen) else { continue };
+        let pieces = scripted_split_layers(screen);
+        saved.layers.retain(|entry| !pieces.iter().any(|(piece, _)| *piece == entry.key));
+    }
+    edits.retain(|saved| *saved != SavedScreen { screen: saved.screen.clone(), ..SavedScreen::default() });
+}
+
 /// `base`, a whole layout, with `edits` (`diff`'s) over it.
 pub fn overlay(base: &[SavedScreen], edits: &[SavedScreen]) -> Vec<SavedScreen> {
     let mut screens = base.to_vec();
@@ -489,6 +534,59 @@ mod tests {
         let screen = scripted_screen_named("Main Menu").unwrap();
         let keys = scripted_layer_keys(screen);
         (screen, keys[0].clone(), keys[1].clone())
+    }
+
+    /// a file saved before Together's Stats card was split, moving, hiding
+    /// and foldering it, places its pieces with it; once saved again, the
+    /// card moves alone.
+    #[test]
+    fn a_split_layers_pieces_follow_what_it_was_given_until_edited() {
+        let port = crate::layout_storage::default_layout().screens;
+        let card = "MenOnlineTopUp9999";
+        let old: Wrapper = toml::from_str(r#"
+            [[screens]]
+            screen = "Together"
+            folders = [{ name = "Stats", parts = ["MenOnlineTopUp9999"] }]
+            [[screens.layers]]
+            key = "MenOnlineTopUp9999"
+            name = "My card"
+            visible = false
+            role = "Information"
+            anchor = "top-left"
+            offset = [20.0, 30.0]
+            size = [200.0, 120.0]
+            scale = "Fit"
+        "#).unwrap();
+        let screen = scripted_screen_named("Together").unwrap();
+        let pieces: Vec<String> = scripted_split_layers(screen).into_iter().filter(|(_, parent)| parent == card).map(|(piece, _)| piece).collect();
+        assert_eq!(pieces.len(), 8);
+        let mut edits = old.screens;
+        carry_splits(&mut edits);
+        let runtime = to_runtime(&overlay(&port, &edits)).0;
+        let index = |key: &str| scripted_layer_index(screen, key).unwrap();
+        let rule = |scripted: &Scripted, key: &str| scripted.overrides.iter().find(|&&(at, part, _)| (at, part) == (screen, index(key))).unwrap().2;
+        assert_eq!(rule(&runtime, card).offset, [20.0, 30.0]);
+        for piece in &pieces {
+            assert_eq!(rule(&runtime, piece), rule(&runtime, card), "{piece}");
+            assert!(runtime.hidden.contains(&(screen, index(piece))), "{piece}");
+            assert!(runtime.folders.iter().any(|folder| folder.parts.contains(&index(piece))), "{piece}");
+            assert!(!runtime.names.iter().any(|name| name.part == index(piece)), "{piece} keeps its own name");
+        }
+        // the words were the leftover's, not the card's
+        assert!(!runtime.hidden.contains(&(screen, index("words:stats-label-1"))));
+
+        // the card alone moved on a layout that knows the pieces
+        let mut moved = to_runtime(&port).0;
+        let at = moved.overrides.iter().position(|&(at, part, _)| (at, part) == (screen, index(card))).unwrap();
+        moved.overrides[at].2.offset = [50.0, 60.0];
+        let mut edits = diff(&from_runtime(&moved, &[]), &port.iter().filter(|saved| !RULED_SCREENS.contains(&saved.screen.as_str())).cloned().collect::<Vec<_>>());
+        mark_pieces(&mut edits);
+        let text = toml::to_string(&Wrapper { screens: edits }).unwrap();
+        let mut edits = toml::from_str::<Wrapper>(&text).unwrap().screens;
+        carry_splits(&mut edits);
+        let again = to_runtime(&overlay(&port, &edits)).0;
+        assert_eq!(rule(&again, card).offset, [50.0, 60.0]);
+        for piece in &pieces { assert_eq!(rule(&again, piece).offset, [0.0, 0.0], "{piece}"); }
     }
 
     fn sample() -> Scripted {
