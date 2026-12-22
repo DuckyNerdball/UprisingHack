@@ -973,6 +973,8 @@
         assert!(drawn_cut(9) && drawn_cut(10) && drawn_cut(11), "Profile and the dialogs keep their bottom-pass text");
         assert!(!part_cut(14, Some("MenEquipBt0002")), "Gear's Powers frame reaches past its box");
         assert!(part_cut(14, Some("MenEquipBt0001")), "Gear's Weapons card keeps its text at its box");
+        assert!(whole_card(14, Some("MenEquipBt0001")), "its art runs past the bottom screen it was cut from");
+        assert!(!whole_card(14, Some("MenEquipBt0002")) && !whole_card(8, Some("MenEquipBt0001")), "only that card on that Screen");
         assert!(!part_cut(20, Some("MenEquipBt0102")), "category tiles' Outlines reach past their boxes");
         assert!(part_cut(19, Some("MenEquipBt0120")), "the weapon list keeps its text at its box");
         assert!(part_cut(8, Some("MenEquipBt0002")), "Volume stays cut");
@@ -1203,6 +1205,35 @@
         }
     }
 
+    /// the Weapons card is drawn through a view twice the bottom screen's:
+    /// its words are told from the others' by where they are on the screen
+    /// itself, and are drawn at half size to come out as they were.
+    #[test]
+    fn a_whole_cards_words_keep_their_size_and_leave_the_others_out() {
+        let mut system = System::new(crate::Config::default());
+        let at = 0x14000000;
+        system.memory.map(at, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.cpu.regs[0] = at;
+        let mut mouse = shown(14);
+        mouse.menu_top.active = Some((14, 0, 0, false));
+        let card = mouse.menu_top.parts.iter().position(|part| part.model == Some("MenEquipBt0001")).unwrap();
+        mouse.menu_top.draw_order = vec![card];
+        mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(2), moved: Vec::new() });
+        system.aim_mouse = Some(mouse);
+        // the card's name, and a word under the card, as the view shows them
+        for (point, drawn) in [([175.0f32, 71.0f32], true), ([200.0, 170.0], false)] {
+            let words = [8.0, 6.0, point[0], point[1]];
+            for (index, value) in words.into_iter().enumerate() { system.memory.write_bytes(at + 0x24 + index as u32 * 4, &value.to_le_bytes()); }
+            let read = |system: &mut System| std::array::from_fn::<f32, 4, _>(|index| f32::from_bits(read_word(system, at + 0x24 + index as u32 * 4)));
+            system.cpu.regs[15] = 0x00A36FA4;
+            font(&mut system);
+            assert_eq!(system.cpu.regs[15] == 0x00A36FA4, drawn, "{point:?}");
+            assert_eq!(read(&mut system), if drawn { [4.0, 3.0, point[0], point[1]] } else { words });
+            font_done(&mut system);
+            assert_eq!(read(&mut system), words);
+        }
+    }
+
     /// a layer's art is where its shown meshes land in its box: a node of
     /// another layer, a hidden one and the box around it take no part.
     #[test]
@@ -1249,10 +1280,12 @@
         let mut mouse = shown(screen);
         mouse.bottom_scene = Some(bottom);
         let at = mouse.menu_top.parts.iter().position(|part| part.model == Some("Category emblem")).unwrap();
-        // the whole screen at half size, then cut by a box that ends sooner
+        // the whole screen at half size, past a box that ends sooner, then
+        // past the window's edge
         for (place, art) in [(Placement { from: [0.0, 0.0, 400.0, 240.0], to: [10.0, 20.0, 200.0, 120.0] }, Some([150.0, 45.0, 20.0, 10.0])),
-            (Placement { from: [200.0, 0.0, 90.0, 60.0], to: [0.0, 0.0, 90.0, 60.0] }, Some([80.0, 50.0, 10.0, 10.0])),
-            (Placement { from: [0.0, 0.0, 100.0, 100.0], to: [0.0, 0.0, 100.0, 100.0] }, None)] {
+            (Placement { from: [200.0, 0.0, 90.0, 60.0], to: [0.0, 0.0, 90.0, 60.0] }, Some([80.0, 50.0, 40.0, 20.0])),
+            (Placement { from: [0.0, 0.0, 400.0, 240.0], to: [110.0, 0.0, 400.0, 240.0] }, Some([390.0, 50.0, 10.0, 20.0])),
+            (Placement { from: [0.0, 0.0, 400.0, 240.0], to: [200.0, 0.0, 400.0, 240.0] }, None)] {
             mouse.menu_top.parts[at].place = place;
             system.aim_mouse = Some(mouse);
             let arts = art_rects(&mut system);

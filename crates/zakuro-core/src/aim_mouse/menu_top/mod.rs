@@ -575,21 +575,24 @@ pub fn layer_rects(system: &mut System) -> Vec<(String, Option<[f32; 4]>)> {
 
 /// Where each of the edited Scripted Menu's layers shows its meshes on the
 /// top screen, by layer index, for the layout editor to outline instead of
-/// the layer's box, which is often much larger. Never past the box: a mesh
-/// can have wide clear edges that the box was drawn inside. None for a layer
-/// without meshes of its own (words, Chapter Select's cuts) or with none in
-/// its box.
+/// the layer's box, which is often much larger. The upper screen's art can
+/// hang past its box and still draws whole, so it is followed to the window's
+/// edges. A bottom Control stops at its box, which is where it takes clicks:
+/// its mesh can have wide clear edges, unless it is a `whole_card`. None for a layer without meshes of its
+/// own (words, Chapter Select's cuts) or with none in reach.
 pub fn art_rects(system: &mut System) -> Vec<Option<[f32; 4]>> {
     let Some(mouse) = system.aim_mouse.as_ref() else { return Vec::new() };
     let (Some(screen), Some(bottom)) = (mouse.editor_scripted_index(), mouse.bottom_scene) else { return Vec::new() };
-    // each layer's label, its Placement and whether the top camera draws it
+    let window = mouse.top_size().bounds();
+    // each layer's label, its Placement, whether the top camera draws it and
+    // what its outline stays within
     let parts: Vec<_> = mouse.menu_top.parts.iter().map(|part| {
         let label = part.model.filter(|_| !part.backdrop && !part.dialog && !part.chapter && part.idol.is_none());
-        (label, part.place, part.top)
+        (label, part.place, part.top, if part.top || whole_card(screen, part.model) { window } else { part.place.to })
     }).collect();
     let (top, bottom) = (ListLens::at(system, bottom, TOP_CAMERA, [400.0, 240.0]), ListLens::of(system, bottom));
     let models = super::scene_models(system);
-    parts.into_iter().map(|(label, place, on_top)| {
+    parts.into_iter().map(|(label, place, on_top, within)| {
         let (label, lens) = (label?, if on_top { top? } else { bottom? });
         let mut native: Option<[f32; 4]> = None;
         for (_, model, name, nodes) in &models {
@@ -599,9 +602,8 @@ pub fn art_rects(system: &mut System) -> Vec<Option<[f32; 4]>> {
         }
         let [x, y, width, height] = native?;
         let ([left, top], [right, bottom]) = (place.map_point([x, y]), place.map_point([x + width, y + height]));
-        let to = place.to;
-        let (left, top) = (left.max(to[0]), top.max(to[1]));
-        let (width, height) = (right.min(to[0] + to[2]) - left, bottom.min(to[1] + to[3]) - top);
+        let (left, top) = (left.max(within[0]), top.max(within[1]));
+        let (width, height) = (right.min(within[0] + within[2]) - left, bottom.min(within[1] + within[3]) - top);
         (width >= 1.0 && height >= 1.0).then_some([left, top, width, height])
     }).collect()
 }
@@ -1172,6 +1174,17 @@ fn drawn_cut(index: usize) -> bool {
 fn part_cut(index: usize, model: Option<&str>) -> bool {
     drawn_cut(index) && !(armory_board(index) && model.is_some() && !board_text(index, model))
 }
+
+/// Whether a cut Control is drawn past its box all the same: Armory Gear's
+/// Weapons card, which runs off the bottom screen on three sides, its round
+/// end and ornaments with it. On the top screen that edge showed as a slice.
+/// It is drawn through `CARD_BAND`, which its words can follow.
+fn whole_card(index: usize, model: Option<&str>) -> bool {
+    armory_board(index) && model == Some("MenEquipBt0001")
+}
+
+/// The bottom screen with half of it again on every side, about its middle.
+const CARD_BAND: [f32; 4] = [-160.0, -120.0, 640.0, 480.0];
 
 /// The Idols Screen's top layer that is the Idol View, where an Orbit starts.
 const IDOL_VIEW_LAYER: &str = "Idol";

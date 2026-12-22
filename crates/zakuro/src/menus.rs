@@ -238,7 +238,7 @@ pub struct Menus {
     /// the boxes the dragged layers started at, and the layer names the
     /// selection was picked from, so another screen forgets both.
     editor_drag: Vec<DraggedLayer>,
-    /// where each layer shows its art, by layer index, inside its box; none
+    /// where each layer shows its art, by layer index, usually inside its box; none
     /// or missing: the whole box. Read every frame by the app, as it follows
     /// the game's animations.
     pub editor_art: Vec<Option<[f32; 4]>>,

@@ -47,7 +47,7 @@ struct LayerListResponse {
     redo: bool,
 }
 
-/// a layer a drag began on: its box and, inside it, where its art showed.
+/// a layer a drag began on: its box and where its art showed.
 #[derive(Clone, Copy)]
 pub(super) struct DraggedLayer {
     index: usize,

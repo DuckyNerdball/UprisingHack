@@ -48,6 +48,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
 
 - Menu hover and clicks now work at 16:9 fullscreen and other window sizes affected by rounding.
