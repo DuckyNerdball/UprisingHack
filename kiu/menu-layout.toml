@@ -430,6 +430,8 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionTopUp0001",
     "MenOptionTopUp0002",
@@ -546,6 +548,8 @@ order = [
     "MenOptionTopUp0000:NN_U1000",
     "MenOptionTopUp0000:NN_U0100",
     "MenOptionTopUp0000",
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionTopUp0000:NN_U0005",
     "MenOptionOtherUp0001",
     "MenOptionOtherUp0002",
@@ -659,6 +663,34 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenOptionTopUp0000:PN_U00035"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "MenOptionOtherUp0002"
 visible = false
 
@@ -680,6 +712,8 @@ order = [
     "MenOptionControlUp0000:NN_U1000",
     "MenOptionControlUp0000:NN_U0100",
     "MenOptionControlUp0000",
+    "MenOptionControlUp0000:PN_U0003",
+    "MenOptionControlUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
     "MenOptionControlUp0000:NN_U0005",
     "MenOptionControlUp0001",
     "MenOptionControlUp0002",

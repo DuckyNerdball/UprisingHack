@@ -2907,6 +2907,17 @@ u8 MENUID = [[[0x00E6F98C] + 0xC] + 0x72C]
   `MenTrymissionUp0001` Air Battle, `0005` Back and `0003` Gear, Vault
   `MenCollectionTopUp0002`, `0003`, `0004`, `0007`..`0010` (Music Gallery,
   Records, Back, Power Portrait, Offering, Idol Toss, AR Cards).
+- Nodes in those models that are things of their own: the Options pages'
+  backdrop holds the page title with its flourish (`PN_U00035` in
+  `MenOptionTopUp0000`, `PN_U0003` in the Controls, Reticle/Camera and
+  Volume ones), its two small gears (`NN_U0009`, `NN_U00059`) and their belt
+  (`NN_U00058`, `NN_U00060`), the big gear (`NN_U00010`, painted between
+  the paper's shading `NN_U0002` and the leaves, so it stays with them);
+  `MenOptionNameUp0001` the file's book (`Book01`) and the face emblem. The
+  titles: `MenAlterUp0001` and `0003`, `0004` `NN_U0000`, `0002` `NN_U001`;
+  `MenTrymissionUp0001` `NN_U0004`, `0002` and `0003` `NN_U0022`. The
+  Vault's title, flourish and small chest are the one unnamed mesh of
+  `MenCollectionTopUp0005`, so they can't be split by node.
 - The bytes after `+0x72C` are not cleared (`+0x72D…` held stale text);
   read one byte. Check for a null slot and the two vtables before trusting
   the value: other game modes were not examined.

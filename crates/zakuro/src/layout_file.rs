@@ -467,6 +467,18 @@ const SPLITS: &[Split] = &[
     Split { screen: "Practice Range", from: "top-screen", under: None, new: &["MenTrymissionUp0001", "MenTrymissionUp0005", "MenTrymissionUp0003"] },
     Split { screen: "Vault", from: "top-screen", under: None, new: &["MenCollectionTopUp0002", "MenCollectionTopUp0003", "MenCollectionTopUp0004",
         "MenCollectionTopUp0007", "MenCollectionTopUp0008", "MenCollectionTopUp0009", "MenCollectionTopUp0010"] },
+    // titles and separate things drawn in one model with a picture or ornaments
+    Split { screen: "Options", from: "MenOptionTopUp0000", under: None, new: &["MenOptionTopUp0000:PN_U00035", "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Other", from: "MenOptionTopUp0000", under: None, new: &["MenOptionTopUp0000:PN_U00035", "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Profile", from: "MenOptionTopUp0000", under: None, new: &["MenOptionTopUp0000:PN_U00035", "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Profile", from: "MenOptionNameUp0001", under: None, new: &["MenOptionNameUp0001:Book01"] },
+    Split { screen: "Controls", from: "MenOptionControlUp0000", under: None, new: &["MenOptionControlUp0000:PN_U0003", "MenOptionControlUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Reticle/Camera", from: "MenOptionCtlTpnUp0000", under: None, new: &["MenOptionCtlTpnUp0000:PN_U0003", "MenOptionCtlTpnUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Volume", from: "MenOptionSoundUp0000", under: None, new: &["MenOptionSoundUp0000:PN_U0003", "MenOptionSoundUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"] },
+    Split { screen: "Arms Altar", from: "MenAlterUp0001", under: None, new: &["MenAlterUp0001:NN_U0000"] },
+    Split { screen: "Arms Altar", from: "top-screen", under: None, new: &["MenAlterUp0002:NN_U001", "MenAlterUp0003:NN_U0000", "MenAlterUp0004:NN_U0000"] },
+    Split { screen: "Practice Range", from: "MenTrymissionUp0002", under: None, new: &["MenTrymissionUp0002:NN_U0022"] },
+    Split { screen: "Practice Range", from: "top-screen", under: None, new: &["MenTrymissionUp0001:NN_U0004", "MenTrymissionUp0003:NN_U0022"] },
 ];
 
 /// gives the Layers split off since a data-folder file was saved (`edits`,
@@ -605,6 +617,12 @@ mod tests {
             inherit_splits(&mut edits, &port);
             assert_eq!(edits, before);
         }
+        // a title drawn in one model with its picture moves and hides with it
+        let mut edits = vec![edited("Arms Altar", "MenAlterUp0001", Some(false), Some([10.0, 20.0]))];
+        inherit_splits(&mut edits, &port);
+        let whole = overlay(&port, &edits);
+        assert_eq!(find(&whole, "Arms Altar", "MenAlterUp0001:NN_U0000").geometry(), find(&whole, "Arms Altar", "MenAlterUp0001").geometry());
+        assert_eq!(find(&whole, "Arms Altar", "MenAlterUp0001:NN_U0000").visible, Some(false));
         // stacked right under the leftover, once
         let mut edits = vec![SavedScreen { screen: "Profile".into(), order: Some(vec!["hint".into(), "top-screen".into()]), ..SavedScreen::default() }];
         inherit_splits(&mut edits, &port);

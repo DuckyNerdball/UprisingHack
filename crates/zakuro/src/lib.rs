@@ -5270,7 +5270,13 @@ mod tests {
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (gear, part)), "{key} is placed");
             assert!(!scripted.hidden.contains(&(gear, part)), "{key} shows");
         });
-        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers);
+        // and Other's page title and its gears, placed as the ornaments they were split off
+        let other_title = ["MenOptionTopUp0000:PN_U00035", "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009"].map(|key| {
+            let rule = |key| scripted.overrides.iter().find(|&&(screen, part, _)| Some(part) == zakuro_core::aim_mouse::scripted_layer_index(other, key) && screen == other)
+                .unwrap_or_else(|| panic!("{key} is placed")).2;
+            assert_eq!(rule(key), rule("MenOptionTopUp0000"), "{key}");
+        });
+        assert_eq!(scripted.overrides.len(), old.layers.len() + armory + 1 + added.len() + powers.len() + together_layers + other_title.len());
         let sorted = |mut list: Vec<(usize, usize)>| { list.sort_unstable(); list };
         // and the pictures split off a leftover Top screen or Details card,
         // drawn right under it, hidden where it was hidden or covered
@@ -5301,6 +5307,14 @@ mod tests {
                 if order.screen == other {
                     let after_back = parts.iter().position(|&p| p == 3).expect("Other's Back") + 1;
                     parts.insert(after_back, hidden_options);
+                }
+                // the page title and its gears, split off the ornaments
+                if let Some(ornaments) = ["MenOptionTopUp0000", "MenOptionControlUp0000"].iter()
+                    .find_map(|key| zakuro_core::aim_mouse::scripted_layer_index(order.screen, key)).filter(|_| (3..=5).contains(&order.screen)) {
+                    let keys = zakuro_core::aim_mouse::scripted_layer_keys(order.screen);
+                    let pieces = keys.iter().enumerate().filter(|(_, key)| key.contains(":PN_U0003") || key.contains(":NN_U00058")).map(|(part, _)| part);
+                    let after = parts.iter().position(|&p| p == ornaments).expect("the ornaments") + 1;
+                    parts.splice(after..after, pieces);
                 }
                 if let Some((_, pictures)) = split_order.iter().find(|&&(screen, _)| screen == order.screen) {
                     let leftover = zakuro_core::aim_mouse::scripted_layer_index(order.screen, "top-screen").expect("the leftover");

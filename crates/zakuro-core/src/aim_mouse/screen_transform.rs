@@ -211,6 +211,8 @@ const OPTIONS_TOP: &[TopLayer] = &[
     ("Volume picture", "MenOptionTopUp0002", &[]),
     ("Other picture", "MenOptionTopUp0003", &[]),
     ("Back picture", "MenOptionTopUp0004", &[]),
+    ("Page title", "MenOptionTopUp0000", &["PN_U00035"]),
+    ("Title gears", "MenOptionTopUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
 ];
 const OTHER_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
@@ -222,6 +224,8 @@ const OTHER_TOP: &[TopLayer] = &[
     ("Hidden Options picture", "MenOptionOtherUp0003", &[]),
     ("Back picture", "MenOptionOtherUp0004", &[]),
     ("SpotPass picture", "MenOptionOtherUp0005", &[]),
+    ("Page title", "MenOptionTopUp0000", &["PN_U00035"]),
+    ("Title gears", "MenOptionTopUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
 ];
 const CONTROLS_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionControlUp0000", &["NN_U1000"]),
@@ -237,6 +241,8 @@ const CONTROLS_TOP: &[TopLayer] = &[
     ("More Controls picture", "MenOptionControlUp0007", &[]),
     ("Aim Assist picture", "MenOptionControlUp0008", &[]),
     ("Shot Homing picture", "MenOptionControlUp0009", &[]),
+    ("Page title", "MenOptionControlUp0000", &["PN_U0003"]),
+    ("Title gears", "MenOptionControlUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
 ];
 const RETICLE_CAMERA_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionCtlTpnUp0000", &["NN_U1000"]),
@@ -245,6 +251,8 @@ const RETICLE_CAMERA_TOP: &[TopLayer] = &[
     ("Ornaments", "MenOptionCtlTpnUp0000", &[]),
     ("Air and Land Battle picture", "MenOptionCtlTpnUp0001", &[]),
     ("Back picture", "MenOptionCtlTpnUp0003", &[]),
+    ("Page title", "MenOptionCtlTpnUp0000", &["PN_U0003"]),
+    ("Title gears", "MenOptionCtlTpnUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
 ];
 const SUBTITLES_TOP: &[TopLayer] = &[
     ("Picture", "MenOptionOtherCaptionUp0001", &[]),
@@ -257,6 +265,8 @@ const VOLUME_TOP: &[TopLayer] = &[
     ("Volume sliders picture", "MenOptionSoundUp0001", &[]),
     ("Music Gallery picture", "MenOptionSoundUp0002", &[]),
     ("Back picture", "MenOptionSoundUp0003", &[]),
+    ("Page title", "MenOptionSoundUp0000", &["PN_U0003"]),
+    ("Title gears", "MenOptionSoundUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
 ];
 const PROFILE_TOP: &[TopLayer] = &[
     ("Paper background", "MenOptionTopUp0000", &["NN_U1000"]),
@@ -265,6 +275,9 @@ const PROFILE_TOP: &[TopLayer] = &[
     ("Ornaments", "MenOptionTopUp0000", &[]),
     ("Profile picture", "MenOptionNameUp0001", &[]),
     ("Back picture", "MenOptionNameUp0002", &[]),
+    ("Page title", "MenOptionTopUp0000", &["PN_U00035"]),
+    ("Title gears", "MenOptionTopUp0000", &["NN_U00058", "NN_U00060", "NN_U00059", "NN_U0009"]),
+    ("Book", "MenOptionNameUp0001", &["Book01"]),
 ];
 /// Profile's question over the file card: lined paper, rainbow, ornaments
 /// (the black ink splat behind the words, and the file's numeral with its
@@ -306,6 +319,10 @@ const ALTAR_TOP: &[TopLayer] = &[
     ("Gear picture", "MenAlterUp0004", &[]),
     ("Back picture", "MenAlterUp0005", &[]),
     ("Fuse Weapons picture", "PtcCmnMenuAlterMix", &[]),
+    ("Redeem Hearts title", "MenAlterUp0001", &["NN_U0000"]),
+    ("Fuse Weapons title", "MenAlterUp0002", &["NN_U001"]),
+    ("Convert to Hearts title", "MenAlterUp0003", &["NN_U0000"]),
+    ("Gear title", "MenAlterUp0004", &["NN_U0000"]),
 ];
 /// Redeem Hearts' card by model.
 const REDEEM_TOP: &[TopLayer] = &[
@@ -340,6 +357,9 @@ const PRACTICE_TOP: &[TopLayer] = &[
     ("Air Battle picture", "MenTrymissionUp0001", &[]),
     ("Back picture", "MenTrymissionUp0005", &[]),
     ("Gear picture", "MenTrymissionUp0003", &[]),
+    ("Land Battle title", "MenTrymissionUp0002", &["NN_U0022"]),
+    ("Air Battle title", "MenTrymissionUp0001", &["NN_U0004"]),
+    ("Gear title", "MenTrymissionUp0003", &["NN_U0022"]),
 ];
 /// Treasure Hunt: frame, Palutena, description paper, Power bar and reward icon.
 const TREASURE_TOP: &[TopLayer] = &[
