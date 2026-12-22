@@ -30,6 +30,9 @@ pub struct EditorWindow {
     raster: SoftRaster,
     /// the window asked to close: the editor docks again.
     pub closing: bool,
+    /// whether input, resize, or egui repaint requires CPU rasterization.
+    dirty: bool,
+    last_size: PhysicalSize<u32>,
 }
 
 impl EditorWindow {
@@ -47,7 +50,7 @@ impl EditorWindow {
         ctx.set_fonts(crate::gui::fonts(crate::gui::system_fonts()));
         follow(&ctx, main);
         let state = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, window.as_ref(), Some(window.scale_factor() as f32), None, Some(8192));
-        Ok(EditorWindow { window, ctx, state, surface, raster: SoftRaster::default(), closing: false })
+        Ok(EditorWindow { window, ctx, state, surface, raster: SoftRaster::default(), closing: false, dirty: true, last_size: PhysicalSize::new(0, 0) })
     }
 
     pub fn id(&self) -> WindowId {
@@ -63,18 +66,29 @@ impl EditorWindow {
     pub fn event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.closing = true,
-            WindowEvent::RedrawRequested => {}
-            _ => { let _ = self.state.on_window_event(&self.window, event); }
+            WindowEvent::RedrawRequested => self.dirty = true,
+            _ => {
+                let response = self.state.on_window_event(&self.window, event);
+                if response.repaint || matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_)) {
+                    self.dirty = true;
+                }
+            }
         }
     }
 
-    /// runs the panel for a frame and shows it.
-    pub fn frame(&mut self, main: &egui::Context, ui: impl FnMut(&mut egui::Ui)) {
+    /// runs the panel for a frame and shows it when its UI or the edited layout changed.
+    pub fn frame(&mut self, main: &egui::Context, layout_changed: bool, ui: impl FnMut(&mut egui::Ui)) {
+        let size = self.window.inner_size();
+        if !self.dirty && !layout_changed && size == self.last_size {
+            return;
+        }
         follow(&self.ctx, main);
         let input = self.state.take_egui_input(&self.window);
         let mut output = self.ctx.run_ui(input, ui);
         self.state.handle_platform_output(&self.window, std::mem::take(&mut output.platform_output));
-        let size = self.window.inner_size();
+        let repaint = output.viewport_output.values().any(|v| v.repaint_delay.is_zero());
+        self.dirty = repaint;
+        self.last_size = size;
         self.raster.set_textures(&output.textures_delta);
         let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             // minimized: the textures are kept for the next frame shown

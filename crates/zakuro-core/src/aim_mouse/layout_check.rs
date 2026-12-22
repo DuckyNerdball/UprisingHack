@@ -91,33 +91,41 @@ impl Problem {
     }
 }
 
+fn cached_widths() -> &'static [f32] {
+    static WIDTHS: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    WIDTHS.get_or_init(|| {
+        let mut widths: Vec<f32> = (320..=853).map(|width| width as f32).collect();
+        widths.extend(NAMED_WIDTHS.iter().map(|&(_, width)| width));
+        widths.sort_by(f32::total_cmp);
+        widths.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        widths
+    })
+}
+
 /// every width the check looks at: each whole pixel from 320 to 853 and the
 /// named widths, in order.
 pub fn widths() -> Vec<f32> {
-    let mut widths: Vec<f32> = (320..=853).map(|width| width as f32).collect();
-    widths.extend(NAMED_WIDTHS.iter().map(|&(_, width)| width));
-    widths.sort_by(f32::total_cmp);
-    widths.dedup_by(|a, b| (*a - *b).abs() < 0.001);
-    widths
+    cached_widths().to_vec()
 }
 
-/// the problems among `layers` at `width`, each named by its kind and the
-/// Layers' indices and keys.
-pub fn problems_at(layers: &[CheckedLayer], width: f32) -> Vec<(ProblemKind, Vec<(usize, String)>)> {
-    let mut found = Vec::new();
+type RunKey = (ProblemKind, usize, Option<usize>);
+
+/// Collect problem keys at `width` without cloning layer key strings.
+fn problem_keys_at(layers: &[CheckedLayer], width: f32, out: &mut Vec<RunKey>) {
+    out.clear();
     let shown: Vec<&CheckedLayer> = layers.iter().filter(|layer| layer.visible && layer.to[2] > 0.0 && layer.to[3] > 0.0).collect();
     for layer in &shown {
         if layer.role == Role::Background { continue; }
         let [x, y, w, h] = layer.to;
         let across = !layer.span[0] && (x < -SLACK || x + w > width + SLACK);
         let down = !layer.span[1] && (y < -SLACK || y + h > DESIGN_HEIGHT + SLACK);
-        if across || down { found.push((ProblemKind::OffScreen, vec![(layer.index, layer.key.clone())])); }
+        if across || down { out.push((ProblemKind::OffScreen, layer.index, None)); }
     }
     for layer in &shown {
         let Some(board) = layer.board.and_then(|board| layers.iter().find(|other| other.index == board)) else { continue };
         let ([x, y, w, h], [bx, by, bw, bh]) = (layer.to, board.to);
         if x < bx - SLACK || y < by - SLACK || x + w > bx + bw + SLACK || y + h > by + bh + SLACK {
-            found.push((ProblemKind::OutsideBoard, vec![(layer.index, layer.key.clone()), (board.index, board.key.clone())]));
+            out.push((ProblemKind::OutsideBoard, layer.index, Some(board.index)));
         }
     }
     let controls: Vec<&&CheckedLayer> = shown.iter().filter(|layer| layer.role == Role::Control).collect();
@@ -126,36 +134,72 @@ pub fn problems_at(layers: &[CheckedLayer], width: f32) -> Vec<(ProblemKind, Vec
             let across = (a.to[0] + a.to[2]).min(b.to[0] + b.to[2]) - a.to[0].max(b.to[0]);
             let down = (a.to[1] + a.to[3]).min(b.to[1] + b.to[3]) - a.to[1].max(b.to[1]);
             if across > SLACK && down > SLACK {
-                found.push((ProblemKind::Overlap, vec![(a.index, a.key.clone()), (b.index, b.key.clone())]));
+                out.push((ProblemKind::Overlap, a.index, Some(b.index)));
             }
         }
     }
-    found
+}
+
+/// the problems among `layers` at `width`, each named by its kind and the
+/// Layers' indices and keys.
+pub fn problems_at(layers: &[CheckedLayer], width: f32) -> Vec<(ProblemKind, Vec<(usize, String)>)> {
+    let mut keys = Vec::new();
+    problem_keys_at(layers, width, &mut keys);
+    let name_of = |index: usize| layers.iter().find(|layer| layer.index == index).map_or_else(String::new, |layer| layer.key.clone());
+    keys.into_iter().map(|(kind, a, b)| {
+        let mut pair = vec![(a, name_of(a))];
+        if let Some(b) = b { pair.push((b, name_of(b))); }
+        (kind, pair)
+    }).collect()
 }
 
 /// the problems of a Screen whose Layers `at(width)` gives, over every
 /// width of `widths()`, each over a run of widths it happens at without a
 /// break.
 pub fn check(mut at: impl FnMut(f32) -> Vec<CheckedLayer>) -> Vec<Problem> {
-    let widths = widths();
-    let mut open: Vec<(ProblemKind, Vec<(usize, String)>, usize, usize)> = Vec::new();
-    let mut done = Vec::new();
+    let widths = cached_widths();
+    let mut key_names: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    let mut open: std::collections::HashMap<RunKey, (usize, usize)> = std::collections::HashMap::new();
+    let mut done: Vec<(RunKey, usize, usize)> = Vec::new();
+    let mut step_keys: Vec<RunKey> = Vec::new();
     for (step, &width) in widths.iter().enumerate() {
-        for (kind, layers) in problems_at(&at(width), width) {
-            match open.iter_mut().find(|(k, l, _, last)| *k == kind && *l == layers && *last + 1 == step) {
-                Some(run) => run.3 = step,
-                None => open.push((kind, layers, step, step)),
+        let layers = at(width);
+        if key_names.len() < layers.len() {
+            for layer in &layers {
+                key_names.entry(layer.index).or_insert_with(|| layer.key.clone());
             }
         }
+        problem_keys_at(&layers, width, &mut step_keys);
+        for &key in &step_keys {
+            open.entry(key)
+                .and_modify(|run| {
+                    if run.1 + 1 == step {
+                        run.1 = step;
+                    } else if run.1 != step {
+                        done.push((key, run.0, run.1));
+                        *run = (step, step);
+                    }
+                })
+                .or_insert((step, step));
+        }
         // a run that did not carry on to this width is over
-        let (still, over): (Vec<_>, Vec<_>) = open.into_iter().partition(|run| run.3 == step);
-        open = still;
-        done.extend(over);
+        open.retain(|&key, &mut (first, last)| {
+            if last == step {
+                true
+            } else {
+                done.push((key, first, last));
+                false
+            }
+        });
     }
-    done.extend(open);
-    let mut problems: Vec<Problem> = done.into_iter()
-        .map(|(kind, layers, first, last)| Problem { kind, layers, widths: [widths[first], widths[last]] })
-        .collect();
+    for (key, (first, last)) in open {
+        done.push((key, first, last));
+    }
+    let mut problems: Vec<Problem> = done.into_iter().map(|((kind, a, b), first, last)| {
+        let mut layers = vec![(a, key_names.get(&a).cloned().unwrap_or_default())];
+        if let Some(b) = b { layers.push((b, key_names.get(&b).cloned().unwrap_or_default())); }
+        Problem { kind, layers, widths: [widths[first], widths[last]] }
+    }).collect();
     problems.sort_by(|a, b| (a.kind, &a.layers).cmp(&(b.kind, &b.layers)).then(a.widths[0].total_cmp(&b.widths[0])));
     problems
 }
@@ -163,7 +207,8 @@ pub fn check(mut at: impl FnMut(f32) -> Vec<CheckedLayer>) -> Vec<Problem> {
 /// Check all widths for a Rust-placed Screen (ADR 0019, step 5): its
 /// Layers, keyed by `keys`, where `rules` place them at every width.
 pub fn check_rules<T: super::layer_rule::RuledLayers>(rules: &T) -> Vec<Problem> {
-    check(|width| rules.rules().into_iter().zip(T::LAYERS).zip(rules.placed(width)).enumerate()
+    let all_rules = rules.rules();
+    check(|width| all_rules.iter().copied().zip(T::LAYERS).zip(rules.placed(width)).enumerate()
         .map(|(index, ((rule, &(key, _)), to))| CheckedLayer::new(index, key.to_owned(), rule.role, to, rule.visible, Some(rule), width))
         .collect())
 }

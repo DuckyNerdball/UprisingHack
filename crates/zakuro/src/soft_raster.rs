@@ -17,6 +17,8 @@ struct Texture {
 #[derive(Default)]
 pub struct SoftRaster {
     textures: HashMap<TextureId, Texture>,
+    /// Reusable linear RGB scratch buffer so resizing/redrawing doesn't allocate every frame.
+    target: Vec<[f32; 3]>,
 }
 
 impl SoftRaster {
@@ -49,9 +51,12 @@ impl SoftRaster {
     }
 
     /// draws `primitives` over `buffer` (0RGB, `size` pixels), cleared to `clear` first.
-    pub fn draw(&self, primitives: &[ClippedPrimitive], pixels_per_point: f32, size: [usize; 2], clear: [u8; 3], buffer: &mut [u32]) {
+    pub fn draw(&mut self, primitives: &[ClippedPrimitive], pixels_per_point: f32, size: [usize; 2], clear: [u8; 3], buffer: &mut [u32]) {
         let [width, height] = size;
-        let mut target = vec![[clear[0] as f32, clear[1] as f32, clear[2] as f32]; width * height];
+        let fill_clear = [clear[0] as f32, clear[1] as f32, clear[2] as f32];
+        let count = width * height;
+        self.target.resize(count, fill_clear);
+        self.target.fill(fill_clear);
         for clipped in primitives {
             let Primitive::Mesh(mesh) = &clipped.primitive else { continue };
             let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
@@ -73,10 +78,10 @@ impl SoftRaster {
                         colour: colour.map(|value| value as f32 / 255.0),
                     }
                 };
-                fill(&mut target, width, clip, [corner(triangle[0]), corner(triangle[1]), corner(triangle[2])], texture);
+                fill(&mut self.target, width, clip, [corner(triangle[0]), corner(triangle[1]), corner(triangle[2])], texture);
             }
         }
-        for (out, pixel) in buffer.iter_mut().zip(&target) {
+        for (out, pixel) in buffer.iter_mut().zip(&self.target) {
             let [r, g, b] = pixel.map(|value| value.round().clamp(0.0, 255.0) as u32);
             *out = (r << 16) | (g << 8) | b;
         }
@@ -123,35 +128,91 @@ fn fill(target: &mut [[f32; 3]], width: usize, clip: [usize; 4], corners: [Corne
     // a pixel centre exactly on an edge is inside only on its "top-left"
     // edges, as the GPU does it
     let owns = |p: [f32; 2], q: [f32; 2]| q[1] > p[1] || (q[1] == p[1] && q[0] < p[0]);
-    let inside = |value: f32, p: [f32; 2], q: [f32; 2]| value > 0.0 || (value == 0.0 && owns(p, q));
+    let own0 = owns(b.at, c.at);
+    let own1 = owns(c.at, a.at);
+    let own2 = owns(a.at, b.at);
     let min_x = a.at[0].min(b.at[0]).min(c.at[0]).floor().max(clip[0] as f32) as usize;
     let min_y = a.at[1].min(b.at[1]).min(c.at[1]).floor().max(clip[1] as f32) as usize;
     let max_x = (a.at[0].max(b.at[0]).max(c.at[0]).ceil() as usize).min(clip[2]);
     let max_y = (a.at[1].max(b.at[1]).max(c.at[1]).ceil() as usize).min(clip[3]);
+    if min_x >= max_x || min_y >= max_y { return; }
     // egui's solid shapes all sample the atlas's one white texel; skip the
     // lookup when every corner points at the same place
     let flat = a.uv == b.uv && b.uv == c.uv;
     let flat_texel = flat.then(|| sample(texture, a.uv));
+    let uniform_colour = flat_texel.and_then(|texel| {
+        (a.colour == b.colour && b.colour == c.colour).then(|| {
+            let c: [f32; 4] = std::array::from_fn(|i| a.colour[i] * texel[i]);
+            ([c[0] * 255.0, c[1] * 255.0, c[2] * 255.0], c[3], 1.0 - c[3])
+        })
+    });
+    if let Some((rgb, alpha, _)) = uniform_colour {
+        if alpha <= 0.0 && rgb[0] <= 0.0 && rgb[1] <= 0.0 && rgb[2] <= 0.0 { return; }
+    }
+    let inv_area = 1.0 / area;
+    let de0_dx = -(c.at[1] - b.at[1]);
+    let de0_dy = c.at[0] - b.at[0];
+    let de1_dx = -(a.at[1] - c.at[1]);
+    let de1_dy = a.at[0] - c.at[0];
+    let de2_dx = -(b.at[1] - a.at[1]);
+    let de2_dy = b.at[0] - a.at[0];
+    let start_p = [min_x as f32 + 0.5, min_y as f32 + 0.5];
+    let mut row_e0 = edge(b.at, c.at, start_p);
+    let mut row_e1 = edge(c.at, a.at, start_p);
+    let mut row_e2 = edge(a.at, b.at, start_p);
     for y in min_y..max_y {
-        for x in min_x..max_x {
-            let p = [x as f32 + 0.5, y as f32 + 0.5];
-            let (e0, e1, e2) = (edge(b.at, c.at, p), edge(c.at, a.at, p), edge(a.at, b.at, p));
-            if !(inside(e0, b.at, c.at) && inside(e1, c.at, a.at) && inside(e2, a.at, b.at)) { continue; }
-            let (w0, w1) = (e0 / area, e1 / area);
-            let w2 = 1.0 - w0 - w1;
-            let texel = match flat_texel {
-                Some(texel) => texel,
-                None => sample(texture, [
-                    a.uv[0] * w0 + b.uv[0] * w1 + c.uv[0] * w2,
-                    a.uv[1] * w0 + b.uv[1] * w1 + c.uv[1] * w2,
-                ]),
-            };
-            let colour: [f32; 4] = std::array::from_fn(|i| (a.colour[i] * w0 + b.colour[i] * w1 + c.colour[i] * w2) * texel[i]);
-            let alpha = colour[3];
-            if alpha <= 0.0 && colour[0] <= 0.0 && colour[1] <= 0.0 && colour[2] <= 0.0 { continue; }
-            let pixel = &mut target[y * width + x];
-            for i in 0..3 { pixel[i] = colour[i] * 255.0 + pixel[i] * (1.0 - alpha); }
+        let mut e0 = row_e0;
+        let mut e1 = row_e1;
+        let mut e2 = row_e2;
+        let row_offset = y * width;
+        if let Some((rgb, _, inv_alpha)) = uniform_colour {
+            for x in min_x..max_x {
+                if (e0 > 0.0 || (e0 == 0.0 && own0))
+                    && (e1 > 0.0 || (e1 == 0.0 && own1))
+                    && (e2 > 0.0 || (e2 == 0.0 && own2))
+                {
+                    let pixel = &mut target[row_offset + x];
+                    pixel[0] = rgb[0] + pixel[0] * inv_alpha;
+                    pixel[1] = rgb[1] + pixel[1] * inv_alpha;
+                    pixel[2] = rgb[2] + pixel[2] * inv_alpha;
+                }
+                e0 += de0_dx;
+                e1 += de1_dx;
+                e2 += de2_dx;
+            }
+        } else {
+            for x in min_x..max_x {
+                if (e0 > 0.0 || (e0 == 0.0 && own0))
+                    && (e1 > 0.0 || (e1 == 0.0 && own1))
+                    && (e2 > 0.0 || (e2 == 0.0 && own2))
+                {
+                    let (w0, w1) = (e0 * inv_area, e1 * inv_area);
+                    let w2 = 1.0 - w0 - w1;
+                    let texel = match flat_texel {
+                        Some(texel) => texel,
+                        None => sample(texture, [
+                            a.uv[0] * w0 + b.uv[0] * w1 + c.uv[0] * w2,
+                            a.uv[1] * w0 + b.uv[1] * w1 + c.uv[1] * w2,
+                        ]),
+                    };
+                    let colour: [f32; 4] = std::array::from_fn(|i| (a.colour[i] * w0 + b.colour[i] * w1 + c.colour[i] * w2) * texel[i]);
+                    let alpha = colour[3];
+                    if alpha > 0.0 || colour[0] > 0.0 || colour[1] > 0.0 || colour[2] > 0.0 {
+                        let inv_alpha = 1.0 - alpha;
+                        let pixel = &mut target[row_offset + x];
+                        pixel[0] = colour[0] * 255.0 + pixel[0] * inv_alpha;
+                        pixel[1] = colour[1] * 255.0 + pixel[1] * inv_alpha;
+                        pixel[2] = colour[2] * 255.0 + pixel[2] * inv_alpha;
+                    }
+                }
+                e0 += de0_dx;
+                e1 += de1_dx;
+                e2 += de2_dx;
+            }
         }
+        row_e0 += de0_dy;
+        row_e1 += de1_dy;
+        row_e2 += de2_dy;
     }
 }
 

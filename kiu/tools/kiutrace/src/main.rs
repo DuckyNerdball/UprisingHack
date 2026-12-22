@@ -63,6 +63,7 @@
 //!   layer <index> <x> <y> <w> <h> move/resize a Scripted Menu layer through the editor
 //!   visible <index> <0|1>         hide/show a Scripted Menu editor item, without changing its geometry
 //!   override <screen> <part> <x> <y> <w> <h>  a saved menu-layout.toml layer, as the frontend loads it
+//!   textpad <screen> <part> <left> <top> <right> <bottom>  change a loaded rule's native text padding
 //!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
 //!                                 launch of the frontend starts from (without them the rule-placed Layers
 //!                                 fall back to unruled boxes no player sees)
@@ -799,6 +800,15 @@ fn main() {
                     overrides.retain(|&(kept, index, _)| (kept, index) != (screen, part));
                     overrides.push((screen, part, rule));
                 }
+                mouse.set_editor_overrides(overrides);
+            }
+            "textpad" => {
+                let mouse = system.aim_mouse.as_mut().expect("menutop before textpad");
+                let mut overrides = mouse.editor_overrides();
+                let key = (num(1) as usize, num(2) as usize);
+                let (_, _, rule) = overrides.iter_mut().find(|entry| (entry.0, entry.1) == key)
+                    .expect("portlayout or override before textpad");
+                rule.clip_padding = std::array::from_fn(|i| num(i + 3) as f32);
                 mouse.set_editor_overrides(overrides);
             }
             "override" => {
@@ -1695,6 +1705,7 @@ fn port_layout() -> Vec<(usize, usize, zakuro_core::aim_mouse::LayerRule)> {
         offset: Option<[f32; 2]>,
         size: Option<[f32; 2]>,
         scale: Option<ScaleMode>,
+        clip_padding: Option<[f32; 4]>,
         visible: Option<bool>,
         room: Option<Room>,
     }
@@ -1707,7 +1718,7 @@ fn port_layout() -> Vec<(usize, usize, zakuro_core::aim_mouse::LayerRule)> {
             let (Some(anchor), Some(offset), Some(size)) = (layer.anchor, layer.offset, layer.size) else { continue };
             let role = layer.role.or_else(|| scripted_layer_roles(screen).get(part).copied()).unwrap_or(Role::Control);
             let rule = LayerRule::new(role, anchor, offset, size, layer.scale.unwrap_or(ScaleMode::Fit), layer.visible.unwrap_or(true));
-            rules.push((screen, part, LayerRule { room: layer.room, ..rule }));
+            rules.push((screen, part, LayerRule { room: layer.room, clip_padding: layer.clip_padding.unwrap_or_default(), ..rule }));
         }
     }
     rules

@@ -20,6 +20,21 @@ One orchestrator runs these stages in order. Capture happens in the bottom pass,
 
 No stage may branch on a Screen id or registry index. Behaviour that differs between Screens is declared on the row.
 
+### Top text clipping
+
+Split top text replays can extend their scissor with a Layer rule's optional
+`clip_padding = [left, top, right, bottom]` in native pixels. Zero keeps the
+original clip. The replay scales each axis by its Placement, then limits the
+result to the top screen. The editor shows this clip in orange. Mesh drawing,
+input and scrolling clips keep their original bounds. Padding can reveal
+other words from the same replay, so check nearby text when increasing it.
+
+Chapter Select ships with 48 native pixels of right padding for Stats.
+Acceptance requires the entire “9.0 (Nothing Harder!)” line to appear.
+Reset the text clip and restore 48 in the Inspector. The orange edge should
+move while the blue Placement stays fixed. Restore text proportions keeps the
+design height. Hold Alt while editing Size to change a single dimension.
+
 ## ScreenSpec
 
 ```rust

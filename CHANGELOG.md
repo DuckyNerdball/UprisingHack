@@ -12,7 +12,10 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
-- The 4:3 top screen extends the view above and below the original picture. Chapter Select keeps the artwork and records together above the scrolling list.
+- Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
+
+- The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.
+- The 4:3 top screen extends the view above and below the original picture. Chapter Select again shows artwork beside the records above the scrolling list.
 
 - The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.
 - Private Android builds can run recompiled code for the exact dump used to build them.
@@ -44,6 +47,9 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
+
+- Menu hover and clicks now work at 16:9 fullscreen and other window sizes affected by rounding.
 - Hidden Options now has its own button placement and mouse target in Options > Other.
 
 - Hades now appears after Continue in Chapter 25 at high refresh rates.
