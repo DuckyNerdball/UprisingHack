@@ -8,7 +8,7 @@ mod layout_editor;
 #[cfg(test)]
 pub(crate) use layout_editor::anchor_from_guides;
 pub use layout_editor::EditorView;
-use layout_editor::{EditorSeen, EditorSnapshot, PendingPanel};
+use layout_editor::{DraggedLayer, EditorSeen, EditorSnapshot, PendingPanel};
 
 pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
@@ -237,7 +237,11 @@ pub struct Menus {
     editor_resizing: bool,
     /// the boxes the dragged layers started at, and the layer names the
     /// selection was picked from, so another screen forgets both.
-    editor_drag: Vec<(usize, [f32; 4])>,
+    editor_drag: Vec<DraggedLayer>,
+    /// where each layer shows its art, by layer index, inside its box; none
+    /// or missing: the whole box. Read every frame by the app, as it follows
+    /// the game's animations.
+    pub editor_art: Vec<Option<[f32; 4]>>,
     editor_seen: Vec<String>,
     /// the Scripted Menu the editor's layers belong to; folders are kept
     /// by it, so the Cauldron and Pause have none.

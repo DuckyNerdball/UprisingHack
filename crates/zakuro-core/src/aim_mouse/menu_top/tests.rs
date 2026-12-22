@@ -1203,6 +1203,65 @@
         }
     }
 
+    /// a layer's art is where its shown meshes land in its box: a node of
+    /// another layer, a hidden one and the box around it take no part.
+    #[test]
+    fn a_layers_art_is_where_its_own_shown_meshes_draw() {
+        let screen = (0..ScreenTransform::scripted_len())
+            .find(|&index| top_layers(index).iter().any(|&(name, owner, _)| (name, owner) == ("Category emblem", "MenEquipUp0121"))).unwrap();
+        let mut system = System::new(crate::Config::default());
+        let base = 0x14000000;
+        system.memory.map(base, 0x20000000, 0x10000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        let (bottom, scene, camera, layers, list, model, cmdl, skeleton) =
+            (base, base + 0x200, base + 0x800, base + 0x1000, base + 0x4000, base + 0x5000, base + 0x6000, base + 0x5800);
+        let (dictionary, flags, world, table, shapes) = (cmdl + 0x200, base + 0x5600, base + 0x5900, cmdl + 0x400, cmdl + 0x500);
+        let word = |system: &mut System, at: u32, value: u32| system.memory.write_bytes(at, &value.to_le_bytes());
+        for (at, value) in [(bottom + 0x40, scene), (scene + SCENE_CAMERAS, camera), (scene + SCENE_LAYERS, layers),
+            (layers + 11 * LAYER_SIZE + 4, list), (list + 0x18, list + 0x100), (list + 0x1C, list + 0x104), (list + 0x100, model),
+            (model + 8, cmdl), (cmdl + 4, u32::from_le_bytes(*b"CMDL")), (cmdl + 0xC, 0x100),
+            (model + MODEL_NODES, flags), (model + MODEL_NODES + 4, flags + 24), (model + MODEL_SKELETON, skeleton), (skeleton + SKELETON_WORLD, world),
+            (cmdl + 0xD0, dictionary - cmdl - 0xD0), (dictionary + 8, 3),
+            (cmdl + 0xB4, 3), (cmdl + 0xB8, table - cmdl - 0xB8), (cmdl + 0xC4, 3), (cmdl + 0xC8, shapes - cmdl - 0xC8)] {
+            word(&mut system, at, value);
+        }
+        system.memory.write_bytes(cmdl + 0x10C, b"MenEquipUp0121\0");
+        // the camera looks at the 400 by 240 plane itself, turned as the game's
+        for (row, column, value) in [(0, 1, 1.0 / 120.0f32), (1, 0, -1.0 / 200.0), (3, 3, 1.0)] {
+            word(&mut system, camera + 0x6C + (row * 4 + column) * 4, value.to_bits());
+        }
+        for axis in 0..3 {
+            word(&mut system, camera + 0x3C + axis * 20, 1.0f32.to_bits());
+            word(&mut system, world + axis * 20, 1.0f32.to_bits());
+        }
+        // the emblem, another layer's weapon and a hidden emblem node: middle and size
+        for (node, name, shown, [x, y, width, height]) in [(0u32, &b"NN_U0000\0"[..], 1, [100.0f32, 60.0, 40.0, 20.0]),
+            (1, b"NN_U0001\0", 1, [0.0, 0.0, 400.0, 240.0]), (2, b"NN_U0000\0", 0, [-100.0, 0.0, 10.0, 10.0])] {
+            let (entry, text, mesh, shape) = (dictionary + 0x24 + node * 0x10, cmdl + 0x300 + node * 0x10, cmdl + 0x600 + node * 0x40, cmdl + 0x800 + node * 0x100);
+            system.memory.write_bytes(text, name);
+            for (at, value) in [(entry, text - entry), (flags + node * 8 + 4, shown), (table + node * 4, mesh - table - node * 4),
+                (shapes + node * 4, shape - shapes - node * 4), (mesh + 0x18, node), (mesh + 0x24, node << 16 | 1),
+                (shape + 0x1C, 0x64), (shape + 0x30, 0x10), (shape + 0x40, 0x10), (shape + 0x50, 1), (shape + 0x54, 0x8)] {
+                word(&mut system, at, value);
+            }
+            let obb = shape + 0x80;
+            for (at, value) in [(4, x), (8, y), (0x10, 1.0), (0x20, 1.0), (0x30, 1.0), (0x34, width), (0x38, height)] { word(&mut system, obb + at, value.to_bits()); }
+        }
+        let mut mouse = shown(screen);
+        mouse.bottom_scene = Some(bottom);
+        let at = mouse.menu_top.parts.iter().position(|part| part.model == Some("Category emblem")).unwrap();
+        // the whole screen at half size, then cut by a box that ends sooner
+        for (place, art) in [(Placement { from: [0.0, 0.0, 400.0, 240.0], to: [10.0, 20.0, 200.0, 120.0] }, Some([150.0, 45.0, 20.0, 10.0])),
+            (Placement { from: [200.0, 0.0, 90.0, 60.0], to: [0.0, 0.0, 90.0, 60.0] }, Some([80.0, 50.0, 10.0, 10.0])),
+            (Placement { from: [0.0, 0.0, 100.0, 100.0], to: [0.0, 0.0, 100.0, 100.0] }, None)] {
+            mouse.menu_top.parts[at].place = place;
+            system.aim_mouse = Some(mouse);
+            let arts = art_rects(&mut system);
+            let near = |got: [f32; 4], want: [f32; 4]| got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01);
+            assert!(match (arts[at], art) { (Some(got), Some(want)) => near(got, want), (got, want) => got == want }, "{:?}, not {art:?}", arts[at]);
+            mouse = system.aim_mouse.take().unwrap();
+        }
+    }
+
     #[test]
     fn solo_entrance_detects_the_bag_before_bottom_controls_load() {
         let mut system = System::new(crate::Config::default());

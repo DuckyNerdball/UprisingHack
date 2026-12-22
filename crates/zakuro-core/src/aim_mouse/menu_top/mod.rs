@@ -454,12 +454,19 @@ struct ListLens {
     projection: [f32; 16],
     /// the lens's widening, which `cropped_projection` undoes.
     widen: f32,
+    /// the camera's own screen, in pixels.
+    size: [f32; 2],
 }
 
 impl ListLens {
     fn of(system: &mut System, drawing: u32) -> Option<Self> {
-        let scene = read_word(system, drawing + 0x40);
         let screen = read_word(system, drawing + 0x58);
+        Self::at(system, drawing, screen, [320.0, 240.0])
+    }
+
+    /// The camera a drawing's scene keeps for one of its screens.
+    fn at(system: &mut System, drawing: u32, screen: u32, size: [f32; 2]) -> Option<Self> {
+        let scene = read_word(system, drawing + 0x40);
         let camera = read_word(system, scene + SCENE_CAMERAS + screen * 4);
         if camera == 0 || !system.memory.is_readable(camera, 0xAC) { return None; }
         let mut floats = |at: u32, out: &mut [f32]| for (index, value) in out.iter_mut().enumerate() {
@@ -468,11 +475,11 @@ impl ListLens {
         let (mut view, mut projection) = ([0.0; 12], [0.0; 16]);
         floats(0x3C, &mut view);
         floats(0x6C, &mut projection);
-        let widen = super::lens_widen(system, camera, [320.0, 240.0]);
-        Some(Self { view, projection, widen })
+        let widen = super::lens_widen(system, camera, size);
+        Some(Self { view, projection, widen, size })
     }
 
-    /// The bottom-screen pixel a world position draws at. The bottom's
+    /// The camera's own screen's pixel a world position draws at. The bottom's
     /// projection is turned: its first row goes up the screen from the
     /// bottom, its second across from the right edge.
     fn pixel(&self, at: [f32; 3]) -> [f32; 2] {
@@ -484,15 +491,16 @@ impl ListLens {
         if w.abs() < 1e-6 { return [f32::NAN; 2]; }
         let up = clip(0) / w;
         let across = clip(1) / w * self.widen;
-        [160.0 * (1.0 - across), 120.0 * (1.0 - up)]
+        [self.size[0] * 0.5 * (1.0 - across), self.size[1] * 0.5 * (1.0 - up)]
     }
 }
 
 /// The native bottom-screen rectangle a model's shown meshes cover, for the
 /// meshes whose node `owned` takes: each mesh's shape box (CGFX `SOBJ`
 /// shape `+0x1C`, an oriented box) carried by its bone's world matrix and
-/// the bottom camera. None when no owned mesh shows.
-fn mesh_rect(system: &mut System, model: u32, lens: &ListLens, owned: impl Fn(&str) -> bool) -> Option<[f32; 4]> {
+/// the camera, its depth too when `deep`, which only a solid model has.
+/// None when no owned mesh shows.
+fn mesh_rect(system: &mut System, model: u32, lens: &ListLens, deep: bool, owned: impl Fn(&str) -> bool) -> Option<[f32; 4]> {
     let cmdl = read_word(system, model + 8);
     let dictionary = read_word(system, cmdl + 0xD0);
     let skeleton = read_word(system, model + MODEL_SKELETON);
@@ -527,10 +535,10 @@ fn mesh_rect(system: &mut System, model: u32, lens: &ListLens, owned: impl Fn(&s
         let center: Vec<f32> = (0..3).map(|index| float(system, obb + 4 + index * 4)).collect();
         let axes: Vec<f32> = (0..9).map(|index| float(system, obb + 0x10 + index * 4)).collect();
         let size: Vec<f32> = (0..3).map(|index| float(system, obb + 0x34 + index * 4)).collect();
-        for corner in 0..4 {
-            let sign = [if corner & 1 == 0 { -0.5 } else { 0.5 }, if corner & 2 == 0 { -0.5 } else { 0.5 }];
+        for corner in 0..if deep { 8 } else { 4 } {
+            let sign: [f32; 3] = std::array::from_fn(|axis| if corner >> axis & 1 == 0 { -0.5 } else { 0.5 });
             let local: Vec<f32> = (0..3).map(|row| center[row]
-                + axes[row * 3] * size[0] * sign[0] + axes[row * 3 + 1] * size[1] * sign[1]).collect();
+                + (0..if deep { 3 } else { 2 }).map(|axis| axes[row * 3 + axis] * size[axis] * sign[axis]).sum::<f32>()).collect();
             let at: [f32; 3] = std::array::from_fn(|row| (0..3).map(|column| m[row * 4 + column] * local[column]).sum::<f32>() + m[row * 4 + 3]);
             let [x, y] = lens.pixel(at);
             if !(x.is_finite() && y.is_finite()) { continue; }
@@ -556,17 +564,56 @@ pub fn layer_rects(system: &mut System) -> Vec<(String, Option<[f32; 4]>)> {
         for (_, model, name, _) in super::scene_models(system) {
             let owns = owner.strip_suffix('*').map_or(owner == name, |prefix| name.starts_with(prefix));
             if !owns { continue; }
-            if let Some(r) = mesh_rect(system, model, &lens, |node| top_layer(bottom_layers(index), &name, node) == Some(layer)) {
-                rect = Some(match rect {
-                    None => r,
-                    Some(o) => { let (l, t) = (o[0].min(r[0]), o[1].min(r[1])); [l, t, (o[0] + o[2]).max(r[0] + r[2]) - l, (o[1] + o[3]).max(r[1] + r[3]) - t] }
-                });
+            if let Some(r) = mesh_rect(system, model, &lens, false, |node| top_layer(bottom_layers(index), &name, node) == Some(layer)) {
+                rect = Some(rect.map_or(r, |other| union(other, r)));
             }
         }
         out.push((layer.to_owned(), rect));
     }
     out
 }
+
+/// Where each of the edited Scripted Menu's layers shows its meshes on the
+/// top screen, by layer index, for the layout editor to outline instead of
+/// the layer's box, which is often much larger. Never past the box: a mesh
+/// can have wide clear edges that the box was drawn inside. None for a layer
+/// without meshes of its own (words, Chapter Select's cuts) or with none in
+/// its box.
+pub fn art_rects(system: &mut System) -> Vec<Option<[f32; 4]>> {
+    let Some(mouse) = system.aim_mouse.as_ref() else { return Vec::new() };
+    let (Some(screen), Some(bottom)) = (mouse.editor_scripted_index(), mouse.bottom_scene) else { return Vec::new() };
+    // each layer's label, its Placement and whether the top camera draws it
+    let parts: Vec<_> = mouse.menu_top.parts.iter().map(|part| {
+        let label = part.model.filter(|_| !part.backdrop && !part.dialog && !part.chapter && part.idol.is_none());
+        (label, part.place, part.top)
+    }).collect();
+    let (top, bottom) = (ListLens::at(system, bottom, TOP_CAMERA, [400.0, 240.0]), ListLens::of(system, bottom));
+    let models = super::scene_models(system);
+    parts.into_iter().map(|(label, place, on_top)| {
+        let (label, lens) = (label?, if on_top { top? } else { bottom? });
+        let mut native: Option<[f32; 4]> = None;
+        for (_, model, name, nodes) in &models {
+            if !nodes.iter().any(|(node, shown)| *shown && editor::layer_owns(screen, label, name, node)) { continue; }
+            let Some(rect) = mesh_rect(system, *model, &lens, true, |node| editor::layer_owns(screen, label, name, node)) else { continue };
+            native = Some(native.map_or(rect, |other| union(other, rect)));
+        }
+        let [x, y, width, height] = native?;
+        let ([left, top], [right, bottom]) = (place.map_point([x, y]), place.map_point([x + width, y + height]));
+        let to = place.to;
+        let (left, top) = (left.max(to[0]), top.max(to[1]));
+        let (width, height) = (right.min(to[0] + to[2]) - left, bottom.min(to[1] + to[3]) - top);
+        (width >= 1.0 && height >= 1.0).then_some([left, top, width, height])
+    }).collect()
+}
+
+/// The smallest rectangle around two.
+fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (left, top) = (a[0].min(b[0]), a[1].min(b[1]));
+    [left, top, (a[0] + a[2]).max(b[0] + b[2]) - left, (a[1] + a[3]).max(b[1] + b[3]) - top]
+}
+
+/// The slot of a scene's top-screen camera (`SCENE_CAMERAS`).
+const TOP_CAMERA: u32 = 0;
 
 /// HARNESS: the native rectangle each node of a bottom model covers, by
 /// `mesh_rect`.
@@ -575,7 +622,7 @@ pub fn node_rects(system: &mut System, name: &str) -> Vec<(String, Option<[f32; 
     let Some(lens) = ListLens::of(system, bottom) else { return Vec::new() };
     let Some((_, model, _, nodes)) = super::scene_models(system).into_iter().find(|(_, _, model, _)| model == name) else { return Vec::new() };
     nodes.into_iter().map(|(node, _)| {
-        let rect = mesh_rect(system, model, &lens, |owned| owned == node);
+        let rect = mesh_rect(system, model, &lens, false, |owned| owned == node);
         (node, rect)
     }).collect()
 }
@@ -1379,16 +1426,13 @@ fn dialog_host(system: &mut System) -> Option<(usize, u32)> {
 fn dialog_window(system: &mut System, bottom: u32, (name, window, _): DialogModel) -> Option<[f32; 4]> {
     let lens = ListLens::of(system, bottom)?;
     let model = super::scene_models(system).into_iter().find(|(_, _, model, _)| model == name)?.1;
-    let mut union: Option<[f32; 4]> = None;
+    let mut around: Option<[f32; 4]> = None;
     for &node in window {
-        let Some(rect) = mesh_rect(system, model, &lens, |name| name == node) else { continue };
+        let Some(rect) = mesh_rect(system, model, &lens, false, |name| name == node) else { continue };
         if rect[2] <= 1.0 || rect[3] <= 1.0 || !inside([rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5], [0.0, 0.0, 320.0, 240.0]) { continue; }
-        union = Some(union.map_or(rect, |o| {
-            let (l, t) = (o[0].min(rect[0]), o[1].min(rect[1]));
-            [l, t, (o[0] + o[2]).max(rect[0] + rect[2]) - l, (o[1] + o[3]).max(rect[1] + rect[3]) - t]
-        }));
+        around = Some(around.map_or(rect, |other| union(other, rect)));
     }
-    union
+    around
 }
 
 /// the model a layer draws: its own, or a node layer's owner.

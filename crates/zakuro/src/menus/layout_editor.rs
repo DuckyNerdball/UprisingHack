@@ -1,7 +1,7 @@
 //! Dev-only layout editor canvas, inspector, layer list, folders, undo/redo and navigation.
 
 use super::*;
-use zakuro_core::aim_mouse::AimMouse;
+use zakuro_core::aim_mouse::{AimMouse, Placement};
 
 /// the edited Screen as it was before one edit: every layer's box and
 /// visibility, and its folders.
@@ -45,6 +45,30 @@ struct LayerListResponse {
     edited: bool,
     undo: bool,
     redo: bool,
+}
+
+/// a layer a drag began on: its box and, inside it, where its art showed.
+#[derive(Clone, Copy)]
+pub(super) struct DraggedLayer {
+    index: usize,
+    to: [f32; 4],
+    art: [f32; 4],
+}
+
+impl DraggedLayer {
+    /// the box that shows the art at `art`.
+    fn box_at(&self, art: [f32; 4]) -> [f32; 4] {
+        carried(self.to, self.art, art)
+    }
+}
+
+/// `rect` moved and scaled as `from` was to become `to`.
+fn carried(rect: [f32; 4], from: [f32; 4], to: [f32; 4]) -> [f32; 4] {
+    // a move leaves the size as it is, to the last bit
+    if [from[2], from[3]] == [to[2], to[3]] { return [rect[0] + to[0] - from[0], rect[1] + to[1] - from[1], rect[2], rect[3]]; }
+    if rect == from { return to; }
+    if from[2] <= 0.0 || from[3] <= 0.0 { return rect; }
+    Placement { from, to }.to_box(rect)
 }
 
 /// the edited Screen's layers as the canvas and the panel show them, read
@@ -250,6 +274,9 @@ impl Menus {
             let origin_y = -top_size.bounds()[1] * scale_y;
             let onion = if self.onion_skin && self.editor_layer.is_some() { self.editor_onion.clone() } else { Vec::new() };
             let effective = self.editor_effective.clone();
+            // what the canvas outlines, picks, drags and snaps: the art, as
+            // a box is often far larger than what it shows
+            let arts: Vec<[f32; 4]> = (0..layers.len()).map(|index| self.art_of(index, layers)).collect();
             let text_sources = &self.editor_text_sources;
             let margin = self.safe_margin();
             let mut guides_now = std::mem::take(&mut self.editor_guides);
@@ -270,7 +297,8 @@ impl Menus {
                 let painter = ui.painter();
                 // the onion skin: the selected layer at the other named
                 // widths, each fitted to this canvas's width
-                for &(width, [x, y, w, h]) in &onion {
+                for &(width, to) in &onion {
+                    let [x, y, w, h] = selected.map_or(to, |index| carried(arts[index], layers[index].1, to));
                     if (width - 400.0 * widen).abs() < 0.5 || width <= 0.0 { continue; }
                     let across = canvas.width() / width;
                     let rect = egui::Rect::from_min_size(canvas.min + egui::vec2(x * across, origin_y + y * scale_y), egui::vec2(w * across, h * scale_y));
@@ -282,17 +310,28 @@ impl Menus {
                     egui::vec2(to[2] * scale_x, to[3] * scale_y),
                 );
                 let handle_of = |to: [f32; 4]| egui::Rect::from_min_size(rect_of(to).max - egui::vec2(9.0, 9.0), egui::vec2(10.0, 10.0));
+                let at = |index: usize| rect_of(arts[index]);
                 let shown = |index: usize| visibility.get(index).copied().unwrap_or(true);
                 // the front-most layer: first in the stacking, else the latest
                 let front = |index: usize| order.iter().position(|&layer| layer == index).map_or(usize::MAX - index, |at| at);
-                let under = |point: egui::Pos2| layers.iter().enumerate()
-                    .filter(|(index, (_, to))| shown(*index) && rect_of(*to).contains(point))
-                    .min_by_key(|(index, _)| front(*index))
-                    .map(|(index, _)| index);
+                let under = |point: egui::Pos2| (0..layers.len())
+                    .filter(|&index| shown(index) && at(index).contains(point))
+                    .min_by_key(|&index| front(index));
+                let hovered = response.hover_pos().filter(|_| drag.is_empty()).and_then(under);
                 for (index, (_, to)) in layers.iter().enumerate() {
-                    let rect = rect_of(*to);
+                    let rect = at(index);
                     let active = shown(index);
                     let picked = group.contains(&index);
+                    if !picked && hovered != Some(index) {
+                        // the rest stay out of the picture's way: a faint
+                        // outline, light and dark to show on any picture,
+                        // named once pointed at
+                        let strength = if active { 90 } else { 35 };
+                        let faint = Color32::from_rgba_unmultiplied(160, 200, 220, strength);
+                        painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_black_alpha(strength)), egui::StrokeKind::Outside);
+                        painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, faint), egui::StrokeKind::Inside);
+                        continue;
+                    }
                     let colour = if !active {
                         egui::Color32::from_gray(110)
                     } else if selected == Some(index) {
@@ -344,10 +383,10 @@ impl Menus {
                     // a selected layer under the press is dragged even when
                     // another covers it, so one picked in the list can be moved
                     let picked = |point: egui::Pos2| selected.into_iter().chain(group.iter().copied())
-                        .find(|&index| shown(index) && rect_of(layers[index].1).contains(point));
+                        .find(|&index| shown(index) && at(index).contains(point));
                     let hit = point.and_then(|point| picked(point).or_else(|| under(point)));
                     resizing = match (hit, point) {
-                        (Some(index), Some(point)) => handle_of(layers[index].1).contains(point),
+                        (Some(index), Some(point)) => handle_of(arts[index]).contains(point),
                         _ => false,
                     };
                     // dragging a member moves the whole group
@@ -360,28 +399,30 @@ impl Menus {
                     group = linked_group(&group, &folders);
                     started = hit.is_some();
                     selected = hit;
-                    drag = group.iter().filter(|&&index| shown(index)).map(|&index| (index, layers[index].1)).collect();
+                    drag = group.iter().filter(|&&index| shown(index)).map(|&index| DraggedLayer { index, to: layers[index].1, art: arts[index] }).collect();
                 }
                 if response.dragged() && selected.is_some() {
                     // the whole distance from the press, so a still pointer
                     // asks for the same boxes again and released moves stop
                     if let Some(by) = response.total_drag_delta() {
-                        moved = dragged(&drag, [by.x / scale_x, by.y / scale_y], resizing, ctx.input(|i| i.modifiers));
+                        let start: Vec<_> = drag.iter().map(|layer| (layer.index, layer.art)).collect();
+                        let mut shown_at = dragged(&start, [by.x / scale_x, by.y / scale_y], resizing, ctx.input(|i| i.modifiers));
                         // smart guides: the moved layers together snap to the
                         // window's edges (the Safe Margin in) and middle and to
                         // the other shown layers', unless Alt is held
                         guides_now.clear();
                         if !resizing && !ctx.input(|input| input.modifiers.alt) {
-                            let boxes: Vec<[f32; 4]> = moved.iter().map(|&(_, to)| to).collect();
-                            let others: Vec<[f32; 4]> = layers.iter().enumerate()
-                                .filter(|&(index, _)| shown(index) && !drag.iter().any(|&(dragged, _)| dragged == index))
-                                .map(|(_, &(_, to))| to).collect();
+                            let boxes: Vec<[f32; 4]> = shown_at.iter().map(|&(_, art)| art).collect();
+                            let others: Vec<[f32; 4]> = (0..layers.len())
+                                .filter(|&index| shown(index) && !drag.iter().any(|layer| layer.index == index))
+                                .map(|index| arts[index]).collect();
                             if let Some(around) = guides::bounds(&boxes) {
                                 let snap = guides::snap(around, top_size.bounds(), margin, &others, [SNAP_DISTANCE / scale_x, SNAP_DISTANCE / scale_y]);
-                                for (_, to) in &mut moved { to[0] += snap.by[0]; to[1] += snap.by[1]; }
+                                for (_, art) in &mut shown_at { art[0] += snap.by[0]; art[1] += snap.by[1]; }
                                 guides_now = snap.guides;
                             }
                         }
+                        moved = drag.iter().zip(shown_at).map(|(layer, (index, art))| (index, layer.box_at(art))).collect();
                     }
                 }
                 for guide in &guides_now {
@@ -863,27 +904,33 @@ impl Menus {
         }
     }
 
+    /// where a layer shows its art: its whole box unless the app read less.
+    fn art_of(&self, index: usize, layers: &[(String, [f32; 4])]) -> [f32; 4] {
+        self.editor_art.get(index).copied().flatten().unwrap_or(layers[index].1)
+    }
+
     /// Align and Distribute evenly for two or more selected layers, each one
     /// step to undo. Whether one was pressed.
     fn arrange(&mut self, ui: &mut egui::Ui, layers: &[(String, [f32; 4])], visibility: &[bool], actions: &mut Vec<Action>) -> bool {
         use guides::Edge;
-        let picked: Vec<(usize, [f32; 4])> = self.editor_group.iter()
+        let picked: Vec<DraggedLayer> = self.editor_group.iter()
             .filter(|&&index| visibility.get(index).copied().unwrap_or(true))
-            .filter_map(|&index| Some((index, layers.get(index)?.1))).collect();
+            .filter_map(|&index| Some(DraggedLayer { index, to: layers.get(index)?.1, art: self.art_of(index, layers) })).collect();
         if picked.len() < 2 { return false; }
+        let arts: Vec<_> = picked.iter().map(|layer| (layer.index, layer.art)).collect();
         let mut moved = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Align");
             for (label, axis, edge) in [("Left", 0, Edge::Start), ("Centre", 0, Edge::Middle), ("Right", 0, Edge::End), ("Top", 1, Edge::Start), ("Middle", 1, Edge::Middle), ("Bottom", 1, Edge::End)] {
-                if ui.small_button(label).clicked() { moved = Some(guides::align(&picked, axis, edge)); }
+                if ui.small_button(label).clicked() { moved = Some(guides::align(&arts, axis, edge)); }
             }
             let enough = picked.len() >= 3;
-            if ui.add_enabled(enough, egui::Button::new("Distribute across").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&picked, 0)); }
-            if ui.add_enabled(enough, egui::Button::new("Distribute down").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&picked, 1)); }
+            if ui.add_enabled(enough, egui::Button::new("Distribute across").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&arts, 0)); }
+            if ui.add_enabled(enough, egui::Button::new("Distribute down").small()).on_disabled_hover_text("Select three layers or more.").clicked() { moved = Some(guides::distribute(&arts, 1)); }
         });
         let Some(moved) = moved else { return false };
-        for (index, to) in moved {
-            if picked.iter().any(|&(kept, was)| kept == index && was != to) { actions.push(Action::EditorLayer(index, to)); }
+        for (index, art) in moved {
+            if let Some(layer) = picked.iter().find(|layer| layer.index == index && layer.art != art) { actions.push(Action::EditorLayer(index, layer.box_at(art))); }
         }
         true
     }
@@ -1904,6 +1951,30 @@ mod tests {
         let actions = editor.frame(vec![egui::Event::PointerMoved(target)]);
         println!("a 12 point drag from {start:?} to {target:?} gave {actions:?}");
         assert_eq!(editor_move(&actions).map(|(_, to)| to[0]), Some(22.0), "{actions:?}");
+    }
+
+    /// a layer whose art fills part of its box is picked, dragged, resized
+    /// and snapped by the art; the box follows, as the game places that.
+    #[test]
+    fn a_layer_is_handled_by_its_art_and_its_box_follows() {
+        let boxes = [[0.0, 0.0, 200.0, 100.0], [100.0, 0.0, 200.0, 100.0]];
+        let mut editor = Editor::new(vec![layer("weapon #0", boxes[0]), layer("cover #1", boxes[1])], [500.0, 0.0, 400.0, 240.0]);
+        editor.menus.editor_art = vec![Some([110.0, 20.0, 40.0, 20.0]), Some([200.0, 50.0, 50.0, 25.0])];
+        // the front layer's empty part of the box takes no click
+        editor.click(editor.point(130.0, 30.0));
+        assert_eq!(editor.menus.editor_layer, Some(0));
+        editor.click(editor.point(50.0, 80.0));
+        assert_eq!(editor.menus.editor_layer, None);
+        // art moved to the middle of the 400 wide window: x 180, 70 across
+        editor.press(editor.point(130.0, 30.0));
+        let actions = editor.frame(vec![egui::Event::PointerMoved(editor.point(198.0, 90.0))]);
+        assert_eq!(editor_move(&actions), Some((0, [70.0, 60.0, 200.0, 100.0])), "{actions:?}");
+        editor.menus.editor_art[0] = Some([180.0, 80.0, 40.0, 20.0]);
+        editor.frame(vec![pointer_button(editor.point(198.0, 90.0), false)]);
+        // its corner doubles the box about the art's top left
+        editor.press(editor.point(217.0, 97.0));
+        let actions = editor.frame(vec![egui::Event::PointerMoved(editor.point(257.0, 117.0))]);
+        assert_eq!(editor_move(&actions), Some((0, [-40.0, 40.0, 400.0, 200.0])), "{actions:?}");
     }
 
     /// a layer selected in the list is dragged even where another covers

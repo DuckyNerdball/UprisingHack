@@ -3883,6 +3883,7 @@ impl App {
         let editor_open = self.menus.editor_open;
         // folders and undo follow the Scripted Menu being edited
         self.menus.editor_screen = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_scripted_index());
+        self.menus.editor_art = self.game.as_mut().filter(|_| editor_open).map_or(Vec::new(), |game| zakuro_core::aim_mouse::art_rects(&mut game.system));
         let edited = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref());
         let editor_enabled = self.options.menu_editor;
         let (editor_view, editor_changed) = self.menus.refresh_editor(edited, &self.layout_missing);
