@@ -232,7 +232,14 @@ Group rows take `top_layers` too, appended after the Top screen (or Details card
 - Vault: Paper background, Ornaments, Page title, one picture per Control.
 - Idol Toss (both rows): Backdrop, Idol (the new Idol in a reveal).
 
-A picture left to the leftover Top screen can't be placed on its own, so every top model a menu can load needs a Layer: `every_menu_model_has_a_layer` checks `menu_models.txt` (regenerate it with `kiu/scripts/menu_models.py`), and `UNOWNED` in `menu_models.rs` lists the exceptions with their reasons. A Layer split off an older one is added to `SPLITS` in `layout_file.rs`, so older saved layouts keep their look.
+**Top-screen art is always split into its individual pieces when a Screen is layered.** Each picture, title, bar, icon, label and number that a player sees as a thing of its own is a Layer of its own. A Layer owns a whole model only where the model is one piece. The mechanisms, all rows in `screen_transform.rs`:
+
+- Mesh nodes: a `TopLayer` row, `(name, model, nodes)`; a mesh without a name is `mesh0`, `mesh1`... An empty list owns the model's rest.
+- `TOP_CUTS`: two things on one mesh that sit apart are cut by a native box each. Things that touch or animate as one mesh stay one Layer; say so in FINDINGS.md.
+- `TOP_WORDS`: font words are not meshes. A row names a Layer and the native box its strings are anchored in, and the leftover (or the hint) then leaves them out, so nothing draws twice.
+- `TOP_SPLITS`: the Layer each piece was split from. It keeps saved layouts working (`inherit_splits` in `layout_file.rs` gives the pieces the place, visibility and folder of that Layer in a file saved before the split), and pieces that still sit together draw in one replay, which the game's drawing buffer needs. Give the pieces that Layer's rule in `kiu/menu-layout.toml`, so the default look does not change.
+
+A picture left to the leftover Top screen can't be placed on its own, so every top model a menu can load needs a Layer: `every_menu_model_has_a_layer` checks `menu_models.txt` (regenerate it with `kiu/scripts/menu_models.py`), and `UNOWNED` in `menu_models.rs` lists the exceptions with their reasons. A Layer split off an older one goes in `TOP_SPLITS`, or in `SPLITS` in `layout_file.rs` where the older one was hidden under another, so older saved layouts keep their look.
 
 Chapter Select keeps the title, chapter number, picture, shadow and records together in the native Details above the scrolling List. Three paper strips fill the remaining space at the sides and below. Back, the Hint strip and the chapter Rows share their Placements between drawing and input. Older indexed layouts retain edits to those Controls and Rows.
 

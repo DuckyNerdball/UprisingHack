@@ -16,6 +16,27 @@ Paths below: `K=tools/kiutrace/target/release/kiutrace`, ROM `dumps/kiu.cci`,
 Shots are `.ppm`; view them with `python3 $G <out> <dest.png> <cols> <shots...>`
 (stdlib only; Pillow is not installed and may not be installed).
 
+**The rule: always split top-screen art into its individual pieces.** Every
+picture, title, bar, icon, label and number is its own Layer; a Layer owns a
+whole model only where the model is one piece. See "Top-screen art is always
+split" in `docs/agents/screen-transform.md` for `TOP_CUTS` (two things on one
+mesh), `TOP_WORDS` (font words) and `TOP_SPLITS` (what a piece came from).
+
+Pieces of a Screen that already shipped also need:
+- a `TOP_SPLITS` row, or saved layouts lose their edits of the old Layer;
+- the old Layer's rule copied to each piece in `kiu/menu-layout.toml`;
+- table order: a piece keeps the depth its row has, so put shadows and plates
+  before what they lie under. Test it by moving every piece slightly at once:
+  the picture must keep its stacking (pieces left in place draw together and
+  hide a wrong order);
+- names: `role_named` reads the Role from words in the name. "Challenge"
+  holds "hall" and became a Background.
+
+Probe with kiutrace `only <model> [<node>...]`, which draws just those nodes
+(unnamed meshes are `mesh0`, `mesh1`...); `only` alone ends it. Many hubs load
+one picture per Control and draw only the outlined one's: `mhover` it first.
+Compare shots with `portlayout`, since players always see the committed layout.
+
 ## Steps
 
 1. **Pick the save state** in `trace/` for the Screen (`ls trace | grep -i <name>`)

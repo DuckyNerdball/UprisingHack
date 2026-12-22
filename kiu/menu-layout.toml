@@ -1595,6 +1595,20 @@ size = [
 scale = "Fit"
 
 [[screens.layers]]
+key = "MenAlterbuyUp0104"
+role = "Information"
+anchor = "share:0.5067267-left"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    152.22993,
+    91.33796,
+]
+scale = "Fit"
+
+[[screens.layers]]
 key = "words:weapon-name"
 role = "Information"
 anchor = "share:0.5067267-left"

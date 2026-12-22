@@ -53,25 +53,25 @@ touch screen beside the large top screen at the lower right. Launch with
 | Solo Hub | ✅ | ✅ | ✅ | ✅ | ☐ | Drag physics in the displayed canvas. |
 | Arms Altar | ✅ | ✅ | ✅ | ? | ☐ | |
 | Armory — Gear | ✅ | ✅ | ✅ | ? | ☐ | Editor preview, including entry from Chapter Select. |
-| Armory — Redeem Hearts | ? | ✅ | ✅ | ? | ☐ | Editor preview. No toml rows of its own; may share Gear's. |
+| Armory — Redeem Hearts | ✅ | ✅ | ✅ | ? | ☐ | Editor preview. No toml rows of its own; may share Gear's. Top card, words and return picture split into pieces. |
 | Armory — Convert to Hearts | ✅ | ✅ | ✅ | ? | ☐ | Editor preview. Layers with rules in the committed layout (ADR 0019 step 5): Board Fit both in the left half's Room, Back bottom-left, card Fit both in the right half's Room, paper spanning the window; list overlays marked Decoration. |
 | Armory — Fuse Weapons | ✅ | ✅ | ✅ | ✅ | ☐ | Editor preview. Layers with rules in the committed layout (ADR 0019 step 5): both screens split, Board Fit both in the left half's Room, top card and aligned Result bar + hint Fit both in the right half's Room, paper spanning the window; Cursors marked Decoration. |
 | Armory — Powers | ✅ | ✅ | ✅ | ? | ☐ | Editor preview. Layers in code (`POWERS_TOP`); entry froze once (fixed 16 Nov), recheck. #55: paper fills the window, Board in the left half from the top-left corner, Back bottom-left, the power's top screen in the right half's middle. Layers with rules (ADR 0019 step 5): Board Fit both in the left half's Room, card Grow in the right half's; captures identical at 400, 427, 560 and 853. The card runs past the window's top and bottom from 828 wide, as before. |
 | Armory — Weapons | ✅ | ✅ | ✅ | ? | ☐ | Editor preview. Category filter is a Dialog. #55: paper fills the window, Board in the left half, Back bottom-left, hint to its right; stats card, name and description board top right, weapon bottom right. A one-Row List shows the paper below its Row. Layers with rules (ADR 0019 step 5), the weapon and hint an Armory Driver; captures identical at 400, 427, 560 and 853. |
 | Armory — Categories | ✅ | ✅ | ✅ | ? | ☐ | Editor preview. #55: paper fills the window, tiles in the left half, Back bottom-left, hint along the bottom edge to its right; emblem and label top right, weapon bottom right. Only unlocked tiles were clicked (the save has All and Blade). Layers with rules (ADR 0019 step 5), the weapon and hint an Armory Driver; captures identical at 400, 427, 560 and 853. |
 | Practice Range | ✅ | ✅ | ✅ | ? | ☐ | |
-| Idol Toss (Solo) | ◐ | ? | ◐ | ✅ | ☐ | Parts are touch-only (click = touch). Mist and black ground off; `placed_scripted_text_omits_the_same_colour_offset_copy` fails. |
+| Idol Toss (Solo) | ◐ | ? | ◐ | ✅ | ☐ | Parts are touch-only (click = touch). Mist and black ground off; `placed_scripted_text_omits_the_same_colour_offset_copy` fails. Top backdrop and return picture split into pieces. |
 | Idol Toss (Vault) | ◐ | ? | ◐ | ✅ | ☐ | Same as Solo. |
-| Treasure Hunt | ✅ | ? | ◐ | ? | ☐ | Editor preview. Tiles are touch-only. |
+| Treasure Hunt | ✅ | ? | ◐ | ? | ☐ | Editor preview. Tiles are touch-only. Title frame and words split; Palutena, sky and frame are one mesh. |
 | Vault | ✅ | ✅ | ✅ | ? | ☐ | |
 | Idols | ✅ | ◐ | ✅ | ✅ | ☐ | Idol View orbits on a stick; the viewer has no Outline of its own. |
 | Power Portrait | ◐ | ☐ | ◐ | ☐ | ☐ | Top split recorded; no Outline, a click is a touch. |
 | Chapter Results | ✅ | ✅ | ✅ | ✅ | ☐ | Bottom node layers drawn whole. |
-| Music Gallery | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 29. Layout authored at 16:9. |
-| Offering | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. |
-| Records | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 31. A click picks a Row; the wheel scrolls the List. |
+| Music Gallery | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 29. Layout authored at 16:9. Top art split into pieces. |
+| Offering | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. Sky split into pieces. |
+| Records | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 31. A click picks a Row; the wheel scrolls the List. Top art split into pieces. |
 | I'm Finished! | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
-| Together | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 34 (`MENUID 15`). Mouse hover moves the Outline on the navigation Controls. Hover and clicks share one native target per Control, including the edges. Show/Hide Stats uses native touch. Far Away, Nearby, Gear, Show/Hide Stats, and Back arranged on the right/bottom with Paper background, Pit globe silhouette, Page title, and Stats card on the left/top; checked at 5:3, 16:9, and 21:9. |
+| Together | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 34 (`MENUID 15`). Mouse hover moves the Outline on the navigation Controls. Hover and clicks share one native target per Control, including the edges. Show/Hide Stats uses native touch. Far Away, Nearby, Gear, Show/Hide Stats, and Back arranged on the right/bottom with Paper background, Pit globe silhouette, Page title, and Stats card on the left/top; checked at 5:3, 16:9, and 21:9. Top art, Stats card and words split into their pieces. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | ☐ | Ten Layers with rules laid out for 427 (ADR 0019 step 5), the panel and dial a Driver on the bar; edited in the one Menu editor window. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. The same 4:3 Placements drive the panel, dial and pointer. |
 
 ## Battle Overlays

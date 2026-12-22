@@ -382,6 +382,7 @@ const REDEEM_TOP: &[TopLayer] = &[
     ("Showcase stats card", "MenAlterbuyUp0101", &["NN_U0009"]),
     ("Hearts", "MenAlterbuyUp0102", &[]),
     ("Price tag", "MenAlterbuyUp0103", &[]),
+    ("Back arrow", "MenAlterbuyUp0104", &[]),
 ];
 /// Convert to Hearts' card by model.
 const CONVERT_TOP: &[TopLayer] = &[
@@ -641,9 +642,8 @@ const RESULTS: &[(&str, [f32; 4])] = &[
 ];
 /// Idol Toss's top screen (both rows): the backdrop (the sky and rays in a
 /// reveal) and the new Idol (`Dol*`), drawn only while it is revealed.
-/// `MenColVisionUp0001`, `...Up0003` and `...Up0004` drew nothing idle or
-/// in a reveal. `MenColVisionUp0001`
-/// draws nothing.
+/// `MenColVisionUp0003` is the return picture, shown while Back is outlined;
+/// `...Up0001` and `...Up0004` drew nothing idle, on Back or in a reveal.
 const IDOL_TOSS_TOP: &[TopLayer] = &[
     ("Backdrop", "MenColVisionUp0000", &[]),
     ("Light beam", "MenColVisionUp0000", &["pPlane1"]),
@@ -651,6 +651,7 @@ const IDOL_TOSS_TOP: &[TopLayer] = &[
     ("Hanging tower", "MenColVisionUp0000", &["NN_B0009"]),
     ("Left vine", "MenColVisionUp0000", &["polySurface1"]),
     ("Corner ivy", "MenColVisionUp0000", &["NN_B0007"]),
+    ("Back arrow", "MenColVisionUp0003", &[]),
     ("Idol", "Dol*", &[]),
 ];
 /// Redeem Hearts' bottom Board, back to front, with native boxes: the
@@ -950,6 +951,9 @@ pub(super) const TOP_SPLITS: &[(Screen, &str, &[&str])] = &[
     (Screen::ImFinished, "Score card", &["Card lines", "Heart icon", "Loot icon"]),
     (Screen::IdolTossSolo, "Backdrop", &["Light beam", "Tower", "Hanging tower", "Left vine", "Corner ivy"]),
     (Screen::IdolTossVault, "Backdrop", &["Light beam", "Tower", "Hanging tower", "Left vine", "Corner ivy"]),
+    (Screen::ArmoryRedeemHearts, LEFTOVER, &["Back arrow"]),
+    (Screen::IdolTossSolo, LEFTOVER, &["Back arrow"]),
+    (Screen::IdolTossVault, LEFTOVER, &["Back arrow"]),
     (Screen::ArmoryPowers, "Power preview", &["Power grid"]),
     (Screen::ArmoryPowers, LEFTOVER, &["Rotate piece"]),
     (Screen::ArmoryFuseWeapons, LEFTOVER, &["Weapon A shade", "Weapon B shade"]),
