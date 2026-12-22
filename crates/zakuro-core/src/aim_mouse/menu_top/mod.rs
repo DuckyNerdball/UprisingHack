@@ -77,12 +77,10 @@ impl ScreenEdits {
     }
 }
 
-/// Host-persisted layout edits across all Scripted Screens, with a monotonic
-/// version counter bumped on every mutation.
+/// Host-persisted layout edits across all Scripted Screens.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LayoutEdits {
     pub(super) screens: std::collections::BTreeMap<usize, ScreenEdits>,
-    pub(super) version: u64,
 }
 
 impl LayoutEdits {
@@ -100,14 +98,12 @@ impl LayoutEdits {
 
     pub(super) fn set_rule(&mut self, screen: usize, part: usize, rule: LayerRule) {
         self.screens.entry(screen).or_default().rules.insert(part, rule);
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn remove_rule(&mut self, screen: usize, part: usize) {
         if let Some(edits) = self.screens.get_mut(&screen) {
             edits.rules.remove(&part);
         }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn is_hidden(&self, screen: usize, part: usize) -> bool {
@@ -117,7 +113,6 @@ impl LayoutEdits {
     pub(super) fn set_hidden(&mut self, screen: usize, part: usize, hidden: bool) {
         let edits = self.screens.entry(screen).or_default();
         if hidden { edits.hidden.insert(part); } else { edits.hidden.remove(&part); }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn set_parent(&mut self, screen: usize, child: usize, board: Option<usize>) {
@@ -126,7 +121,6 @@ impl LayoutEdits {
             Some(board) => { edits.parents.insert(child, board); }
             None => { edits.parents.remove(&child); }
         }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn order(&self, screen: usize) -> Option<&[usize]> {
@@ -135,7 +129,6 @@ impl LayoutEdits {
 
     pub(super) fn set_order(&mut self, screen: usize, order: Option<Vec<usize>>) {
         self.screens.entry(screen).or_default().order = order;
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn overrides_vec(&self) -> Vec<(usize, usize, LayerRule)> {
@@ -149,7 +142,6 @@ impl LayoutEdits {
         for (screen, part, rule) in overrides {
             self.screens.entry(screen).or_default().rules.insert(part, rule);
         }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn hidden_vec(&self) -> Vec<(usize, usize)> {
@@ -163,7 +155,6 @@ impl LayoutEdits {
         for (screen, part) in hidden {
             self.screens.entry(screen).or_default().hidden.insert(part);
         }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn parents_vec(&self) -> Vec<(usize, usize, usize)> {
@@ -177,7 +168,6 @@ impl LayoutEdits {
         for (screen, child, board) in parents {
             self.screens.entry(screen).or_default().parents.insert(child, board);
         }
-        self.version = self.version.wrapping_add(1);
     }
 
     pub(super) fn orders_vec(&self) -> Vec<(usize, Vec<usize>)> {
@@ -191,7 +181,6 @@ impl LayoutEdits {
         for (screen, order) in orders {
             self.screens.entry(screen).or_default().order = Some(order);
         }
-        self.version = self.version.wrapping_add(1);
     }
 }
 

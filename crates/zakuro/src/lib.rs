@@ -250,7 +250,6 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         gui: None,
         editor_window: None,
         editor_place: editor_window::EditorPlace::default(),
-        editor_cache_key: None,
         backend: None,
         window: None,
         audio: None,
@@ -652,9 +651,6 @@ struct App {
     /// where it was last this run.
     editor_window: Option<editor_window::EditorWindow>,
     editor_place: editor_window::EditorPlace,
-    /// Cache key for the layout editor's rule/metadata view so idle frames
-    /// skip rebuilding rules, missing keys, and onion-skin previews.
-    editor_cache_key: Option<(Option<usize>, usize, u32, u64, Option<usize>, bool)>,
     // backend must be declared (and so dropped) b4 window, Rust drops struct fields in declaration order,
     // and the GL surface's Drop calls eglDestroySurface,
     // which on Wayland does a protocol round trip against the window's wl_surface
@@ -3889,37 +3885,7 @@ impl App {
         self.menus.editor_screen = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_scripted_index());
         let edited = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref());
         let editor_enabled = self.options.menu_editor;
-        let (editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen) = edited
-            .map_or((Vec::new(), Vec::new(), Vec::new(), [true; 4], 1.0), |mouse| (mouse.editor_layers(), mouse.editor_layer_visibility(), mouse.editor_navigation_controls(), mouse.editor_navigation_directions(), mouse.widen()));
-        let cache_key = edited.map(|mouse| (
-            self.menus.editor_screen,
-            editor_layers.len(),
-            editor_widen.to_bits(),
-            mouse.layout_version(),
-            self.menus.editor_layer,
-            self.menus.onion_skin,
-        ));
-        let editor_dirty = cache_key != self.editor_cache_key;
-        if editor_dirty {
-            self.editor_cache_key = cache_key;
-            self.menus.editor_order = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_order());
-            // each layer's Role and Anchor, and the saved keys the port lacks
-            self.menus.editor_layer_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
-                .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
-            self.menus.editor_missing = self.menus.editor_screen.map_or(Vec::new(), |screen| layout_file::missing_keys(&self.layout_missing, screen));
-            // each layer's rule, for the inspector and undo
-            self.menus.editor_rules = edited.map_or(Vec::new(), |mouse| mouse.editor_edited_rules());
-            self.menus.editor_effective = edited.map_or(Vec::new(), |mouse| mouse.editor_effective_rules());
-            self.menus.editor_text_sources = edited.map_or(Vec::new(), |mouse| mouse.editor_text_sources());
-            self.menus.editor_parents = edited.map_or(Vec::new(), |mouse| mouse.editor_layer_parents());
-            // the selected layer at the named widths, for the onion skin
-            let named: Vec<f32> = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.iter().map(|&(_, width)| width).collect();
-            self.menus.editor_onion = match (edited, self.menus.editor_layer) {
-                (Some(mouse), Some(index)) if self.menus.onion_skin => mouse.editor_layer_at_widths(index, &named),
-                _ => Vec::new(),
-            };
-        }
-        let mut editor_frame = Some((editor_layers, editor_visibility, navigation_controls));
+        let (editor_view, editor_changed) = self.menus.refresh_editor(edited, &self.layout_missing);
         let game = self.game.as_ref().map(|game| {
             let fps = menus::FpsReadout::new(high_refresh, shown, game.fps);
             (game.name.clone(), fps, game.system.recompiled.is_some())
@@ -3997,10 +3963,9 @@ impl App {
             }
             match &game {
                 Some((name, fps, recompiled)) => {
-                    let (editor_layers, editor_visibility, navigation_controls) = editor_frame.take().unwrap_or_default();
                     actions.extend(menus.game(
                     ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(),
-                    editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, editor_enabled,
+                    &editor_view, canvas, editor_open, editor_enabled,
                     settings, program_id.is_some_and(|id| settings.has_own(id)), frame_rate_display_hz,
                 ));
                     if let Some(text) = &corner {
@@ -4049,7 +4014,7 @@ impl App {
         if let Some(opened) = &mut self.editor_window {
             if opened.closing { menus.editor_popped = false; }
             if popped && !opened.closing {
-                let panel_changed = editor_dirty || !actions.is_empty();
+                let panel_changed = editor_changed || !actions.is_empty() || menus.editor_panel_waits();
                 opened.frame(&gui.ctx, panel_changed, |ui| actions.extend(menus.editor_window(ui)));
             } else {
                 self.editor_place = opened.place();

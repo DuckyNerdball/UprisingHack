@@ -240,12 +240,6 @@ impl AimMouse {
         self.menu_screen.map(|(screen, ..)| screen).or(drawn)
     }
 
-    /// Monotonic counter bumped whenever any layout edit changes, so the
-    /// frontend editor can skip redundant per-frame view rebuilds.
-    pub fn layout_version(&self) -> u64 {
-        self.menu_top.edits.version
-    }
-
     /// the dev editor's saved moves, by screen and part index.
     pub fn editor_overrides(&self) -> Vec<(usize, usize, LayerRule)> {
         self.menu_top.edits.overrides_vec()
@@ -315,7 +309,6 @@ impl AimMouse {
             // a Rust-placed Screen's Layers always have a rule
             if let Some(rule) = rule {
                 self.set_ruled_rule(which, index, rule);
-                self.menu_top.edits.version = self.menu_top.edits.version.wrapping_add(1);
             }
             return;
         }
@@ -493,7 +486,6 @@ impl AimMouse {
     pub fn set_editor_layer_visible(&mut self, index: usize, visible: bool) {
         if let Some(which) = self.editing_ruled() {
             self.set_ruled_editor_visible(which, index, visible);
-            self.menu_top.edits.version = self.menu_top.edits.version.wrapping_add(1);
             return;
         }
         if !self.editing_scripted() { return; }
@@ -511,7 +503,6 @@ impl AimMouse {
     pub fn set_editor_layer(&mut self, index: usize, to: [f32; 4]) {
         if let Some(which) = self.editing_ruled() {
             self.set_ruled_editor_layer(which, index, to);
-            self.menu_top.edits.version = self.menu_top.edits.version.wrapping_add(1);
             return;
         }
         if !self.editing_scripted() { return; }

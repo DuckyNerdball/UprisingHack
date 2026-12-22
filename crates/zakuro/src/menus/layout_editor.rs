@@ -1,6 +1,7 @@
 //! Dev-only layout editor canvas, inspector, layer list, folders, undo/redo and navigation.
 
 use super::*;
+use zakuro_core::aim_mouse::AimMouse;
 
 /// the edited Screen as it was before one edit: every layer's box and
 /// visibility, and its folders.
@@ -46,13 +47,59 @@ struct LayerListResponse {
     redo: bool,
 }
 
+/// the edited Screen's layers as the canvas and the panel show them, read
+/// from the game once a frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorView {
+    /// each layer's label and box, in pixels of the top screen.
+    pub layers: Vec<(String, [f32; 4])>,
+    pub visibility: Vec<bool>,
+    pub navigation_controls: Vec<(usize, [Option<usize>; 4])>,
+    pub navigation_directions: [bool; 4],
+    /// the top screen's width, in 400s.
+    pub widen: f32,
+}
+
+impl Default for EditorView {
+    fn default() -> Self {
+        EditorView { layers: Vec::new(), visibility: Vec::new(), navigation_controls: Vec::new(), navigation_directions: [true; 4], widen: 1.0 }
+    }
+}
+
+impl EditorView {
+    pub fn of(mouse: &AimMouse) -> Self {
+        EditorView {
+            layers: mouse.editor_layers(),
+            visibility: mouse.editor_layer_visibility(),
+            navigation_controls: mouse.editor_navigation_controls(),
+            navigation_directions: mouse.editor_navigation_directions(),
+            widen: mouse.widen(),
+        }
+    }
+}
+
+/// what the last `refresh_editor` read besides the fields it sets.
+#[derive(Debug, PartialEq)]
+pub(super) struct EditorSeen {
+    view: EditorView,
+    top_height: f32,
+    screen: Option<usize>,
+    layer: Option<usize>,
+    group: Vec<usize>,
+    onion: bool,
+}
+
+/// puts `now` in `kept`; whether it differed.
+fn replace<T: PartialEq>(kept: &mut T, now: T) -> bool {
+    let changed = *kept != now;
+    if changed { *kept = now; }
+    changed
+}
+
 /// the layout editor's panel as the canvas left it this frame, for the
 /// popped-out window to show.
 pub(super) struct PendingPanel {
-    layers: Vec<(String, [f32; 4])>,
-    visibility: Vec<bool>,
-    navigation_controls: Vec<(usize, [Option<usize>; 4])>,
-    navigation_directions: [bool; 4],
+    view: EditorView,
     folders: Vec<EditorFolder>,
     before: EditorSnapshot,
     edited: bool,
@@ -71,17 +118,56 @@ struct PanelResponse {
 }
 
 impl Menus {
+    /// reads the edited Screen from `mouse` (none while the editor is
+    /// closed). Whether anything the editor shows changed, so the popped-out
+    /// panel can keep its picture while nothing does. Everything is compared
+    /// with what was shown, not with a count of edits: the game places
+    /// layers and stacks them a frame after an edit, and Drivers, a Board
+    /// and Preview Width move layers no edit touched.
+    pub fn refresh_editor(&mut self, mouse: Option<&AimMouse>, missing: &[crate::layout_file::SavedScreen]) -> (EditorView, bool) {
+        let read = |list: fn(&AimMouse) -> Vec<Option<LayerRule>>| mouse.map_or(Vec::new(), list);
+        let mut changed = replace(&mut self.editor_rules, read(AimMouse::editor_edited_rules));
+        changed |= replace(&mut self.editor_effective, read(AimMouse::editor_effective_rules));
+        changed |= replace(&mut self.editor_order, mouse.map_or(Vec::new(), AimMouse::editor_layer_order));
+        changed |= replace(&mut self.editor_text_sources, mouse.map_or(Vec::new(), AimMouse::editor_text_sources));
+        changed |= replace(&mut self.editor_parents, mouse.map_or(Vec::new(), AimMouse::editor_layer_parents));
+        let view = mouse.map_or_else(EditorView::default, EditorView::of);
+        changed |= replace(&mut self.editor_shown, mouse.map(|_| EditorSeen {
+            view: view.clone(),
+            top_height: self.editor_top_height,
+            screen: self.editor_screen,
+            layer: self.editor_layer,
+            group: self.editor_group.clone(),
+            onion: self.onion_skin,
+        }));
+        if changed {
+            // each layer's Role and Anchor, and the saved keys the port lacks
+            self.editor_layer_rules = mouse.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
+                .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
+            self.editor_missing = self.editor_screen.map_or(Vec::new(), |screen| crate::layout_file::missing_keys(missing, screen));
+            // the selected layer at the named widths, for the onion skin
+            let named = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.map(|(_, width)| width);
+            self.editor_onion = match (mouse, self.editor_layer) {
+                (Some(mouse), Some(index)) if self.onion_skin => mouse.editor_layer_at_widths(index, &named),
+                _ => Vec::new(),
+            };
+        }
+        (view, changed)
+    }
+
+    /// whether the canvas left the popped-out panel an edit, an undo or a
+    /// redo to take: its window must run this frame even if nothing it
+    /// shows changed.
+    pub fn editor_panel_waits(&self) -> bool {
+        self.editor_pending.as_ref().is_some_and(|pending| pending.edited || pending.undo || pending.redo)
+    }
+
     /// the dev-only layout editor: the edited Screen's layers on a canvas,
     /// and the edited Screen's rules, live, with reset and export.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn layout_editor(
         &mut self,
         ctx: &egui::Context,
-        layers: Vec<(String, [f32; 4])>,
-        visibility: Vec<bool>,
-        navigation_controls: Vec<(usize, [Option<usize>; 4])>,
-        navigation_directions: [bool; 4],
-        widen: f32,
+        view: &EditorView,
         canvas: Option<[f32; 4]>,
         open: bool,
         actions: &mut Vec<Action>,
@@ -95,8 +181,10 @@ impl Menus {
             self.editor_pending = None;
             return NavigationEditorResponse::default();
         }
+        let EditorView { layers, visibility, navigation_controls, navigation_directions, widen } = view;
+        let (navigation_directions, widen) = (*navigation_directions, *widen);
         // an index and a box belong to the layer list they were picked from
-        if self.editor_seen.len() != layers.len() || self.editor_seen.iter().zip(&layers).any(|(seen, (name, _))| seen != name) {
+        if self.editor_seen.len() != layers.len() || self.editor_seen.iter().zip(layers).any(|(seen, (name, _))| seen != name) {
             self.editor_seen = layers.iter().map(|(name, _)| name.clone()).collect();
             self.editor_layer = None;
             self.editor_group.clear();
@@ -258,19 +346,20 @@ impl Menus {
                     let picked = |point: egui::Pos2| selected.into_iter().chain(group.iter().copied())
                         .find(|&index| shown(index) && rect_of(layers[index].1).contains(point));
                     let hit = point.and_then(|point| picked(point).or_else(|| under(point)));
+                    resizing = match (hit, point) {
+                        (Some(index), Some(point)) => handle_of(layers[index].1).contains(point),
+                        _ => false,
+                    };
                     // dragging a member moves the whole group
                     match hit {
                         Some(index) if group.contains(&index) => {}
-                        Some(index) if adding => group.push(index),
+                        // Ctrl and Shift on a corner say how to resize, not to add
+                        Some(index) if adding && !resizing => group.push(index),
                         _ => group = hit.into_iter().collect(),
                     }
                     group = linked_group(&group, &folders);
                     started = hit.is_some();
                     selected = hit;
-                    resizing = match (hit, point) {
-                        (Some(index), Some(point)) => handle_of(layers[index].1).contains(point),
-                        _ => false,
-                    };
                     drag = group.iter().filter(|&&index| shown(index)).map(|&index| (index, layers[index].1)).collect();
                 }
                 if response.dragged() && selected.is_some() {
@@ -349,7 +438,7 @@ impl Menus {
         }
         if self.editor_popped {
             // the panel's own window shows it, after this pass
-            self.editor_pending = Some(PendingPanel { layers, visibility, navigation_controls, navigation_directions, folders, before, edited, undo, redo });
+            self.editor_pending = Some(PendingPanel { view: view.clone(), folders, before, edited, undo, redo });
             return NavigationEditorResponse::default();
         }
         self.editor_pending = None;
@@ -357,21 +446,22 @@ impl Menus {
         let room = (ctx.content_rect().height() - 150.0).clamp(120.0, 420.0);
         let mut panel = PanelResponse::default();
         egui::Window::new("Menu editor").id(egui::Id::new("menu_editor")).open(&mut window_open).default_width(380.0).show(ctx, |ui| {
-            panel = self.editor_panel(ui, &layers, &visibility, &navigation_controls, navigation_directions, &mut folders, room, actions);
+            panel = self.editor_panel(ui, layers, visibility, navigation_controls, navigation_directions, &mut folders, room, actions);
         });
         if !window_open { self.editor_open = false; }
-        self.finish_panel(panel, &layers, &visibility, before, folders, edited, undo, redo, actions)
+        self.finish_panel(panel, layers, visibility, before, folders, edited, undo, redo, actions)
     }
 
     /// the popped-out editor window's pass: the panel the canvas left this
     /// frame, with the window's own shortcuts.
     pub fn editor_window(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         let mut actions = Vec::new();
-        let Some(PendingPanel { layers, visibility, navigation_controls, navigation_directions, mut folders, before, edited, mut undo, mut redo }) = self.editor_pending.take() else {
+        let Some(PendingPanel { view, mut folders, before, edited, mut undo, mut redo }) = self.editor_pending.take() else {
             ui.label("Open a Scripted Menu or the Pause menu to edit its layout.");
             if ui.button("Dock").on_hover_text("Put the editor back over the game.").clicked() { self.editor_popped = false; }
             return actions;
         };
+        let EditorView { layers, visibility, navigation_controls, navigation_directions, .. } = &view;
         let ctx = ui.ctx().clone();
         if !ctx.text_edit_focused() {
             ctx.input_mut(|input| {
@@ -388,8 +478,15 @@ impl Menus {
             });
         }
         let room = (ui.available_height() - 60.0).max(120.0);
-        let panel = self.editor_panel(ui, &layers, &visibility, &navigation_controls, navigation_directions, &mut folders, room, &mut actions);
-        self.finish_panel(panel, &layers, &visibility, before, folders, edited, undo, redo, &mut actions);
+        let panel = self.editor_panel(ui, layers, visibility, navigation_controls, *navigation_directions, &mut folders, room, &mut actions);
+        // egui draws the panel again at once when part of it is new (the
+        // inspector's grids): the second pass shows the same layers, with
+        // this pass's edit and undo already taken
+        let again = ctx.will_discard().then(|| (before.clone(), folders.clone()));
+        self.finish_panel(panel, layers, visibility, before, folders, edited, undo, redo, &mut actions);
+        if let Some((before, folders)) = again {
+            self.editor_pending = Some(PendingPanel { view, folders, before, edited: false, undo: false, redo: false });
+        }
         actions
     }
 
@@ -1578,14 +1675,12 @@ mod tests {
             self.time += 1.0 / 60.0;
             let mut actions = Vec::new();
             let menus = &mut self.menus;
-            let layers = self.layers.clone();
-            let visibility = self.visibility.clone();
+            let view = EditorView { layers: self.layers.clone(), visibility: self.visibility.clone(), navigation_controls: self.controls.clone(), ..EditorView::default() };
             let canvas = self.canvas;
-            let controls = self.controls.clone();
             let mut drawn = NavigationEditorResponse::default();
             self.ctx
                 .run_ui(input, |ui| {
-                    drawn = menus.layout_editor(ui.ctx(), layers.clone(), visibility.clone(), controls.clone(), [true; 4], 1.0, Some(canvas), true, &mut actions);
+                    drawn = menus.layout_editor(ui.ctx(), &view, Some(canvas), true, &mut actions);
                 })
                 .drop_without_applying_deltas();
             self.drawn = drawn;
@@ -1675,7 +1770,7 @@ mod tests {
 
     #[test]
     fn cauldron_canvas_drag_updates_the_live_rule() {
-        use zakuro_core::aim_mouse::{AimMouse, CauldronRole, Screen};
+        use zakuro_core::aim_mouse::{CauldronRole, Screen};
         let mut mouse = AimMouse::default();
         mouse.cauldron_on_top = true;
         mouse.show_screen(Screen::FiendsCauldron, 10);
@@ -1979,12 +2074,12 @@ mod tests {
     fn the_editor_shows_over_a_game_without_the_pause_menu() {
         let ctx = egui::Context::default();
         let mut menus = Menus { editor_open: true, ..Menus::default() };
-        let layers = vec![layer("layer #0", [10.0, 10.0, 50.0, 20.0])];
+        let view = EditorView { layers: vec![layer("layer #0", [10.0, 10.0, 50.0, 20.0])], visibility: vec![true], ..EditorView::default() };
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 600.0));
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.game(ui, "Game", None, None, false, false, &[], 0, None, layers.clone(), vec![true], Vec::new(), [true; 4], 1.0, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
+                menus.game(ui, "Game", None, None, false, false, &[], 0, None, &view, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
             })
             .drop_without_applying_deltas();
         }
@@ -2286,4 +2381,92 @@ mod tests {
         assert_eq!(editor.layers[1].1, [10.0, 10.0, 80.0, 40.0], "the hidden layer moved");
     }
 
+    fn panel_input() -> egui::RawInput {
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 640.0))), ..Default::default() }
+    }
+
+    fn editor_with_a_rule() -> Editor {
+        let to = [10.0, 10.0, 80.0, 40.0];
+        let mut editor = Editor::new(vec![layer("book #0", to)], [500.0, 0.0, 400.0, 240.0]);
+        editor.menus.editor_effective = vec![Some(LayerRule::seated(Role::Control, to, 400.0))];
+        editor
+    }
+
+    /// egui draws a frame twice when the inspector's grids are new: the
+    /// second pass has the same layers, so the click that opened the
+    /// inspector still selects and nothing to undo is lost.
+    #[test]
+    fn the_inspector_opening_keeps_the_selection_and_the_undo_steps() {
+        let mut editor = editor_with_a_rule();
+        editor.click_visibility(0);
+        editor.click_visibility(0);
+        let steps = editor.menus.editor_undo.len();
+        assert!(steps > 0);
+        editor.click(editor.point(20.0, 20.0));
+        assert_eq!(editor.menus.editor_layer, Some(0));
+        assert_eq!(editor.menus.editor_undo.len(), steps);
+    }
+
+    /// the popped-out window's second pass shows the panel too, and takes
+    /// the canvas's undo once.
+    #[test]
+    fn a_popped_out_panel_survives_a_second_pass() {
+        let mut editor = editor_with_a_rule();
+        editor.click_visibility(0);
+        editor.click_visibility(0);
+        let steps = editor.menus.editor_undo.len();
+        editor.menus.editor_popped = true;
+        editor.menus.editor_layer = Some(0);
+        editor.frame(Vec::new());
+        assert!(!editor.menus.editor_panel_waits(), "an idle canvas leaves the panel nothing to take");
+        editor.modifiers = egui::Modifiers::COMMAND;
+        editor.frame(vec![egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+        assert!(editor.menus.editor_panel_waits(), "Ctrl+Z over the game waits for the panel's window");
+        let menus = &mut editor.menus;
+        let mut passes = Vec::new();
+        egui::Context::default().run_ui(panel_input(), |ui| {
+            passes.push(menus.editor_pending.is_some());
+            menus.editor_window(ui);
+        }).drop_without_applying_deltas();
+        assert_eq!(passes, [true, true], "the new inspector is drawn twice, with the panel both times");
+        assert_eq!(menus.editor_undo.len(), steps - 1, "one undo, not one a pass");
+        assert!(menus.editor_pending.is_none(), "the last pass took the panel");
+    }
+
+    /// what moves a layer without an edit still reaches the editor.
+    #[test]
+    fn the_editor_follows_moves_no_edit_made() {
+        use zakuro_core::aim_mouse::{RuledLayers, Screen};
+        let mut mouse = AimMouse::default();
+        mouse.cauldron_on_top = true;
+        mouse.show_screen(Screen::FiendsCauldron, 10);
+        let mut menus = Menus { editor_layer: Some(0), onion_skin: true, ..Menus::default() };
+        assert!(menus.refresh_editor(Some(&mouse), &[]).1);
+        assert!(!menus.refresh_editor(Some(&mouse), &[]).1, "nothing changed: the panel keeps its picture");
+        assert!(!menus.editor_onion.is_empty());
+        let mut rules = mouse.cauldron_rules();
+        let moved = LayerRule { offset: [7.0, 9.0], ..RuledLayers::rule(&rules, 0) };
+        RuledLayers::set_rule(&mut rules, 0, moved);
+        mouse.set_cauldron_rules(rules);
+        assert!(menus.refresh_editor(Some(&mouse), &[]).1);
+        assert_eq!(menus.editor_effective[0], Some(moved));
+        // 5:3 to 4:3 keeps the width: only the height tells them apart
+        menus.editor_top_height = 300.0;
+        assert!(menus.refresh_editor(Some(&mouse), &[]).1);
+        assert!(menus.refresh_editor(None, &[]).1, "closed");
+        assert!(menus.editor_effective.is_empty());
+    }
+
+    /// Ctrl on another layer's corner resizes that layer from its middle,
+    /// and leaves the layer selected before alone.
+    #[test]
+    fn ctrl_on_a_corner_resizes_only_its_layer() {
+        let mut editor = Editor::new(vec![layer("a #0", [10.0, 10.0, 80.0, 40.0]), layer("b #1", [200.0, 100.0, 40.0, 20.0])], [500.0, 0.0, 400.0, 240.0]);
+        editor.click(editor.point(20.0, 20.0));
+        editor.modifiers = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        editor.press(editor.point(238.0, 118.0));
+        let actions = editor.frame(vec![egui::Event::PointerMoved(editor.point(248.0, 118.0))]);
+        assert_eq!(actions, vec![Action::EditorLayer(1, [190.0, 95.0, 60.0, 30.0])]);
+        assert_eq!(editor.menus.editor_group, vec![1]);
+    }
 }

@@ -7,7 +7,8 @@ pub mod guides;
 mod layout_editor;
 #[cfg(test)]
 pub(crate) use layout_editor::anchor_from_guides;
-use layout_editor::{EditorSnapshot, PendingPanel};
+pub use layout_editor::EditorView;
+use layout_editor::{EditorSeen, EditorSnapshot, PendingPanel};
 
 pub use move_data::{MoveData, MoveState};
 pub use setup::{Built, Setup};
@@ -274,6 +275,8 @@ pub struct Menus {
     pub editor_popped: bool,
     /// the panel's part of this frame, waiting for that window's pass.
     editor_pending: Option<PendingPanel>,
+    /// what the editor showed last, so a frame like it is told apart.
+    editor_shown: Option<EditorSeen>,
     /// arrow keys pressed in that window, nudging the selection next frame.
     editor_nudge: Option<[f32; 2]>,
     /// the selected layer's boxes at the named widths, for the onion skin.
@@ -724,11 +727,7 @@ impl Menus {
         jobs: &[Job],
         waiting: usize,
         saved: Option<&str>,
-        editor_layers: Vec<(String, [f32; 4])>,
-        editor_visibility: Vec<bool>,
-        navigation_controls: Vec<(usize, [Option<usize>; 4])>,
-        navigation_directions: [bool; 4],
-        editor_widen: f32,
+        editor_view: &EditorView,
         canvas: Option<[f32; 4]>,
         editor_open: bool,
         editor_enabled: bool,
@@ -857,7 +856,7 @@ impl Menus {
                 actions.push(Action::Resume);
             }
         }
-        self.layout_editor(&ctx, editor_layers, editor_visibility, navigation_controls, navigation_directions, editor_widen, canvas, editor_open, &mut actions);
+        self.layout_editor(&ctx, editor_view, canvas, editor_open, &mut actions);
         actions
     }
 
