@@ -1408,6 +1408,34 @@ size = [
 ]
 scale = "Fit"
 
+[[screens.layers]]
+key = "MenEquipUp0002:NN_U0000+NN_U0001"
+role = "Information"
+anchor = "bottom-right"
+offset = [
+    0.30020142,
+    1.7603607,
+]
+size = [
+    399.99,
+    230.42072,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenEquipUp0002"
+role = "Information"
+anchor = "middle-share:0.486"
+offset = [
+    0.0,
+    -45.6,
+]
+size = [
+    248.0,
+    148.8,
+]
+scale = "Fit"
+
 [[screens.navigation]]
 from = "MenEquipBt0001"
 direction = "Right"
@@ -3710,7 +3738,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3746,7 +3774,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3759,7 +3787,7 @@ offset = [
 ]
 size = [
     320.0,
-    130.0,
+    194.0,
 ]
 scale = "Fit both"
 
@@ -3782,7 +3810,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3791,11 +3819,11 @@ role = "Control"
 anchor = "top-left"
 offset = [
     100.0,
-    190.0,
+    216.0,
 ]
 size = [
     220.0,
-    50.0,
+    37.0,
 ]
 scale = "Fit both"
 
@@ -3818,7 +3846,7 @@ bottom = [
 ]
 size = [
     320.0,
-    285.0,
+    300.4375,
 ]
 
 [[screens.layers]]
@@ -3854,7 +3882,7 @@ bottom = [
 ]
 size = [
     192.0,
-    171.0,
+    180.26251,
 ]
 
 [[screens.layers]]

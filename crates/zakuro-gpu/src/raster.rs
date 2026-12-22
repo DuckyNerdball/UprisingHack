@@ -5082,7 +5082,63 @@ mod tests {
         assert!(pixels(&mut memory)[4..].iter().all(|&p| p == [255, 0, 0, 255]), "and the drawing is the rest");
     }
 
-    /// vertices the GPU shades come out like the CPU shades them, clipped and culled the same,
+    /// the colors a draw of plain vertex colors leaves over zeros and the furthest depth,
+    /// w/ near and far clipping done a pixel at a time: a pixel is drawn where its center is in the triangle
+    /// and z is in -w..0 there, so no vertex clipping makes ever gets placed on a grid
+    /// in memory's order, for draws w/ a w above zero, depth tested w/ less
+    #[cfg(feature = "vulkan")]
+    fn clipped_by_pixel(registers: &[u32], unit: &ShaderUnit, inputs: &[[Vec4; shader::INPUT_REGISTERS]], order: &[usize]) -> Vec<[u8; 4]> {
+        let viewport = viewport(registers).unwrap();
+        let (width, height) = buffer_size(registers, viewport);
+        let (left, bottom) = (viewport.0 as u32, viewport.1 as u32);
+        let (right, top) = (left + viewport.2 as u32, bottom + viewport.3 as u32);
+        let depth_map = DepthMap::read(registers);
+        let cull_mode = registers[REG_FACE_CULLING] & 0x3;
+        let (shaded, _) = process_vertices(registers, unit, unit, inputs, None);
+        let screen: Vec<Screen> = shaded
+            .iter()
+            .map(|vertex| {
+                assert!(vertex.clip[3] > 1e-5, "a vertex behind the camera has no place on the screen");
+                to_screen(vertex, viewport).unwrap()
+            })
+            .collect();
+        let mut colors = vec![[0u8; 4]; (width * height) as usize];
+        let mut depths = vec![1.0f64; colors.len()];
+        for (a, b, c) in assemble((registers[REG_PRIMITIVE_CONFIG] >> 8) & 0x3, order.len()) {
+            let [a, mut b, mut c] = [a, b, c].map(|i| screen[order[i]]);
+            let mut area = Edge::new(&a, &b).at(fixed(c.x), fixed(c.y));
+            if area == 0 || (cull_mode != 0 && (area > 0) == (cull_mode == 1)) {
+                continue;
+            }
+            if area < 0 {
+                std::mem::swap(&mut b, &mut c);
+                area = -area;
+            }
+            let edges = [Edge::new(&b, &c), Edge::new(&c, &a), Edge::new(&a, &b)];
+            for (x, y) in (bottom..top).flat_map(|y| (left..right).map(move |x| (x, y))) {
+                let values = edges.map(|edge| edge.at(x as i64 * 16 + 8, y as i64 * 16 + 8));
+                if !edges.iter().zip(values).all(|(edge, value)| edge.covers(value)) {
+                    continue;
+                }
+                let interpolate = |of: &dyn Fn(&Screen) -> f32| -> f64 {
+                    [&a, &b, &c].into_iter().zip(values).map(|(vertex, value)| of(vertex) as f64 * value as f64 / area as f64).sum()
+                };
+                let z = interpolate(&|v| v.z);
+                let depth = z * depth_map.scale as f64 + depth_map.offset as f64;
+                let at = crate::format::morton_offset(x, height - 1 - y, width, 1) as usize;
+                if !(-1.0..=0.0).contains(&z) || depth >= depths[at] {
+                    continue;
+                }
+                depths[at] = depth;
+                let inv_w = interpolate(&|v| v.inv_w);
+                let color = std::array::from_fn(|i| (interpolate(&|v| v.color_over_w[i]) / inv_w * 255.0).round().clamp(0.0, 255.0) as u8);
+                ColorFormat::Rgba8.encode(color, &mut colors[at]);
+            }
+        }
+        colors
+    }
+
+    /// vertices the GPU shades come out like the CPU shades them, culled the same and clipped like clipped_by_pixel,
     /// thru a program w/ a loop, a call, both kinds of if, indexed uniforms and an output past a gap in the mask
     #[cfg(feature = "vulkan")]
     #[test]
@@ -5177,9 +5233,10 @@ mod tests {
         let (mut differing, mut drawn, mut deepest) = (0, 0, 0);
         for case in 0..36 {
             let (topology, cull) = (case % 3, case / 3 % 3);
-            // half the cases reach past the near and far planes,
-            // where the CPU places the vertices clipping makes on a 16th of a pixel and the GPU the ones it
-            // clipped, which moves depth a bit
+            // half the cases reach past the near and far planes, where the CPU can't tell what the GPU should draw:
+            // it moves the vertices clipping makes onto a 16th of a pixel, which bends the slivers clipping leaves,
+            // while Vulkan's clipping keeps to the triangle's own edges and colors, on whatever finer grid the GPU has
+            // their colors are held to the triangles clipped a pixel at a time instead, that grid still moves depth a bit
             let clipped = case >= 18;
             let (near, depth_range) = if clipped { (-1.3, 1.6) } else { (-0.7, 0.6) };
             registers[REG_PRIMITIVE_CONFIG] = topology << 8;
@@ -5202,14 +5259,22 @@ mod tests {
             rasterize(&registers, &mut software, &mut Resources::default(), vertices);
             rasterize(&registers, &mut gpu, &mut resources, vertices);
             resources.hardware.as_mut().unwrap().flush(&mut gpu).unwrap();
+            let by_pixel = clipped_by_pixel(&registers, &unit, &inputs, &order);
+            let differ = |a: [u8; 4], b: [u8; 4]| a.iter().zip(&b).any(|(a, b)| a.abs_diff(*b) > 3);
             for i in 0..SIZE * SIZE {
                 let (mut a, mut b, mut da, mut db) = ([0u8; 4], [0u8; 4], [0u8; 4], [0u8; 4]);
                 software.read(COLOR + i * 4, &mut a);
                 gpu.read(COLOR + i * 4, &mut b);
                 software.read(DEPTH + i * 4, &mut da);
                 gpu.read(DEPTH + i * 4, &mut db);
+                let exact = by_pixel[i as usize];
+                if clipped {
+                    a = exact;
+                } else {
+                    assert!(!differ(a, exact), "case {case}, the CPU and clipping by pixel agree w/ nothing to clip");
+                }
                 drawn += (a != [0; 4]) as u32;
-                if a.iter().zip(&b).any(|(a, b)| a.abs_diff(*b) > 3) {
+                if differ(a, b) {
                     differing += 1;
                 } else if !clipped {
                     let depth = |d: [u8; 4]| u32::from_le_bytes(d) & 0xFF_FFFF;
