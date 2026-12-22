@@ -121,6 +121,9 @@ pub(super) enum HudCorner {
     Score,
 }
 
+/// in the 2D context, bit 0 set where Together's HUD is drawn
+pub(super) const VERSUS_HUD: u32 = 0x218C;
+
 /// How opaque the game draws the native HUD element of a corner now, 0 to 1,
 /// for the mirrored elements beside it.
 ///
@@ -131,7 +134,6 @@ pub(super) enum HudCorner {
 /// appearing and disappearing, and it goes as the game pauses, which the
 /// score does not (0x009F438C, 0x009F0038, 0x00A018AC).
 pub(super) fn native_alpha(system: &mut System, context: u32, corner: HudCorner) -> f32 {
-    const VERSUS_HUD: u32 = 0x218C;
     const HEALTH_FLAGS: u32 = 0x138;
     /// the bar is not drawn at all, as in the Practice Range
     const NO_HEALTH_BAR: u32 = 0x1004;

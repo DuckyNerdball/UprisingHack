@@ -17,6 +17,7 @@ mod menu_top;
 mod pause_settings;
 mod generated_rows;
 mod hud_display;
+mod portrait_dim;
 mod idol_award;
 mod menu_memory;
 pub mod port_arena;
@@ -125,7 +126,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 201] = [
+pub const PLACES: [u32; 202] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -216,6 +217,7 @@ pub const PLACES: [u32; 201] = [
     hud_display::PLACES[0], hud_display::PLACES[1], hud_display::PLACES[2], hud_display::PLACES[3],
     hud_display::PLACES[4], hud_display::PLACES[5], hud_display::PLACES[6], hud_display::PLACES[7],
     hud_display::PLACES[8], hud_display::PLACES[9], hud_display::PLACES[10],
+    portrait_dim::BOXES,
     idol_award::PLACES[0], idol_award::PLACES[1], idol_award::PLACES[2], idol_award::PLACES[3], idol_award::PLACES[4],
     menu_memory::PLACES[0], menu_memory::PLACES[1], menu_memory::PLACES[2], menu_memory::PLACES[3], menu_memory::PLACES[4],
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
@@ -1792,6 +1794,8 @@ pub struct AimMouse {
     /// the constant colour the mirrored call under way last drew with,
     /// faded, and what the game had set, see fade_constant.
     faded_constant: Option<(u32, u32)>,
+    /// how far the top screen's portraits are dimmed.
+    portrait_dim: portrait_dim::PortraitDim,
     /// the frame the bottom pass last had the controls video's Quit to
     /// draw, see QUIT.
     quit_seen: Option<u64>,
@@ -1991,6 +1995,7 @@ impl Default for AimMouse {
             mirror_bottom: false,
             recorded: [None; MIRRORED.len()],
             faded_constant: None,
+            portrait_dim: Default::default(),
             quit_seen: None,
             extras_pass: 0,
             pause_on_top: false,
@@ -2855,6 +2860,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
     hud_display::apply(system, pc);
+    portrait_dim::apply(system, pc);
     idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
     weapon_rows::apply(system, pc);
@@ -3109,6 +3115,11 @@ pub(crate) fn rewiden_lenses(system: &mut System, widened: &[(u32, u32, f32)]) {
 impl AimMouse {
     pub(crate) fn reset_dodge_after_load(&mut self) {
         self.dodge = dodge::Dodge::default();
+    }
+
+    /// a state loaded: the portraits it shows are not dimmed yet.
+    pub(crate) fn reset_portraits_after_load(&mut self) {
+        self.portrait_dim = Default::default();
     }
 
     /// a state loaded: the lenses widened before are not known any more,
@@ -4861,6 +4872,9 @@ fn context(system: &System) -> Option<u32> {
 
 /// starts drawing the portraits on the top screen, whether it did.
 fn start_portraits(system: &mut System) -> bool {
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.portrait_dim.start_pass();
+    }
     // hidden (the Portraits Row), as on the bottom screen
     let scale = system.aim_mouse.as_ref()
         .filter(|aim_mouse| aim_mouse.row_settings.portraits)
@@ -5449,8 +5463,12 @@ fn place_pause_top(system: &mut System, widen: f32) -> bool {
 
 /// puts the portraits, drawn for the bottom screen, in the top screen's
 /// bottom corners, smaller: a speaker on the left half of the bottom screen
-/// in the bottom left corner, one on the right in the bottom right.
+/// in the bottom left corner, one on the right in the bottom right. each
+/// side is dimmed while someone is behind it, except in Together, whose
+/// HUD the game does not dim.
 fn place_portraits(system: &mut System, widen: f32) {
+    let versus = context(system).is_some_and(|context| read_word(system, context + hud_display::VERSUS_HUD) & 1 != 0);
+    let mut dim = system.aim_mouse.as_ref().map(|aim_mouse| aim_mouse.portrait_dim).unwrap_or_default();
     let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.portrait_scale);
     let top = system.aim_mouse.as_ref().map_or(zakuro_gpu::TopSize::NATIVE, AimMouse::top_size);
     let Some((at, mut quads)) = flushed_quads(system) else { return };
@@ -5460,15 +5478,23 @@ fn place_portraits(system: &mut System, widen: f32) {
             return;
         }
         // the bottom screen's edge the speaker is by, and the top screen's
-        let (from, to) = if middle < 160.0 { (0.0, 0.0) } else { (320.0, 400.0) };
+        let (side, from, to) = if middle < 160.0 { (0, 0.0, 0.0) } else { (1, 320.0, 400.0) };
         for corner in (quad..quad + 0x60).step_by(0x18) {
             let x = to + (get(&quads, corner) - from) * scale / widen;
             let y = edge_y(top, 240.0 + (get(&quads, corner + 4) - 240.0) * scale, 240.0);
             set(&mut quads, corner, x);
             set(&mut quads, corner + 4, y);
         }
+        let placed = &mut quads[quad..quad + 0x60];
+        dim.placed(side, placed);
+        if !versus {
+            hud_display::fade(placed, dim.alpha(side));
+        }
     }
     system.memory.write_bytes(at, &quads);
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.portrait_dim = dim;
+    }
 }
 
 /// the top screen's battle HUD, by where its sprite flushes return to:

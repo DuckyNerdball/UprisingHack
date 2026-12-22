@@ -612,12 +612,22 @@ or a button. USA addresses; the 2D context is the top battle pass's r4.
 - In a cutscene the HUD flags (+0x31BC) hide health and score at once.
 
 `hud_display::native_alpha` reads those values in the existing flush hook,
-so there is no new hook address. The Powers, the Special Attack orb and the
+so those need no hook of their own. The Powers, the Special Attack orb and the
 held item take the health bar's; the hearts box takes the score's. The
-portraits, illustrations, boss cards, pickup box, narration and Quit keep
-their own fades: the first four and the narration are native bottom-screen
-or dialogue elements with no top HUD element beside them, and Quit must stay
-clickable.
+illustrations, boss cards, pickup box, narration and Quit keep their own
+fades: they have no top HUD element beside them, and Quit must stay clickable.
+
+The top screen's portraits have boxes and levels of their own
+(`portrait_dim`), left and right apart. The hook at 0x00A3250C is past
+0x00A321A0's projections and before its loop over the regions: r5 is the
+number of boxes (0 when the game tests nobody), the boxes are at sp + 0x18
+(left, top, right, bottom in 400x240) and s16 is the time step. A portrait's
+box is its tile as the last top pass placed it, less the empty top quarter.
+The projection already covers a widened view; the game uses an object's half
+height as its half width, so on a wider screen the port narrows that. The
+levels are the port's, so no region is added to the game's list and a saved
+state holds nothing new. The portraits' flush takes its alpha from the
+vertices (selector 9), so the dimming multiplies their own fade.
 
 A flush's alpha comes from its alpha selector (context +0xF0; stages in the
 table at 0x00CB19A4): 3 is texture times the constant colour at +0xE8, 4
