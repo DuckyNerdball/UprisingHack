@@ -29,7 +29,8 @@ mod script_fades;
 pub mod single_view;
 pub mod region;
 pub mod variable_step;
-use menu_top::MenuTop;
+mod weapon_rows;
+use menu_top::{MenuTop, EIGHTH_ROW};
 pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, layer_textures, IdolPointer, LayerTexture,
     scripted_layer_key, scripted_layer_keys, scripted_layer_index, scripted_layer_roles, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override,
     scripted_layers_at, check_scripted_screen};
@@ -124,7 +125,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 186] = [
+pub const PLACES: [u32; 201] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -220,6 +221,10 @@ pub const PLACES: [u32; 186] = [
     menu_memory::PLACES[5], menu_memory::PLACES[6], menu_memory::PLACES[7], menu_memory::PLACES[8], menu_memory::PLACES[9],
     menu_memory::PLACES[10],
     port_arena::PLACES[0], port_arena::PLACES[1], port_arena::PLACES[2],
+    weapon_rows::PLACES[0], weapon_rows::PLACES[1], weapon_rows::PLACES[2], weapon_rows::PLACES[3],
+    weapon_rows::PLACES[4], weapon_rows::PLACES[5], weapon_rows::PLACES[6], weapon_rows::PLACES[7],
+    weapon_rows::PLACES[8], weapon_rows::PLACES[9], weapon_rows::PLACES[10], weapon_rows::PLACES[11],
+    weapon_rows::PLACES[12], weapon_rows::PLACES[13], weapon_rows::PLACES[14],
 ];
 
 /// the Fiend's Cauldron's pot (a task, vtable 0x00CF9AEC), the update it
@@ -314,6 +319,10 @@ struct MenuPress {
     object: u32,
     since: u64,
     dragging: Option<u64>,
+    /// on the weapon list's eighth Row, which the game's own touch can't
+    /// reach: held, it still waits for release, and it drags the list as a
+    /// press on the Row above would.
+    eighth: bool,
 }
 
 
@@ -2111,7 +2120,7 @@ impl AimMouse {
         let was_down = std::mem::replace(&mut self.menu_button_down, pressed);
         if !pressed {
             if let Some(press) = self.menu_press.take() {
-                if press.dragging.is_none() && frame < press.since + 12 && self.menu_screen.is_some_and(|(_, object, seen)| object == press.object && frame <= seen + age) {
+                if press.dragging.is_none() && (press.eighth || frame < press.since + 12) && self.menu_screen.is_some_and(|(_, object, seen)| object == press.object && frame <= seen + age) {
                     self.menu_click(frame);
                 } else {
                     self.menu_looked = None;
@@ -2128,12 +2137,14 @@ impl AimMouse {
                 self.menu_part = Some(found);
             }
         }
-        if !was_down && self.menu_clickable(frame) {
+        let eighth = self.over_eighth_weapon();
+        if !was_down && (self.menu_clickable(frame) || eighth && self.menu_screen.is_some()) {
             self.menu_press = Some(MenuPress {
                 pointer: self.pointer.unwrap(),
                 object: self.menu_screen.unwrap().1,
                 since: frame,
                 dragging: None,
+                eighth,
             });
         }
         let Some(press) = &mut self.menu_press else {
@@ -2149,14 +2160,15 @@ impl AimMouse {
         }
         let pointer = self.pointer.unwrap();
         let moved = (pointer.0 - press.pointer.0).hypot(pointer.1 - press.pointer.1) >= 4.0;
-        if press.dragging.is_none() && (moved || frame >= press.since + 12) {
+        if press.dragging.is_none() && (moved || !press.eighth && frame >= press.since + 12) {
             press.dragging = Some(frame);
         }
         // Keep the initial point through a native input poll, including
         // the extra drawing time of a top-screen menu.
         press.dragging.map(|started| {
             self.menu_touched = Some(frame);
-            if frame <= started + age.saturating_sub(1).max(2) { press.pointer } else { pointer }
+            let (x, y) = if frame <= started + age.saturating_sub(1).max(2) { press.pointer } else { pointer };
+            (x, if press.eighth { y - EIGHTH_ROW } else { y })
         })
     }
 
@@ -2838,6 +2850,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     hud_display::apply(system, pc);
     idol_award::apply(system, pc);
     menu_memory::apply(system, pc);
+    weapon_rows::apply(system, pc);
     port_arena::apply(system, pc);
     variable_step::apply_usa(system, pc);
     match pc {
@@ -4259,6 +4272,9 @@ fn outline_menu(system: &mut System, pc: u32) {
         return;
     }
     aim_mouse.menu_part = None;
+    // the list's hit box ends at its seventh Row, which answers for the
+    // eighth: the Row outlined goes by the pointer
+    let y = if aim_mouse.over_eighth_weapon() { y - EIGHTH_ROW } else { y };
     let mut record = [0u8; 0x18];
     record[0x10..0x14].copy_from_slice(&x.to_le_bytes());
     record[0x14..].copy_from_slice(&y.to_le_bytes());

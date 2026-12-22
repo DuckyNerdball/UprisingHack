@@ -496,6 +496,14 @@ impl AimMouse {
         self.menu_top.row_chapter(index)
     }
 
+    /// Whether the pointer is over the weapon list's eighth Row, which the
+    /// bottom screen has under the page bar, past the list's own hit box.
+    pub(crate) fn over_eighth_weapon(&self) -> bool {
+        self.pointer.is_some_and(|(_, y)| y >= WEAPON_WINDOW_END)
+            && self.menu_top.candidates.get(self.menu_top.candidate)
+                .is_some_and(|&(index, _)| self.menu_top.parts[index].model == Some(WEAPON_LIST_ROWS))
+    }
+
     /// Scrolls Chapter Select's row by wheel steps, positive right. Only
     /// the view moves: the Outline stays on its chapter.
     pub(crate) fn scroll_chapters(&mut self, steps: f32) {
