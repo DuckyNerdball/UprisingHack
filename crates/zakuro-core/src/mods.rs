@@ -335,15 +335,23 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
 
 /// lays the title's enabled mods over it in their Load Order, logging what they changed
 pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
-    lay_with_edit(title, data_dir, None);
+    lay_with_edit(title, data_dir, None, None);
 }
 
-pub(crate) fn lay_with_edit(title: &mut Title, data_dir: Option<&Path>, edit: Option<&zakuro_fs::layered::StockEdit<'_>>) {
-    let dirs = data_dir.map_or_else(Vec::new, |dir| laid(dir, title.program_id()));
-    if dirs.is_empty() && edit.is_none() {
+pub(crate) fn lay_with_edit(
+    title: &mut Title,
+    data_dir: Option<&Path>,
+    voice_pack_dir: Option<&Path>,
+    edit: Option<&zakuro_fs::layered::StockEdit<'_>>,
+) {
+    let mut owned = data_dir.map_or_else(Vec::new, |dir| laid(dir, title.program_id()));
+    if let Some(voice) = voice_pack_dir.filter(|dir| dir.is_dir()) {
+        owned.push(voice.to_path_buf());
+    }
+    if owned.is_empty() && edit.is_none() {
         return;
     }
-    let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    let dirs: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
     let names = dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(", ");
     if let Some((_, exheader)) = data_dir.and_then(|dir| exheader(title, dir)) {
         log::info!("mods: the game's exheader is a mod's");

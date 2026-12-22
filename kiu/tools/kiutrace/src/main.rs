@@ -9,6 +9,10 @@
 //!   run <frames>                  run with the current input
 //!   bench <frames>                time emulation without presentation; warm up with run first
 //!   timed <frames>                bench with host wall times per execution path (adds timing overhead)
+//!   timing <hz> <seconds> <json> [seq=<file>] [host]
+//!                                 set refresh to <hz>, run <seconds> of simulation time (optionally
+//!                                 replaying a simulation-time input sequence), print frame-time and
+//!                                 input-latency stats, and write a JSON report to out/<json>
 //!   profile <frames>              sample host-step PCs (biased toward interpreted code)
 //!   hold <buttons...>             hold buttons (A B X Y L R START SELECT UP DOWN LEFT RIGHT ZL ZR), none releases
 //!   touch <x> <y> / untouch       touch the bottom screen at a pixel, or let go
@@ -125,6 +129,7 @@ use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 
 mod sample_prompts;
+mod timing;
 
 /// the vtables of the three aim controller classes in the USA build.
 const AIM_VTABLES: [(u32, &str); 3] = [(0x00CEDA50, "aim (stub input)"), (0x00CF1B40, "aim (0x76E854)"), (0x00CF1B94, "aim (0x76EBF0)")];
@@ -231,6 +236,109 @@ fn main() {
                     }
                     system.profile = None;
                 }
+            }
+            "timing" => {
+                let target_hz: f64 = words.get(1).and_then(|w| w.parse().ok()).unwrap_or(zakuro_core::CONSOLE_REFRESH_HZ);
+                let duration_secs: f64 = words.get(2).and_then(|w| w.parse().ok()).unwrap_or(5.0);
+                let out_name = words.get(3).copied().unwrap_or("timing.json");
+                let mut seq_path: Option<&str> = None;
+                let mut record_host_timings = false;
+                for &arg in words.get(4..).unwrap_or(&[]) {
+                    if let Some(path) = arg.strip_prefix("seq=") {
+                        seq_path = Some(path);
+                    } else if arg == "host" {
+                        record_host_timings = true;
+                    }
+                }
+                let sequence = match seq_path {
+                    Some(path) => {
+                        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read input sequence {path}: {e}"));
+                        timing::InputSequence::parse(&text).unwrap_or_else(|e| panic!("parse input sequence {path}: {e}"))
+                    }
+                    None => timing::InputSequence::default(),
+                };
+                system.set_refresh_hz(target_hz);
+                let cycles_per_frame = system.cycles_per_frame();
+                let target_frames = timing::frames_for_duration(target_hz, duration_secs);
+                let budget_ms = timing::frame_budget_ms(target_hz);
+                if record_host_timings {
+                    system.host_timings = Some(zakuro_core::HostTimings::default());
+                }
+                let mut fired = vec![false; sequence.events.len()];
+                let mut frame_times_ms = Vec::with_capacity(target_frames as usize);
+                let mut latency_samples = Vec::new();
+                let start_cycles = system.cpu.cycles;
+                let before_instr = (system.interpreted_instructions, system.recompiled_instructions);
+                let wall_start = std::time::Instant::now();
+                let frame_dt_s = cycles_per_frame as f64 / zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64;
+                for i in 0..target_frames {
+                    let sim_s = (system.cpu.cycles.saturating_sub(start_cycles)) as f64 / zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64;
+                    let eval = sequence.evaluate_frame(input, sim_s, frame_dt_s, &mut fired);
+                    if let Some((dx, dy)) = eval.aim_delta {
+                        let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
+                        aim_mouse.captured = true;
+                        aim_mouse.add(dx, dy);
+                    }
+                    if eval.trigger_dodge {
+                        system.aim_mouse.get_or_insert_with(Default::default).dodge(system.frames);
+                    }
+                    if eval.trigger_power {
+                        let frames = system.frames;
+                        system.aim_mouse.get_or_insert_with(Default::default).use_power(frames);
+                    }
+                    let f_start = std::time::Instant::now();
+                    if !run_frame(&mut system, eval.hid, &mut frame) {
+                        return;
+                    }
+                    if direct {
+                        for screen in [Screen::Top, Screen::Bottom] {
+                            std::hint::black_box(system.gpu_screen(screen));
+                        }
+                    }
+                    let host_ms = f_start.elapsed().as_secs_f64() * 1000.0;
+                    frame_times_ms.push(host_ms);
+                    for (event_index, action, sample_delay_ms) in eval.triggered_events {
+                        latency_samples.push(timing::InputLatencySample {
+                            event_index,
+                            action: action.to_owned(),
+                            frame_index: i,
+                            sample_delay_ms,
+                            host_frame_ms: host_ms,
+                            total_ms: sample_delay_ms + host_ms,
+                            sim_present_ms: sample_delay_ms + budget_ms,
+                        });
+                    }
+                }
+                let wall_seconds = wall_start.elapsed().as_secs_f64();
+                let sim_cycles = system.cpu.cycles.saturating_sub(start_cycles);
+                let interpreted = system.interpreted_instructions.saturating_sub(before_instr.0);
+                let recompiled = system.recompiled_instructions.saturating_sub(before_instr.1);
+                let host_timings = system.host_timings.take().map(|t| {
+                    timing::HostTimingBreakdown::from_host_timings(&t, frame_times_ms.len() as u32, wall_seconds)
+                });
+                let report = timing::TimingReport::build(
+                    target_hz,
+                    cycles_per_frame,
+                    system.variable_step(),
+                    sim_cycles,
+                    wall_seconds,
+                    frame_times_ms,
+                    interpreted,
+                    recompiled,
+                    system.gpu.draws_on_gpu(),
+                    host_timings,
+                    latency_samples,
+                );
+                print!("{}", report.format_summary());
+                let json_path = {
+                    let p = Path::new(out_name);
+                    if p.is_absolute() { p.to_path_buf() } else { out.join(p) }
+                };
+                if let Some(parent) = json_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                std::fs::write(&json_path, report.to_json()).expect("write timing json report");
+                println!("  wrote timing report: {}", json_path.display());
             }
             "hold" => input.buttons = words[1..].iter().map(|name| button(name)).fold(PadState::empty(), |a, b| a | b),
             "touch" => input.touch = Some((num(1) as u16, num(2) as u16)),

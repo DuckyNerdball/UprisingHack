@@ -12,6 +12,12 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.
+- **Import** on the Mod List (picker or drag-and-drop for folders and ZIP archives): previews detected Mod roots, duplicate names, conflicts, and restart requirements, and reloads textures-only Mods immediately when the game is running.
+- **Voice language** on the Settings Window (Sound & interface): install and select an optional local voice pack overlay for USA and European games without replacing saves or text language, while preserving the Undub boot path.
+- **Check for updates** on the Settings Window (Sound & interface): discover Stable or Nightly releases with release notes, SHA-256 and signature-gated installation, rollback, and automatic launcher-managed detection.
+- **Together** single-screen layout: Far Away, Nearby, Gear, Show/Hide Stats, and Back now draw and respond on the top screen alongside the Together artwork and stats card at 5:3, 16:9, and 21:9.
+- **Multiplayer stability**: opening the Settings Window or Frontend Menu no longer pauses connected local-wireless sessions, abrupt peer disconnects are pruned cleanly, and pause, fast-forward, and save states are disabled while connected.
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 
 - The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.

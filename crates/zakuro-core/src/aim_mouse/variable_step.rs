@@ -248,6 +248,7 @@ impl VariableStep {
     /// clears transient per-session timing state after loading a save state.
     pub(crate) fn reset_for_load(&mut self) {
         self.used = None;
+        self.step = 0.0;
         self.checkpoint_remaining = 0.0;
         self.seconds_used = None;
         self.passive_items.clear();
@@ -924,5 +925,29 @@ mod tests {
         system.cpu.regs[0] = proc_obj;
         apply(&mut system, ITEM_DESTROY);
         assert!(system.variable_step.as_ref().unwrap().passive_items.is_empty());
+    }
+
+    #[test]
+    fn reset_for_load_clears_stale_step_before_next_update() {
+        let mut system = game(|&(_, _, patched)| patched);
+        system.set_variable_step(true);
+        system.variable_step.as_mut().unwrap().step = 0.4155;
+        system.variable_step.as_mut().unwrap().reset_for_load();
+        assert_eq!(system.variable_step.as_ref().unwrap().step, 0.0);
+        // Hooks reading active_step before count_updates do not apply the pre-load step.
+        assert_eq!(active_step(&mut system), None);
+        // set_step leaves the game's 1.0 literal intact until count_updates runs.
+        system.cpu.vfp.regs[0] = 1.0_f32.to_bits();
+        set_step(&mut system);
+        assert_eq!(f32::from_bits(system.cpu.vfp.regs[0]), 1.0);
+    }
+
+    #[test]
+    fn set_refresh_hz_applies_to_next_frame_boundary() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_refresh_hz(120.0);
+        let expected = (crate::kernel::thread::CPU_CLOCK_HZ as f64 / 120.0).round() as u64;
+        assert_eq!(system.cycles_per_frame(), expected);
+        assert_eq!(system.next_frame_boundary, expected);
     }
 }

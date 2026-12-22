@@ -21,6 +21,8 @@ pub mod recompiled;
 pub mod services;
 pub mod state;
 
+pub use services::uds::{SessionState, WirelessRole};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use zakuro_common::memory_map::*;
@@ -52,6 +54,8 @@ pub struct Config {
     pub find_recompiled: bool,
     /// where saves and dumped system files live, the cwd when none
     pub data_dir: Option<std::path::PathBuf>,
+    /// optional voice pack folder (<data_dir>/voice_packs/<name>) layered over RomFS
+    pub voice_pack_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
     /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
@@ -96,6 +100,7 @@ impl Default for Config {
             linked: None,
             find_recompiled: false,
             data_dir: None,
+            voice_pack_dir: None,
             hardware_renderer: false,
             texture_packs: true,
             update: None,
@@ -519,6 +524,7 @@ impl System {
         let hz = if hz.is_finite() && hz > 0.0 { hz } else { CONSOLE_REFRESH_HZ };
         self.cycles_per_frame = ((kernel::thread::CPU_CLOCK_HZ as f64 / hz).round() as u64).max(1);
         self.refresh_cycles = self.cycles_per_frame;
+        self.next_frame_boundary = (self.vblank_cycle + self.cycles_per_frame).max(self.cpu.cycles + 1);
     }
 
     /// the next frame, the one run_frame runs next, lasts this many cycles, and the ones after it too until changed.
@@ -568,6 +574,12 @@ impl System {
     /// whether the variable step is on
     pub fn variable_step(&self) -> bool {
         self.variable_step.is_some()
+    }
+
+    /// Privacy-safe summary of the console's local-wireless session state,
+    /// derived directly from `self.room` and `self.services.uds`.
+    pub fn session_state(&self) -> SessionState {
+        services::uds::session_state(self)
     }
 
     /// runs one frame of emulation

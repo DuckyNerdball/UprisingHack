@@ -68,7 +68,7 @@ impl Places {
             sources.push((config.join(SETTINGS), SETTINGS.into()));
         }
         if let Some(data) = &self.data {
-            for name in ["menu-layout.toml", "user", "states", "mods", "cheats"] {
+            for name in ["menu-layout.toml", "user", "states", "mods", "cheats", "voice_packs"] {
                 sources.push((data.join(name), name.into()));
             }
         }
