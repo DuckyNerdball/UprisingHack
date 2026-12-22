@@ -5076,6 +5076,7 @@ mod tests {
     fn the_ports_layout_is_the_default() {
         let layout = default_layout();
         assert!(!layout.legacy(), "kiu/menu-layout.toml is saved by name");
+        assert_eq!(layout.splits, Some(layout_file::SPLITS_KNOWN), "it places the split Layers itself");
         assert!(layout.screens.iter().any(|saved| saved.screen == "Main Menu" && saved.layers.iter().any(|entry| entry.anchor.is_some())), "the Main Menu keeps its moves");
         assert!(layout.pause.is_none() && layout.cauldron.is_none() && layout.loading.is_none() && layout.dialog.is_none());
         for screen in layout_file::RULED_SCREENS {
