@@ -68,7 +68,9 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x001C66CC | 0x001C66B8 | 17/17 | in | code | CATEGORY_STEP | `crates/zakuro-core/src/aim_mouse.rs:181` (+1) |
 | 0x001C66E4 | 0x001C66D0 | 17/17 | in | code | CATEGORY_NONE | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1756` |
 | 0x001C670C | 0x001C66F8 | 17/17 | in | code | CATEGORY_TAKE | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1753` (+1) |
+| 0x001C6868 | 0x001C6854 | 17/17 | in | code | PAGE_NUMBERS | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:44` |
 | 0x001C706C | 0x001C7058 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:716` |
+| 0x001C7634 | 0x001C7620 | 17/17 | in | code | DRAG_FILLS | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:40` |
 | 0x001C7E64 | 0x001C7E50 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:716` |
 | 0x001C9734 | 0x001C9720 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:931` |
 | 0x001CBFCC | 0x001CBFB8 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:342` |
@@ -78,6 +80,11 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x001F8228 | 0x001F81F4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:305` (+1) |
 | 0x001FA9EC | 0x001FA9B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:604` (+1) |
 | 0x001FAE48 | 0x001FAE14 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:619` |
+| 0x001FBAC8 | 0x001FBA94 | 17/17 | in | code | ARROWS_FILL | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:35` |
+| 0x001FBAEC | 0x001FBAB8 | 17/17 | in | code | ARROWS_END | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:36` |
+| 0x001FBCAC | 0x001FBC78 | 17/17 | in | code | PAGES_FILL | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:38` |
+| 0x001FBCC4 | 0x001FBC90 | 17/17 | in | code | PAGES_FILL | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:38` |
+| 0x001FBD20 | 0x001FBCEC | 17/17 | in | code | PAGES_FILL | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:38` |
 | 0x001FC76C | 0x001FC738 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:583` |
 | 0x0020207C | 0x00202048 | 17/17 | in | code | PICK_TREASURE_PART | `crates/zakuro-core/src/aim_mouse.rs:341` (+1) |
 | 0x00219A64 | 0x00219A30 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:171` (+1) |
@@ -98,6 +105,9 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x0023C238 | 0x0023C188 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
 | 0x0023C2C8 | 0x0023C218 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
 | 0x0023C384 | 0x0023C2D4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:172` (+1) |
+| 0x0023EEF4 | 0x0023EE44 | 17/17 | in | code | SETUP | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:30` |
+| 0x0023EF7C | 0x0023EECC | 17/17 | in | code | SETUP_BAR | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:31` |
+| 0x0023EF9C | 0x0023EEEC | 17/17 | in | code | SETUP_FILLS | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:32` |
 | 0x002412A4 | 0x002411F4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1799` |
 | 0x0024130C | 0x0024125C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1800` |
 | 0x00241368 | 0x002412B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:178` (+1) |
@@ -143,6 +153,11 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00297A58 | 0x00297998 | 17/17 | in | code | RECORDS_REFRESH | `crates/zakuro-core/src/aim_mouse.rs:687` |
 | 0x0029B26C | 0x0029B1AC | 16/17, misses explained | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:496` (+1) |
 | 0x0029BCAC | 0x0029BBEC | 17/17 | in | code | CONTROLS | `crates/zakuro-core/src/aim_mouse.rs:1527` (+1) |
+| 0x0029BDEC | 0x0029BD2C | 17/17 | in | code | PRESSED | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:53` |
+| 0x0029C144 | 0x0029C084 | 17/17 | in | code | HELD | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:54` |
+| 0x0029C6B0 | 0x0029C5F0 | 17/17 | in | code | TURN_BACK | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:49` |
+| 0x0029C6D0 | 0x0029C610 | 17/17 | in | code | TURN_ON | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:50` |
+| 0x0029C708 | 0x0029C648 | 17/17 | in | code | TURN_END | `crates/zakuro-core/src/aim_mouse/weapon_rows.rs:51` |
 | 0x002A1FD8 | 0x002A1F18 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/screen_transform.rs:931` |
 | 0x002A3374 | 0x002A32B4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:80` (+3) |
 | 0x002A3378 | 0x002A32B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:80` (+2) |
