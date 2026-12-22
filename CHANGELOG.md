@@ -57,7 +57,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
-- The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug.
+- The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug. (#160)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Together now follows mouse hover on Far Away, Nearby, Gear and Back. Moving across one button no longer selects its neighbors.
