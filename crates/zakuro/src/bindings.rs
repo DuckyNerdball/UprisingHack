@@ -21,7 +21,22 @@ pub enum Context {
     /// other Screens, Pause and the scenes between battles.
     #[default]
     Screens,
-    ChapterSelect,
+    /// Screens whose X button the game shows on a Control, Chapter Select's
+    /// Gear and Together's Show/Hide Stats: Change View's input presses it.
+    ScreensWithX,
+}
+
+impl Context {
+    /// the context of what the game shows: a battle, or a Scripted Menu if
+    /// it is one of those.
+    pub fn of(battle: bool, screen: Option<zakuro_core::aim_mouse::Screen>) -> Context {
+        use zakuro_core::aim_mouse::Screen;
+        match screen {
+            _ if battle => Context::Gameplay,
+            Some(Screen::ChapterSelect | Screen::Together) => Context::ScreensWithX,
+            _ => Context::Screens,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -150,9 +165,9 @@ impl Action {
     pub fn contexts(self) -> &'static [Context] {
         use Action::*;
         match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight => &[Context::Gameplay, Context::Screens, Context::ChapterSelect],
-            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => &[Context::Screens, Context::ChapterSelect],
-            ChangeView => &[Context::Gameplay, Context::ChapterSelect],
+            MoveUp | MoveDown | MoveLeft | MoveRight => &[Context::Gameplay, Context::Screens, Context::ScreensWithX],
+            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => &[Context::Screens, Context::ScreensWithX],
+            ChangeView => &[Context::Gameplay, Context::ScreensWithX],
             PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => &[Context::Screens],
             _ => &[Context::Gameplay],
         }
@@ -606,14 +621,15 @@ impl ActionBindings {
     }
 
     /// whether an input on the action does it in context. Change View is
-    /// Gear on Chapter Select, among the menus' actions: sharing an input
-    /// with one of them, it leaves it to that one there.
+    /// Gear on Chapter Select and Show/Hide Stats on Together, among the
+    /// menus' actions: sharing an input with one of them, it leaves it to
+    /// that one there.
     fn acts(&self, action: Action, source: Source, context: Context) -> bool {
         let bound = |action: Action| self.sources(source.device(), action).contains(&source);
         action.active(context)
             && bound(action)
             && !(action == Action::ChangeView
-                && context == Context::ChapterSelect
+                && context == Context::ScreensWithX
                 && Action::ALL.into_iter().any(|other| other.section() == Section::Screens && bound(other)))
     }
 
@@ -917,14 +933,21 @@ mod tests {
     }
 
     #[test]
-    fn chapter_select_gear_uses_the_displayed_x_binding() {
+    fn the_displayed_x_binding_presses_x_where_a_screen_shows_it() {
+        use zakuro_core::aim_mouse::Screen;
+        // Chapter Select's Gear and Together's Show/Hide Stats
+        assert_eq!(Context::of(false, Some(Screen::ChapterSelect)), Context::ScreensWithX);
+        assert_eq!(Context::of(false, Some(Screen::Together)), Context::ScreensWithX);
+        assert_eq!(Context::of(false, Some(Screen::MainMenu)), Context::Screens);
+        assert_eq!(Context::of(false, None), Context::Screens);
+        assert_eq!(Context::of(true, Some(Screen::Together)), Context::Gameplay);
         let bindings = ActionBindings::default();
         for (source, device) in [(key(KeyCode::KeyV), Device::KeyboardMouse), (Source::Pad(Button::North), Device::Controller)] {
             let prompts = bindings.prompts(device, |source| Label::Key(source.name()));
             assert_eq!(prompts.get(Input::X), &Label::Key(source.name()));
             let mut inputs = Inputs::default();
-            inputs.press(&bindings, source, Context::ChapterSelect);
-            assert_eq!(inputs.held(&bindings, Context::ChapterSelect).buttons, PadState::X);
+            inputs.press(&bindings, source, Context::ScreensWithX);
+            assert_eq!(inputs.held(&bindings, Context::ScreensWithX).buttons, PadState::X);
             assert!(inputs.held(&bindings, Context::Screens).buttons.is_empty());
             inputs.release(source);
             inputs.press(&bindings, source, Context::Screens);
@@ -1229,11 +1252,11 @@ mod tests {
         assert_eq!(menus(&bindings), menus(&fresh));
 
         // on Chapter Select A then confirms alone, and in a battle it changes the view
-        assert_eq!(bindings.actions(pad(Button::South), Context::ChapterSelect).collect::<Vec<_>>(), [Action::Confirm]);
+        assert_eq!(bindings.actions(pad(Button::South), Context::ScreensWithX).collect::<Vec<_>>(), [Action::Confirm]);
         assert_eq!(bindings.actions(pad(Button::South), Context::Gameplay).collect::<Vec<_>>(), [Action::ChangeView]);
         let mut inputs = Inputs::default();
-        inputs.press(&bindings, pad(Button::South), Context::ChapterSelect);
-        assert_eq!(inputs.held(&bindings, Context::ChapterSelect).buttons, PadState::A);
+        inputs.press(&bindings, pad(Button::South), Context::ScreensWithX);
+        assert_eq!(inputs.held(&bindings, Context::ScreensWithX).buttons, PadState::A);
 
         // a secondary button swaps in its place, and Pause is never left without one
         let mut bindings = fresh.clone();
