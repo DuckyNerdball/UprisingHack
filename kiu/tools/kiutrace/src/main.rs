@@ -75,6 +75,8 @@
 //!                                 fall back to unruled boxes no player sees)
 //!   portlook                      portlayout, and that file's hidden Layers and orders too: a Scripted Menu as
 //!                                 a player sees it
+//!   layoutfile <file>             a data folder's menu-layout.toml over the port's layout, by the frontend's own
+//!                                 code: the Scripted Menus as that player sees them
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
 //!   ptouch <x> <y>       touch where a top-screen point lands on Pause (untouch releases)
 //!   pausevisible <span|center|left|right|corner|band|options|loot|row1..row4|back|hint_bar|hint|label> <0|1>  hide/show one Pause part
@@ -135,6 +137,9 @@ use zakuro_core::loader;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 
+#[allow(dead_code)]
+#[path = "../../../../crates/zakuro/src/layout_file.rs"]
+mod layout_file;
 mod sample_prompts;
 mod timing;
 
@@ -949,6 +954,16 @@ fn main() {
                 mouse.set_editor_overrides(port_layout());
                 mouse.set_editor_hidden_layers(hidden);
                 mouse.set_editor_orders(orders);
+            }
+            "layoutfile" => {
+                let mouse = system.aim_mouse.as_mut().expect("menutop before layoutfile");
+                let (rules, missing) = layout_file::to_runtime(&player_layout(Path::new(words[1])));
+                for screen in missing { println!("  not in the port: {screen:?}"); }
+                mouse.set_editor_overrides(rules.overrides);
+                mouse.set_editor_parents(rules.parents);
+                mouse.set_editor_navigation(rules.navigation);
+                mouse.set_editor_hidden_layers(rules.hidden);
+                mouse.set_editor_orders(rules.orders);
             }
             "textpad" => {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before textpad");
@@ -1834,6 +1849,17 @@ fn ruled_screen(word: &str) -> String {
         "cauldron" => "Fiend's Cauldron".to_owned(),
         _ => word.replace('_', " "),
     }
+}
+
+/// The Scripted Menus of a data folder's menu-layout.toml saved by name,
+/// whole, as the frontend's `over_defaults` puts it over the port's.
+fn player_layout(path: &Path) -> Vec<layout_file::SavedScreen> {
+    #[derive(serde::Deserialize)]
+    struct Layout { splits: Option<u32>, #[serde(default)] screens: Vec<layout_file::SavedScreen> }
+    let port: Layout = toml::from_str(include_str!("../../../menu-layout.toml")).expect("kiu/menu-layout.toml is a layout");
+    let mut saved: Layout = toml::from_str(&std::fs::read_to_string(path).expect("read the layout")).expect("a layout saved by name");
+    layout_file::inherit_splits(&mut saved.screens, &port.screens, saved.splits.unwrap_or(0));
+    layout_file::overlay(&port.screens, &saved.screens)
 }
 
 /// The Scripted Menu Layer rules of the port's `kiu/menu-layout.toml`, by
