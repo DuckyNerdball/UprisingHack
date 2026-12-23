@@ -10036,6 +10036,59 @@ scale = "Fit"
 [[screens]]
 screen = "Pause"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "left",
+    "right",
+    "corner",
+    "options",
+    "back",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Option rows"
+parts = [
+    "row1",
+    "row2",
+    "row3",
+    "row4",
+    "row5",
+    "row6",
+    "scrollbar",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Loot"
+parts = [
+    "loot",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "label",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "span",
+    "center",
+    "band",
+    "hint_bar",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "span"
 role = "Background"
@@ -10305,6 +10358,50 @@ scale = "Fixed"
 [[screens]]
 screen = "Fiend's Cauldron"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "back",
+    "moveout",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Intensity bar"
+parts = [
+    "panel",
+    "bar",
+    "dial",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Heart counter"
+parts = [
+    "hearts",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Cauldron"
+parts = [
+    "rest",
+    "ring",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Top picture"
+parts = [
+    "top",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "top"
 role = "Information"
@@ -10449,6 +10546,22 @@ scale = "Fit"
 [[screens]]
 screen = "Retreat Dialog"
 
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "panel",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "dimming",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "dimming"
 role = "Background"
@@ -10479,6 +10592,31 @@ scale = "Fixed"
 
 [[screens]]
 screen = "Midstage Loading"
+
+[[screens.folders]]
+name = "Tip"
+parts = [
+    "tip-bar",
+    "tip",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Loading orb"
+parts = [
+    "loading-orb",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Midstage Progress"
+parts = [
+    "midstage-progress",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "tip-bar"

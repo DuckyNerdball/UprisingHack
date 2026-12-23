@@ -304,9 +304,12 @@ pub struct Menus {
     /// the game's animations.
     pub editor_art: Vec<Option<[f32; 4]>>,
     editor_seen: Vec<String>,
-    /// the Scripted Menu the editor's layers belong to; folders are kept
-    /// by it, so the Cauldron and Pause have none.
+    /// the Scripted Menu the editor's layers belong to; its folders and
+    /// names are kept by it.
     pub editor_screen: Option<usize>,
+    /// where the folders of the Rust-placed Screen being edited, such as
+    /// Pause, are kept (`layout_file::folder_screen`).
+    pub editor_ruled: Option<usize>,
     /// the edited layers front to back, by their indices, as the game
     /// stacks them; empty where the Screen cannot be rearranged.
     pub editor_order: Vec<usize>,

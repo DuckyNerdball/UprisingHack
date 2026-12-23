@@ -159,7 +159,7 @@ impl Menus {
         changed |= replace(&mut self.editor_shown, mouse.map(|_| EditorSeen {
             view: view.clone(),
             top_height: self.editor_top_height,
-            screen: self.editor_screen,
+            screen: self.editor_screen.or(self.editor_ruled),
             layer: self.editor_layer,
             group: self.editor_group.clone(),
             onion: self.onion_skin,
@@ -168,7 +168,7 @@ impl Menus {
             // each layer's Role and Anchor, and the saved keys the port lacks
             self.editor_layer_rules = mouse.map_or(Vec::new(), |mouse| mouse.editor_layer_rules().into_iter()
                 .map(|(role, anchor)| format!("{} · {}", role.name(), anchor.label())).collect());
-            self.editor_missing = self.editor_screen.map_or(Vec::new(), |screen| crate::layout_file::missing_keys(missing, screen));
+            self.editor_missing = self.folder_screen().map_or(Vec::new(), |screen| crate::layout_file::missing_keys(missing, screen));
             // the selected layer at the named widths, for the onion skin
             let named = zakuro_core::aim_mouse::layout_check::NAMED_WIDTHS.map(|(_, width)| width);
             self.editor_onion = match (mouse, self.editor_layer) {
@@ -223,7 +223,7 @@ impl Menus {
         }
         // this Screen's folders, kept to layers it has
         self.editor_layer_count = layers.len();
-        let mut folders: Vec<EditorFolder> = self.editor_screen.map_or(Vec::new(), |screen| {
+        let mut folders: Vec<EditorFolder> = self.folder_screen().map_or(Vec::new(), |screen| {
             self.editor_folders.iter().filter(|folder| folder.screen == screen).cloned().collect()
         });
         for folder in &mut folders { folder.parts.retain(|&part| part < layers.len()); }
@@ -974,7 +974,8 @@ impl Menus {
         let can_undo = !self.editor_undo.is_empty();
         let can_redo = !self.editor_redo.is_empty();
         let mut names = self.screen_names();
-        let list = layer_list(ui, layers, visibility, &self.editor_layer_rules, &self.editor_order, &mut self.editor_layer, &mut self.editor_group, folders, &mut names, self.editor_screen, &mut self.editor_renaming, &mut self.editor_naming, [can_undo, can_redo], actions);
+        let screens = [self.editor_screen, self.folder_screen()];
+        let list = layer_list(ui, layers, visibility, &self.editor_layer_rules, &self.editor_order, &mut self.editor_layer, &mut self.editor_group, folders, &mut names, screens, &mut self.editor_renaming, &mut self.editor_naming, [can_undo, can_redo], actions);
         self.keep_names(names);
         if !self.editor_missing.is_empty() {
             ui.separator();
@@ -1054,9 +1055,15 @@ impl Menus {
         self.editor_names.extend(names);
     }
 
+    /// the index the edited Screen's folders are kept under, a Rust-placed
+    /// Screen's too (`layout_file::folder_screen`).
+    fn folder_screen(&self) -> Option<usize> {
+        self.editor_screen.or(self.editor_ruled)
+    }
+
     /// this Screen's folders in place of the ones kept for it.
     fn keep_folders(&mut self, mut folders: Vec<EditorFolder>) {
-        let Some(screen) = self.editor_screen else { return };
+        let Some(screen) = self.folder_screen() else { return };
         // a frame with fewer layers, as while the Screen loads, saw only
         // part of a folder: the parts past them come back with the layers
         let count = self.editor_layer_count;
@@ -1086,8 +1093,8 @@ impl Menus {
 
 /// each layer's name and whether it is drawn, with a Visible checkbox that
 /// hides it and keeps it listed for showing again. Ctrl or Shift on a name
-/// adds it to the selection or takes it out. On a Scripted Menu, layers can
-/// be put in folders: a folder lists its layers under it where its first
+/// adds it to the selection or takes it out. Layers can be put in folders
+/// (`folder_screen`), and on a Scripted Menu (`screen`) renamed: a folder lists its layers under it where its first
 /// one would be, selects them all, shows or hides them all, and, linked,
 /// keeps them selected together. Undo and Redo step through the edits.
 #[allow(clippy::too_many_arguments)]
@@ -1101,7 +1108,7 @@ fn layer_list(
     group: &mut Vec<usize>,
     folders: &mut Vec<EditorFolder>,
     names: &mut Vec<EditorName>,
-    screen: Option<usize>,
+    [screen, folder_screen]: [Option<usize>; 2],
     renaming: &mut Option<usize>,
     naming: &mut Option<(usize, String)>,
     [can_undo, can_redo]: [bool; 2],
@@ -1123,7 +1130,7 @@ fn layer_list(
             actions.push(Action::EditorLayerOrder(Vec::new()));
             response.edited = true;
         }
-        if let Some(screen) = screen {
+        if let Some(screen) = folder_screen {
             let new = ui.add_enabled(!group.is_empty(), egui::Button::new("New folder").small())
                 .on_hover_text("Put the selected layers in a new folder.");
             response.new_folder = Some(new.clone());
@@ -2067,6 +2074,25 @@ mod tests {
         editor.click(button.rect.center());
         for _ in 0..10 { editor.frame(vec![egui::Event::PointerMoved(editor.point(300.0, 200.0))]); }
         assert_eq!(editor.menus.editor_folders.iter().map(|folder| folder.parts.clone()).collect::<Vec<_>>(), vec![vec![0]]);
+    }
+
+    /// a Rust-placed Screen such as Pause, listed by index, has folders too;
+    /// its layers keep the port's names.
+    #[test]
+    fn a_rust_placed_screens_layers_go_in_folders() {
+        let mut editor = Editor::new(vec![layer("Resume", [10.0, 10.0, 80.0, 40.0]), layer("Loot", [200.0, 10.0, 20.0, 20.0])], [500.0, 0.0, 400.0, 240.0]);
+        let pause = crate::layout_file::folder_screen("Pause").expect("Pause keeps folders");
+        editor.menus.editor_ruled = Some(pause);
+        editor.click(editor.point(30.0, 20.0));
+        editor.frame(Vec::new());
+        let button = editor.drawn.new_folder.clone().expect("the New folder button");
+        editor.click(button.rect.center());
+        for _ in 0..10 { editor.frame(vec![egui::Event::PointerMoved(editor.point(300.0, 200.0))]); }
+        assert_eq!(editor.menus.editor_folders, vec![EditorFolder { screen: pause, name: "Folder 1".to_owned(), parts: vec![0], linked: false, collapsed: false }]);
+        // linked, its layers are picked together
+        editor.menus.editor_folders[0] = EditorFolder { parts: vec![0, 1], linked: true, ..editor.menus.editor_folders[0].clone() };
+        editor.click(editor.point(30.0, 20.0));
+        assert_eq!(editor.menus.editor_group.len(), 2);
     }
 
     /// a frame that finds the Screen's layers missing, as while it loads,

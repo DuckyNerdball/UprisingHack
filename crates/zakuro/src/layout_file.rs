@@ -176,7 +176,52 @@ fn role_of(screen: usize, index: usize) -> Role {
     scripted_layer_roles(screen).get(index).copied().unwrap_or(Role::Control)
 }
 
+/// where the Rust-placed Screens' folders are kept beside the Scripted
+/// Menus' by index: past any Scripted Menu, in `RULED_SCREENS`' order.
+const RULED_AT: usize = 1000;
+
+/// each Rust-placed Screen's Layers, in `RULED_SCREENS`' order.
+const RULED_LAYERS: [&[(&str, &str)]; 4] = [PauseRules::LAYERS, LoadingRules::LAYERS, DialogRules::LAYERS, CauldronRules::LAYERS];
+
+/// the index a Screen's folders are kept under: a Scripted Menu's own, or a
+/// Rust-placed Screen's, whose other edits are its rules.
+pub fn folder_screen(name: &str) -> Option<usize> {
+    scripted_screen_named(name).or_else(|| Some(RULED_AT + RULED_SCREENS.iter().position(|&ruled| ruled == name)?))
+}
+
+fn folder_screen_name(screen: usize) -> Option<&'static str> {
+    scripted_screen_name(screen).or_else(|| RULED_SCREENS.get(screen.checked_sub(RULED_AT)?).copied())
+}
+
+fn ruled_layers(screen: usize) -> Option<&'static [(&'static str, &'static str)]> {
+    RULED_LAYERS.get(screen.checked_sub(RULED_AT)?).copied()
+}
+
+fn folder_part(screen: usize, key: &str) -> Option<usize> {
+    match ruled_layers(screen) {
+        Some(layers) => layers.iter().position(|&(kept, _)| kept == key),
+        None => scripted_layer_index(screen, key),
+    }
+}
+
+/// one Screen's folders as indices, and those naming a Layer it has not.
+fn folders_from(screen: usize, saved: &SavedScreen) -> (Vec<EditorFolder>, Option<Vec<SavedFolder>>) {
+    let (mut folders, mut lost) = (Vec::new(), None);
+    for folder in saved.folders.iter().flatten() {
+        folders.push(EditorFolder {
+            screen,
+            name: folder.name.clone(),
+            parts: folder.parts.iter().filter_map(|key| folder_part(screen, key)).collect(),
+            linked: folder.linked,
+            collapsed: folder.collapsed,
+        });
+        if folder.parts.iter().any(|key| folder_part(screen, key).is_none()) { lost.get_or_insert_with(Vec::new).push(folder.clone()); }
+    }
+    (folders, lost)
+}
+
 fn key_of(screen: usize, index: usize) -> Option<String> {
+    if let Some(layers) = ruled_layers(screen) { return layers.get(index).map(|&(key, _)| key.to_owned()); }
     let key = zakuro_core::aim_mouse::scripted_layer_key(screen, index);
     if key.is_none() { log::warn!("layer {index} of Screen {screen} has no key; its edit is not saved"); }
     key
@@ -190,7 +235,13 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
     let mut missing = Vec::new();
     for saved in screens {
         // a Rust-placed Screen's Layers are read by `ruled_from`
-        if RULED_SCREENS.contains(&saved.screen.as_str()) { continue; }
+        if RULED_SCREENS.contains(&saved.screen.as_str()) {
+            let Some(screen) = folder_screen(&saved.screen) else { continue };
+            let (folders, lost) = folders_from(screen, saved);
+            scripted.folders.extend(folders);
+            if lost.is_some() { missing.push(SavedScreen { screen: saved.screen.clone(), folders: lost, ..SavedScreen::default() }); }
+            continue;
+        }
         let Some(screen) = scripted_screen_named(&saved.screen) else {
             log::warn!("menu-layout.toml names a Screen the port has not, {:?}; kept, applied to nothing", saved.screen);
             missing.push(saved.clone());
@@ -218,16 +269,9 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
             if order.iter().any(|key| index(key).is_none()) { lost.order = Some(order.clone()); }
         }
         if let Some(margin) = saved.safe_margin { scripted.margins.push((screen, margin)); }
-        for folder in saved.folders.iter().flatten() {
-            scripted.folders.push(EditorFolder {
-                screen,
-                name: folder.name.clone(),
-                parts: folder.parts.iter().filter_map(|key| index(key)).collect(),
-                linked: folder.linked,
-                collapsed: folder.collapsed,
-            });
-            if folder.parts.iter().any(|key| index(key).is_none()) { lost.folders.get_or_insert_with(Vec::new).push(folder.clone()); }
-        }
+        let (folders, lost_folders) = folders_from(screen, saved);
+        scripted.folders.extend(folders);
+        lost.folders = lost_folders;
         for link in &saved.navigation {
             match (index(&link.from), link.to.as_deref().map(index)) {
                 (Some(from), Some(Some(to))) => scripted.navigation.push(NavigationLink { screen, from, direction: link.direction, to }),
@@ -243,10 +287,10 @@ pub fn to_runtime(screens: &[SavedScreen]) -> (Scripted, Vec<SavedScreen>) {
 /// the keys a layout names on a Screen that the port no longer has, for
 /// the editor's list.
 pub fn missing_keys(missing: &[SavedScreen], screen: usize) -> Vec<String> {
-    let Some(name) = scripted_screen_name(screen) else { return Vec::new() };
+    let Some(name) = folder_screen_name(screen) else { return Vec::new() };
     let mut keys: Vec<String> = Vec::new();
     for lost in missing.iter().filter(|lost| lost.screen == name) {
-        let index = |key: &String| scripted_layer_index(screen, key);
+        let index = |key: &String| folder_part(screen, key);
         let all = lost.layers.iter().map(|entry| &entry.key)
             .chain(lost.order.iter().flatten())
             .chain(lost.folders.iter().flatten().flat_map(|folder| folder.parts.iter()))
@@ -283,7 +327,7 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
         if let Some(entry) = entry(&mut entries, name.screen, name.part) { entry.name = Some(name.name.clone()); }
     }
     fn saved(screens: &mut BTreeMap<usize, SavedScreen>, screen: usize) -> Option<&mut SavedScreen> {
-        let name = scripted_screen_name(screen)?;
+        let name = folder_screen_name(screen)?;
         Some(screens.entry(screen).or_insert_with(|| SavedScreen { screen: name.to_owned(), ..SavedScreen::default() }))
     }
     for ((screen, _), entry) in entries {
@@ -310,13 +354,13 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
     for lost in missing {
         let Some(at) = screens.iter().position(|saved| saved.screen == lost.screen).or_else(|| {
             // a Screen the port has with nothing else edited, or one it has not
-            scripted_screen_named(&lost.screen).map_or(true, |_| lost.layers.len() + lost.navigation.len() > 0).then(|| {
+            folder_screen(&lost.screen).map_or(true, |_| lost.layers.len() + lost.navigation.len() > 0).then(|| {
                 screens.push(SavedScreen { screen: lost.screen.clone(), ..SavedScreen::default() });
                 screens.len() - 1
             })
         }) else { continue };
         let saved = &mut screens[at];
-        if scripted_screen_named(&lost.screen).is_none() {
+        if folder_screen(&lost.screen).is_none() {
             *saved = lost.clone();
             continue;
         }
