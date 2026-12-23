@@ -22,6 +22,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Bindings** in Solo **Pause → Options → Controls**: see the controller button for each battle action and change it in the game. Pick a row, then press the new button; an action that already had it takes the old one. The buttons that work the menus don't change. (#154)
 - In the Layout editor, the top picture of every button on Options, Other, Controls, Reticle/Camera, Volume, Profile, Arms Altar, Armory — Gear, Practice Range and the Vault is its own layer, to move, resize or hide apart from the others. So are the page title and its gears on the Options pages, the titles on Arms Altar and Practice Range, and the book on Profile. Saved layouts look as they did. (#158)
 - In the Layout editor, the top screen's art comes apart into its pieces on Together (background art, fighters, title, and every bar, icon, label and number of the Stats card), Main Menu, Redeem Hearts, Convert to Hearts, Fuse Weapons, Powers, Weapons, Categories, Treasure Hunt, Idol Toss, Music Gallery, Offering, Records, I'm Finished!, Profile Yes/No and Birthday Entry. Move, resize or hide each on its own. Saved layouts look as they did. (#159)
+- In the Layout editor, Together's layers are sorted into folders: Buttons, Battle Stats, Tallies, one per button picture, Page title and Background. Open one with its arrow, or click its name to pick everything in it. (#161)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 
 - The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.
@@ -61,6 +62,9 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- On Together, the names and numbers of the Stats card stay on it when you moved, resized or hid the card in the Layout editor, instead of staying at the original place, also while the card slides in and out. (#161)
+- On Together, V (or the controller button for Change View) now shows and hides your stats, as the button's prompt says. Only a click worked. (#161)
+- Together's Show/Hide Stats button shows its label again, instead of only the key. (#161)
 - Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none. (#158)
 - The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug. (#160)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)

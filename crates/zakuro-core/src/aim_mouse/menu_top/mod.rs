@@ -216,6 +216,8 @@ pub(super) struct MenuTop {
     draw_order: Vec<usize>,
     batch_next: usize,
     native: Vec<(u32, Vec<u8>)>,
+    /// where this frame has the Screen's sliding card (`SLIDING_CARDS`).
+    card_slide: Option<CardSlide>,
     clip: Option<(Placement, bool)>,
     scissor_back: Option<(u32, [u8; 16])>,
     pointer: Option<[f32; 2]>,
@@ -1205,9 +1207,11 @@ fn part_cut(index: usize, model: Option<&str>) -> bool {
 /// Whether a cut Control is drawn past its box all the same: Armory Gear's
 /// Weapons card, which runs off the bottom screen on three sides, its round
 /// end and ornaments with it. On the top screen that edge showed as a slice.
-/// It is drawn through `CARD_BAND`, which its words can follow.
+/// It is drawn through `CARD_BAND`, which its words can follow, as is a
+/// Control labelled in words (`WORD_CONTROLS`), whose plate also goes past
+/// the bottom screen's edge.
 fn whole_card(index: usize, model: Option<&str>) -> bool {
-    armory_board(index) && model == Some("MenEquipBt0001")
+    armory_board(index) && model == Some("MenEquipBt0001") || word_control(index, model)
 }
 
 /// The bottom screen with half of it again on every side, about its middle.
@@ -1249,14 +1253,58 @@ fn screen_rows<T: Copy>(rows: &'static [(super::Screen, &'static str, T)], scree
     rows.iter().filter(move |row| Some(row.0) == id).map(|&(_, name, row)| (name, row))
 }
 
-/// The native box a top layer shows of a mesh it shares, if it is cut.
+/// The native box a top layer shows of a mesh it shares, if it is cut, with
+/// its card at rest.
 fn top_cut(screen: usize, model: Option<&str>) -> Option<[f32; 4]> {
     screen_rows(super::screen_transform::TOP_CUTS, screen).find(|&(name, _)| Some(name) == model).map(|(_, cut)| cut)
+}
+
+/// Where a frame has a Screen's sliding card. It comes in over the native
+/// screen's edge, so its pieces and words are cut there while it moves:
+/// the edge is inside the window for a card laid out away from it.
+#[derive(Clone, Copy, Debug)]
+struct CardSlide {
+    model: &'static str,
+    /// how far from rest, in native pixels.
+    by: [f32; 2],
+}
+
+impl CardSlide {
+    fn of(system: &mut System, screen: usize, bottom: u32) -> Option<Self> {
+        let (card, rest) = screen_rows(super::screen_transform::SLIDING_CARDS, screen).next()?;
+        let lens = ListLens::at(system, bottom, TOP_CAMERA, [400.0, 240.0])?;
+        let (_, model, ..) = super::scene_models(system).into_iter().find(|(_, _, name, _)| name == card)?;
+        let [x, y, ..] = mesh_rect(system, model, &lens, false, |_| true)?;
+        log::debug!("{card} at {x}, {y}");
+        Some(Self { model: card, by: [x - rest[0], y - rest[1]] })
+    }
+
+    /// Whether it is on its way in or out, or put away.
+    fn moving(&self) -> bool {
+        self.by.iter().any(|by| by.abs() > 0.5)
+    }
+
+    /// A native box of the card at rest, where it is now: none past the
+    /// native screen's edge.
+    fn shift(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        if !self.moving() { return [x, y, width, height]; }
+        intersection([x + self.by[0], y + self.by[1], width, height], [0.0, 0.0, 400.0, 240.0]).unwrap_or_default()
+    }
+
+    /// Whether a top layer is a piece of the card.
+    fn owns(&self, screen: usize, label: Option<&str>) -> bool {
+        top_layers(screen).iter().any(|&(layer, owner, _)| Some(layer) == label && owner == self.model)
+    }
 }
 
 /// The Screen's word layers and where their anchors are (`TOP_WORDS`).
 fn top_words(screen: usize) -> impl Iterator<Item = (&'static str, [f32; 4])> {
     screen_rows(super::screen_transform::TOP_WORDS, screen)
+}
+
+/// The art a word layer lies on, where it is another layer's (`WORD_BASES`).
+fn word_base(screen: usize, word: &str) -> Option<&'static str> {
+    screen_rows(super::screen_transform::WORD_BASES, screen).find(|(_, words)| words.contains(&word)).map(|(base, _)| base)
 }
 
 /// Whether a layer is one another was split into, not one others came from.
@@ -1645,7 +1693,7 @@ mod tests;
 
 pub use editor::LayerTexture;
 pub use editor::layer_textures;
-pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
+pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_word_bases, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
 pub use replay::{current_menu, current_scripted_screen, scripted_layout_fallback};
 pub(super) use editor::label_addresses;
 pub(super) use input::{TARGETS, accept_hit, navigate, refresh_hover};

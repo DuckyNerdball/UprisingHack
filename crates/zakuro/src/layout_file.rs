@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use zakuro_core::aim_mouse::{
-    scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
+    scripted_layer_index, scripted_layer_roles, scripted_split_layers, scripted_word_bases, scripted_screen_name, scripted_screen_named, Anchor, CauldronRules, DialogRules, LayerRule,
     LoadingRules, NavigationDirection, NavigationLink, PauseRules, Role, Room, RuledLayers, ScaleMode,
 };
 
@@ -461,10 +461,11 @@ struct Split {
 
 /// the number of a file whose Layers are split as below: 1 for `SPLITS`, 2
 /// for the pieces the game side names (`scripted_split_layers`), 3 for those
-/// of `SPLIT_AT_3` too. Add one
+/// of `SPLIT_AT_3` too, 4 for words placed with the art they lie on
+/// (`scripted_word_bases`). Add one
 /// when a later split needs an older file's edits carried over, and have
 /// `inherit_splits` pass over what the file's number already covers.
-pub const SPLITS_KNOWN: u32 = 3;
+pub const SPLITS_KNOWN: u32 = 4;
 /// the Screens whose pieces came after a file numbered 2.
 const SPLIT_AT_3: [&str; 2] = ["Profile Yes/No", "Birthday Entry"];
 
@@ -513,6 +514,11 @@ pub fn inherit_splits(edits: &mut [SavedScreen], port: &[SavedScreen], known: u3
             }
         }
     }
+    // before the pieces below: words on a moved card go with it, not with
+    // the leftover they were drawn by
+    if known < 4 {
+        for edit in edits.iter_mut() { words_follow(edit, port, known); }
+    }
     if known < 3 {
         for edit in edits.iter_mut().filter(|edit| known < 2 || SPLIT_AT_3.contains(&edit.screen.as_str())) {
             let Some(screen) = scripted_screen_named(&edit.screen) else { continue };
@@ -548,6 +554,39 @@ fn inherit(edit: &mut SavedScreen, port: &[SavedScreen], from: &str, under: Opti
         entry.set_geometry(from.geometry());
         if from.geometry().is_none() { entry.unmoved = Some(true); }
         edit.layers.push(entry);
+    }
+}
+
+/// gives the words `edit` does not name the place and visibility it gives
+/// the art they lie on: Together's stats stayed where they were when the
+/// card under them was moved. In a file from before the pieces (`known`
+/// below 2) that art is still in the Layer it was split from.
+fn words_follow(edit: &mut SavedScreen, port: &[SavedScreen], known: u32) {
+    let Some(screen) = scripted_screen_named(&edit.screen) else { return };
+    let bases = scripted_word_bases(screen);
+    if bases.is_empty() { return; }
+    let split = scripted_split_layers(screen);
+    let whole = overlay(port, std::slice::from_ref(edit));
+    for (word, base) in bases {
+        let parent = split.iter().find(|(piece, _)| known < 2 && *piece == base).map(|(_, parent)| parent);
+        // and into its folder, unless they are in one
+        if let Some(folders) = edit.folders.as_mut().filter(|folders| !folders.iter().any(|folder| folder.parts.contains(&word))) {
+            let beside = |folder: &SavedFolder| std::iter::once(&base).chain(parent).find(|key| folder.parts.contains(key)).cloned();
+            if let Some((folder, key)) = folders.iter_mut().find_map(|folder| beside(folder).map(|key| (folder, key))) {
+                list_beside(&mut folder.parts, &key, &[&word], false);
+            }
+        }
+        if edit.layers.iter().any(|entry| entry.key == word) { continue; }
+        let Some(from) = std::iter::once(&base).chain(parent).find_map(|key| edit.layers.iter().find(|entry| entry.key == *key)) else { continue };
+        let mut entry = SavedLayerEntry { key: word, visible: from.visible, ..SavedLayerEntry::default() };
+        // moved, or put back where the game has it
+        if from.geometry().is_some() || from.unmoved == Some(true) {
+            entry.board = from.board.clone();
+            let placed = whole.iter().find(|saved| saved.screen == edit.screen).and_then(|saved| saved.layers.iter().find(|entry| entry.key == from.key));
+            entry.set_geometry(placed.and_then(SavedLayerEntry::geometry));
+            if entry.geometry().is_none() { entry.unmoved = Some(true); }
+        }
+        if entry != (SavedLayerEntry { key: entry.key.clone(), ..SavedLayerEntry::default() }) { edit.layers.push(entry); }
     }
 }
 
@@ -658,8 +697,14 @@ mod tests {
             assert!(runtime.folders.iter().any(|folder| folder.parts.contains(&index(piece))), "{piece}");
             assert!(!runtime.names.iter().any(|name| name.part == index(piece)), "{piece} keeps its own name");
         }
-        // the words were the leftover's, not the card's
-        assert!(!runtime.hidden.contains(&(screen, index("words:stats-label-1"))));
+        // the words lie on the card: they go with it, though the leftover drew them
+        let words: Vec<String> = scripted_word_bases(screen).into_iter().map(|(word, _)| word).collect();
+        assert_eq!(words.len(), 6);
+        for word in &words {
+            assert_eq!(rule(&runtime, word), rule(&runtime, card), "{word}");
+            assert!(runtime.hidden.contains(&(screen, index(word))), "{word}");
+            assert!(runtime.folders.iter().any(|folder| folder.parts.contains(&index(word))), "{word}");
+        }
 
         // Profile Yes/No and Birthday Entry were split after files numbered 2
         for name in SPLIT_AT_3 {
@@ -685,6 +730,65 @@ mod tests {
         let before = edits.clone();
         inherit_splits(&mut edits, &port, SPLITS_KNOWN);
         assert_eq!(edits, before);
+    }
+
+    /// Together's stats words go where a file puts the bar they lie on,
+    /// unless it places them itself.
+    #[test]
+    fn stats_words_follow_the_bars_a_file_moved_without_them() {
+        let port = port_layout();
+        let screen = scripted_screen_named("Together").unwrap();
+        let bases = scripted_word_bases(screen);
+        let (card, leftover) = ("MenOnlineTopUp9999", "top-screen");
+        let find = |screens: &[SavedScreen], key: &str| screens.iter().find(|saved| saved.screen == "Together")
+            .and_then(|saved| saved.layers.iter().find(|entry| entry.key == key)).cloned().unwrap_or_default();
+        let entry = |key: &str, visible, offset| edited("Together", key, visible, offset).layers.remove(0);
+        let file = |layers: Vec<SavedLayerEntry>| vec![SavedScreen { screen: "Together".to_owned(), layers, ..SavedScreen::default() }];
+        // a build that knew the pieces but left the words saved the bars alone
+        for known in 1..SPLITS_KNOWN {
+            let mut layers = vec![entry(card, None, Some([190.0, 62.0]))];
+            for (_, base) in bases.iter().filter(|_| known >= 2) {
+                if !layers.iter().any(|entry| entry.key == *base) { layers.push(entry(base, None, Some([190.0, 62.0]))); }
+            }
+            // the one word it does place stays there
+            layers.push(entry("words:stats-label-2", None, Some([7.0, 8.0])));
+            let mut edits = file(layers);
+            inherit_splits(&mut edits, &port, known);
+            let whole = overlay(&port, &edits);
+            for (word, base) in &bases {
+                let to = if word == "words:stats-label-2" { [7.0, 8.0] } else { [190.0, 62.0] };
+                assert_eq!(find(&whole, word).offset, Some(to), "{known}: {word}");
+                assert_eq!(find(&whole, base).offset, Some([190.0, 62.0]), "{known}: {base}");
+            }
+            // done once
+            let again = edits.clone();
+            inherit_splits(&mut edits, &port, known);
+            assert_eq!(edits, again);
+        }
+        // hidden bars hide their words, which are not moved by it
+        let mut edits = file(vec![entry(&bases[0].1, Some(false), None)]);
+        inherit_splits(&mut edits, &port, 3);
+        for (word, base) in &bases {
+            let kept = find(&edits, word);
+            assert_eq!((kept.visible, kept.geometry()), ((*base == bases[0].1).then_some(false), None), "{word}");
+        }
+        // the card's paper moved alone, by a build that knew the bars, leaves them
+        let mut edits = file(vec![entry(card, None, Some([190.0, 62.0]))]);
+        let before = edits.clone();
+        inherit_splits(&mut edits, &port, 3);
+        assert_eq!(edits, before);
+        // an old file that moved the leftover and the card: the words go with the card
+        let mut edits = file(vec![entry(leftover, None, Some([1.0, 2.0])), entry(card, None, Some([190.0, 62.0]))]);
+        inherit_splits(&mut edits, &port, 1);
+        assert_eq!(find(&edits, "words:stats-number-3").offset, Some([190.0, 62.0]));
+        // and with the leftover where only it moved
+        let mut edits = file(vec![entry(leftover, None, Some([1.0, 2.0]))]);
+        inherit_splits(&mut edits, &port, 1);
+        assert_eq!(find(&edits, "words:stats-number-3").offset, Some([1.0, 2.0]));
+        // the default has nothing to follow
+        let mut edits = Vec::new();
+        inherit_splits(&mut edits, &port, 0);
+        assert!(edits.is_empty());
     }
 
     fn edited(screen: &str, key: &str, visible: Option<bool>, offset: Option<[f32; 2]>) -> SavedScreen {

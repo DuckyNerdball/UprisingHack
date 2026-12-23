@@ -3843,15 +3843,12 @@ impl App {
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
         // and its inputs act in the context it is in, a battle or a Screen
-        use zakuro_core::aim_mouse::{Screen as GameScreen, current_scripted_screen};
         let battle = game.system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(game.system.frames));
-        let context = if battle {
-            bindings::Context::Gameplay
-        } else if game.system.aim_mouse.is_some() && current_scripted_screen(&mut game.system) == Some(GameScreen::ChapterSelect) {
-            bindings::Context::ChapterSelect
-        } else {
-            bindings::Context::Screens
+        let screen = match game.system.aim_mouse {
+            Some(_) if !battle => zakuro_core::aim_mouse::current_scripted_screen(&mut game.system),
+            _ => None,
         };
+        let context = bindings::Context::of(battle, screen);
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.set_top_size(top_size);
             self.keyboard.set_context(context);
@@ -5011,6 +5008,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
+    /// Together's many pieces are grouped in the editor's list: each Layer is
+    /// in one folder, but for the few that stand alone.
+    #[test]
+    fn togethers_layers_are_in_folders() {
+        let screen = zakuro_core::aim_mouse::scripted_screen_named("Together").expect("Together");
+        let (scripted, missing) = layout_file::to_runtime(&default_layout().screens);
+        assert!(missing.is_empty(), "a folder names a Layer the port does not have");
+        let folders: Vec<_> = scripted.folders.iter().filter(|folder| folder.screen == screen).collect();
+        assert!(folders.iter().all(|folder| !folder.linked), "each piece still moves alone");
+        let alone: Vec<_> = zakuro_core::aim_mouse::scripted_layer_keys(screen).into_iter().enumerate()
+            .filter(|&(part, _)| match folders.iter().filter(|folder| folder.parts.contains(&part)).count() {
+                0 => true,
+                count => { assert_eq!(count, 1, "one folder a Layer"); false }
+            })
+            .map(|(_, key)| key).collect();
+        assert_eq!(alone, ["hint", "top-screen", "MenOnlineTopUp0004"]);
+    }
+
     /// the editor's layer folders come back with the layout they were saved in.
     #[test]
     fn layer_folders_are_saved_with_the_layout() {
@@ -5352,7 +5367,8 @@ mod tests {
         old_links.sort();
         assert_eq!(links, old_links);
         for folder in &old.folders { assert!(scripted.folders.contains(folder), "{folder:?}"); }
-        assert_eq!(scripted.folders.len(), old.folders.len());
+        // Together's folders came later
+        assert_eq!(scripted.folders.iter().filter(|folder| folder.screen != together).count(), old.folders.len());
         for name in &old.names {
             let name = menus::EditorName { part: shift(name.screen, name.part).expect("named layer"), ..name.clone() };
             assert!(scripted.names.contains(&name), "{name:?}");

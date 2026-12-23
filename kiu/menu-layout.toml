@@ -1,4 +1,4 @@
-splits = 3
+splits = 4
 
 [[screens]]
 screen = "File Select"
@@ -8904,6 +8904,113 @@ order = [
     "MenOnlineTopBt0003",
     "CmnBack0000",
 ]
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOnlineTopUp0000",
+    "MenOnlineTopUp0000:mesh1",
+    "MenOnlineTopUp0000:mesh2@paper-right-leaves",
+    "MenOnlineTopUp0000:mesh2@paper-sword",
+    "MenOnlineTopUp0000:mesh3",
+    "MenOnlineTopUp0000:mesh4",
+    "MenOnlineTopUp0000:mesh5@paper-right-ornament",
+    "MenOnlineTopUp0000:mesh5@paper-black-sword",
+    "MenOnlineTopUp0000:mesh6",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOnlineTopUp8888",
+    "MenOnlineTopUp8888:mesh4",
+    "MenOnlineTopUp8888:mesh1",
+    "MenOnlineTopUp8888:mesh2",
+    "MenOnlineTopUp8888:mesh3",
+    "MenOnlineTopUp8888:mesh0",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Far Away picture"
+parts = [
+    "MenOnlineTopUp0001",
+    "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R",
+    "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R",
+    "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Nearby picture"
+parts = [
+    "MenOnlineTopUp0002",
+    "MenOnlineTopUp0002:fighter_04+cc4L+ctr6+cc4R",
+    "MenOnlineTopUp0002:fighter_05+cc5L+cc5R+ctr5",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Gear picture"
+parts = [
+    "MenOnlineTopUp0003:buki1+cc1+cc1L+cc1R+kiseki1",
+    "MenOnlineTopUp0003:buki2+cc2+cc2L+cc2R+kiseki2",
+    "MenOnlineTopUp0003:buki3+cc3+cc3L+cc3R+kiseki3",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Tallies"
+parts = [
+    "MenOnlineTopUp9991",
+    "MenOnlineTopUp9992",
+    "MenOnlineTopUp9993",
+    "MenOnlineTopUp9994",
+    "MenOnlineTopUp9995",
+    "MenOnlineTopUp9996",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Battle Stats"
+parts = [
+    "MenOnlineTopUp9999",
+    "MenOnlineTopUp9999:lang_99",
+    "MenOnlineTopUp9999:king_99",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-1",
+    "MenOnlineTopUp9999:icon_99@stats-icon-1",
+    "words:stats-label-1",
+    "words:stats-number-1",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-2",
+    "MenOnlineTopUp9999:icon_99@stats-icon-2",
+    "words:stats-label-2",
+    "words:stats-number-2",
+    "MenOnlineTopUp9999:subBase_99@stats-bar-3",
+    "MenOnlineTopUp9999:icon_99@stats-icon-3",
+    "words:stats-label-3",
+    "words:stats-number-3",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOnlineTopBt0001",
+    "MenOnlineTopBt0002",
+    "MenOnlineTopBt0003",
+    "MenOnlineTopBt0004",
+    "CmnBack0000",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenOnlineTopUp0000"

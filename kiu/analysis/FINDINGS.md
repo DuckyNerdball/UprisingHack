@@ -3806,3 +3806,33 @@ each), Treasure Hunt's Palutena with the sky and frame (`MenStockroomUp0000`),
 both filled bonus slots of Fuse Weapons, and Treasure Hunt's reward name with
 its level (one string). `MenCollectionTopUp0004` on Records and Music Gallery drew
 nothing where probed, nor did `MenEquipUp0003` on Armory — Weapons with Back outlined.
+
+## Together's stats button and words (22 December)
+
+Run in kiutrace from a state on Together (screen 34) with the USA dump.
+
+- 3DS X shows and hides the stats, the same as a touch on `MenOnlineTopBt0004`
+  (native box 146,0,174,32). Held for 90 frames it toggles once. The game does
+  this itself: no address or patch is needed, only the Change View binding.
+- The button's words ("Show/Hide Stats") are one font string on the bottom
+  screen, not meshes, so a replay of the model draws a plate with only the prompt.
+  `WORD_CONTROLS` names it, and its text goes through the guard band with the plate.
+- The three labels and three numbers of the Stats card are font strings too, with
+  their own Layers. In a layout saved before they were split off, or with only the
+  card or bars edited, they had no edit and drew at the default place.
+- At windows wider than 5:3 the default words are anchored to the window's span and
+  the card to its top left, so the numbers already drift from the card at 21:9
+  in the port's own layout.
+- The card (`MenOnlineTopUp9999`) slides in from 244.8 px above its place in
+  about 14 frames of 1/60 s and out in 4, its strings with it: their anchors
+  stay 70.75 px under the top of its meshes all the way. Put away, both are
+  still drawn, above the screen. A string looked for only at its place at rest
+  (`TOP_WORDS`) went to the leftover layer meanwhile, at the game's own place
+  and size, or to the row it was passing. `SLIDING_CARDS` has where the card
+  rests, and each frame's distance from there moves the boxes of its words and
+  cuts (`CardSlide`).
+- The strings of these menus slide in too, each group with a card of its own
+  and from its own side, and are not followed yet: Redeem Hearts, Convert to
+  Hearts, Categories, Weapons, Powers, Treasure Hunt and Profile Yes/No. It
+  shows only in a layout that has their words away from the leftover layer.
+  Measured by leaving and entering each; I'm Finished! was not.
