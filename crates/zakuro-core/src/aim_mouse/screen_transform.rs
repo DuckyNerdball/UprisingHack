@@ -910,6 +910,18 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
     (Screen::BirthdayEntry, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
 ];
 
+/// Art and the word layers that lie on it, where moving the art without
+/// them leaves the words behind: they came from the leftover (`TOP_SPLITS`)
+/// and the art from another layer. A layout saved when only the art could
+/// be moved, or that moved only it, gives them its place, and a word first
+/// edited in the Layout editor takes its Anchor and Scale Mode. A row added
+/// later needs a new `SPLITS_KNOWN` too.
+pub(super) const WORD_BASES: &[(Screen, &str, &[&str])] = &[
+    (Screen::Together, "Stats bar 1", &["Stats label 1", "Stats number 1"]),
+    (Screen::Together, "Stats bar 2", &["Stats label 2", "Stats number 2"]),
+    (Screen::Together, "Stats bar 3", &["Stats label 3", "Stats number 3"]),
+];
+
 /// The leftover top layer, as `TOP_SPLITS` names it.
 pub(super) const LEFTOVER: &str = "";
 /// The hint's part, as a parent in `TOP_SPLITS`: words taken out of it.
@@ -1450,6 +1462,15 @@ const TOGETHER: &[(&str, [f32; 4])] = &[
     ("MenOnlineTopBt0003", [164.0, 180.0, 154.0, 60.0]),
     ("MenOnlineTopBt0004", [146.0, 0.0, 174.0, 32.0]),
     ("CmnBack0000", [3.0, 198.0, 48.0, 42.0]),
+];
+
+/// Controls of a `LayoutKind::Group` Screen whose label is words of the
+/// bottom text pass, not a texture on their mesh. They are drawn whole, in
+/// a band the words follow (`whole_card`), and take only those anchored in
+/// their box.
+pub(super) const WORD_CONTROLS: &[(Screen, &str)] = &[
+    // "Show/Hide Stats"
+    (Screen::Together, "MenOnlineTopBt0004"),
 ];
 
 pub(super) const SCRIPTED_UPDATES: [u32; 35] = [

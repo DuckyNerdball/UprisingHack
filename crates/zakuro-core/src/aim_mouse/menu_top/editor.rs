@@ -563,7 +563,13 @@ impl AimMouse {
             None => {
                 let role = layer_role(screen, index);
                 let was = layout(screen, width).1.get(index).map_or(to, |part| part.place.to);
-                LayerRule::seated(role, was, width).moved_to_in(to, bounds, [400.0, 240.0])
+                let mut rule = LayerRule::seated(role, was, width);
+                // words follow the window as the art they lie on does
+                let base = self.menu_top.parts.get(index).and_then(|part| word_base(screen, part.model?))
+                    .and_then(|base| self.menu_top.parts.iter().position(|part| part.top && part.model == Some(base)))
+                    .and_then(|base| self.menu_top.edits.rule(screen, base));
+                if let Some(base) = base { (rule.anchor, rule.scale) = (base.anchor, base.scale); }
+                rule.moved_to_in(to, bounds, [400.0, 240.0])
             }
         };
         self.menu_top.edits.set_rule(screen, index, rule);

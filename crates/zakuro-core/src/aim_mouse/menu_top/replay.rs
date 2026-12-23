@@ -964,8 +964,8 @@ pub(crate) fn font(system: &mut System) {
         }
         let text_part = system.aim_mouse.as_ref().and_then(|mouse| {
             let (index, ..) = mouse.menu_top.active?;
-            mouse.menu_top.part(step / 8).filter(|part| armory_board(index) && !part.top
-                && board_text_now(index, part.model, mouse.menu_top.idols_list, mouse.menu_top.fuse_phase)).cloned()
+            mouse.menu_top.part(step / 8).filter(|part| !part.top && (word_control(index, part.model) || armory_board(index)
+                && board_text_now(index, part.model, mouse.menu_top.idols_list, mouse.menu_top.fuse_phase))).cloned()
         });
         if let Some(part) = text_part {
             let at = system.cpu.regs[0] + 0x24;
@@ -1077,8 +1077,11 @@ pub(crate) fn font(system: &mut System) {
         }
     }
     if card_text(system, replay) {
-        // the band's viewport is twice the screen's, and the letters with it
-        scale_font(system, 0.5);
+        // the band's viewport is twice the screen's, and the letters with it;
+        // a Control's label comes out 0.83 as wide as on the bottom screen
+        let label = matches!(replay, Some(Drawing::MenuTop(step)) if system.aim_mouse.as_ref().is_some_and(|mouse|
+            mouse.menu_top.active.is_some_and(|(index, ..)| mouse.menu_top.part(step / 8).is_some_and(|part| word_control(index, part.model)))));
+        place_font(system, [if label { 0.6 } else { 0.5 }, 0.5], None);
         return;
     }
     if !heart { return; }
@@ -1266,8 +1269,10 @@ pub(crate) fn bottom_text(system: &mut System) {
     if let Some(Drawing::MenuTop(step)) = drawing(system) {
         let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
         let row = menu_top.part_index(step / 8).and_then(|index| menu_top.row_chapter(index)).is_some();
-        if row || menu_top.part(step / 8).is_some_and(|part| !part.top && (part.model.is_some() || part.idol.is_some_and(|group| group != IdolGroup::Counters)) && !part.dialog) {
-            // Hub labels and chapter labels are textures in their meshes.
+        let words = |part: &Part| menu_top.active.is_some_and(|(index, ..)| word_control(index, part.model));
+        if row || menu_top.part(step / 8).is_some_and(|part| !part.top && !words(part) && (part.model.is_some() || part.idol.is_some_and(|group| group != IdolGroup::Counters)) && !part.dialog) {
+            // Hub labels and chapter labels are textures in their meshes,
+            // but for the few in `WORD_CONTROLS`.
             // Unrelated text in the other groups must not be replayed with
             // them, and an uncut Row would show the hint enlarged.
             system.cpu.regs[15] = region::game(system, BOTTOM_TEXT + 4);

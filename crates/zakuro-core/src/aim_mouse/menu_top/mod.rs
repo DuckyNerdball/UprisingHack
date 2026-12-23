@@ -1205,9 +1205,11 @@ fn part_cut(index: usize, model: Option<&str>) -> bool {
 /// Whether a cut Control is drawn past its box all the same: Armory Gear's
 /// Weapons card, which runs off the bottom screen on three sides, its round
 /// end and ornaments with it. On the top screen that edge showed as a slice.
-/// It is drawn through `CARD_BAND`, which its words can follow.
+/// It is drawn through `CARD_BAND`, which its words can follow, as is a
+/// Control labelled in words (`WORD_CONTROLS`), whose plate also goes past
+/// the bottom screen's edge.
 fn whole_card(index: usize, model: Option<&str>) -> bool {
-    armory_board(index) && model == Some("MenEquipBt0001")
+    armory_board(index) && model == Some("MenEquipBt0001") || word_control(index, model)
 }
 
 /// The bottom screen with half of it again on every side, about its middle.
@@ -1257,6 +1259,11 @@ fn top_cut(screen: usize, model: Option<&str>) -> Option<[f32; 4]> {
 /// The Screen's word layers and where their anchors are (`TOP_WORDS`).
 fn top_words(screen: usize) -> impl Iterator<Item = (&'static str, [f32; 4])> {
     screen_rows(super::screen_transform::TOP_WORDS, screen)
+}
+
+/// The art a word layer lies on, where it is another layer's (`WORD_BASES`).
+fn word_base(screen: usize, word: &str) -> Option<&'static str> {
+    screen_rows(super::screen_transform::WORD_BASES, screen).find(|(_, words)| words.contains(&word)).map(|(base, _)| base)
 }
 
 /// Whether a layer is one another was split into, not one others came from.
@@ -1645,7 +1652,7 @@ mod tests;
 
 pub use editor::LayerTexture;
 pub use editor::layer_textures;
-pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
+pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_word_bases, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
 pub use replay::{current_menu, current_scripted_screen, scripted_layout_fallback};
 pub(super) use editor::label_addresses;
 pub(super) use input::{TARGETS, accept_hit, navigate, refresh_hover};

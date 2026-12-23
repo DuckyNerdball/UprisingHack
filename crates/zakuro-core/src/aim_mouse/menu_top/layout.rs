@@ -122,6 +122,13 @@ pub(super) fn armory_board(index: usize) -> bool {
     index < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(index).layout, LayoutKind::Board { .. })
 }
 
+/// Whether a Control of a Group Screen has its label from the bottom text
+/// pass (`WORD_CONTROLS`).
+pub(super) fn word_control(index: usize, model: Option<&str>) -> bool {
+    index < ScreenTransform::scripted_len() && super::screen_transform::WORD_CONTROLS.iter()
+        .any(|&(screen, control)| screen == ScreenTransform::scripted(index).id && Some(control) == model)
+}
+
 /// Armory models drawn with a Control: its cursor and the markers or
 /// pieces over it. Replaying the whole Board for each Control exhausts the
 /// game's drawing buffer.
@@ -348,6 +355,17 @@ pub fn scripted_split_layers(screen: usize) -> Vec<(String, String)> {
     screen_rows(super::screen_transform::TOP_SPLITS, screen)
         .flat_map(|(parent, pieces)| pieces.iter().filter_map(move |&piece| Some((piece, parent))))
         .filter_map(|(piece, parent)| Some((key(piece)?, key(parent)?))).collect()
+}
+
+/// a Scripted Menu's word Layers that lie on another Layer's art
+/// (`WORD_BASES`): each one's key and that Layer's.
+pub fn scripted_word_bases(screen: usize) -> Vec<(String, String)> {
+    let parts = layout(screen, 400.0).1;
+    let keys = scripted_layer_keys(screen);
+    let key = |name: &str| parts.iter().position(|part| part.top && part.model == Some(name)).map(|at| keys[at].clone());
+    screen_rows(super::screen_transform::WORD_BASES, screen)
+        .flat_map(|(base, words)| words.iter().filter_map(move |&word| Some((word, base))))
+        .filter_map(|(word, base)| Some((key(word)?, key(base)?))).collect()
 }
 
 /// one Layer's key, Chapter Select's Rows (`row`, `row#2`, ...) included.

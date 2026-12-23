@@ -3843,15 +3843,12 @@ impl App {
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
         // and its inputs act in the context it is in, a battle or a Screen
-        use zakuro_core::aim_mouse::{Screen as GameScreen, current_scripted_screen};
         let battle = game.system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(game.system.frames));
-        let context = if battle {
-            bindings::Context::Gameplay
-        } else if game.system.aim_mouse.is_some() && current_scripted_screen(&mut game.system) == Some(GameScreen::ChapterSelect) {
-            bindings::Context::ChapterSelect
-        } else {
-            bindings::Context::Screens
+        let screen = match game.system.aim_mouse {
+            Some(_) if !battle => zakuro_core::aim_mouse::current_scripted_screen(&mut game.system),
+            _ => None,
         };
+        let context = bindings::Context::of(battle, screen);
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.set_top_size(top_size);
             self.keyboard.set_context(context);

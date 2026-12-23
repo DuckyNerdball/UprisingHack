@@ -406,6 +406,30 @@
         }
     }
 
+    /// Together's Show/Hide Stats is the one Control of a Group Screen
+    /// whose replay runs the bottom text pass, its label being words, and
+    /// it is drawn whole, in the band they follow.
+    #[test]
+    fn show_hide_stats_draws_its_label() {
+        let mut system = System::new(crate::Config::default());
+        let screen = scripted_screen_named("Together").unwrap();
+        for (part, words) in [(0, false), (2, false), (3, true), (4, false)] {
+            let mut mouse = shown(screen);
+            mouse.menu_top.active = Some((screen, 0, 0, false));
+            mouse.menu_top.draw_order = vec![part];
+            mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(0), moved: Vec::new() });
+            let model = mouse.menu_top.part(0).unwrap().model;
+            assert_eq!(word_control(screen, model), words, "{model:?}");
+            assert!(!part_cut(screen, model), "{model:?}");
+            assert_eq!(whole_card(screen, model), words, "{model:?}");
+            system.aim_mouse = Some(mouse);
+            system.cpu.regs[15] = BOTTOM_TEXT;
+            bottom_text(&mut system);
+            assert_eq!(system.cpu.regs[15], if words { BOTTOM_TEXT } else { BOTTOM_TEXT + 4 }, "part {part}");
+        }
+        assert!(!word_control(scripted_screen_named("Main Menu").unwrap(), Some("MenOnlineTopBt0004")));
+    }
+
     #[test]
     fn same_placement_matches_identical_layers_and_rejects_shifted_ones() {
         let a = Placement { from: [0.0, 0.0, 400.0, 240.0], to: [0.0, 0.12, 399.99, 241.52] };
