@@ -406,6 +406,63 @@
         }
     }
 
+    /// Together's Battle Stats card slides in from above the screen with its
+    /// words. All the way they are their own layers', not the leftover's,
+    /// which would draw them at the game's place and size, nor those of the
+    /// row they pass; and so are the cuts of its rows.
+    #[test]
+    fn a_sliding_cards_words_stay_on_it() {
+        const TEXT: u32 = 0x1400_0000;
+        let screen = scripted_screen_named("Together").unwrap();
+        let mut system = System::new(crate::Config::default());
+        system.memory.map(TEXT, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.cpu.regs[0] = TEXT;
+        let mut parts = layout(screen, 400.0 * 16.0 / 15.0).1;
+        let words: Vec<usize> = (0..parts.len()).filter(|&at| word_layer(screen, parts[at].model)).collect();
+        assert_eq!(words.len(), 6);
+        // each word at a place and size of its own
+        for (row, &at) in words.iter().enumerate() {
+            let to = [150.0 + 10.0 * row as f32, 20.0 * row as f32, 200.0 + 4.0 * row as f32, 120.0];
+            parts[at].place = Placement { from: [0.0, 0.0, 400.0, 240.0], to };
+        }
+        let leftover = parts.iter().position(|part| part.backdrop).unwrap();
+        let mut mouse = shown(screen);
+        mouse.menu_top.active = Some((screen, 0, 0, false));
+        mouse.menu_top.draw_order = words.iter().copied().chain([leftover]).collect();
+        mouse.menu_top.batch_next = words.len();
+        mouse.menu_top.parts = parts.clone();
+        system.aim_mouse = Some(mouse);
+        let screen_band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: TOP_BAND };
+        // at rest, on its way (measured each frame of a show) and put away
+        for slide in [0.0, -0.7, -6.8, -12.9, -21.2, -45.9, -62.9, -83.2, -107.1, -135.0, -167.0, -203.5, -244.8] {
+            system.aim_mouse.as_mut().unwrap().menu_top.card_slide = Some(CardSlide { model: "MenOnlineTopUp9999", by: [0.0, slide] });
+            for (label, rest) in [("Stats label 1", [74.1, 90.0]), ("Stats number 1", [370.8, 90.0]), ("Stats label 2", [74.1, 130.0]),
+                ("Stats number 2", [359.8, 130.0]), ("Stats label 3", [74.1, 170.9]), ("Stats number 3", [370.8, 170.9])] {
+                let native = [rest[0], rest[1] + slide];
+                let anchor = screen_band.unmap_point(native);
+                system.memory.write_bytes(TEXT + 0x2C, &anchor[0].to_le_bytes());
+                system.memory.write_bytes(TEXT + 0x30, &anchor[1].to_le_bytes());
+                assert_eq!(replay::top_word(&mut system, words.len() * 8), replay::TopWord::Elsewhere, "{label} in the leftover, slid {slide}");
+                let drawn = replay::top_word(&mut system, 0);
+                if native[1] < 0.0 {
+                    assert_eq!(drawn, replay::TopWord::Elsewhere, "{label} above the screen, slid {slide}");
+                    continue;
+                }
+                let replay::TopWord::Placed(_, at) = drawn else { panic!("{label} not drawn, slid {slide}") };
+                let shown = parts[words[0]].place.map_point(screen_band.map_point(at));
+                let place = parts.iter().find(|part| part.model == Some(label)).unwrap().place;
+                let expected = place.map_point(native);
+                assert!((0..2).all(|axis| (shown[axis] - expected[axis]).abs() < 0.01), "{label} at {shown:?}, not {expected:?}, slid {slide}");
+            }
+        }
+        let card = |y| CardSlide { model: "MenOnlineTopUp9999", by: [0.0, y] };
+        let cut = top_cut(screen, Some("Stats bar 2")).unwrap();
+        assert_eq!(card(0.0).shift(cut), cut);
+        assert_eq!(card(-61.0).shift(cut), [cut[0], cut[1] - 61.0, cut[2], cut[3]]);
+        assert_eq!(card(-244.8).shift(cut), [0.0; 4]);
+        assert!(card(0.0).owns(screen, Some("Stats bar 2")) && !card(0.0).owns(screen, Some("Paper sword")));
+    }
+
     /// Together's Show/Hide Stats is the one Control of a Group Screen
     /// whose replay runs the bottom text pass, its label being words, and
     /// it is drawn whole, in the band they follow.

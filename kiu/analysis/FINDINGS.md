@@ -3814,3 +3814,16 @@ Run in kiutrace from a state on Together (screen 34) with the USA dump.
 - At windows wider than 5:3 the default words are anchored to the window's span and
   the card to its top left, so the numbers already drift from the card at 21:9
   in the port's own layout.
+- The card (`MenOnlineTopUp9999`) slides in from 244.8 px above its place in
+  about 14 frames of 1/60 s and out in 4, its strings with it: their anchors
+  stay 70.75 px under the top of its meshes all the way. Put away, both are
+  still drawn, above the screen. A string looked for only at its place at rest
+  (`TOP_WORDS`) went to the leftover layer meanwhile, at the game's own place
+  and size, or to the row it was passing. `SLIDING_CARDS` has where the card
+  rests, and each frame's distance from there moves the boxes of its words and
+  cuts (`CardSlide`).
+- The strings of these menus slide in too, each group with a card of its own
+  and from its own side, and are not followed yet: Redeem Hearts, Convert to
+  Hearts, Categories, Weapons, Powers, Treasure Hunt and Profile Yes/No. It
+  shows only in a layout that has their words away from the leftover layer.
+  Measured by leaving and entering each; I'm Finished! was not.
