@@ -5011,22 +5011,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
-    /// Together's many pieces are grouped in the editor's list: each Layer is
-    /// in one folder, but for the few that stand alone.
+    /// every Scripted Menu's Layers are grouped in the editor's list: each is
+    /// in one folder, but for the hint, the leftover the pieces were cut from,
+    /// and Together's Back picture.
     #[test]
-    fn togethers_layers_are_in_folders() {
-        let screen = zakuro_core::aim_mouse::scripted_screen_named("Together").expect("Together");
+    fn every_menus_layers_are_in_folders() {
+        use zakuro_core::aim_mouse::{scripted_layer_keys, scripted_screen_named, scripted_screen_name};
+        const ALONE: &[&str] = &["hint", "hint-strip", "MenDemoBt0000", "top-screen", "details-card", "MenOnlineTopUp0004"];
+        // folders from before the rest were sorted, whose Layers move together
+        const LINKED: &[&str] = &["Toggles", "Volume Sliders", "Tile board"];
         let (scripted, missing) = layout_file::to_runtime(&default_layout().screens);
-        assert!(missing.is_empty(), "a folder names a Layer the port does not have");
-        let folders: Vec<_> = scripted.folders.iter().filter(|folder| folder.screen == screen).collect();
-        assert!(folders.iter().all(|folder| !folder.linked), "each piece still moves alone");
-        let alone: Vec<_> = zakuro_core::aim_mouse::scripted_layer_keys(screen).into_iter().enumerate()
-            .filter(|&(part, _)| match folders.iter().filter(|folder| folder.parts.contains(&part)).count() {
-                0 => true,
-                count => { assert_eq!(count, 1, "one folder a Layer"); false }
-            })
-            .map(|(_, key)| key).collect();
-        assert_eq!(alone, ["hint", "top-screen", "MenOnlineTopUp0004"]);
+        assert!(missing.is_empty(), "a folder names a Layer the port does not have: {missing:?}");
+        for screen in 0.. {
+            let Some(name) = scripted_screen_name(screen) else { break };
+            // Idol Toss is registered twice and saved once
+            if scripted_screen_named(name) != Some(screen) { continue; }
+            let folders: Vec<_> = scripted.folders.iter().filter(|folder| folder.screen == screen).collect();
+            for (at, folder) in folders.iter().enumerate() {
+                assert!(!folder.linked || LINKED.contains(&folder.name.as_str()), "{name}: {}'s pieces still move alone", folder.name);
+                assert!(!folders[..at].iter().any(|other| other.name == folder.name), "{name} has two folders named {}", folder.name);
+            }
+            for (part, key) in scripted_layer_keys(screen).into_iter().enumerate() {
+                let count = folders.iter().filter(|folder| folder.parts.contains(&part)).count();
+                assert!(count == 1 || (count == 0 && ALONE.contains(&key.as_str())), "{name}: {key} is in {count} folders");
+            }
+        }
     }
 
     /// the editor's layer folders come back with the layout they were saved in.
@@ -5369,9 +5378,10 @@ mod tests {
         links.sort();
         old_links.sort();
         assert_eq!(links, old_links);
-        for folder in &old.folders { assert!(scripted.folders.contains(folder), "{folder:?}"); }
-        // Together's folders came later
-        assert_eq!(scripted.folders.iter().filter(|folder| folder.screen != together).count(), old.folders.len());
+        // the rest of the folders came later; what was together still is
+        for folder in &old.folders {
+            assert!(scripted.folders.iter().any(|now| now.screen == folder.screen && now.linked == folder.linked && folder.parts.iter().all(|part| now.parts.contains(part))), "{folder:?}");
+        }
         for name in &old.names {
             let name = menus::EditorName { part: shift(name.screen, name.part).expect("named layer"), ..name.clone() };
             assert!(scripted.names.contains(&name), "{name:?}");

@@ -3,6 +3,42 @@ splits = 3
 [[screens]]
 screen = "File Select"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenSelfileBt0000",
+    "MenSelfileBt0001",
+    "MenSelfileBt0002",
+    "MenSelfileBt0003",
+    "MenSelfileBt0004",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "File card"
+parts = [
+    "player-information-board",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "bottom-screen-background",
+    "NN_U0000",
+    "NN_U0004",
+    "NN_U0005",
+    "NN_U0003",
+    "NN_U0006",
+    "NN_U0007_1",
+    "NN_U0007",
+    "NN_U0009",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenSelfileBt0000"
 role = "Control"
@@ -220,6 +256,41 @@ scale = "Fit"
 [[screens]]
 screen = "Chapter Select"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "back",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "title",
+    "label",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Records card"
+parts = [
+    "picture",
+    "stats",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "band",
+    "board",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "title"
 role = "Information"
@@ -338,6 +409,86 @@ scale = "Fit"
 [[screens]]
 screen = "Main Menu"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenTopBt0000",
+    "MenTopBt0002",
+    "MenTopBt0003",
+    "MenTopBt0004",
+    "MenTopBt0005",
+    "MenTopBt0006",
+    "MenTopBt0007",
+    "MenTopBt0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button picture"
+parts = [
+    "MenTopUp0000:NN_U0009",
+    "MenTopUp0001:NN_U0000",
+    "MenTopUp0002:NN_U0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "How to Play picture"
+parts = [
+    "MenTopUp0005:NN_U0001",
+    "MenTopUp0005:NN_U0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "AR picture"
+parts = [
+    "MenTopUp0007:NN_U0020",
+    "MenTopUp0007:NN_U0001+NN_U00064",
+    "MenTopUp0007:NN_U0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenTopUp0006:NN_U0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenTopUp0010:NN_U0008",
+    "MenTopUp0000:NN_U0007",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenTopUp0010:DN_U0000",
+    "MenTopUp0000:NN_U0006",
+    "MenTopUp00*",
+    "MenTopUp0002:NN_U0002+NN_U00032",
+    "MenTopUp0002:NN_U0004+NN_U00042",
+    "MenTopUp0000:NN_U0004+PN_U0004",
+    "MenTopUp0000:NN_U0005",
+    "MenTopUp0000:NN_U0003+PN_U0003",
+    "MenTopUp0000:NN_U0002+PN_U0002",
+    "MenTopUp0000:NN_U0000_2+PN_U0000_2",
+    "MenTopUp0000:NN_U0000_1+PN_U0000_1",
+    "MenTopUp0010:NN_U0001",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenTopBt0002"
 role = "Control"
@@ -447,6 +598,48 @@ order = [
     "MenOptionTopBt0001",
 ]
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionTopBt0001",
+    "MenOptionTopBt0002",
+    "MenOptionTopBt0003",
+    "MenOptionTopBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenOptionTopUp0001",
+    "MenOptionTopUp0002",
+    "MenOptionTopUp0003",
+    "MenOptionTopUp0004",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionTopUp0000:NN_U1000",
+    "MenOptionTopUp0000:NN_U0100",
+    "MenOptionTopUp0000:NN_U0005",
+    "MenOptionTopUp0000",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenOptionTopBt0001"
 role = "Control"
@@ -554,6 +747,50 @@ order = [
     "MenOptionOtherBt0002",
     "MenOptionOtherBt0001",
 ]
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionOtherBt0001",
+    "MenOptionOtherBt0002",
+    "MenOptionOtherBt0004",
+    "MenOptionOtherBt9999",
+    "MenOptionOtherBt0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenOptionOtherUp0001",
+    "MenOptionOtherUp0002",
+    "MenOptionOtherUp0003",
+    "MenOptionOtherUp0004",
+    "MenOptionOtherUp0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionTopUp0000:NN_U1000",
+    "MenOptionTopUp0000:NN_U0100",
+    "MenOptionTopUp0000:NN_U0005",
+    "MenOptionTopUp0000",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenOptionOtherBt0001"
@@ -714,6 +951,74 @@ order = [
     "MenOptionControlBt0008",
     "MenOptionControlBt0004",
 ]
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionControlBt0001",
+    "MenOptionControlBt0002",
+    "MenOptionControlBt0006",
+    "MenOptionControlBt9999",
+    "MenOptionControlBt0005",
+    "MenOptionControlBt0021",
+    "MenOptionControlBt0022",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Settings rows"
+parts = [
+    "MenOptionControlBt0010",
+    "MenOptionControlBt0011",
+    "MenOptionControlBt0012",
+    "MenOptionControlBt0013",
+    "MenOptionControlBt0014",
+    "MenOptionControlBt0015",
+    "MenOptionControlBt0016",
+    "MenOptionControlBt0017",
+    "MenOptionControlBt0018",
+    "MenOptionControlBt0019",
+    "MenOptionControlBt0020",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenOptionControlUp0001",
+    "MenOptionControlUp0002",
+    "MenOptionControlUp0003",
+    "MenOptionControlUp0004",
+    "MenOptionControlUp0005",
+    "MenOptionControlUp0006",
+    "MenOptionControlUp0007",
+    "MenOptionControlUp0008",
+    "MenOptionControlUp0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionControlUp0000:PN_U0003",
+    "MenOptionControlUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionControlUp0000:NN_U1000",
+    "MenOptionControlUp0000:NN_U0100",
+    "MenOptionControlUp0000:NN_U0005",
+    "MenOptionControlUp0000",
+]
+linked = false
+collapsed = true
 
 [[screens.folders]]
 name = "Toggles"
@@ -906,6 +1211,45 @@ scale = "Fit"
 screen = "Volume"
 
 [[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionSoundBt0005",
+    "MenOptionSoundBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenOptionSoundUp0001",
+    "MenOptionSoundUp0002",
+    "MenOptionSoundUp0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionSoundUp0000:PN_U0003",
+    "MenOptionSoundUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionSoundUp0000:NN_U1000",
+    "MenOptionSoundUp0000:NN_U0100",
+    "MenOptionSoundUp0000:NN_U0005",
+    "MenOptionSoundUp0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
 name = "Volume Sliders"
 parts = [
     "MenOptionSoundBt0002",
@@ -1002,6 +1346,52 @@ scale = "Fit"
 [[screens]]
 screen = "Profile"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionNameBt0001",
+    "MenOptionNameBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Profile picture"
+parts = [
+    "MenOptionNameUp0001",
+    "MenOptionNameUp0001:Book01",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenOptionNameUp0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionTopUp0000:PN_U00035",
+    "MenOptionTopUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionTopUp0000:NN_U1000",
+    "MenOptionTopUp0000:NN_U0100",
+    "MenOptionTopUp0000:NN_U0005",
+    "MenOptionTopUp0000",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenOptionNameBt9999"
 role = "Control"
@@ -1018,6 +1408,49 @@ scale = "Fit"
 
 [[screens]]
 screen = "Profile Yes/No"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenSelnameBt0001",
+    "MenSelnameBt0002",
+    "MenSelnameBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "File card"
+parts = [
+    "MenSelFileUp0001",
+    "MenSelFileUp0001:NN_B0004",
+    "MenSelFileUp0002",
+    "words:name-label",
+    "words:player-name",
+    "words:birthday-label",
+    "words:birthday-month",
+    "words:birthday-slash",
+    "words:birthday-day",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenSelFileUp0001:NN_U0000",
+    "MenSelFileUp0001:NN_U0001",
+    "MenSelFileUp0001:NN_U0002",
+    "MenSelFileUp0001:NN_U0004+NN_U0010",
+    "MenSelFileUp0001:NN_U0009",
+    "MenSelFileUp0001:NN_U0007",
+    "MenSelFileUp0001:NN_U0003",
+    "MenSelFileUp0001:NN_U0005",
+    "MenSelFileUp0001:NN_U0006",
+    "MenSelFileUp0001:NN_U0007_1",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenSelnameBt0001"
@@ -1086,8 +1519,67 @@ order = [
     "MenCmnWindowBt0000#2",
 ]
 
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "caption",
+    "MenCmnWindowBt0000",
+    "MenCmnWindowBt0000#2",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "SpotPass picture"
+parts = [
+    "MenOptionOtherUp0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionTopUp0000:NN_U1000",
+    "MenOptionTopUp0000:NN_U0100",
+    "MenOptionTopUp0000:NN_U0005",
+    "MenOptionTopUp0000",
+]
+linked = false
+collapsed = true
+
 [[screens]]
 screen = "Solo Hub"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenSgHomeBt0001",
+    "MenSgHomeBt0003",
+    "MenSgHomeBt0004",
+    "MenSgHomeBt0005",
+    "MenSgHomeBt0006",
+    "MenSgHomeBt9999",
+    "MenSgHomeBt0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Heart counter"
+parts = [
+    "MenCmnUpHeart0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenSgHomeUp0001",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenCmnUpHeart0000"
@@ -1208,6 +1700,71 @@ to = "MenSgHomeBt0002"
 [[screens]]
 screen = "Arms Altar"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenAlterBt0002",
+    "MenAlterBt0003",
+    "MenAlterBt0004",
+    "MenAlterBt9999",
+    "MenAlterBt0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Redeem Hearts picture"
+parts = [
+    "MenAlterUp0001",
+    "MenAlterUp0001:NN_U0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Fuse Weapons picture"
+parts = [
+    "MenAlterUp0002",
+    "MenAlterUp0002:NN_U001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Convert to Hearts picture"
+parts = [
+    "MenAlterUp0003",
+    "MenAlterUp0003:NN_U0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Gear picture"
+parts = [
+    "MenAlterUp0004",
+    "MenAlterUp0004:NN_U0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenAlterUp0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenAlterUp0000:NN_U0100",
+    "MenAlterUp0000",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenAlterBt0002"
 role = "Control"
@@ -1307,6 +1864,53 @@ to = "MenAlterBt9999"
 
 [[screens]]
 screen = "Armory — Gear"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenEquipBt0001",
+    "MenEquipBt0002",
+    "MenEquipBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapons picture"
+parts = [
+    "MenEquipUp0001:NN_U0000+NN_U0001",
+    "MenEquipUp0001:NN_U0002+NN_U00022",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Powers picture"
+parts = [
+    "MenEquipUp0002:NN_U0000+NN_U0001",
+    "MenEquipUp0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenEquipUp0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenEquipUp0000:NN_U0000+NN_U0001",
+    "MenEquipUp0000:NN_U0027",
+    "MenEquipUp0000:NN_U0002",
+    "MenEquipUp0000",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenEquipBt0001"
@@ -1533,6 +2137,93 @@ to = "MenEquipBt9999"
 [[screens]]
 screen = "Armory — Redeem Hearts"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenAlterbuyBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenAlterbuyBt0120",
+    "MenAlterbuyBt0131",
+    "MenAlterbuyBt0125",
+    "MenAlterbuyBt0123",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "MenAlterbuyBt8888",
+    "MenAlterbuyBt0130",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon"
+parts = [
+    "MenAlterbuyUp0101",
+    "MenAlterbuyUp0101:NN_U0004",
+    "MenAlterbuyUp0101:NN_U0000",
+    "words:weapon-name",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Stats card"
+parts = [
+    "MenAlterbuyUp0101:NN_U0009",
+    "words:ranged-stars",
+    "words:melee-stars",
+    "words:weapon-value",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Description card"
+parts = [
+    "MenAlterbuyUp0101:NN_U0007+NN_U0008",
+    "words:modifiers",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Hearts card"
+parts = [
+    "MenAlterbuyUp0102",
+    "MenAlterbuyUp0103",
+    "words:heart-total-number",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenAlterbuyUp0104",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenAlterbuyBt0100",
+    "MenAlterbuyBt0101",
+    "MenAlterbuyUp0100",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenAlterbuyBt0100"
 visible = false
@@ -1722,6 +2413,108 @@ scale = "Fit"
 
 [[screens]]
 screen = "Armory — Convert to Hearts"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenAltersoldBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenAltersoldBt0120",
+    "MenAltersoldBt0124",
+    "MenAltersoldBt0121",
+    "MenAltersoldBt0125",
+    "MenAltersoldBt0132",
+    "MenAltersoldBt0123",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "MenAltersoldBt0130",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon"
+parts = [
+    "MenAltersoldUp0101",
+    "MenAltersoldUp0101:NN_U0002",
+    "MenAltersoldUp0101:NN_U0000",
+    "words:weapon-name",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Stats card"
+parts = [
+    "MenAltersoldUp0101:NN_U0003",
+    "words:ranged-stars",
+    "words:melee-stars",
+    "words:weapon-value",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Description card"
+parts = [
+    "MenAltersoldUp0101:NN_U0004+NN_U0009",
+    "words:modifiers",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Value card"
+parts = [
+    "MenAltersoldUp0103",
+    "MenAltersoldUp0106",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Heart bar"
+parts = [
+    "MenAltersoldUp0104",
+    "MenAltersoldUp0104:NN_U0001",
+    "MenAltersoldUp0104:NN_U0002",
+    "MenAltersoldUp0104:NN_U0003",
+    "MenAltersoldUp0104:NN_U0004+NN_U00010",
+    "MenAltersoldUp0104:HeartmakerM+IklsM+red",
+    "words:weapon-hearts-number",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Heart total"
+parts = [
+    "MenAltersoldUp0105",
+    "words:heart-total-number",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenAltersoldBt0100",
+    "MenAltersoldBt0101",
+    "MenAltersoldUp0100",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenAltersoldBt0100"
@@ -2891,6 +3684,118 @@ size = [
 
 [[screens]]
 screen = "Armory — Fuse Weapons"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenAltermixBt0002:NN_B0005",
+    "MenAltermixBt0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon A list"
+parts = [
+    "MenAltermixBt0002:MN_B0000_+MN_B0004+MN_B0005+NN_B0004",
+    "MenAltermixBt0006",
+    "MenAltermixBt0004",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon B list"
+parts = [
+    "MenAltermixBt0002:MN_B0001_+MN_B0002+MN_B0003",
+    "MenAltermixBt0007",
+    "MenAltermixBt0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Fusion grid"
+parts = [
+    "MenAltermixBt0000:NN_U0000",
+    "MenAltermixBt0002:NN_B0000",
+    "MenAltermixBt0003",
+    "MenAltermixBt0008",
+    "MenAltermixBt0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "MenAltermixBt0010",
+    "MenCmnWindowBt0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon A"
+parts = [
+    "MenAltermixUp0000:NN_U0003",
+    "MenAltermixUp0000:NN_U0006",
+    "words:weapon-a-name",
+    "words:weapon-a-ranged-stars",
+    "words:weapon-a-melee-stars",
+    "words:weapon-a-value",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon B"
+parts = [
+    "MenAltermixUp0000:NN_U0005",
+    "MenAltermixUp0000:NN_U0007",
+    "words:weapon-b-name",
+    "words:weapon-b-ranged-stars",
+    "words:weapon-b-melee-stars",
+    "words:weapon-b-value",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Bonus slots"
+parts = [
+    "MenAltermixUp0000:NN_U0009",
+    "MenAltermixUp0000:MN_U0001+MN_U0002+MN_U0003+MN_U0004+MN_U0005+MN_U0006",
+    "MenAltermixUp0000:MN_U0007+MN_U0008+MN_U0009+MN_U0010+MN_U0011+MN_U0012",
+    "words:weapon-a-modifiers",
+    "words:weapon-b-modifiers",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Result"
+parts = [
+    "MenAltermixUp0000:NN_U0008",
+    "MenAltermixUp0000:cir+cir1",
+    "MenAltermixUp0000:light+light1+light2+light3",
+    "MenAltermixUp0000:NN_U0001",
+    "MenAltermixUp0000:NN_U0002",
+    "PtcCmnMenuAlterMix",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenAltermixBt0000:NN_B0002",
+    "MenAltermixBt0000:NN_B0003",
+    "MenAltermixUp0000:NN_U0000",
+    "MenAltermixUp0000:NN_U01",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenAltermixBt0000:NN_B0002"
@@ -4457,6 +5362,66 @@ size = [
 [[screens]]
 screen = "Armory — Powers"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenEquipBt0204",
+    "MenEquipBt0212",
+    "MenEquipBt0205",
+    "MenEquipBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenEquipBt0203",
+    "MenEquipBt0211",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Power card"
+parts = [
+    "MenEquipUp0210:NN_U0000",
+    "MenEquipUp0210:ML_B0000",
+    "MenEquipUp0210:Wbase",
+    "words:power-name",
+    "words:power-level",
+    "words:power-uses",
+    "words:power-description",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Power set"
+parts = [
+    "MenEquipUp0202",
+    "MenEquipUp0210:NN_U0000@power-grid",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Rotate hint"
+parts = [
+    "MenEquipUp0211",
+    "words:rotate-hint",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenEquipUp0200",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenEquipBt0204"
 role = "Control"
@@ -5122,6 +6087,65 @@ size = [
 [[screens]]
 screen = "Armory — Weapons"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenEquipBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenEquipBt0123",
+    "MenEquipBt0121",
+    "MenEquipBt0120",
+    "MenEquipBt0122",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon"
+parts = [
+    "MenEquipUp0121:NN_U0000",
+    "MenEquipUp0121:NN_U0002",
+    "MenEquipUp0121:NN_U0001",
+    "MenEquipUp0500",
+    "words:weapon-name",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Stats card"
+parts = [
+    "MenEquipUp0121:NN_U0003+pPlane1",
+    "words:ranged-stars",
+    "words:melee-stars",
+    "words:weapon-value",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Description card"
+parts = [
+    "MenEquipUp0121:NN_U0005+NN_U0007",
+    "words:modifiers",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenEquipUp0100",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenEquipBt0123"
 role = "Control"
@@ -5642,6 +6666,67 @@ size = [
 
 [[screens]]
 screen = "Armory — Categories"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenEquipBt0102",
+    "MenEquipBt0103",
+    "MenEquipBt0104",
+    "MenEquipBt0105",
+    "MenEquipBt0106",
+    "MenEquipBt0107",
+    "MenEquipBt0108",
+    "MenEquipBt0109",
+    "MenEquipBt0110",
+    "MenEquipBt0111",
+    "MenEquipBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Weapon"
+parts = [
+    "MenEquipUp0101:NN_U0002",
+    "MenEquipUp0101:NN_U0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Category card"
+parts = [
+    "MenEquipUp0101:NN_U0000",
+    "words:category-name",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Caption"
+parts = [
+    "MenEquipUp0100:nn_b0001",
+    "words:category-caption",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenEquipUp0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenEquipUp0100",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenEquipBt0102"
@@ -6415,6 +7500,62 @@ to = "MenEquipBt0111"
 [[screens]]
 screen = "Practice Range"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenTrymissionBt0002",
+    "MenTrymissionBt0003",
+    "MenTrymissionBt9999",
+    "MenTrymissionBt0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Land Battle picture"
+parts = [
+    "MenTrymissionUp0002",
+    "MenTrymissionUp0002:NN_U0022",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Air Battle picture"
+parts = [
+    "MenTrymissionUp0001",
+    "MenTrymissionUp0001:NN_U0004",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Gear picture"
+parts = [
+    "MenTrymissionUp0003",
+    "MenTrymissionUp0003:NN_U0022",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenTrymissionUp0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenTrymissionUp0000:NN_U0000",
+    "MenTrymissionUp0000:NN_U0001+NN_U0003",
+    "MenTrymissionUp0000:NN_U0002",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenTrymissionBt0002"
 role = "Control"
@@ -6494,6 +7635,74 @@ to = "MenTrymissionBt0003"
 screen = "Treasure Hunt"
 
 [[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenStockroomBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Cursor effect"
+parts = [
+    "MenStockroomBt0010",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "MenCmnWindowBt0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Reward"
+parts = [
+    "MenStockroomUp0014:NN_U0000",
+    "MenStockroomUp0014",
+    "words:reward-kind",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Description card"
+parts = [
+    "MenStockroomUp0002",
+    "words:description",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Power bar"
+parts = [
+    "MenStockroomUp0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenStockroomUp0001:NN_U0000",
+    "words:treasure-hunt-title",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenStockroomUp0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
 name = "Tile board"
 parts = [
     "MenStockroomBt0001",
@@ -6558,6 +7767,53 @@ order = [
     "MenCollectionTopBt0009",
     "MenCollectionTopBt0006",
 ]
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenCollectionTopBt0002",
+    "MenCollectionTopBt0003",
+    "MenCollectionTopBt0005",
+    "MenCollectionTopBt0006",
+    "MenCollectionTopBt0007",
+    "CmnBack0000",
+    "MenCollectionTopBt0009",
+    "MenCollectionTopBt0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenCollectionTopUp0001",
+    "MenCollectionTopUp0002",
+    "MenCollectionTopUp0003",
+    "MenCollectionTopUp0004",
+    "MenCollectionTopUp0007",
+    "MenCollectionTopUp0008",
+    "MenCollectionTopUp0009",
+    "MenCollectionTopUp0010",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenCollectionTopUp0005",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenCollectionTopUp0000:back_00",
+    "MenCollectionTopUp0000",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenCollectionTopBt0002"
@@ -6780,6 +8036,61 @@ to = "CmnBack0000"
 [[screens]]
 screen = "Idol Toss"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "back",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Counters"
+parts = [
+    "counters",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Launcher"
+parts = [
+    "launcher",
+    "fountain",
+    "egg-queue",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Idol"
+parts = [
+    "Dol*",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Back picture"
+parts = [
+    "MenColVisionUp0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenColVisionUp0000",
+    "MenColVisionUp0000:pPlane1",
+    "MenColVisionUp0000:NN_B0008",
+    "MenColVisionUp0000:NN_B0009",
+    "MenColVisionUp0000:polySurface1",
+    "MenColVisionUp0000:NN_B0007",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "counters"
 role = "Information"
@@ -6852,6 +8163,56 @@ scale = "Fit"
 
 [[screens]]
 screen = "Idols"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenColViewerBt9999",
+    "MenColViewerBt0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenColViewlistBt0000",
+    "MenColViewlistBt0003",
+    "MenCmnScbar",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Idol page"
+parts = [
+    "MenColViewerBt0000:sousa+sousa_base",
+    "MenColViewerBt0000:title+L_button+R_button",
+    "MenColViewerBt0000:bar+NN_B0002",
+    "MenColViewerBt0000",
+    "MenColViewerBt0000:pbase",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Idol"
+parts = [
+    "CircleShadow",
+    "Dol*",
+    "MenColViewerUp0000:texture",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenColViewerBt0000:bg",
+    "MenColViewerUp0000",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenColViewerBt0000:bg"
@@ -7074,9 +8435,54 @@ scale = "Fit"
 screen = "Chapter Results"
 
 [[screens.folders]]
-name = "Folder 1"
+name = "Buttons"
+parts = [
+    "MenOnlineRsltteBt0001:base+cursor",
+    "MenOnlineRsltteBt0014:base15+heart+fukuro",
+    "MenOnlineRsltteBt0014:base+cursor",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Dialog"
+parts = [
+    "MenCmnWindowBt0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Message card"
+parts = [
+    "MenOnlineRsltteBt0008:bace2+base2",
+    "MenOnlineRsltteBt0010:MN_B1010",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Bottom board"
+parts = [
+    "MenOnlineRsltteBt*",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOnlineRsltteBt0000:back+kazari+moyou",
+    "MenOnlineRsltteUp0001:bg_play+kazari",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Results card"
 parts = [
     "details-card",
+    "MenOnlineRsltteUp*",
     "MenOnlineRsltteUp0006:MN_U6001+nameBase",
     "MenOnlineRsltteUp0007:hanko+hanko2",
     "MenOnlineRsltteUp0005:NN_U5002",
@@ -7242,6 +8648,74 @@ order = [
     "MenColViewerBt9999",
     "MenColSdtstMusicBt0104",
 ]
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenColViewerBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenColSdtstMusicBt0103",
+    "MenColSdtstMusicBt0104",
+    "MenColSdtstMusicBt0105",
+    "MenCmnScbar",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Track card"
+parts = [
+    "MenColSdtstMusicUp0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Palutena"
+parts = [
+    "MenColSdtstMusicUp0001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenColSdtstMusicUp0002:mesh4+mesh5+mesh6",
+    "MenColSdtstMusicUp0002:mesh8",
+    "MenColSdtstMusicUp0002:mesh9",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Hint bar"
+parts = [
+    "MenColSdtstMusicUp0002:mesh7",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenColSdtstMusicBt0100",
+    "MenCollectionTopUp0000",
+    "MenCollectionTopUp0000:box",
+    "MenCollectionTopUp0000:Lkage",
+    "MenCollectionTopUp0000:Rkage",
+    "MenCollectionTopUp0000:Lkazari",
+    "MenCollectionTopUp0000:Rkazari",
+    "MenCollectionTopUp0000:onpu",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenColSdtstMusicBt0100"
@@ -7516,6 +8990,53 @@ scale = "Fit"
 [[screens]]
 screen = "Offering"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenColGifBt0004",
+    "CmnBack0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Scale"
+parts = [
+    "MenColGifBt0002",
+    "MenColGifBt0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Heart bar"
+parts = [
+    "MenColGifUp0002",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Palutena"
+parts = [
+    "BosPalu00",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenCmnBg0000",
+    "MenColGifUp0000",
+    "MenColGifUp0000:NN_U0001+NN_U0007",
+    "MenColGifUp0000:NN_U0004",
+    "MenColGifUp0000:cir+cir1",
+    "MenColGifUp0000:NN_U0005+NN_U0006",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenCmnBg0000"
 visible = false
@@ -7690,6 +9211,70 @@ scale = "Fit"
 
 [[screens]]
 screen = "Records"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "CmnBack0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "List"
+parts = [
+    "MenColRecordBt0000",
+    "MenColRecordBt0002",
+    "MenColRecordBt0003",
+    "MenColRecordBt0004",
+    "MenColRecordBt0005",
+    "MenColRecordBt0006",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Picture"
+parts = [
+    "MenCollectionTopUp0003",
+    "MenCollectionTopUp0004",
+    "MenCollectionTopUp0003:mesh1",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenCollectionTopUp0005",
+    "MenCollectionTopUp0005:mesh4",
+    "MenCollectionTopUp0005:mesh5",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Hint bar"
+parts = [
+    "MenCollectionTopUp0005:mesh3",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenColRecordBt0001",
+    "MenCollectionTopUp0000",
+    "MenCollectionTopUp0000:box",
+    "MenCollectionTopUp0000:Lkage",
+    "MenCollectionTopUp0000:Rkage",
+    "MenCollectionTopUp0000:Lkazari",
+    "MenCollectionTopUp0000:Rkazari",
+    "MenCollectionTopUp0000:onpu",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenColRecordBt0001"
@@ -8015,6 +9600,60 @@ scale = "Fit"
 [[screens]]
 screen = "I'm Finished!"
 
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenContinueBt0004",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Cauldron"
+parts = [
+    "MenContinueBt0001:KamaM+OyuN+pPlane1",
+    "PtcCmnMenuKamaMizu",
+    "MenContinueBt0001:kama_heart+heart_base+lostheart_base",
+    "MenContinueBt0001:base+exe+honki+honkido+Left+Right",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenContinueUp0001:yarare+yarare_base",
+    "MenContinueUp0001:yarare_base",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Score card"
+parts = [
+    "MenContinueUp0001",
+    "MenContinueUp0001:sen",
+    "MenContinueUp0001:heart+heartFukuro",
+    "MenContinueUp0001:takaraBox",
+    "words:score-label",
+    "words:score-number",
+    "words:hearts-label",
+    "words:hearts-number",
+    "words:loot-label",
+    "words:loot-number",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenContinueBt0005",
+    "MenContinueUp0000",
+]
+linked = false
+collapsed = true
+
 [[screens.layers]]
 key = "MenContinueBt0005"
 visible = false
@@ -8286,6 +9925,57 @@ size = [
 scale = "Fit"
 [[screens]]
 screen = "Birthday Entry"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenSelnameBt0003#3",
+    "MenSelnameBt0003#4",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Date picker"
+parts = [
+    "MenSelnameBt0003",
+    "MenSelnameBt0003#2",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "File card"
+parts = [
+    "MenSelFileUp0001",
+    "MenSelFileUp0001:NN_B0004",
+    "MenSelFileUp0002",
+    "words:name-label",
+    "words:player-name",
+    "words:birthday-label",
+    "words:birthday-month",
+    "words:birthday-slash",
+    "words:birthday-day",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenSelFileUp0001:NN_U0000",
+    "MenSelFileUp0001:NN_U0001",
+    "MenSelFileUp0001:NN_U0002",
+    "MenSelFileUp0001:NN_U0004+NN_U0010",
+    "MenSelFileUp0001:NN_U0009",
+    "MenSelFileUp0001:NN_U0007",
+    "MenSelFileUp0001:NN_U0003",
+    "MenSelFileUp0001:NN_U0005",
+    "MenSelFileUp0001:NN_U0006",
+    "MenSelFileUp0001:NN_U0007_1",
+]
+linked = false
+collapsed = true
 
 [[screens.layers]]
 key = "MenSelnameBt0003"
@@ -9283,3 +10973,112 @@ anchor = "bottom-centre"
 offset = [0.0, -2.0]
 size = [260.0, 18.0]
 scale = "Fit"
+
+[[screens]]
+screen = "Reticle/Camera"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionCtlTpenBt0001",
+    "MenOptionCtlTpenBt0002",
+    "MenOptionCtlTpenBt9999",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Button pictures"
+parts = [
+    "MenOptionCtlTpnUp0001",
+    "MenOptionCtlTpnUp0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Page title"
+parts = [
+    "MenOptionCtlTpnUp0000:PN_U0003",
+    "MenOptionCtlTpnUp0000:NN_U00058+NN_U00060+NN_U00059+NN_U0009",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenOptionCtlTpnUp0000:NN_U1000",
+    "MenOptionCtlTpnUp0000:NN_U0100",
+    "MenOptionCtlTpnUp0000:NN_U0005",
+    "MenOptionCtlTpnUp0000",
+]
+linked = false
+collapsed = true
+
+[[screens]]
+screen = "Subtitles"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "MenOptionOtherCaptionBt0001",
+    "MenOptionOtherCaptionBt0002",
+    "MenOptionOtherCaptionBt0003",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Subtitles picture"
+parts = [
+    "MenOptionOtherCaptionUp0001",
+]
+linked = false
+collapsed = true
+
+[[screens]]
+screen = "Power Portrait"
+
+[[screens.folders]]
+name = "Buttons"
+parts = [
+    "CmnBack0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Message"
+parts = [
+    "MenColPazBt0001:pPlane1",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Completion card"
+parts = [
+    "MenColPazBt0001:NN_B1000+comp",
+    "MenColPazBt0001:NN_B1001",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Portrait"
+parts = [
+    "MenColPazUp0000:NN_U1101",
+    "MenColPazUp0000:NN_U1102",
+    "MenColPazUp0000",
+]
+linked = false
+collapsed = true
+
+[[screens.folders]]
+name = "Background"
+parts = [
+    "MenCmnBg0000",
+]
+linked = false
+collapsed = true
