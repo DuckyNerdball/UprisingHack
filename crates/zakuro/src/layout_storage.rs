@@ -349,10 +349,18 @@ pub(crate) fn save_layout(
     let defaults = default_layout();
     let port = defaults.keyed_screens();
     let mut full = crate::layout_file::from_runtime(scripted, missing);
-    full.push(crate::layout_file::ruled_saved(&pause));
-    full.push(crate::layout_file::ruled_saved(&dialog));
-    full.push(crate::layout_file::ruled_saved(&loading));
-    full.push(crate::layout_file::ruled_saved(&cauldron));
+    for ruled in [
+        crate::layout_file::ruled_saved(&pause),
+        crate::layout_file::ruled_saved(&dialog),
+        crate::layout_file::ruled_saved(&loading),
+        crate::layout_file::ruled_saved(&cauldron),
+    ] {
+        // its folders are among the Scripted Menus'
+        match full.iter_mut().find(|saved| saved.screen == ruled.screen) {
+            Some(saved) => saved.layers = ruled.layers,
+            None => full.push(ruled),
+        }
+    }
     let rules = |screens| SavedLayout { screens, splits: Some(crate::layout_file::SPLITS_KNOWN), ..SavedLayout::default() };
     let saved = rules(crate::layout_file::diff(&full, &port));
     let path = layout_path(data_dir);

@@ -4371,8 +4371,10 @@ impl App {
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
-        // folders and undo follow the Scripted Menu being edited
-        self.menus.editor_screen = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref()).and_then(|mouse| mouse.editor_scripted_index());
+        // folders and undo follow the Screen being edited
+        let mouse = self.game.as_ref().and_then(|game| game.system.aim_mouse.as_ref());
+        self.menus.editor_screen = mouse.and_then(|mouse| mouse.editor_scripted_index());
+        self.menus.editor_ruled = mouse.and_then(|mouse| mouse.editor_ruled_screen()).and_then(layout_file::folder_screen);
         self.menus.editor_art = self.game.as_mut().filter(|_| editor_open).map_or(Vec::new(), |game| zakuro_core::aim_mouse::art_rects(&mut game.system));
         let edited = self.game.as_ref().filter(|_| editor_open).and_then(|game| game.system.aim_mouse.as_ref());
         let editor_enabled = self.options.menu_editor;
@@ -5008,22 +5010,37 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
-    /// Together's many pieces are grouped in the editor's list: each Layer is
-    /// in one folder, but for the few that stand alone.
+    /// every Screen's Layers are grouped in the editor's list: each is
+    /// in one folder, but for the hint, the leftover the pieces were cut from,
+    /// and Together's Back picture.
     #[test]
-    fn togethers_layers_are_in_folders() {
-        let screen = zakuro_core::aim_mouse::scripted_screen_named("Together").expect("Together");
+    fn every_menus_layers_are_in_folders() {
+        use zakuro_core::aim_mouse::{scripted_layer_keys, scripted_screen_named, scripted_screen_name, RuledLayers};
+        const ALONE: &[&str] = &["hint", "hint-strip", "MenDemoBt0000", "top-screen", "details-card", "MenOnlineTopUp0004"];
+        // folders from before the rest were sorted, whose Layers move together
+        const LINKED: &[&str] = &["Toggles", "Volume Sliders", "Tile board"];
         let (scripted, missing) = layout_file::to_runtime(&default_layout().screens);
-        assert!(missing.is_empty(), "a folder names a Layer the port does not have");
-        let folders: Vec<_> = scripted.folders.iter().filter(|folder| folder.screen == screen).collect();
-        assert!(folders.iter().all(|folder| !folder.linked), "each piece still moves alone");
-        let alone: Vec<_> = zakuro_core::aim_mouse::scripted_layer_keys(screen).into_iter().enumerate()
-            .filter(|&(part, _)| match folders.iter().filter(|folder| folder.parts.contains(&part)).count() {
-                0 => true,
-                count => { assert_eq!(count, 1, "one folder a Layer"); false }
-            })
-            .map(|(_, key)| key).collect();
-        assert_eq!(alone, ["hint", "top-screen", "MenOnlineTopUp0004"]);
+        assert!(missing.is_empty(), "a folder names a Layer the port does not have: {missing:?}");
+        fn ruled<T: RuledLayers>() -> (&'static str, Vec<String>) {
+            (T::SCREEN, T::LAYERS.iter().map(|&(key, _)| key.to_owned()).collect())
+        }
+        // Idol Toss is registered twice and saved once
+        let mut screens: Vec<(&str, Vec<String>)> = (0..).map_while(|screen| Some((screen, scripted_screen_name(screen)?)))
+            .filter(|&(screen, name)| scripted_screen_named(name) == Some(screen))
+            .map(|(screen, name)| (name, scripted_layer_keys(screen))).collect();
+        screens.extend([ruled::<PauseRules>(), ruled::<DialogRules>(), ruled::<LoadingRules>(), ruled::<CauldronRules>()]);
+        for (name, keys) in screens {
+            let screen = layout_file::folder_screen(name).expect("it keeps folders");
+            let folders: Vec<_> = scripted.folders.iter().filter(|folder| folder.screen == screen).collect();
+            for (at, folder) in folders.iter().enumerate() {
+                assert!(!folder.linked || LINKED.contains(&folder.name.as_str()), "{name}: {}'s pieces still move alone", folder.name);
+                assert!(!folders[..at].iter().any(|other| other.name == folder.name), "{name} has two folders named {}", folder.name);
+            }
+            for (part, key) in keys.into_iter().enumerate() {
+                let count = folders.iter().filter(|folder| folder.parts.contains(&part)).count();
+                assert!(count == 1 || (count == 0 && ALONE.contains(&key.as_str())), "{name}: {key} is in {count} folders");
+            }
+        }
     }
 
     /// the editor's layer folders come back with the layout they were saved in.
@@ -5031,11 +5048,13 @@ mod tests {
     fn layer_folders_are_saved_with_the_layout() {
         let dir = temp_data_dir("layout-folders");
         let mut scripted = port_scripted();
+        let pause = layout_file::folder_screen("Pause").expect("Pause keeps folders");
         let folders = vec![
             menus::EditorFolder { screen: 26, name: "Top".to_owned(), parts: vec![12, 15], linked: true, collapsed: false },
             menus::EditorFolder { screen: 14, name: "Folder 1".to_owned(), parts: vec![3], linked: false, collapsed: true },
+            menus::EditorFolder { screen: pause, name: "Rows".to_owned(), parts: vec![8, 9], linked: true, collapsed: false },
         ];
-        scripted.folders.retain(|folder| ![26, 14].contains(&folder.screen));
+        scripted.folders.retain(|folder| ![26, 14, pause].contains(&folder.screen));
         scripted.folders.extend(folders.iter().cloned());
         save_layout(&Some(dir.clone()), PauseRules::default(), port_dialog(), CauldronRules::default(), port_loading(), &scripted, &[])
             .expect("the layout with folders is written");
@@ -5043,6 +5062,21 @@ mod tests {
         for folder in folders {
             assert!(start.scripted.folders.contains(&folder), "the folder {folder:?} did not come back");
         }
+        let saved = load_layout(&Some(dir.clone())).expect("the layout is read");
+        assert_eq!(saved.screens.iter().filter(|saved| saved.screen == "Pause").count(), 1, "Pause's rules and folders are one entry");
+        std::fs::remove_dir_all(&dir).expect("the test's folder goes");
+    }
+
+    /// opening a folder and saving keeps the port's folders the port's.
+    #[test]
+    fn an_opened_folder_is_no_edit() {
+        let dir = temp_data_dir("layout-open-folder");
+        let mut scripted = port_scripted();
+        for folder in &mut scripted.folders { folder.collapsed = false; }
+        save_layout(&Some(dir.clone()), port_pause(), port_dialog(), layout_file::ruled_from(&default_layout().screens), port_loading(), &scripted, &[])
+            .expect("the layout is written");
+        let saved = load_layout(&Some(dir.clone())).expect("the layout is read");
+        assert!(saved.screens.is_empty(), "nothing was edited: {:?}", saved.screens);
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
@@ -5366,9 +5400,10 @@ mod tests {
         links.sort();
         old_links.sort();
         assert_eq!(links, old_links);
-        for folder in &old.folders { assert!(scripted.folders.contains(folder), "{folder:?}"); }
-        // Together's folders came later
-        assert_eq!(scripted.folders.iter().filter(|folder| folder.screen != together).count(), old.folders.len());
+        // the rest of the folders came later; what was together still is
+        for folder in &old.folders {
+            assert!(scripted.folders.iter().any(|now| now.screen == folder.screen && now.linked == folder.linked && folder.parts.iter().all(|part| now.parts.contains(part))), "{folder:?}");
+        }
         for name in &old.names {
             let name = menus::EditorName { part: shift(name.screen, name.part).expect("named layer"), ..name.clone() };
             assert!(scripted.names.contains(&name), "{name:?}");
