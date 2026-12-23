@@ -427,7 +427,12 @@ pub fn diff(full: &[SavedScreen], base: &[SavedScreen]) -> Vec<SavedScreen> {
             if !entry.is_empty() { edit.layers.push(entry); }
         }
         if now.order != was.order { edit.order = Some(now.order.clone().unwrap_or_default()); }
-        if now.folders.as_deref().unwrap_or(&[]) != was.folders.as_deref().unwrap_or(&[]) {
+        // a folder only opened or closed is no edit: the list still follows
+        // the port's
+        let unfolded = |saved: &SavedScreen| -> Vec<SavedFolder> {
+            saved.folders.iter().flatten().map(|folder| SavedFolder { collapsed: false, ..folder.clone() }).collect()
+        };
+        if unfolded(now) != unfolded(was) {
             edit.folders = Some(now.folders.clone().unwrap_or_default());
         }
         if now.safe_margin.unwrap_or(SAFE_MARGIN) != was.safe_margin.unwrap_or(SAFE_MARGIN) {

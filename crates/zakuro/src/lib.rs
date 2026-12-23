@@ -5067,6 +5067,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
+    /// opening a folder and saving keeps the port's folders the port's.
+    #[test]
+    fn an_opened_folder_is_no_edit() {
+        let dir = temp_data_dir("layout-open-folder");
+        let mut scripted = port_scripted();
+        for folder in &mut scripted.folders { folder.collapsed = false; }
+        save_layout(&Some(dir.clone()), port_pause(), port_dialog(), layout_file::ruled_from(&default_layout().screens), port_loading(), &scripted, &[])
+            .expect("the layout is written");
+        let saved = load_layout(&Some(dir.clone())).expect("the layout is read");
+        assert!(saved.screens.is_empty(), "nothing was edited: {:?}", saved.screens);
+        std::fs::remove_dir_all(&dir).expect("the test's folder goes");
+    }
+
     /// an index-keyed file, written before Pause rules were kept, is
     /// converted once: its edited Screen's moves by key, the rest the port's.
     #[test]
