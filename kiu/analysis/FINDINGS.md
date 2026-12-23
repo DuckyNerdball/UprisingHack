@@ -3805,6 +3805,9 @@ Run in kiutrace from a state on Together (screen 34) with the USA dump.
 - 3DS X shows and hides the stats, the same as a touch on `MenOnlineTopBt0004`
   (native box 146,0,174,32). Held for 90 frames it toggles once. The game does
   this itself: no address or patch is needed, only the Change View binding.
+- The button's words ("Show/Hide Stats") are one font string on the bottom
+  screen, not meshes, so a replay of the model draws a plate with only the prompt.
+  `WORD_CONTROLS` names it, and its text goes through the guard band with the plate.
 - The three labels and three numbers of the Stats card are font strings too, with
   their own Layers. In a layout saved before they were split off, or with only the
   card or bars edited, they had no edit and drew at the default place.

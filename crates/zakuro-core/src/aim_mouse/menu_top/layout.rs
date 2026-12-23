@@ -122,6 +122,13 @@ pub(super) fn armory_board(index: usize) -> bool {
     index < ScreenTransform::scripted_len() && matches!(ScreenTransform::scripted(index).layout, LayoutKind::Board { .. })
 }
 
+/// Whether a Control of a Group Screen has its label from the bottom text
+/// pass (`WORD_CONTROLS`).
+pub(super) fn word_control(index: usize, model: Option<&str>) -> bool {
+    index < ScreenTransform::scripted_len() && super::screen_transform::WORD_CONTROLS.iter()
+        .any(|&(screen, control)| screen == ScreenTransform::scripted(index).id && Some(control) == model)
+}
+
 /// Armory models drawn with a Control: its cursor and the markers or
 /// pieces over it. Replaying the whole Board for each Control exhausts the
 /// game's drawing buffer.

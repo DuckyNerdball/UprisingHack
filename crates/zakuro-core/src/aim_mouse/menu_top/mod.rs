@@ -1205,9 +1205,11 @@ fn part_cut(index: usize, model: Option<&str>) -> bool {
 /// Whether a cut Control is drawn past its box all the same: Armory Gear's
 /// Weapons card, which runs off the bottom screen on three sides, its round
 /// end and ornaments with it. On the top screen that edge showed as a slice.
-/// It is drawn through `CARD_BAND`, which its words can follow.
+/// It is drawn through `CARD_BAND`, which its words can follow, as is a
+/// Control labelled in words (`WORD_CONTROLS`), whose plate also goes past
+/// the bottom screen's edge.
 fn whole_card(index: usize, model: Option<&str>) -> bool {
-    armory_board(index) && model == Some("MenEquipBt0001")
+    armory_board(index) && model == Some("MenEquipBt0001") || word_control(index, model)
 }
 
 /// The bottom screen with half of it again on every side, about its middle.

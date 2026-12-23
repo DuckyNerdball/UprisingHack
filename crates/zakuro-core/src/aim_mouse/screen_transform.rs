@@ -1464,6 +1464,15 @@ const TOGETHER: &[(&str, [f32; 4])] = &[
     ("CmnBack0000", [3.0, 198.0, 48.0, 42.0]),
 ];
 
+/// Controls of a `LayoutKind::Group` Screen whose label is words of the
+/// bottom text pass, not a texture on their mesh. They are drawn whole, in
+/// a band the words follow (`whole_card`), and take only those anchored in
+/// their box.
+pub(super) const WORD_CONTROLS: &[(Screen, &str)] = &[
+    // "Show/Hide Stats"
+    (Screen::Together, "MenOnlineTopBt0004"),
+];
+
 pub(super) const SCRIPTED_UPDATES: [u32; 35] = [
     0x002A3EC4, 0x002A3FCC, 0x002A3F9C, 0x00224BA0, 0x001ECB4C, 0x00224C18, 0x001B4C74, 0x001ECBBC, 0x00224BD4,
     0x001ECBF4, 0x0016756C, 0x002A4070, 0x002ECCF4, 0x002A1FD8, 0x002B6DB8, 0x00238CBC, 0x001C9734, 0x00230B5C,
