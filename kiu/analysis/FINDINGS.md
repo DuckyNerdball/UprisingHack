@@ -3797,3 +3797,14 @@ each), Treasure Hunt's Palutena with the sky and frame (`MenStockroomUp0000`),
 both filled bonus slots of Fuse Weapons, and Treasure Hunt's reward name with
 its level (one string). `MenCollectionTopUp0004` on Records and Music Gallery drew
 nothing where probed, nor did `MenEquipUp0003` on Armory — Weapons with Back outlined.
+
+## Together's stats button and words (22 December)
+
+Run in kiutrace from a state on Together (screen 34) with the USA dump.
+
+- The three labels and three numbers of the Stats card are font strings too, with
+  their own Layers. In a layout saved before they were split off, or with only the
+  card or bars edited, they had no edit and drew at the default place.
+- At windows wider than 5:3 the default words are anchored to the window's span and
+  the card to its top left, so the numbers already drift from the card at 21:9
+  in the port's own layout.

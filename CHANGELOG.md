@@ -61,6 +61,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- On Together, the names and numbers of the Stats card stay on it when you moved, resized or hid the card in the Layout editor, instead of staying at the original place. (#161)
 - Options, Other and Volume show the top picture of every button again. Volume, Other and Back on Options, Subtitles, SpotPass and Back on Other, and Music Gallery and Back on Volume showed none. (#158)
 - The keyboard opens again at "Enter your name." when you make a new file, instead of leaving an empty bottom screen. Only nightly builds since 9 December had this bug. (#160)
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)

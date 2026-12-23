@@ -1259,6 +1259,11 @@ fn top_words(screen: usize) -> impl Iterator<Item = (&'static str, [f32; 4])> {
     screen_rows(super::screen_transform::TOP_WORDS, screen)
 }
 
+/// The art a word layer lies on, where it is another layer's (`WORD_BASES`).
+fn word_base(screen: usize, word: &str) -> Option<&'static str> {
+    screen_rows(super::screen_transform::WORD_BASES, screen).find(|(_, words)| words.contains(&word)).map(|(base, _)| base)
+}
+
 /// Whether a layer is one another was split into, not one others came from.
 fn split_piece(screen: usize, model: &'static str) -> bool {
     split_from(screen, Some(model)).is_some_and(|parent| parent != model)
@@ -1645,7 +1650,7 @@ mod tests;
 
 pub use editor::LayerTexture;
 pub use editor::layer_textures;
-pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
+pub use layout::{armory_rules, check_scripted_screen, scripted_layer_index, scripted_layer_key, scripted_layer_keys, scripted_layer_roles, scripted_layers_at, scripted_split_layers, scripted_word_bases, scripted_screen_name, scripted_screen_named, scripted_screens, seat_override};
 pub use replay::{current_menu, current_scripted_screen, scripted_layout_fallback};
 pub(super) use editor::label_addresses;
 pub(super) use input::{TARGETS, accept_hit, navigate, refresh_hover};

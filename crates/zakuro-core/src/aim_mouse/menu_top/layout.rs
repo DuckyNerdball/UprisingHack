@@ -350,6 +350,17 @@ pub fn scripted_split_layers(screen: usize) -> Vec<(String, String)> {
         .filter_map(|(piece, parent)| Some((key(piece)?, key(parent)?))).collect()
 }
 
+/// a Scripted Menu's word Layers that lie on another Layer's art
+/// (`WORD_BASES`): each one's key and that Layer's.
+pub fn scripted_word_bases(screen: usize) -> Vec<(String, String)> {
+    let parts = layout(screen, 400.0).1;
+    let keys = scripted_layer_keys(screen);
+    let key = |name: &str| parts.iter().position(|part| part.top && part.model == Some(name)).map(|at| keys[at].clone());
+    screen_rows(super::screen_transform::WORD_BASES, screen)
+        .flat_map(|(base, words)| words.iter().filter_map(move |&word| Some((word, base))))
+        .filter_map(|(word, base)| Some((key(word)?, key(base)?))).collect()
+}
+
 /// one Layer's key, Chapter Select's Rows (`row`, `row#2`, ...) included.
 pub fn scripted_layer_key(screen: usize, index: usize) -> Option<String> {
     let meta = screen_meta(screen)?;

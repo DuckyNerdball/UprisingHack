@@ -910,6 +910,18 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
     (Screen::BirthdayEntry, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
 ];
 
+/// Art and the word layers that lie on it, where moving the art without
+/// them leaves the words behind: they came from the leftover (`TOP_SPLITS`)
+/// and the art from another layer. A layout saved when only the art could
+/// be moved, or that moved only it, gives them its place, and a word first
+/// edited in the Layout editor takes its Anchor and Scale Mode. A row added
+/// later needs a new `SPLITS_KNOWN` too.
+pub(super) const WORD_BASES: &[(Screen, &str, &[&str])] = &[
+    (Screen::Together, "Stats bar 1", &["Stats label 1", "Stats number 1"]),
+    (Screen::Together, "Stats bar 2", &["Stats label 2", "Stats number 2"]),
+    (Screen::Together, "Stats bar 3", &["Stats label 3", "Stats number 3"]),
+];
+
 /// The leftover top layer, as `TOP_SPLITS` names it.
 pub(super) const LEFTOVER: &str = "";
 /// The hint's part, as a parent in `TOP_SPLITS`: words taken out of it.
