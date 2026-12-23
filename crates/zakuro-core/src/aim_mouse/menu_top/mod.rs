@@ -216,6 +216,8 @@ pub(super) struct MenuTop {
     draw_order: Vec<usize>,
     batch_next: usize,
     native: Vec<(u32, Vec<u8>)>,
+    /// where this frame has the Screen's sliding card (`SLIDING_CARDS`).
+    card_slide: Option<CardSlide>,
     clip: Option<(Placement, bool)>,
     scissor_back: Option<(u32, [u8; 16])>,
     pointer: Option<[f32; 2]>,
@@ -1251,9 +1253,48 @@ fn screen_rows<T: Copy>(rows: &'static [(super::Screen, &'static str, T)], scree
     rows.iter().filter(move |row| Some(row.0) == id).map(|&(_, name, row)| (name, row))
 }
 
-/// The native box a top layer shows of a mesh it shares, if it is cut.
+/// The native box a top layer shows of a mesh it shares, if it is cut, with
+/// its card at rest.
 fn top_cut(screen: usize, model: Option<&str>) -> Option<[f32; 4]> {
     screen_rows(super::screen_transform::TOP_CUTS, screen).find(|&(name, _)| Some(name) == model).map(|(_, cut)| cut)
+}
+
+/// Where a frame has a Screen's sliding card. It comes in over the native
+/// screen's edge, so its pieces and words are cut there while it moves:
+/// the edge is inside the window for a card laid out away from it.
+#[derive(Clone, Copy, Debug)]
+struct CardSlide {
+    model: &'static str,
+    /// how far from rest, in native pixels.
+    by: [f32; 2],
+}
+
+impl CardSlide {
+    fn of(system: &mut System, screen: usize, bottom: u32) -> Option<Self> {
+        let (card, rest) = screen_rows(super::screen_transform::SLIDING_CARDS, screen).next()?;
+        let lens = ListLens::at(system, bottom, TOP_CAMERA, [400.0, 240.0])?;
+        let (_, model, ..) = super::scene_models(system).into_iter().find(|(_, _, name, _)| name == card)?;
+        let [x, y, ..] = mesh_rect(system, model, &lens, false, |_| true)?;
+        log::debug!("{card} at {x}, {y}");
+        Some(Self { model: card, by: [x - rest[0], y - rest[1]] })
+    }
+
+    /// Whether it is on its way in or out, or put away.
+    fn moving(&self) -> bool {
+        self.by.iter().any(|by| by.abs() > 0.5)
+    }
+
+    /// A native box of the card at rest, where it is now: none past the
+    /// native screen's edge.
+    fn shift(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        if !self.moving() { return [x, y, width, height]; }
+        intersection([x + self.by[0], y + self.by[1], width, height], [0.0, 0.0, 400.0, 240.0]).unwrap_or_default()
+    }
+
+    /// Whether a top layer is a piece of the card.
+    fn owns(&self, screen: usize, label: Option<&str>) -> bool {
+        top_layers(screen).iter().any(|&(layer, owner, _)| Some(layer) == label && owner == self.model)
+    }
 }
 
 /// The Screen's word layers and where their anchors are (`TOP_WORDS`).

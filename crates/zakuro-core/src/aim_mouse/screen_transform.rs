@@ -910,6 +910,14 @@ pub(super) const TOP_WORDS: &[(Screen, &str, [f32; 4])] = &[
     (Screen::BirthdayEntry, "Birthday day", [152.0, 119.0, 33.0, 26.0]),
 ];
 
+/// Cards the game slides in and out: the model, and where the box of its
+/// shown meshes starts (native x, y) once it is at rest. The model's cuts
+/// (`TOP_CUTS`) and the Screen's words (`TOP_WORDS`) have their boxes there,
+/// and are looked for as far from them as the card has slid.
+pub(super) const SLIDING_CARDS: &[(Screen, &str, [f32; 2])] = &[
+    (Screen::Together, "MenOnlineTopUp9999", [5.19, 19.28]),
+];
+
 /// Art and the word layers that lie on it, where moving the art without
 /// them leaves the words behind: they came from the leftover (`TOP_SPLITS`)
 /// and the art from another layer. A layout saved when only the art could

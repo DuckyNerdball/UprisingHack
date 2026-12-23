@@ -433,6 +433,8 @@ pub(crate) fn begin(system: &mut System) -> bool {
         found.get()
     };
     system.aim_mouse.as_mut().unwrap().menu_top.idols_list = idols_list;
+    let card_slide = CardSlide::of(system, index, bottom);
+    system.aim_mouse.as_mut().unwrap().menu_top.card_slide = card_slide;
     let mut moved = Vec::new();
     place_scene(system, top, top, native, true, false, &mut moved);
     if system.aim_mouse.as_ref().unwrap().menu_top.file_select() {
@@ -700,7 +702,11 @@ pub(crate) fn scissor(system: &mut System) {
     // layers draw together.
     let cut = match drawing(system) {
         Some(Drawing::MenuTop(step)) => mouse.menu_top.part(step / 8).filter(|part| part.top && mouse.menu_top.batch_next <= step / 8 + 1)
-            .and_then(|part| top_cut(mouse.menu_top.active?.0, part.model)),
+            .and_then(|part| {
+                let (screen, ..) = mouse.menu_top.active?;
+                let cut = top_cut(screen, part.model)?;
+                Some(mouse.menu_top.card_slide.filter(|card| card.owns(screen, part.model)).map_or(cut, |card| card.shift(cut)))
+            }),
         _ => None,
     };
     // An isolated hub model can animate outside its nominal hit box.
@@ -890,7 +896,13 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
             if place == TOP_TEXT {
                 if let (Some((index, ..)), Some(part)) = (mouse.menu_top.active, mouse.menu_top.part(step / 8)) {
                     if part.top && word_layer(index, part.model) {
-                        let window = mouse.top_size().bounds();
+                        let mut window = mouse.top_size().bounds();
+                        // those of a card on its way in are cut where it is
+                        if !hint_word(index, part.model) && mouse.menu_top.card_slide.is_some_and(|card| card.moving()) {
+                            let last = mouse.menu_top.batch_next.max(step / 8 + 1);
+                            let shown = (step / 8..last).filter_map(|step| Some(mouse.menu_top.part(step)?.place.to_box([0.0, 0.0, 400.0, 240.0]))).reduce(union);
+                            window = shown.and_then(|shown| intersection(window, shown)).unwrap_or_default();
+                        }
                         mouse.menu_top.clip = Some((Placement { from: window, to: window }, true));
                     }
                 }
@@ -1102,7 +1114,8 @@ fn card_text(system: &System, replay: Option<Drawing>) -> bool {
 }
 
 /// what a replay does with a string about to be drawn, for word layers.
-enum TopWord {
+#[derive(Debug, PartialEq)]
+pub(super) enum TopWord {
     /// not a string of theirs, or not a replay of the top's words.
     Other,
     /// another replay's: a word layer's in the leftover's, or not one of
@@ -1116,7 +1129,7 @@ enum TopWord {
 /// (`TOP_WORDS`). Its anchor is a point of `TOP_BAND`, in shares of the
 /// screen; the replay's Placement is the first layer's, and each other
 /// layer's strings are moved from there to their own.
-fn top_word(system: &mut System, step: usize) -> TopWord {
+pub(super) fn top_word(system: &mut System, step: usize) -> TopWord {
     let Some(mouse) = system.aim_mouse.as_ref() else { return TopWord::Other };
     let Some((screen, ..)) = mouse.menu_top.active else { return TopWord::Other };
     let Some(part) = mouse.menu_top.part(step / 8).filter(|part| part.top) else { return TopWord::Other };
@@ -1124,6 +1137,7 @@ fn top_word(system: &mut System, step: usize) -> TopWord {
     let hint = is_hint(part) && screen_rows(super::screen_transform::TOP_SPLITS, screen).any(|(parent, _)| parent == super::screen_transform::HINT);
     if !words && !hint && !(leftover && (top_words(screen).next().is_some() || log::log_enabled!(log::Level::Debug))) { return TopWord::Other; }
     let native_words = hint || hint_word(screen, part.model);
+    let card = mouse.menu_top.card_slide.filter(|_| !native_words);
     let at = system.cpu.regs[0] + 0x2C;
     let anchor = [f32::from_bits(read_word(system, at)), f32::from_bits(read_word(system, at + 4))];
     // the hint and its words replay through the native projection, the
@@ -1131,7 +1145,11 @@ fn top_word(system: &mut System, step: usize) -> TopWord {
     let band = Placement { from: [0.0, 0.0, 400.0, 240.0], to: if native_words { [0.0, 0.0, 400.0, 240.0] } else { TOP_BAND } };
     let native = band.map_point(anchor);
     if leftover || hint { log::debug!("top string anchored at {native:?}{}", if hint { " in the hint" } else { "" }); }
-    let owner = top_words(screen).find(|&(_, area)| inside(native, area)).map(|(name, _)| name);
+    // a sliding card's words slide with it: their boxes have it at rest
+    let by = card.map_or([0.0; 2], |card| card.by);
+    let owner = top_words(screen).find(|&(_, area)| inside([native[0] - by[0], native[1] - by[1]], area)).map(|(name, _)| name);
+    // and are not in yet past the screen's edge, as its pieces are not
+    if owner.is_some() && card.is_some_and(|card| card.moving()) && !inside(native, [0.0, 0.0, 400.0, 240.0]) { return TopWord::Elsewhere; }
     if leftover || hint { return if owner.is_some() { TopWord::Elsewhere } else { TopWord::Other }; }
     let menu_top = &system.aim_mouse.as_ref().unwrap().menu_top;
     let last = menu_top.batch_next.max(step / 8 + 1);
