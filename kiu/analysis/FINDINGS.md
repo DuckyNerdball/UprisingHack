@@ -613,21 +613,27 @@ or a button. USA addresses; the 2D context is the top battle pass's r4.
 
 `hud_display::native_alpha` reads those values in the existing flush hook,
 so those need no hook of their own. The Powers, the Special Attack orb and the
-held item take the health bar's; the hearts box takes the score's. The
-illustrations, boss cards, pickup box, narration and Quit keep their own
-fades: they have no top HUD element beside them, and Quit must stay clickable.
+held item take the health bar's; the hearts box takes the score's. The boss
+card, effect and status and Quit keep their own fades: Quit must stay
+clickable.
 
-The top screen's portraits have boxes and levels of their own
-(`portrait_dim`), left and right apart. The hook at 0x00A3250C is past
+What else the port adds to the top screen has a box and a level each
+(`top_dim`): the left and right portraits, the illustration, the pickup's box
+and the narration's line. The hook at 0x00A3250C is past
 0x00A321A0's projections and before its loop over the regions: r5 is the
 number of boxes (0 when the game tests nobody), the boxes are at sp + 0x18
 (left, top, right, bottom in 400x240) and s16 is the time step. A portrait's
-box is its tile as the last top pass placed it, less the empty top quarter.
+box is its tile as the last top pass placed it, less the empty top quarter;
+the others' is the union of their visible sprites on the screen, over every
+flush of the call. A level starts whole when the last pass did not draw its
+element. Neither Together nor Dual Screen Mode's Upper subtitles are dimmed.
 The projection already covers a widened view; the game uses an object's half
 height as its half width, so on a wider screen the port narrows that. The
 levels are the port's, so no region is added to the game's list and a saved
 state holds nothing new. The portraits' flush takes its alpha from the
-vertices (selector 9), so the dimming multiplies their own fade.
+vertices (selector 9), so the dimming multiplies their own fade. So do the
+illustration (2), the pickup's box (2), icon (8) and words (5) and the
+narration's shadow and text (one flush, 5).
 
 A flush's alpha comes from its alpha selector (context +0xF0; stages in the
 table at 0x00CB19A4): 3 is texture times the constant colour at +0xE8, 4
@@ -639,7 +645,10 @@ flush send the constant.
 Checked with kiutrace: Chapter 1's Air Battle, flying up-left and up-right
 (natural fades); Chapter 8's Land Battle with the levels poked, and pausing
 there naturally. With mirroring off both screens match the previous build
-exactly, and so does the bottom screen with it on (Land Battle). A natural
+exactly, and so does the bottom screen with it on (Land Battle). Chapter 3's
+Air Battle (`debugwarp 2 0`, `invincible 1`) has the blue Hewdraw about 3,900
+refreshes in and Recovery Orbs from about 6,200; Pit flown behind each dims it
+and it comes back, as do Chapter 1's Upper subtitles. A natural
 overlap in a Land Battle, the held item and Together were not reproduced.
 
 ## Bottom-screen UI inventory (from your save states, PLAN phase 1)
