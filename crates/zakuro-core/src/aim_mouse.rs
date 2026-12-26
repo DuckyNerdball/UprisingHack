@@ -5240,6 +5240,7 @@ fn fade_mirrored(system: &mut System, index: usize) {
         return top_dim::dim_flush(system, element);
     }
     let Some(corner) = mirrored_corner(index, caller) else { return };
+    top_dim::note_beside(system, corner);
     let Some(context) = context(system) else { return };
     let alpha = hud_display::native_alpha(system, context, corner);
     fade_flush(system, alpha);

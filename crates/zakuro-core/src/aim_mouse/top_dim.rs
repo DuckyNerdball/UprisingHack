@@ -10,6 +10,13 @@
 //! keeps the game from testing keeps them from it too. The levels are the
 //! port's: nothing is added to the game's list of regions, which a saved
 //! state would keep.
+//!
+//! The boxes are the player's and the reticle's, whose own is over twice as
+//! wide as its ring, and the game's regions stay as big as the console's HUD
+//! where the port draws it smaller. So the reticle's box is cut to its ring
+//! and the health bar's and score's regions are tested here, as drawn, along
+//! with what is mirrored beside each: the game is then left boxes that are
+//! in just the regions found to have something behind them.
 use super::*;
 
 /// in 0x00A321A0, `ldr r6, [r4, #0x138]` before the loop over the regions:
@@ -23,6 +30,14 @@ const SPEED: f32 = 1.0 / 0.3;
 /// how much of a portrait's 256-pixel tile, from its top, is empty above the
 /// speaker
 const EMPTY_TOP: f32 = 64.0 / 256.0;
+
+/// how much of the tile, from the side toward the middle of the screen, is
+/// empty beside the speaker
+const EMPTY_SIDE: f32 = 0.3;
+
+/// the reticle's ring against the box the game gives it, the HUD (and the
+/// reticle) at full size: about 23 pixels in 57
+const RETICLE: f32 = 0.4;
 
 /// left, top, right and bottom, in the top screen's 400x240
 type Edges = [f32; 4];
@@ -47,11 +62,14 @@ pub(super) struct TopDim {
     levels: [f32; ELEMENTS],
     /// where the last top pass drew them, None for one it did not
     drawn: [Option<Edges>; ELEMENTS],
+    /// the same for what is mirrored beside the health bar and the score,
+    /// which has the game's level of its corner
+    beside: [Option<Edges>; 2],
 }
 
 impl Default for TopDim {
     fn default() -> Self {
-        TopDim { levels: [1.0; ELEMENTS], drawn: [None; ELEMENTS] }
+        TopDim { levels: [1.0; ELEMENTS], drawn: [None; ELEMENTS], beside: [None; 2] }
     }
 }
 
@@ -59,6 +77,7 @@ impl TopDim {
     /// a top pass starts: what it draws is noted again, and what the last
     /// one did not draw starts whole
     pub(super) fn start_pass(&mut self) {
+        self.beside = [None; 2];
         for (level, drawn) in self.levels.iter_mut().zip(&mut self.drawn) {
             if drawn.take().is_none() {
                 *level = 1.0;
@@ -76,19 +95,13 @@ impl TopDim {
     }
 
     fn covers(&mut self, element: Element, quad: &[u8]) {
-        let [left, mut top, right, bottom] = quad_bounds(quad);
+        let [mut left, mut top, mut right, bottom] = quad_bounds(quad);
         if matches!(element, Element::LeftPortrait | Element::RightPortrait) {
             top += (bottom - top) * EMPTY_TOP;
+            let side = (right - left) * EMPTY_SIDE;
+            if element == Element::LeftPortrait { right -= side } else { left += side }
         }
-        let [left, top, right, bottom] = [left.max(0.0), top.max(0.0), right.min(400.0), bottom.min(240.0)];
-        if !(left < right && top < bottom) {
-            return;
-        }
-        let drawn = &mut self.drawn[element as usize];
-        *drawn = Some(match *drawn {
-            Some(was) => [was[0].min(left), was[1].min(top), was[2].max(right), was[3].max(bottom)],
-            None => [left, top, right, bottom],
-        });
+        grow(&mut self.drawn[element as usize], [left, top, right, bottom]);
     }
 
     /// the alpha of an element, over its own
@@ -105,6 +118,36 @@ impl TopDim {
                 Some(element) if boxes.iter().any(|object| overlap(element, *object)) => (*level - step).max(0.0),
                 Some(_) => (*level + step).min(1.0),
             };
+        }
+    }
+}
+
+/// grows a box by what of another is on the screen
+fn grow(drawn: &mut Option<Edges>, [left, top, right, bottom]: Edges) {
+    let [left, top, right, bottom] = [left.max(0.0), top.max(0.0), right.min(400.0), bottom.min(240.0)];
+    if !(left < right && top < bottom) {
+        return;
+    }
+    *drawn = Some(match *drawn {
+        Some(was) => [was[0].min(left), was[1].min(top), was[2].max(right), was[3].max(bottom)],
+        None => [left, top, right, bottom],
+    });
+}
+
+/// notes where a flush mirrored beside the health bar or the score is about
+/// to draw, for the corner to fade with something behind it.
+pub(super) fn note_beside(system: &mut System, corner: hud_display::HudCorner) {
+    let Some((_, quads)) = flushed_quads(system) else { return };
+    let batch = system.cpu.regs[0];
+    // see fade_flush for where the alpha comes from
+    let constant_only = read_word(system, batch + ALPHA_SELECTOR) & 0x3F == 3;
+    if constant_only && read_word(system, batch + CONSTANT_COLOUR) >> 24 == 0 {
+        return;
+    }
+    let Some(aim_mouse) = &mut system.aim_mouse else { return };
+    for quad in quads.chunks_exact(0x60) {
+        if constant_only || quad.chunks_exact(0x18).any(|vertex| vertex[0xF] != 0) {
+            grow(&mut aim_mouse.top_dim.beside[corner as usize], quad_bounds(quad));
         }
     }
 }
@@ -151,6 +194,28 @@ fn fit_width([left, top, right, bottom]: Edges, narrower: f32) -> Edges {
     [middle - half, top, middle + half, bottom]
 }
 
+/// A box about its own middle, so much smaller.
+fn cut([left, top, right, bottom]: Edges, scale: f32) -> Edges {
+    let (x, y) = ((left + right) * 0.5, (top + bottom) * 0.5);
+    let (width, height) = ((right - left) * 0.5 * scale, (bottom - top) * 0.5 * scale);
+    [x - width, y - height, x + width, y + height]
+}
+
+/// the health bar's and the score's regions, by `HudCorner`: x, y, width
+/// and height at +0xC of each
+const REGIONS: [u32; 2] = [0x8AC + 0xC, 0x8FC + 0xC];
+
+/// One of the game's regions, and the same where `shrink_hud` draws what is
+/// in it: toward the corner of the screen it sits in, `scales` across and
+/// down.
+fn region_shown(system: &mut System, context: u32, corner: hud_display::HudCorner, scales: [f32; 2]) -> [Edges; 2] {
+    let at = context + REGIONS[corner as usize];
+    let [x, y, width, height] = [0, 4, 8, 12].map(|field| f32::from_bits(read_word(system, at + field)));
+    let anchor = if corner == hud_display::HudCorner::Score { 400.0 } else { 0.0 };
+    let across = |x: f32| anchor + (x - anchor) * scales[0];
+    [[x, y, x + width, y + height], [across(x), y * scales[1], across(x + width), (y + height) * scales[1]]]
+}
+
 pub(super) fn apply(system: &mut System, pc: u32) {
     if pc != BOXES || system.aim_mouse.is_none() {
         return;
@@ -162,12 +227,35 @@ pub(super) fn apply(system: &mut System, pc: u32) {
     for (index, edge) in boxes[..count].iter_mut().flatten().enumerate() {
         *edge = f32::from_bits(read_word(system, at + index as u32 * 4));
     }
+    let context = context(system);
     let Some(aim_mouse) = &mut system.aim_mouse else { return };
     // as widen_view has the lens
-    let narrower = aim_mouse.widen / aim_mouse.top_size().stretch();
-    let boxes = boxes.map(|edges| fit_width(edges, narrower));
-    aim_mouse.top_dim.advance(&boxes[..count], seconds);
-    log::trace!("top dim {:?} drawn {:?} behind {:?}", aim_mouse.top_dim.levels, aim_mouse.top_dim.drawn, &boxes[..count]);
+    let (widen, stretch, hud) = (aim_mouse.widen, aim_mouse.top_size().stretch(), aim_mouse.hud_scale);
+    let mut boxes = boxes.map(|edges| fit_width(edges, widen / stretch));
+    // the player's comes first, and is there whenever they are in view
+    if count == 2 {
+        boxes[1] = cut(boxes[1], RETICLE * hud);
+    }
+    let boxes = &boxes[..count];
+    aim_mouse.top_dim.advance(boxes, seconds);
+    let dim = aim_mouse.top_dim;
+    log::trace!("top dim {:?} drawn {:?} beside {:?} behind {boxes:?}", dim.levels, dim.drawn, dim.beside);
+
+    // the game's own two: it is left a box in each that has something behind
+    // what is drawn there, and none for the others
+    let Some(context) = context else { return };
+    let mut behind = 0;
+    for corner in [hud_display::HudCorner::Health, hud_display::HudCorner::Score] {
+        let [region, shown] = region_shown(system, context, corner, [hud / widen, hud / stretch]);
+        let beside = dim.beside[corner as usize];
+        if boxes.iter().any(|&object| overlap(shown, object) || beside.is_some_and(|beside| overlap(beside, object))) {
+            for (edge, value) in cut(region, 0.5).into_iter().enumerate() {
+                system.memory.write_bytes(at + behind * 0x10 + edge as u32 * 4, &value.to_bits().to_le_bytes());
+            }
+            behind += 1;
+        }
+    }
+    system.cpu.regs[5] = behind;
 }
 
 #[cfg(test)]
@@ -243,7 +331,7 @@ mod tests {
         // across as it is high, and dims where it meets the portrait
         for aspect in [5.0f32 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
             let widen = aspect * 0.6;
-            let edge = 128.0 / widen;
+            let edge = 128.0 * (1.0 - EMPTY_SIDE) / widen;
             let half = 20.0 / widen;
             for (middle, dims) in [(edge + half - 1.0, true), (edge + half + 1.0, false)] {
                 let object = fit_width([middle - 20.0, 200.0, middle + 20.0, 240.0], widen);
@@ -257,6 +345,61 @@ mod tests {
                 assert_eq!(dim.alpha(RightPortrait) < 1.0, dims, "aspect {aspect}, right");
             }
         }
+    }
+
+    /// the hook at 5:3, the game's regions as its constructor has them: the
+    /// boxes it is left, by count, and whether each region still has one
+    fn regions(hud_scale: f32, widen: f32, beside: [Option<Edges>; 2], boxes: &[Edges]) -> (u32, [bool; 2]) {
+        let mut system = battle();
+        let aim_mouse = system.aim_mouse.as_mut().unwrap();
+        (aim_mouse.hud_scale, aim_mouse.widen, aim_mouse.top_dim.beside) = (hud_scale, widen, beside);
+        aim_mouse.set_top_size((400.0 * widen).into());
+        let native = [[10.0f32, 6.0, 123.0, 24.0], [332.0, 0.0, 68.0, 40.0]];
+        for (at, region) in REGIONS.into_iter().zip(native) {
+            for (field, value) in region.into_iter().enumerate() { put(&mut system, CONTEXT + at + field as u32 * 4, value.to_bits()); }
+        }
+        let stack = CONTEXT + 0x2000;
+        for (index, edge) in boxes.iter().flatten().enumerate() { put(&mut system, stack + 0x18 + index as u32 * 4, edge.to_bits()); }
+        system.cpu.regs[13] = stack;
+        system.cpu.regs[5] = boxes.len() as u32;
+        system.cpu.vfp.regs[16] = DT.to_bits();
+        apply(&mut system, BOXES);
+        let count = system.cpu.regs[5];
+        let left: Vec<Edges> = (0..count).map(|index| [0, 4, 8, 12].map(|edge| f32::from_bits(read_word(&mut system, stack + 0x18 + index * 0x10 + edge)))).collect();
+        (count, native.map(|[x, y, width, height]| left.iter().any(|&object| overlap([x, y, x + width, y + height], object))))
+    }
+
+    /// the reticle's box as the game has it, 57 pixels, about a point
+    fn reticle(x: f32, y: f32) -> Edges {
+        [x - 28.5, y - 28.5, x + 28.5, y + 28.5]
+    }
+
+    #[test]
+    fn the_health_bar_and_score_fade_only_by_what_is_behind_them_as_drawn() {
+        const NONE: [Option<Edges>; 2] = [None; 2];
+        let at = |hud, widen, x, y| regions(hud, widen, NONE, &[MIDDLE, reticle(x, y)]).1;
+        assert_eq!(regions(0.7, 1.0, NONE, &[MIDDLE]), (0, [false; 2]));
+        assert_eq!(at(0.7, 1.0, 50.0, 15.0), [true, false]);
+        assert_eq!(at(0.7, 1.0, 380.0, 15.0), [false, true]);
+        // the ring clear of the bar, below and right of it, though the
+        // game's box of it is over the region
+        assert_eq!(at(0.7, 1.0, 50.0, 35.0), [false; 2]);
+        assert_eq!(at(0.7, 1.0, 110.0, 15.0), [false; 2]);
+        assert_eq!(at(1.0, 1.0, 110.0, 15.0), [true, false], "the bar at full size is there");
+        assert_eq!(at(1.0, 1.4, 110.0, 15.0), [false; 2], "and on a 21:9 screen is not");
+        assert_eq!(at(1.0, 1.4, 320.0, 15.0), [false; 2]);
+        // the player's own box counts as the game has it
+        assert_eq!(regions(0.7, 1.0, NONE, &[[60.0, 10.0, 100.0, 50.0]]).1, [true, false]);
+        // both at once, each by another
+        assert_eq!(regions(0.7, 1.0, NONE, &[[20.0, 0.0, 60.0, 40.0], reticle(380.0, 10.0)]), (2, [true; 2]));
+    }
+
+    #[test]
+    fn what_is_mirrored_in_a_corner_fades_it_too() {
+        let hearts = [None, Some([330.0, 28.0, 400.0, 62.0])];
+        assert_eq!(regions(0.7, 1.0, hearts, &[MIDDLE, reticle(360.0, 50.0)]).1, [false, true]);
+        assert_eq!(regions(0.7, 1.0, hearts, &[MIDDLE, reticle(360.0, 80.0)]).1, [false; 2]);
+        assert_eq!(regions(0.7, 1.0, [None; 2], &[MIDDLE, reticle(360.0, 50.0)]).1, [false; 2]);
     }
 
     /// The hook's registers and stack, and a portrait's own fade.
