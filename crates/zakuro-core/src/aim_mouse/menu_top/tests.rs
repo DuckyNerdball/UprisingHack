@@ -1887,3 +1887,35 @@
         }
         assert!(checked > 26, "every Scripted Menu with a Control was checked, {checked} hits");
     }
+
+    #[test]
+    fn remembered_layers_draw_what_the_tables_say() {
+        let mut checked = 0;
+        // twice, so each answer is given both found and remembered
+        for _ in 0..2 {
+            for screen in 0..ScreenTransform::scripted_len() {
+                let layers = top_layers(screen);
+                let mut models: Vec<String> = layers.iter().map(|(_, owner, _)| owner.strip_suffix('*').map_or(owner.to_string(), |prefix| format!("{prefix}00"))).collect();
+                models.push("no such model".to_owned());
+                let mut nodes: Vec<&str> = layers.iter().flat_map(|(_, _, nodes)| nodes.iter().copied()).collect();
+                nodes.push("no such node");
+                models.sort();
+                models.dedup();
+                nodes.sort();
+                nodes.dedup();
+                for model in &models {
+                    for node in &nodes {
+                        for &(label, ..) in layers {
+                            assert_eq!(any_layer_draws(screen, &[label], model, node), layer_draws(screen, label, model, node),
+                                "screen {screen}, layer {label}, {model} {node}");
+                            checked += 1;
+                        }
+                        let labels: Vec<&str> = layers.iter().map(|&(label, ..)| label).collect();
+                        assert_eq!(any_layer_draws(screen, &labels, model, node), labels.iter().any(|label| layer_draws(screen, label, model, node)));
+                        assert!(!any_layer_draws(screen, &["no such layer"], model, node));
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "every Screen's layers were checked, {checked} answers");
+    }

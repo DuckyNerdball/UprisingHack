@@ -603,3 +603,43 @@ added about 14 ms at both 1× and 6×.
   9.29 vs 7.47 ms). Captures are identical on File Select, Solo Hub (heart
   count), Arms Altar, Gear, Idol Toss, Chapter Select, the chapter intro and
   the Fiend's Cauldron.
+
+## Where menu replay time goes, 26 December 2026
+
+Patrick's Linux PC (RX 6600), `kiutrace` at 2x, 120-frame blocks, three each way,
+steady to about 4%. "On" is Single-Screen Mode's menus, "off" is `menutop 0`.
+The counts are for one drawn picture, two refreshes.
+
+| Screen | off ms/refresh | on ms/refresh | scene passes off, on | meshes off, on |
+| --- | --- | --- | --- | --- |
+| File Select | 1.42 | 2.32 | 2, 10 | 46, 64 |
+| Main Menu | 0.98 | 1.35 | 2, 18 | 34, 49 |
+| Solo Hub | 3.28 | 3.59 | 2, 13 | 61, 82 |
+| Chapter Select | 1.28 | 1.92 | 2, 16 | 130, 185 |
+| Together | 1.94 | 2.23 | 2, 15 | 96, 105 |
+| Armory | 1.59 | 2.10 | 2, 13 | 109, 157 |
+
+- All of it fits a 16.7 ms refresh many times over here. The 19 November laptop
+  is where it matters, and it has not been measured again.
+- **The largest single cost is ours, not the game's**, on Together: starting the
+  next replay (`FINISHED`, 0x0072A0B4) took 0.70 of its 0.94 ms of extra CPU time a
+  refresh. `layer_draws` was most of that: it searches the Screen's layer tables by
+  string for every label, node and replay, about 2,900 times a refresh. The
+  answer never changes. `any_layer_draws` now finds it once for each node and
+  remembers it. In the trial of that, the stop took 0.29 ms (Main Menu 0.13 to
+  0.07; the other four did not change).
+- **Bottom replays are cheap to run.** A prototype drew all of a hub's Controls in
+  one scene pass, submitting its queue in slices (`FINDINGS.md`, "How the game
+  builds and draws a Scripted Menu"). Bottom passes went from 9 to 2 (Main Menu)
+  and 8 to 2 (Solo Hub), and GPU command lists from 28 to 14 and 26 to 14 a refresh,
+  but frame time did not improve: 1.90 to 1.85 ms and 3.48 to 3.60 ms, within noise.
+  Its gain is room in the command buffers, which overflowed before.
+- The top replays are most of the rest. Slicing them the same way needs new
+  stops in 0x00727C24, so a recompile, and has not been tried.
+- With both prototypes on, 12 captures (two for each Screen) were identical to
+  the build without them.
+- `any_layer_draws` as built, against `main`: 68 captures identical, both
+  screens at two moments on 17 Screens (File Select, Chapter Select, Main Menu,
+  Profile Yes/No, Solo Hub, Arms Altar, Gear, Redeem Hearts, Convert to Hearts,
+  Fuse Weapons, Powers, Categories, Weapons, Treasure Hunt, Records, Birthday
+  Entry, Together). The rest were not drawn; the unit test checks every Screen's tables.
