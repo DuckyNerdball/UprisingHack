@@ -596,9 +596,10 @@ or a button. USA addresses; the 2D context is the top battle pass's r4.
   3.3333 a second. The context's constructor (0x0060E234) sets both levels
   to 1.
 - 0x00A321A0 (from 0x00B6FB88, s0 the game time step, so slow motion slows
-  it) projects the player's position, a box 4 units each way, and that of a
-  second object found through the player's component at +0x1EC, taken to be
-  the current target. While either box overlaps a region its level falls to
+  it) projects the player's position, a box 4 units each way, and that of the
+  reticle, found through the player's component at +0x1EC: with Stick Aim
+  sweeping the screen its box stays on the ring, 57 pixels wide (up to 100
+  seen) around a ring of about 23, or 14 with the HUD at 0.7. While either box overlaps a region its level falls to
   0, else it rises to 1: 0.3 seconds each way. It writes at 0x00A32614.
   Versus play is left out.
 - The health draw (0x009F438C) uses the level at context +0x8C8 and the
@@ -617,13 +618,22 @@ held item take the health bar's; the hearts box takes the score's. The boss
 card, effect and status and Quit keep their own fades: Quit must stay
 clickable.
 
+The regions stay as big as the console's HUD where the port draws it smaller
+(0.7 by default, and narrower on a wide window), so `top_dim::apply` tests
+them itself: each as `shrink_hud` draws what is in it, with what is mirrored
+beside it (`beside`), against the player's box and the reticle's cut to its
+ring. It then leaves the game's loop, in the stack boxes and r5, one box in
+the middle of each region that has something behind it. The regions
+themselves are not written, as a saved state keeps them.
+
 What else the port adds to the top screen has a box and a level each
 (`top_dim`): the left and right portraits, the illustration, the pickup's box
 and the narration's line. The hook at 0x00A3250C is past
 0x00A321A0's projections and before its loop over the regions: r5 is the
 number of boxes (0 when the game tests nobody), the boxes are at sp + 0x18
 (left, top, right, bottom in 400x240) and s16 is the time step. A portrait's
-box is its tile as the last top pass placed it, less the empty top quarter;
+box is its tile as the last top pass placed it, less the empty top quarter
+and the 0.3 of its width toward the middle of the screen;
 the others' is the union of their visible sprites on the screen, over every
 flush of the call. A level starts whole when the last pass did not draw its
 element. Neither Together nor Dual Screen Mode's Upper subtitles are dimmed.
