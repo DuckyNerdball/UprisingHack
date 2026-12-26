@@ -52,16 +52,8 @@ struct Fit {
     baseline: u8,
 }
 
-/// the host's fonts
-#[cfg(not(any(target_os = "android", feature = "bundled-font")))]
-const HOST_FIT: Fit = Fit { em: 22.0, baseline: 20 };
-/// the bundled font, whose descenders and accented capitals reach further, and the host's font next to it
-#[cfg(any(target_os = "android", feature = "bundled-font", test))]
-const BUNDLED_FIT: Fit = Fit { em: 20.0, baseline: 19 };
-#[cfg(any(target_os = "android", feature = "bundled-font"))]
-const FIT: Fit = BUNDLED_FIT;
-#[cfg(not(any(target_os = "android", feature = "bundled-font")))]
-const FIT: Fit = HOST_FIT;
+/// small enough that descenders and accented capitals stay in the cell, in the bundled font and the hosts' alike
+const FIT: Fit = Fit { em: 20.0, baseline: 19 };
 
 /// one char, its image in its cell and how wide it is
 #[derive(Clone)]
@@ -95,15 +87,25 @@ pub fn build(base: u32, prompts: &Prompts) -> Vec<u8> {
 /// draws the stand-in, mapped at base and paddr, over again for prompts,
 /// in place, so the button symbols a title shows change while it runs. a
 /// dumped font, or a stand-in laid out otherwise, as an older save state's
-/// may be, stays as it is: a title keeps pointers into its sections.
+/// may be, stays as it is: a title keeps pointers into its sections. one
+/// drawn at another size has its sections in the same places, so it's redrawn.
 pub fn redraw(memory: &mut crate::memory::Memory, base: u32, paddr: u32, prompts: &Prompts) -> Option<Vec<u8>> {
     let data = build(base, prompts);
     // the headers, the sections' places and sizes, end before the sheets
     let mut headers = [0u8; 0x100];
-    if !memory.read_physical(paddr, &mut headers) || headers[..] != data[..headers.len()] {
+    if !memory.read_physical(paddr, &mut headers) || !same_layout(&headers, &data) {
         return None;
     }
     memory.write_physical(paddr, &data).then_some(data)
+}
+
+/// whether two blocks' headers differ in nothing but how big the glyphs are in their cells
+fn same_layout(headers: &[u8], other: &[u8]) -> bool {
+    const FINF: usize = (FONT_OFFSET + CFNT_SIZE) as usize;
+    const TGLP: usize = FINF + FINF_SIZE as usize;
+    // the default advance and the ascent, then the baseline and the widest advance
+    const SIZES: [usize; 4] = [FINF + 14, FINF + 30, TGLP + 10, TGLP + 11];
+    headers.iter().zip(other).enumerate().all(|(at, (a, b))| a == b || SIZES.contains(&at))
 }
 
 /// Host copies of the stand-in's sheets use the guest's existing cell grid,
@@ -853,13 +855,47 @@ mod tests {
     fn the_bundled_font_fits_the_cells() {
         use ab_glyph::Font;
         let font = ab_glyph::FontRef::try_from_slice(BUNDLED.1).expect("the bundled font parses");
-        let per_unit = BUNDLED_FIT.em / font.units_per_em().unwrap();
-        let baseline = f32::from(BUNDLED_FIT.baseline);
+        let per_unit = FIT.em / font.units_per_em().unwrap();
+        let baseline = f32::from(FIT.baseline);
         for character in ('!'..='~').chain("ÀÁÂÃÄÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜßàáâãäçèéêëìíîïñòóôõöùúûü¿¡".chars()) {
             let outline = font.outline(font.glyph_id(character)).expect("an outline").bounds;
             let (top, bottom) = (baseline - outline.min.y.max(outline.max.y) * per_unit, baseline - outline.min.y.min(outline.max.y) * per_unit);
             assert!(top > -0.75 && bottom < f32::from(CELL_HEIGHT) + 0.25, "{character}: rows {top} to {bottom}");
         }
+    }
+
+    /// the host's font keeps its descenders too, less a sliver of a pixel.
+    #[test]
+    fn the_host_fonts_descenders_fit_the_cells() {
+        use ab_glyph::Font;
+        let Some(font) = host_font() else {
+            eprintln!("no font for Japanese on this host");
+            return;
+        };
+        let per_unit = FIT.em / font.units_per_em().unwrap();
+        for character in "gjpqy".chars() {
+            let outline = font.outline(font.glyph_id(character)).expect("an outline").bounds;
+            let bottom = f32::from(FIT.baseline) - outline.min.y.min(outline.max.y) * per_unit;
+            assert!(bottom < f32::from(CELL_HEIGHT) + 0.5, "{character}: down to row {bottom}");
+        }
+    }
+
+    /// a state saved when the glyphs were another size still gets the font
+    /// redrawn, one whose sections are elsewhere doesn't.
+    #[test]
+    fn a_font_of_another_size_has_the_same_layout() {
+        let Some((_, data)) = host_font_files().first() else {
+            eprintln!("no font for Japanese on this host");
+            return;
+        };
+        let symbols = symbols(&Prompts::default(), None);
+        let block = |fit| write(BASE, &rasterize(data, fit).expect("the host font has Japanese"), &symbols);
+        let (old, new) = (block(Fit { em: 22.0, baseline: 20 }), block(FIT));
+        assert_eq!(old.len(), new.len());
+        assert_ne!(old[..0x100], new[..0x100]);
+        assert!(same_layout(&old[..0x100], &new));
+        let moved = write(BASE + 0x1000, &rasterize(data, FIT).unwrap(), &symbols);
+        assert!(!same_layout(&moved[..0x100], &new));
     }
 
     /// Android's stand-in: the bundled font's letters, the host's for the
@@ -868,7 +904,7 @@ mod tests {
     fn the_host_font_fills_in_what_the_bundled_one_lacks() {
         use ab_glyph::Font;
         let bundled = ab_glyph::FontRef::try_from_slice(BUNDLED.1).expect("the bundled font parses");
-        let own = rasterize(BUNDLED.1, BUNDLED_FIT).expect("the bundled font has Japanese");
+        let own = rasterize(BUNDLED.1, FIT).expect("the bundled font has Japanese");
         for glyph in own.glyphs.iter().filter(|glyph| glyph.code < 0x180) {
             let blank = glyph.alpha.iter().all(|&alpha| alpha == 0);
             assert!(!blank || matches!(glyph.code, 0x20 | 0xA0 | 0xAD), "U+{:04X} is blank", glyph.code);
@@ -879,7 +915,7 @@ mod tests {
         };
         let host = ab_glyph::FontRef::try_from_slice_and_index(data, 0).expect("the host font parses");
         let count = own.glyphs.len();
-        let face = fill(own, rasterize(data, BUNDLED_FIT).expect("the host font has Japanese"));
+        let face = fill(own, rasterize(data, FIT).expect("the host font has Japanese"));
         assert!(face.glyphs.len() > count);
         assert!(face.glyphs.windows(2).all(|pair| pair[0].code < pair[1].code), "sorted, one glyph a character");
         let font = write(BASE, &face, &symbols(&Prompts::default(), Some(bundled.clone())));
@@ -890,8 +926,8 @@ mod tests {
         let mut native = vec![0; SHEET_SIZE as usize];
         draw_glyph(&mut native, 0, kanji);
         let glyphs = [(kanji.code, Some(kanji))];
-        let both = outline_sheet(&[bundled, host.clone()], BUNDLED_FIT, &glyphs, &native);
-        assert!(both == outline_sheet(&[host], BUNDLED_FIT, &glyphs, &native), "the host's outline, not the bundled font's box");
+        let both = outline_sheet(&[bundled, host.clone()], FIT, &glyphs, &native);
+        assert!(both == outline_sheet(&[host], FIT, &glyphs, &native), "the host's outline, not the bundled font's box");
     }
 
     #[test]
