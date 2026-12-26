@@ -1247,6 +1247,26 @@ fn layer_draws(screen: usize, label: &str, model: &str, node: &str) -> bool {
         .any(|(_, pieces)| pieces.iter().any(|&piece| lists(piece) && top_cut(screen, Some(piece)).is_none()))
 }
 
+/// `layer_draws` for any of these layers. A replay asks it of every node the
+/// scene has, and the answer comes from the layout tables alone, which never
+/// change: so the layers that draw a node are found once and remembered.
+fn any_layer_draws(screen: usize, labels: &[&str], model: &str, node: &str) -> bool {
+    use std::collections::HashMap;
+    type Nodes = HashMap<String, Vec<&'static str>>;
+    thread_local!(static DRAWN_BY: std::cell::RefCell<HashMap<usize, HashMap<String, Nodes>>> = std::cell::RefCell::default());
+    DRAWN_BY.with_borrow_mut(|screens| {
+        let known = screens.get(&screen).and_then(|models| models.get(model)?.get(node));
+        if let Some(layers) = known { return labels.iter().any(|label| layers.contains(label)); }
+        let mut layers: Vec<&'static str> = Vec::new();
+        for &(layer, ..) in top_layers(screen) {
+            if !layers.contains(&layer) && layer_draws(screen, layer, model, node) { layers.push(layer); }
+        }
+        let drawn = labels.iter().any(|label| layers.contains(label));
+        screens.entry(screen).or_default().entry(model.to_owned()).or_default().insert(node.to_owned(), layers);
+        drawn
+    })
+}
+
 /// The rows `rows` has for a Screen, by name.
 fn screen_rows<T: Copy>(rows: &'static [(super::Screen, &'static str, T)], screen: usize) -> impl Iterator<Item = (&'static str, T)> {
     let id = (screen < ScreenTransform::scripted_len()).then(|| ScreenTransform::scripted(screen).id);

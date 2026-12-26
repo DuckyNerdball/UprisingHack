@@ -3846,3 +3846,59 @@ Run in kiutrace from a state on Together (screen 34) with the USA dump.
   Hearts, Categories, Weapons, Powers, Treasure Hunt and Profile Yes/No. It
   shows only in a layout that has their words away from the leftover layer.
   Measured by leaving and entering each; I'm Finished! was not.
+
+## How the game builds and draws a Scripted Menu (26 December)
+
+Read from `code.bin` and all 65 `us/menu/NNN.zrc` archives, and checked in
+Solo Hub, Main Menu, File Select and Chapter Select. USA addresses. Costs and
+the prototype are in `PERFORMANCE.md` ("Where menu replay time goes").
+
+- **A menu is data.** `json.arc`'s `menuParams_` lists its bodies (892 over the
+  65 archives). Body 0 is the controller (`menuManage`: `selectIconParams_`,
+  `upperBgBodyParams_`, the words); each later one is a list of components, by
+  a hashed `@class`. Common ones: `09065AF3` names the body (`bodyName_`),
+  `5D261993` holds its animation sequences (`funcs_`), `97FF2127` picks the
+  sequence for outlined, not outlined, entering and leaving, `37E9177F` is a
+  plain picture and `EB6505D8` a top picture that follows a Control. Few
+  menus need code of their own past the controller.
+- **Building.** The menu's factory calls 0x00A3B9AC(holder, MENUID): 0x00A377A4
+  makes the 0x848-byte body, then 0x00A36260 walks 46 fixed slots, 0..22 for the
+  bottom screen and 23..45 for the top. For each it takes the slot's model
+  (0x002E22B0) and the next body record (0x002D8CB8), makes the object
+  (0x002EC69C), and puts its model in a layer (0x00489B5C). Then come the two
+  cameras, the words and the sounds. Everything is made once, at entry.
+- **Layers.** A body's layer is 0xF (bottom) or 0xB (top) plus its record's
+  `drawLayerOffset_` (+0xC8, 0 to 3), kept at object+0x58. **The outlined
+  Control's model is moved to layer 0x12**, in front of the others, and back
+  when the Outline leaves it: Solo Hub `Bt0002` → `Bt0003` → `Bt0005`, Main
+  Menu `Bt0001` → `Bt0004` with the Control Pad. Also seen on Arms
+  Altar, Armory Gear, Together and Birthday Entry. Lists, File Select and
+  Chapter Select leave it empty, and a Dialog's box sits there too
+  (`MenCmnWindowBt0000` on Fuse Weapons and Powers), so it names the outlined
+  Control only on Screens made of separate buttons.
+- **Drawing a layer** (bottom 0x007C8ECC, top 0x00727C24) is two steps. 0x00BA67A4
+  goes through the layer's models, works out each one's view matrix, and
+  queues its shown meshes (0x00BA6484); the queue is sorted; then 0x009115AC submits
+  it (0x00910E3C a mesh). The queue is at renderer+0x34: start +0xC, end
+  +0x10, 16 bytes an entry, the mesh at +8 and its model at +0xC. The layer's
+  words (0x00718120) follow its meshes, before the next layer.
+- **The projection is separate from both.** 0x008DEC14 uploads the native
+  camera's view (+0x148) and projection (+0x1A8, 4x4), and nothing in the queue depends
+  on them. So one queue can be submitted in slices, each with its own
+  Placement. On the bottom, 0x007C90D4 uploads the camera again, 0x007C90F8 (the queue
+  ready) and 0x007C912C (submitted) are already stops, and r8 is the renderer
+  and r11 the camera's holder at all three.
+- The menus' cameras are perspective, so a Placement belongs in the projection:
+  moving a model's world matrix would also turn it.
+- `scissor_` in a body's record (+0xCC..+0xDC) cuts that body's words only
+  (0x00A359C0), never its meshes. The scrolling lists use it.
+- **Every menu, from the code.** 0x00A3B9AC has 57 callers, one for each MENUID:
+  0 to 58 without 7 and 35. All but 6, 9, 49 and 52 have a file of their own.
+- **Files load one menu ahead.** 0x0070BD50 loads `menu/%03d.zrc` for MENUID x 10
+  plus a variant digit. About 14 frames after a menu opens it fetches the next
+  likely one: Main Menu fetches Solo Hub's, which fetches Chapter Select's.
+- Trial, opening a menu without a save: changing the MENUID in r1 at both the
+  loader and 0x00A3B9AC, on the way from Main Menu to Solo Hub. Main Menu (4)
+  opened in Solo Hub's place. The other ten tried (1, 10, 11, 14, 16, 17, 19, 21,
+  22, 38) loaded their file, then read a bad pointer and showed no models. Most
+  likely their controllers need what their own way in sets up, which was not traced.
