@@ -116,3 +116,22 @@ Separate boss runs with `KIU_HOST_TIMING=1` gave the following CPU wall millisec
 | On | 1.449 | 1.091 | 1.905 | 2.081 | 1.384 |
 
 The largest increases are interpretation and hook processing. CPU time in GPU command submission fell in this pair. The next diagnostic should count interpreted instructions and hook invocations per frame without per-step clock reads. Compare preview off and on at matched scene markers. Check the frequency of fallback to interpretation before changing probe coverage.
+
+## Compiled preview hooks, redundant-top skip, and batched texture uploads — December 27
+
+1. **In-place compiled hooks**: Pinned the 32 USA preview sites into `PinnedHooks` and `stamp()` (`crates/zakuro/src/recompile.rs`), wired `Observation` / `run_frame_with_hooks` through `recompiled::hook()` with a read-only fast path (`aim_mouse::is_hook_address`), and kept selective interpreter fallback for older libraries. In the 90-refresh `kiutrace` check (714 image digests matched identically, 0 single-instruction fallbacks inside recompiled code):
+   - Air (slot 3): `1,981,413 → 36,462` interpreted instructions (**97.4606% → 99.9534%** native)
+   - Land (slot 6): `1,932,961 → 84,783` interpreted instructions (**97.9386% → 99.9098%** native)
+   - Boss (slot 8): `2,567,589 → 97,504` interpreted instructions (**97.3050% → 99.8980%** native)
+2. **Command-list scanning**: Replaced `BTreeMap`s for fixed attributes, shader uniforms, lighting LUTs and fog LUT in `kiu-live/src/resources.rs` with fixed arrays/bitsets, added `Material::decode_textures` + texture-register dirty tracking in `read_by()`, and replaced the `write_register` byte loop with a mask LUT.
+3. **Skipping redundant emulator top-screen draws**: Added `Gpu::set_extra_unseen_target` (`crates/zakuro-gpu/src/lib.rs`) and skipped emulator `LEFT_EYE` (`0x18080000`, `0x011FF100`) draws in `NativePreview` while a valid native top picture is live (controlled by `KIU_PREVIEW_SKIP_EMU_TOP`, default on; `=0` restores dual-render). Removing emulator GPU contention dropped native `fence` waits from `0.51–1.03 ms` to `0.005 ms` without needing extra in-flight renderer slots (a prototype `own_spare` double-buffer caused 3–14 ms vblank stalls under dual-render and was reverted).
+4. **Batched in-command-buffer texture uploads**: Added a persistent grow-only `staging_buffer` per `Work` slot in `kiu-renderer` and recorded all layout transitions and `cmd_copy_buffer_to_image` calls at the start of the frame's own command buffer before `cmd_begin_render_pass`, removing mid-frame `vkWaitForFences` drains. All 714 `kiutrace` digests matched identically, and total upload CPU time dropped 6–10× (`upload_max`: `57.65 → 5.53 ms` Land, `47.11 → 4.51 ms` Boss, `13.30 → 3.66 ms` Air).
+
+4× RX 6600 live frontend samples (muted, top-only, neutral replay, High Refresh Mode, seconds 4–13, `32 in-place, 0 fallback`):
+
+| Checkpoint | Median FPS (min) | Emulating | `game` | `lists` | `fence` | `upload` median (max) | Top `[fresh/reused/fb]` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Boss (`skip=0`, dual-render) | 97.9 (89.5) | 9.00 ms | 7.65 ms | 0.62 ms | 0.529 ms | — | `939 / 0 / 0` |
+| Boss (`skip=1`, batched upload) | 143.9 (51.7) | 4.60 ms | 3.29 ms | 0.63 ms | 0.005 ms | 0.016 ms (0.036 ms) | `1260 / 12 / 0` |
+| Air (`skip=1`, batched upload) | 143.9 (143.8) | 3.30 ms | 2.17 ms | 0.63 ms | 0.005 ms | 0.013 ms (0.025 ms) | `1441 / 0 / 0` |
+| Land (`skip=1`, batched upload) | 144.0 (143.9) | 5.00 ms | 3.72 ms | 0.65 ms | 0.005 ms | 0.015 ms (0.030 ms) | `1444 / 0 / 0` |
