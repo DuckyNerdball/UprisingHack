@@ -3836,3 +3836,215 @@ Run in kiutrace from a state on Together (screen 34) with the USA dump.
   Hearts, Categories, Weapons, Powers, Treasure Hunt and Profile Yes/No. It
   shows only in a layout that has their words away from the leftover layer.
   Measured by leaving and entering each; I'm Finished! was not.
+
+## Chapter 1 camera submission probes
+
+USA ARM, 26 December 2026. See the player checkpoint digests in
+`docs/reconstruction/progress.md`. The interpreter's `cameras 3` records the
+following in host-step order. All addresses below are specific to this build.
+
+| Site | Observation |
+| --- | --- |
+| 0x00911288 | Selects a camera in r6. The first two calls below take that camera as r0. |
+| 0x003AD14C | At return to 0x009112C8, r0 points to a 3×4 row-major view [R,t]. The caller copies 48 bytes. |
+| 0x00510BF8 | At return to 0x009112F0, r0 points to [Rᵀ,C]. The caller reads C at byte offsets 12, 28 and 44. |
+| 0x00916234 | From 0x00911464 (lr 0x00911468), r2 points to the adjusted view, r3 to 16 pivoted projection floats. Copies these to r0 and r0+48. Both input pointers are into the caller's stack. |
+| 0x0099F46C | Battle scene entry. r2 matches the preceding submit destination. The left camera is loaded at +0x70 and the right path is conditional. This entry alone does not identify the Eye. |
+
+In 32 submissions from slots 2–9, transitiona and results, the nine rotation
+elements matched between the source and submitted views and matched the
+transpose of the transform rotation. Across all rows the largest absolute
+difference between submitted translation and t + R·C was below 0.006 game
+units (decimal trace values). The largest absolute submitted translation
+was 0.00390625. Slot 3's first source view had a Z translation around
+−34895. Preserve the source view for world coordinates. Using it on geometry
+that has already had C subtracted would apply that translation twice.
+
+The opening flight had two submit destinations per frame (battle returns
+0x00727A40 and 0x00727BF8). Slots 3–9 and results each had one per frame
+(battle return 0x007279AC). The loading checkpoint used a different camera
+and submitted twice in three frames without entering the battle scene.
+Results still entered the battle scene. Neither the presence of a projection
+nor a battle entry certifies active gameplay. These are observations in the
+sampled frames and do not establish object identity or screen-space parity.
+
+## Chapter 1 model and draw projection
+
+USA ARM, slots 3 and 6 from the 26 December 2026 player checkpoints.
+Reproduce with `kiu/scripts/check_camera_projection.py` as described in
+`docs/reconstruction/progress.md`.
+
+- At 0x008E0610, r0 is a model instance. The pointer at +8 has CMDL at
+  +4. The row-major 3×4 at instance +0x8C is the model transform. Check
+  at entry, before the renderer consumes it. Multiple instances share a
+  CMDL. The translations are model origins, not necessarily mesh centres.
+- 0x0099F46C uses camera r5. 0x0099F4A4 and 0x0099F4EC call 0x00916664
+  after selecting the Left Eye (+0x70) and Right Eye (+0x74), respectively.
+  The interpreter visited both paths at slider zero. This does not describe
+  a frontend with the Single View skip enabled. The 240×400 draws used
+  0x18080000 and 0x18000000. Transfers from +0x1C000 inside those buffers
+  matched the left and right top framebuffer addresses at the next sampled
+  `fb`. The bottom screen reuses memory. Filter by viewport and pass.
+- For this shader subset, float uniform rows 90–92 match the rotation of the
+  source view. The X/Y scale and W rows at 86–89 match the pivoted projection.
+  Do not assume identical depth mapping. Upright pixel coordinates from clip
+  (x,y,z,w) are (200 − 200y/w, 120 − 120x/w).
+- Terrain batches with index counts 2928 and 891 (Air), 3843 and 843
+  (Land) take world positions in attribute 0. Their first sampled vertices
+  were stationary across four ticks. At tick zero they projected to
+  (115.61,135.33), (7.81,151.75), (135.06,127.43), (237.17,138.83).
+- The 540-index moving batches instead take local positions. For the first
+  32 sampled inputs the palette at rows 29–31 yields camera-relative
+  coordinates. Adding the camera origin C before using [R,t] reproduced
+  the shader output. Equivalently, do not subtract C again if using the
+  adjusted view. Each palette origin plus C had one model origin within
+  ten world units. The observed separation (about 3–8 units) makes
+  projecting model origins alone an imprecise check.
+- Index counts, uniform rows and nearest-origin associations are fixture
+  selectors, not general mesh IDs. These comparisons cover projected
+  positions before depth testing, not visible surface coverage or shading.
+
+## Chapter 1 draw ownership
+
+USA ARM, 26 December 2026, slots 2–9 of the player checkpoints. Method and
+limits are in `docs/reconstruction/r3-ownership.md`. The `owners` probe in
+kiutrace checks the instruction at each site it uses.
+
+Models and scene list:
+
+- Three classes, by vtable: skeletal 0x00D14AF4, plain 0x00D15090, particle
+  set 0x00D14A8C. Built by 0x00541F44, 0x00542C94 and 0x00588514. The model
+  is in r0 at 0x005424AC, 0x00542D18 and 0x0058858C. Destroyed by 0x008E0684,
+  0x008F72E4 and 0x008DDF40, with the model in r0.
+- Model: CMDL +8, parent +0xC, children +0x18..+0x1C, enabled bit 0 of
+  +0x38, world 3×4 +0x8C, materials +0x164..+0x168, mesh list
+  +0x170..+0x174 (the CMDL's when empty), node visibility +0x17C, visible
+  byte +0x1F6 (starts as the CMDL's +0xD4), callback +0x224, skeleton +0x22C, shapes +0x238.
+- 0x008E0610 asks the callback's vtable +8 before listing a model. For the
+  callback class with vtable 0x00CF1CB8 that is 0x007730C4, a sphere against
+  six planes. It sets bit 4 of callback +0x14 when out of view.
+  Children are visited either way.
+- 0x008E1E50 lists a skeletal model. The scene context keeps all models at
+  +0x2C..+0x30, skeletal ones at +0x3C..+0x40 and particle sets at
+  +0xDC..+0xE0.
+
+Queue:
+
+- 0x00BA67A4 (queue r2, context r3) goes through the listed
+  models' meshes, skips a model that is not visible and enabled, tests each mesh with 0x008F5FB4 and the callback's vtable +0xC,
+  and pushes with 0x00BA6484. The queue is at renderer +0x34, its records at
+  +0xC..+0x10.
+- A record is 16 bytes: a 64-bit key, the mesh at +8, the model at +0xC. Bit
+  53 of the key marks a callback, whose object is the key's low word. None
+  ran in these captures.
+- 0x00BA6E20 makes opaque keys: layer, translucency kind and mesh priority,
+  then material, then depth. 0x00BA6D70 makes translucent keys: layer, kind
+  and priority, then one minus depth, then material. The records are sorted
+  ascending by an introsort (0x00C91398) and an insertion sort.
+- 0x009115AC draws a sorted queue. The opening flight calls it twice on one
+  queue, from 0x00727BA8 with the color mask 0 and 0x00727BE4 with 15.
+
+Commands:
+
+- 0x00910E3C draws a record and returns to 0x009115D8. The next command goes
+  to the address in 0x00D4D19C. The words written between the two belong to
+  the record.
+- 0x008DC140 (mesh r1, model r2) picks the shape by mesh +0x18 and the
+  material by mesh +0x1C. 0x008DEA24 returns at once when the material is
+  the last one drawn (context +0x24 and +0x28).
+- 0x008DC9B8 goes through the shape's submeshes (+0x2C count, +0x30 list).
+  0x008DC280 writes a skinned submesh's matrices from uniform row 29: the
+  bone's world matrix plus the vector at context +0x134, the camera position
+  negated. Rigid submeshes use the model's world matrix. 0x008DEB24 copies
+  each index stream's prebuilt draw commands (+0x18, size +0x1C). These are
+  in the resource, one copy for all instances.
+- The mesh and material records drawn are the instance's own. Mesh +0x26 is
+  the node index and the names are in the CMDL's dictionaries.
+- 0x008DC470 draws a particle set from the context's list, bypassing the
+  queue, by a call to 0x008DC5CC for each shape. The geometry shader at entry
+  0x114 makes a quad of each particle. Target markers (texture 0x22515300) and
+  the glow of shots use entry 0xB6, trails 0x59, the lens flare 5
+  (`docs/reconstruction/r4-effects.md`).
+- The top screen's HUD, subtitles (texture 0x181A8000, rewritten in place) and
+  a cutscene's gray wash are the last draws to each Eye's picture: indexed
+  quads in 400x240 pixels, no geometry shader, vertex shader entry 0.
+- 0x0080AD38, called from 0x00728AB0, draws without a model: the round shadows
+  under Pit and the enemies, texture 0x18142D80. One 64-byte vertex is one
+  shadow, which the geometry shader at entry 0x2C makes a quad
+  (`docs/reconstruction/r4-effects.md`). 0x0080B100, above, draws a menu's shadow
+  with the same texture and vertex size.
+
+Eyes:
+
+- The scene is recorded once into a saved list. 0x00916664 queues that list
+  through 0x001689D0, for the Left Eye and then the Right. In these captures
+  the request points at the same words both times and nothing is copied.
+- A request is 28 bytes: type, address +4, size +8. 0x003D90B8 sends it to
+  the GPU, at 0x003D916C for this type. Shader commands are jumps into the
+  resource and back.
+
+## Chapter 1 meshes and materials
+
+USA ARM, 26 December 2026, slots 2–9 of the player checkpoints. Method and
+limits are in `docs/reconstruction/r4-resources.md`. "Relative" pointers count
+from their own address, 0 for none.
+
+Shape, from the CMDL's list at +0xC8 by mesh +0x18:
+
+- Type 0x10000001 at +0, `SOBJ` at +4. The magic is shared: 0x01000000 is a
+  mesh, 0x02000000 a skeleton and 0x10000002 a particle shape.
+- Position offset +0x20 (three floats), submesh count +0x2C and relative list
+  +0x30, vertex buffer count +0x38 and relative list +0x3C.
+- Interleaved buffer 0x40000002: size +0x14, relative data +0x18, VRAM address
+  +0x1C (0 when the file's data is used), stride +0x24, attribute count +0x28
+  and list +0x2C.
+- Attribute: usage +4, component type +0x24 (OpenGL's 0x1400 byte, 0x1401
+  unsigned byte, 0x1402 short, 0x1406 float), count +0x28, scale +0x2C, offset
+  +0x30. Constant 0x80000000: usage +4, count +0x18, relative values +0x1C.
+- Submesh: bone count +0 and relative list +4, skinning +8 (0 single, 1 rigid,
+  2 smooth), primitive count +0xC and list +0x10. The primitive's index
+  streams are at +0 and +4. Stream: type +0 (0x1401 or 0x1403), mode +4,
+  visible +5, size +8, relative data +0xC, VRAM address +0x20.
+- 0x008DF884 writes a mesh's vertex layout, the commands at mesh +0x60, and its
+  scales, the commands at mesh +0x30. Mesh +0x68 has the commands that undo it.
+
+Uniform rows of the vertex shaders: 6 position offset, 7 scales of position,
+normal, tangent and color, 8 scales of the three texture coordinates and bone
+weight, 11, 14 and 17 texture matrices, 20 ambient, 21 diffuse, 29 on the
+palette, 86 projection, 90 view. 95.z is 0.9989929, and a vertex with clip X
+between -W and that much of -W comes out at -W.
+
+Material, runtime record with vtable 0x00D1510C:
+
+- 0x008E48D0 writes it. For each group it follows a pointer in the record to an
+  `MTOB`, the file's or the instance's copy, and compares a hash there with the
+  last one written, kept from context +0x100. Equal and not 0 skips the group,
+  even if another material wrote it.
+
+| Group | Pointer | Hash | State in the MTOB |
+| --- | --- | --- | --- |
+| Shader | +0x28 | +0x2A4 | Parameters +0x290, +0x294 |
+| Settings | +0x2C | +0x2A0 | Flags +0x18, bit 0 for fragment lighting |
+| Colors | +0x30 | +0x2B4 | 11 float colors +0x24, the same as bytes +0xD4 |
+| Raster | +0x34 | +0x2B8 | Polygon offset +0x104 and +0x10C, commands +0x110 |
+| Coordinates | +0x38 | +0x2A8 | Count +0x168, 0x58 bytes each from +0x16C |
+| Textures | +0x3C | +0x2B0 | Relative list of three +0x274 |
+| Lighting | +0x40 | +0x2BC | Relative +0x288, settings +0x10 in it |
+| Light tables | +0x44 | +0x2C0 | Relative +0x288, then +0x28 |
+| Combiners | +0x48 | +0x2C8 | Relative +0x288, six of 0x1C bytes from +0x2C |
+| Alpha test | +0x4C | +0x2CC | Relative +0x288, commands +0xD4 |
+| Output | +0x50 | +0x2D0 | Depth +0x118, blending +0x12C, stencil +0x158 |
+
+- Colors are emission, ambient, diffuse, two speculars and six constants.
+- Coordinate: source +0, mapping +4 (0 is plain), matrix 3×4 +0x28, stale while
+  byte +0x24 is set. 0x008FBBB0 rebuilds and writes it.
+- Texture unit: commands +0x10, their size +0x48.
+- Combiner: its first word chooses the constant color, 0 to 5 for the six
+  constants, then emission, ambient, diffuse and the speculars. 0x008E48D0
+  fills it in from the colors' bytes.
+- 0x00D4DC60 is the pass's color mask, over every material.
+- 0x008E48D0 calls 0x008FB604 for the shader's parameters, 0x008FB224 for the
+  colors and 0x008FC218 for the light tables.
+- 0x008DF92C writes the scene's lights and fog, before the material.
+- 0x008DF560 writes the matrices of a model without a skeleton to uniform rows
+  0 and 3.
