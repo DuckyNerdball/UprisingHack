@@ -63,6 +63,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Water and windows reflect their surroundings, as cube maps are now read in every direction: the river in Chapter 1's flight is blue, and windows in its town no longer show a pale reflection from the wrong angle.
 - Subtitles and other text in the stand-in system font no longer lose the bottoms of letters like g, p and y, or the tops of accented capitals. (#164)
 - On Together, the names and numbers of the Stats card stay on it when you moved, resized or hid the card in the Layout editor, instead of staying at the original place, also while the card slides in and out. (#161)
 - On Together, V (or the controller button for Change View) now shows and hides your stats, as the button's prompt says. Only a click worked. (#161)

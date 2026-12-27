@@ -1052,6 +1052,48 @@ fn projected(registers: &[u32]) -> bool {
     (registers[TEXTURE_UNIT_BASES[0] + 2] >> 28) & 7 == 3
 }
 
+/// where the six images of a cube map in texture unit 0 (a texture of type 1) are, right, left, top, bottom, front and back
+/// the first has an address of its own, the others the low 22 bits of theirs, sharing the rest w/ it
+/// None for any other texture, and for one that isn't square, which can't be the side of a cube
+fn cube_faces(registers: &[u32], unit: usize) -> Option<[u32; 6]> {
+    let base = TEXTURE_UNIT_BASES[0];
+    let dimensions = registers[base + 1];
+    if unit != 0 || (registers[base + 2] >> 28) & 7 != 1 || dimensions & 0x7FF != (dimensions >> 16) & 0x7FF {
+        return None;
+    }
+    let first = registers[base + 4] & 0x0FFF_FFFF;
+    Some(std::array::from_fn(|face| match face {
+        0 => first << 3,
+        _ => (first & 0x0FC0_0000 | registers[base + 4 + face] & 0x003F_FFFF) << 3,
+    }))
+}
+
+/// which of a cube map's images a direction meets, the one of its longest part
+fn cube_face([x, y, z]: [f32; 3]) -> usize {
+    let (across, up, along) = (x.abs(), y.abs(), z.abs());
+    if along >= across && along >= up {
+        4 + (z < 0.0) as usize
+    } else if up >= across {
+        2 + (y < 0.0) as usize
+    } else {
+        (x < 0.0) as usize
+    }
+}
+
+/// u and v on an image of a cube map for a direction, both still to be divided by the last,
+/// like a projected texture's are by set 0's w
+fn on_cube_face(face: usize, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let (u, v, q) = match face {
+        0 => (-z, -y, x),
+        1 => (z, -y, -x),
+        2 => (x, z, y),
+        3 => (x, -z, -y),
+        4 => (x, -y, z),
+        _ => (-x, -y, -z),
+    };
+    [(u + q) / 2.0, (v + q) / 2.0, q]
+}
+
 /// is the framebuffer upside down, the window's rows running from the top of the buffer down, bit 24 of GPUREG_FRAMEBUFFER_DIMENSIONS clear
 /// titles set it, Star Fox 64 3D clears it for some passes
 pub(super) fn upside_down(registers: &[u32]) -> bool {
@@ -1454,6 +1496,7 @@ pub(crate) struct DrawnTexture {
 }
 
 /// texture unit 0's configuration and backing data for one draw call
+#[derive(Clone)]
 struct BoundTexture {
     /// the texture decoded, row by row from the top, none when it's drawn unless it reaches past the rows drawn, its smaller sizes follow
     texels: Arc<[[u8; 4]]>,
@@ -1472,6 +1515,8 @@ struct BoundTexture {
     /// how many sizes the texels hold, each half the last
     levels: u32,
     lod: Lod,
+    /// a cube map's six images, the texels above are the first's
+    cube: Option<Box<[BoundTexture; 6]>>,
 }
 
 /// how a unit goes between a texture's sizes, from GPUREG_TEXUNITi_LOD and the filters in GPUREG_TEXUNITi_PARAM
@@ -2046,6 +2091,7 @@ fn empty_texture() -> BoundTexture {
         replacement: None,
         levels: 1,
         lod: Lod::default(),
+        cube: None,
     }
 }
 
@@ -2071,13 +2117,43 @@ fn bind_texture<M: GpuMemory>(
         return Some(empty_texture());
     }
 
-    let format_register = if unit == 0 { base + 13 } else { base + 5 };
-    let format = crate::texture::TextureFormat::from_raw(registers[format_register]);
-    let address = loc_register(registers, base + 4);
-    if address == 0 {
-        // a unit pointed at nothing
+    let Some(faces) = cube_faces(registers, unit) else {
+        return Some(bind_image(registers, memory, cache, unit, loc_register(registers, base + 4), drawn, past));
+    };
+    if faces.contains(&0) {
         return Some(empty_texture());
     }
+    // each decodes and is checked for changes like a texture of its own
+    // a pack's pictures are for flat textures, a cube is drawn as it is
+    let images = faces.map(|face| BoundTexture {
+        wrap_s: Wrap::ClampToEdge,
+        wrap_t: Wrap::ClampToEdge,
+        replacement: None,
+        ..bind_image(registers, memory, cache, unit, face, None, false)
+    });
+    let first = images[0].clone();
+    Some(BoundTexture { cube: Some(Box::new(images)), ..first })
+}
+
+/// copies the image at address out of guest memory, w/ a unit's size, format and filters
+fn bind_image<M: GpuMemory>(
+    registers: &[u32],
+    memory: &mut M,
+    cache: &mut TextureCache,
+    unit: usize,
+    address: u32,
+    drawn: Option<DrawnTexture>,
+    past: bool,
+) -> BoundTexture {
+    if address == 0 {
+        // a unit pointed at nothing
+        return empty_texture();
+    }
+    let base = TEXTURE_UNIT_BASES[unit];
+    let dimensions = registers[base + 1];
+    let (height, width) = (dimensions & 0x7FF, (dimensions >> 16) & 0x7FF);
+    let format_register = if unit == 0 { base + 13 } else { base + 5 };
+    let format = crate::texture::TextureFormat::from_raw(registers[format_register]);
 
     let addr = memory.translate(address);
     log::trace!("texture unit {unit}: 0x{address:08X} -> 0x{addr:08X}, {width}x{height} {format:?}");
@@ -2108,7 +2184,7 @@ fn bind_texture<M: GpuMemory>(
 
     // filter mode in bit 1 (magnification) and 2 (minification), the wrap modes for T and S in bits 8 to 10 and 12 to 14
     let config = registers[base + 2];
-    Some(BoundTexture {
+    BoundTexture {
         texels,
         drawn,
         linear: config & 0x2 != 0,
@@ -2123,14 +2199,16 @@ fn bind_texture<M: GpuMemory>(
         replacement: replacement.filter(|_| drawn.is_none()),
         levels,
         lod: Lod::read(registers, base, levels),
-    })
+        cube: None,
+    }
 }
 
 /// a texture unit's texture as rows of a color buffer, when it's on and in a format a color buffer has
 #[cfg(feature = "vulkan")]
 fn drawn_texture<M: GpuMemory>(registers: &[u32], memory: &M, unit: usize) -> Option<DrawnTexture> {
     use crate::texture::TextureFormat;
-    if registers[REG_TEXTURE_CONFIG] & (1 << unit) == 0 {
+    // a cube map's images are read from memory, which gets what was drawn into them first
+    if registers[REG_TEXTURE_CONFIG] & (1 << unit) == 0 || cube_faces(registers, unit).is_some() {
         return None;
     }
     let base = TEXTURE_UNIT_BASES[unit];
@@ -2149,23 +2227,29 @@ fn drawn_texture<M: GpuMemory>(registers: &[u32], memory: &M, unit: usize) -> Op
     (width != 0 && height != 0 && address != 0).then(|| DrawnTexture { addr: memory.translate(address), width, height, format })
 }
 
-/// the guest memory a texture unit reads, when it's on
+/// the guest memory a texture unit reads, when it's on, a cube map's in six places
 #[cfg(feature = "vulkan")]
-fn texture_range<M: GpuMemory>(registers: &[u32], memory: &M, unit: usize) -> Option<(u32, u32)> {
-    if registers[REG_TEXTURE_CONFIG] & (1 << unit) == 0 {
-        return None;
-    }
+fn texture_ranges<M: GpuMemory>(registers: &[u32], memory: &M, unit: usize) -> impl Iterator<Item = (u32, u32)> {
+    let on = registers[REG_TEXTURE_CONFIG] & (1 << unit) != 0;
+    let faces = cube_faces(registers, unit);
+    let first = [loc_register(registers, TEXTURE_UNIT_BASES[unit] + 4), 0, 0, 0, 0, 0];
+    let size = texture_size(registers, unit);
+    let addresses = faces.unwrap_or(first).map(|address| (on && address != 0 && size != 0).then(|| (memory.translate(address), size)));
+    addresses.into_iter().flatten()
+}
+
+/// how many bytes the image of a texture unit takes, w/ its smaller sizes
+#[cfg(feature = "vulkan")]
+fn texture_size(registers: &[u32], unit: usize) -> u32 {
     let base = TEXTURE_UNIT_BASES[unit];
     let dimensions = registers[base + 1];
     let (height, width) = (dimensions & 0x7FF, (dimensions >> 16) & 0x7FF);
     let format_register = if unit == 0 { base + 13 } else { base + 5 };
     let format = crate::texture::TextureFormat::from_raw(registers[format_register]);
-    let address = loc_register(registers, base + 4);
-    if width == 0 || height == 0 || address == 0 {
-        return None;
+    if width == 0 || height == 0 {
+        return 0;
     }
-    let size = texture_bytes(format, width, height, level_count(registers, base, width, height));
-    Some((memory.translate(address), size as u32))
+    texture_bytes(format, width, height, level_count(registers, base, width, height)) as u32
 }
 
 /// where and how depth testing reads/writes, or None when off
@@ -2675,12 +2759,24 @@ fn fill_triangle(
                         2 if state.texture2_uses_coord1 => 1,
                         unit => unit,
                     };
-                    let us = [a.texcoords_over_w[set][0], b.texcoords_over_w[set][0], c.texcoords_over_w[set][0]];
-                    let vs = [a.texcoords_over_w[set][1], b.texcoords_over_w[set][1], c.texcoords_over_w[set][1]];
-                    let (u, v) = (interpolate(us), interpolate(vs));
+                    let mut us = [a.texcoords_over_w[set][0], b.texcoords_over_w[set][0], c.texcoords_over_w[set][0]];
+                    let mut vs = [a.texcoords_over_w[set][1], b.texcoords_over_w[set][1], c.texcoords_over_w[set][1]];
                     // a projected texture divides its coordinates by set 0's w
-                    let projected = unit == 0 && state.texture0_projected;
-                    let qs = [a.texcoord0_w_over_w, b.texcoord0_w_over_w, c.texcoord0_w_over_w];
+                    let mut projected = unit == 0 && state.texture0_projected;
+                    let mut qs = [a.texcoord0_w_over_w, b.texcoord0_w_over_w, c.texcoord0_w_over_w];
+                    // on a cube map set 0 and its w are a direction, which on the image it meets is a projected texture's coordinates
+                    let texture = match &texture.cube {
+                        Some(images) => {
+                            let face = cube_face([us, vs, qs].map(interpolate));
+                            for corner in 0..3 {
+                                [us[corner], vs[corner], qs[corner]] = on_cube_face(face, [us[corner], vs[corner], qs[corner]]);
+                            }
+                            projected = true;
+                            &images[face]
+                        }
+                        None => texture,
+                    };
+                    let (u, v) = (interpolate(us), interpolate(vs));
                     let (u, v) = match projected {
                         true => {
                             let q = interpolate(qs);
@@ -3214,7 +3310,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
                 past[unit] = !hardware.covers(texture);
                 continue;
             }
-            if let Some((addr, len)) = texture_range(registers, memory, unit) {
+            for (addr, len) in texture_ranges(registers, memory, unit) {
                 if let Err(error) = hardware.prepare_read(memory, addr, len) {
                     log::error!("the GPU could not write back a buffer, {error}");
                 }
@@ -3999,6 +4095,7 @@ mod tests {
             replacement: None,
             levels: 1,
             lod: Lod::default(),
+            cube: None,
         };
         let white = [1.0; 4];
         assert_eq!(texture(Wrap::ClampToBorder).texel(0, -1, 3), RED);
@@ -4066,6 +4163,182 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// the renderers a test draws w/, the GPU's where there is one
+    fn renderers() -> Vec<(&'static str, Resources)> {
+        #[cfg_attr(not(feature = "vulkan"), allow(unused_mut))]
+        let mut renderers = vec![("the CPU", Resources::default())];
+        #[cfg(feature = "vulkan")]
+        if let Ok(hardware) = hardware::Hardware::new() {
+            renderers.push(("the GPU", Resources { hardware: Some(hardware), ..Default::default() }));
+        }
+        renderers
+    }
+
+    const CUBE: u32 = 0x10_0000;
+    const CUBE_FACE: u32 = 0x1000;
+
+    /// registers that draw texture 0's color, a cube map of size texels a side, its images CUBE_FACE apart from CUBE on
+    fn cube_registers(size: u32, parameters: u32, lod: u32) -> Vec<u32> {
+        let mut registers = target_registers().to_vec();
+        registers[REG_TEXTURE_CONFIG] = 1;
+        registers[REG_TEXTURE0_DIMENSIONS] = size | (size << 16);
+        registers[REG_TEXTURE0_PARAMETERS] = 1 << 28 | parameters;
+        registers[REG_TEXTURE0_LOD] = lod;
+        for face in 0..6 {
+            // junk above the 22 bits the other images' registers have
+            let junk = if face > 0 { 0xFFC0_0000 } else { 0 };
+            registers[REG_TEXTURE0_ADDRESS + face as usize] = (CUBE + face * CUBE_FACE) >> 3 | junk;
+        }
+        registers[0x0C0] = 0x3 | (0x3 << 16);
+        for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+            registers[stage] = 0xF | (0xF << 16);
+        }
+        registers
+    }
+
+    /// a triangle over the whole target, w/ a direction at each of its corners
+    fn looking(directions: [[f32; 3]; 3]) -> Vec<Vertex> {
+        [[-1.0, -1.0], [3.0, -1.0], [-1.0, 3.0]]
+            .into_iter()
+            .zip(directions)
+            .map(|([x, y], [u, v, w])| Vertex {
+                clip: [x, y, -0.5, 1.0],
+                color: [1.0; 4],
+                texcoords: [[u, v], [0.0; 2], [0.0; 2]],
+                quaternion: [0.0, 0.0, 0.0, 1.0],
+                view: [0.0; 3],
+                texcoord0_w: w,
+            })
+            .collect()
+    }
+
+    fn drawn_pixels(registers: &[u32], memory: &mut ConsoleMemory, resources: &mut Resources, triangle: &[Vertex]) -> Vec<[u8; 4]> {
+        rasterize_shaded(registers, memory, resources, triangle);
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = resources.hardware.as_mut() {
+            hardware.flush(memory).unwrap();
+        }
+        pixels(memory).into_iter().collect()
+    }
+
+    /// a cube map shows the image its direction meets, turned the way OpenGL and Vulkan have them,
+    /// w/ v counting from the last row in memory like for any texture, and notices an image that changed
+    #[test]
+    fn a_cube_map_is_read_by_direction() {
+        // A, B, G and R a texel, each image its own green w/ red in the first of its four tiles, memory's first
+        // rows and columns, for which these are the directions
+        let first_tile = [[1.0, -0.5, 0.5], [-1.0, -0.5, -0.5], [-0.5, 1.0, 0.5], [-0.5, -1.0, -0.5], [-0.5, -0.5, 1.0], [0.5, -0.5, -1.0]];
+        let shade = |face: usize| 40 * (face as u8 + 1);
+        for (renderer, mut resources) in renderers() {
+            let mut memory = ConsoleMemory::default();
+            for face in 0..6 {
+                let mut texels = [0xFF, 0, shade(face), 0].repeat(16 * 16);
+                texels[..8 * 8 * 4].copy_from_slice(&[0xFF, 0, shade(face), 0xFF].repeat(8 * 8));
+                memory.write(CUBE + face as u32 * CUBE_FACE, &texels);
+            }
+            let registers = cube_registers(16, 0, 0);
+            for (face, direction) in first_tile.into_iter().enumerate() {
+                for turn in 0..4 {
+                    // the two shorter parts, either way, the length doesn't matter
+                    let mut turned = direction.map(|part: f32| part * 3.0);
+                    let mut shorter = turned.iter_mut().filter(|part| part.abs() < 3.0);
+                    let (a, b) = (shorter.next().unwrap(), shorter.next().unwrap());
+                    *a *= if turn & 1 != 0 { -1.0 } else { 1.0 };
+                    *b *= if turn & 2 != 0 { -1.0 } else { 1.0 };
+                    let red = if turn == 0 { 255 } else { 0 };
+                    let got = drawn_pixels(&registers, &mut memory, &mut resources, &looking([turned; 3]));
+                    assert!(got.iter().all(|pixel| *pixel == [red, shade(face), 0, 255]), "{renderer}, {turned:?}: {:?}", got[0]);
+                }
+            }
+            // the last image changes
+            resources.textures.begin_list();
+            memory.write(CUBE + 5 * CUBE_FACE, &[0xFF, 0xFF, 0, 0].repeat(16 * 16));
+            let got = drawn_pixels(&registers, &mut memory, &mut resources, &looking([first_tile[5]; 3]));
+            assert_eq!(got[0], [0, 0, 255, 255], "{renderer} kept an image that changed");
+            // and what isn't square is drawn as the flat texture it was
+            let mut flat = registers.clone();
+            flat[REG_TEXTURE0_DIMENSIONS] = 8 | (16 << 16);
+            let got = drawn_pixels(&flat, &mut memory, &mut resources, &looking([[0.25, 0.75, -1.0]; 3]));
+            assert_eq!(got[0], [255, shade(0), 0, 255], "{renderer}");
+        }
+    }
+
+    /// a cube map's smaller sizes, after the biggest of each image
+    #[test]
+    fn a_cube_map_has_smaller_sizes() {
+        for (renderer, mut resources) in renderers() {
+            let mut memory = ConsoleMemory::default();
+            for face in 0..6 {
+                memory.write(CUBE + face * CUBE_FACE, &[0xFF, 0, 0, 0xFF].repeat(16 * 16));
+                memory.write(CUBE + face * CUBE_FACE + 16 * 16 * 4, &[0xFF, 0, 0xFF, 0].repeat(8 * 8));
+            }
+            // the 8 pixels see an eighth of the front, then all of it, 2 of its 16 texels a pixel
+            for (reach, expected) in [(0.125, [255, 0, 0, 255]), (0.99, [0, 255, 0, 255])] {
+                let corners = [[-reach, -reach, 1.0], [3.0 * reach, -reach, 1.0], [-reach, 3.0 * reach, 1.0]];
+                let got = drawn_pixels(&cube_registers(16, 0, 1 << 16), &mut memory, &mut resources, &looking(corners));
+                assert!(got.iter().all(|pixel| *pixel == expected), "{renderer}, reach {reach}: {got:?}");
+            }
+        }
+    }
+
+    /// the GPU and the CPU read the same texels of a cube map, all around it
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn cube_maps_look_the_same_on_the_gpu() {
+        let Ok(hardware) = hardware::Hardware::new() else { return };
+        let mut gpu = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut cpu = Resources::default();
+        let mut random = Random(31);
+        let mut memory = ConsoleMemory::default();
+        for face in 0..6 {
+            let texels: Vec<u8> = (0..32 * 32 * 4).map(|_| random.next() as u8 | 1).collect();
+            memory.write(CUBE + face * CUBE_FACE, &texels);
+        }
+        // point sampled, then bilinear w/ the coords kept off the images' edges, where the GPU blends two of them
+        for parameters in [0, 0b110] {
+            let (mut apart, mut total) = (0, 0);
+            for case in 0..120 {
+                let mut part = || (random.next() % 2001) as f32 / 1000.0 - 1.0;
+                let directions = match parameters {
+                    0 => std::array::from_fn(|_| [part(), part(), part()]),
+                    _ => std::array::from_fn(|_| {
+                        let mut direction = [part() * 0.25, part() * 0.25, part() * 0.25];
+                        direction[case % 3] = if case % 2 == 0 { 1.0 } else { -1.0 };
+                        direction
+                    }),
+                };
+                let registers = cube_registers(32, parameters, 0);
+                let a = drawn_pixels(&registers, &mut memory, &mut cpu, &looking(directions));
+                let b = drawn_pixels(&registers, &mut memory, &mut gpu, &looking(directions));
+                total += a.len();
+                apart += a.iter().zip(&b).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 4)).count();
+            }
+            // a direction a hair from the next texel may land on either
+            assert!(apart * 100 < total, "parameters {parameters:b}, {apart} of {total} pixels differ");
+        }
+    }
+
+    /// an image of a cube map the title just drew is seen in it, though only the GPU has it so far
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_cube_map_shows_what_was_drawn_into_it() {
+        let Ok(hardware) = hardware::Hardware::new() else { return };
+        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut memory = ConsoleMemory::default();
+        for face in 0..6 {
+            memory.write(CUBE + face * CUBE_FACE, &[0xFF, 0, 0, 0xFF].repeat(8 * 8));
+        }
+        let registers = cube_registers(8, 0, 0);
+        let ahead = looking([[0.0, 0.1, 1.0]; 3]);
+        rasterize_shaded(&registers, &mut memory, &mut resources, &ahead);
+        // the target is 8x8 too, drawn green over the front
+        let mut drawing = target_registers();
+        drawing[REG_COLOR_BUFFER_ADDRESS] = (CUBE + 4 * CUBE_FACE) >> 3;
+        rasterize_shaded(&drawing, &mut memory, &mut resources, &cover(-0.5, [0.0, 1.0, 0.0, 1.0]));
+        let got = drawn_pixels(&registers, &mut memory, &mut resources, &ahead);
+        assert!(got.iter().all(|pixel| *pixel == [0, 255, 0, 255]), "{:?}", got[0]);
     }
 
     /// inside a command list memory only changes where draws write, so a texture gets checked once,
@@ -6045,6 +6318,13 @@ mod tests {
             registers[base + 2] = (random.next() % 4) << 1 | (random.next() % 4) << 8 | (random.next() % 4) << 12;
             registers[base + 4] = (textures + unit as u32 * 0x100) >> 3;
             registers[if unit == 0 { base + 13 } else { base + 5 }] = 0;
+        }
+        // now and then unit 0 reads a cube map
+        if random.next().is_multiple_of(4) {
+            registers[REG_TEXTURE0_PARAMETERS] |= 1 << 28;
+            for face in 1..6 {
+                registers[REG_TEXTURE0_ADDRESS + face] = (textures + (face as u32 % 3) * 0x100) >> 3;
+            }
         }
         registers[crate::lighting::REG_ENABLE] = random.next().is_multiple_of(3) as u32;
         // on or off, a function and a reference
