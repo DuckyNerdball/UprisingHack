@@ -112,6 +112,19 @@
 //!   interpolation [0|1]           inspect or toggle frame interpolation (requires KIUTRACE_DIRECT=1)
 //!   wide <aspect>                 set the top screen aspect (width / height), with Zakuro’s hooks
 //!   hud <scale>                   draw the top screen's HUD and reticle at scale, with Zakuro's hook
+//!   cameras <frames>              USA interpreter only: trace camera inputs, CMDL transforms and battle Eye order
+//!   owners <frames>               USA only: trace each GPU draw back to its model, mesh and material as JSON lines
+//!   live <frames> [name]          draw the frames with kiu-renderer from what the game has in memory, each to <name>_<tick>.ppm
+//!   play [frames] [name] [view] [layout]   the same in a window, with sound, keyboard, mouse and controller, once a script. After so many refreshes, if not 0, it
+//!                                 closes and writes what the window had to <name>.ppm. <view> is auto, native or game,
+//!                                 and <layout> where the bottom screen is: below, right, corner or hidden
+//!   pace <frames> <off|sites|probe|draw> <file> [seq=<path>] [check]   run at the console's pace and write what each refresh spent on
+//!                                 the game, probe, adapter and Vulkan to out/<file>, with none, the functions, all of the
+//!                                 live probe, or also the drawing. One a script: what the probe has interpreted stays so.
+//!                                 With check, print a digest of each picture drawn, and do not keep the pace.
+//!                                 play writes the same to KIUTRACE_PACE=<path>
+//!   resources <frames> <dir>      as owners, and read each drawn mesh, material and texture, write them to dir and hold them
+//!                                 against the GPU's registers
 //!   calls <addr> <frames> [max]   print r0..r3, lr, sp, s0..s3 and r0's first words each time addr runs, up to max (8) a frame;
 //!                                 addr can be several, a,b,c, printed in the order they run
 //!   capture <list> <n> <frames> <dir>  as each function in list (hex, odd for Thumb) is entered, up to n
@@ -140,8 +153,15 @@ use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 #[allow(dead_code)]
 #[path = "../../../../crates/zakuro/src/layout_file.rs"]
 mod layout_file;
+mod camera;
+mod live;
+mod pacing;
+mod controls;
+mod play;
 mod sample_prompts;
 mod timing;
+
+use kiu_live::{owners, resources};
 
 /// the vtables of the three aim controller classes in the USA build.
 const AIM_VTABLES: [(u32, &str); 3] = [(0x00CEDA50, "aim (stub input)"), (0x00CF1B40, "aim (0x76E854)"), (0x00CF1B94, "aim (0x76EBF0)")];
@@ -195,6 +215,7 @@ fn main() {
     }
     let mut input = InputState::default();
     let mut watches: Vec<(u32, u32)> = Vec::new();
+    let mut probe = owners::Owners::default();
     let mut frame: u64 = 0;
 
     for (number, line) in script.lines().enumerate() {
@@ -262,13 +283,7 @@ fn main() {
                         record_host_timings = true;
                     }
                 }
-                let sequence = match seq_path {
-                    Some(path) => {
-                        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read input sequence {path}: {e}"));
-                        timing::InputSequence::parse(&text).unwrap_or_else(|e| panic!("parse input sequence {path}: {e}"))
-                    }
-                    None => timing::InputSequence::default(),
-                };
+                let sequence = read_sequence(seq_path);
                 system.set_refresh_hz(target_hz);
                 let cycles_per_frame = system.cycles_per_frame();
                 let target_frames = timing::frames_for_duration(target_hz, duration_secs);
@@ -286,18 +301,7 @@ fn main() {
                 for i in 0..target_frames {
                     let sim_s = (system.cpu.cycles.saturating_sub(start_cycles)) as f64 / zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64;
                     let eval = sequence.evaluate_frame(input, sim_s, frame_dt_s, &mut fired);
-                    if let Some((dx, dy)) = eval.aim_delta {
-                        let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
-                        aim_mouse.captured = true;
-                        aim_mouse.add(dx, dy);
-                    }
-                    if eval.trigger_dodge {
-                        system.aim_mouse.get_or_insert_with(Default::default).dodge(system.frames);
-                    }
-                    if eval.trigger_power {
-                        let frames = system.frames;
-                        system.aim_mouse.get_or_insert_with(Default::default).use_power(frames);
-                    }
+                    pacing::steer(&mut system, &eval);
                     let f_start = std::time::Instant::now();
                     if !run_frame(&mut system, eval.hid, &mut frame) {
                         return;
@@ -456,7 +460,22 @@ fn main() {
                 Some("controller") => sample_prompts::sample(true),
                 _ => zakuro_core::services::prompts::Prompts::default(),
             }),
-            "load" => system.load_state(&std::fs::read(words[1]).expect("read the state")).expect("load the state"),
+            "load" => {
+                system.load_state(&std::fs::read(words[1]).expect("read the state")).expect("load the state");
+                // A saved state may contain code patches (such as High Refresh Mode's 60 FPS patch)
+                // that differ from the unpatched recompiled library; recheck so modified functions
+                // run in the interpreter instead of mixing patched data with unpatched code.
+                if let Some(library) = system.recompiled.as_mut() {
+                    if library.checks_itself() {
+                        let stale = library.check(&mut system.memory);
+                        if stale > 0 {
+                            println!("  recompiled code check: {stale} patched functions run in the interpreter");
+                        }
+                    }
+                }
+                // A restore can return to the same cycle with different owners.
+                probe = owners::Owners::default();
+            }
             "scan" => scan(&mut system),
             "peek" => {
                 for i in 0..num(2) {
@@ -1105,6 +1124,73 @@ fn main() {
                 system.aim_mouse.get_or_insert_with(Default::default).set_top_size(size);
             }
             "hud" => system.aim_mouse.get_or_insert_with(Default::default).hud_scale = float(1),
+            "cameras" => {
+                camera::check(&system);
+                for _ in 0..num(1) {
+                    system.set_input(input);
+                    let outcome = system.run_frame_observed(|system| camera::observe(system, frame));
+                    frame += 1;
+                    if outcome != FrameOutcome::Completed {
+                        eprintln!("camera trace stopped at {frame}: {outcome:?}");
+                        return;
+                    }
+                }
+            }
+            command @ ("owners" | "resources") => {
+                if let Err(error) = owners::check(&mut system) {
+                    eprintln!("line {}: {error}", number + 1);
+                    return;
+                }
+                match command {
+                    "owners" => probe.resources = None,
+                    _ if probe.resources.is_none() => probe.resources = Some(resources::Resources::new(out.join(words[2]))),
+                    _ => {}
+                }
+                probe.begin(&system);
+                for _ in 0..num(1) {
+                    system.set_input(input);
+                    let outcome = system.run_frame_with_hooks(|system| probe.observe(system, frame));
+                    frame += 1;
+                    if outcome != FrameOutcome::Completed {
+                        eprintln!("owner trace stopped at {frame}: {outcome:?}");
+                        return;
+                    }
+                }
+                probe.end(&system);
+            }
+            "play" => {
+                let view = words.get(3).copied().unwrap_or("auto");
+                let Some(view) = play::View::named(view) else {
+                    eprintln!("line {}: no view {view}", number + 1);
+                    return;
+                };
+                let layout = words.get(4).copied().unwrap_or("below");
+                let Some(layout) = play::Layout::named(layout) else {
+                    eprintln!("line {}: no layout {layout}", number + 1);
+                    return;
+                };
+                if let Err(error) = play::play(&mut system, &mut probe, &mut frame, num(1), words.get(2).filter(|name| **name != "-").map(|name| out.join(name)), view, layout) {
+                    eprintln!("play stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "live" => {
+                if let Err(error) = live::draw(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).map(|name| out.join(name))) {
+                    eprintln!("live stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "pace" => {
+                let (Some(probing), Some(file)) = (words.get(2).and_then(|name| pacing::Probing::named(name)), words.get(3)) else {
+                    eprintln!("line {}: pace <frames> <off|sites|probe|draw> <file> [seq=<path>]", number + 1);
+                    return;
+                };
+                let sequence = read_sequence(words.iter().find_map(|word| word.strip_prefix("seq=")));
+                if let Err(error) = pacing::measure(&mut system, &mut probe, input, &mut frame, num(1), probing, &out.join(file), &sequence, words.contains(&"check")) {
+                    eprintln!("pace stopped at {frame}: {error}");
+                    return;
+                }
+            }
             "calls" => {
                 let addresses: Vec<u32> = words[1].split(',').map(parse).collect();
                 if let Some(library) = system.recompiled.as_mut() {
@@ -1241,6 +1327,12 @@ fn main() {
             other => eprintln!("line {}: unknown command {other}", number + 1),
         }
     }
+}
+
+fn read_sequence(path: Option<&str>) -> timing::InputSequence {
+    let Some(path) = path else { return timing::InputSequence::default() };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read input sequence {path}: {e}"));
+    timing::InputSequence::parse(&text).unwrap_or_else(|e| panic!("parse input sequence {path}: {e}"))
 }
 
 fn print_host_timings(timing: &zakuro_core::HostTimings, frames: u32, seconds: f64) {

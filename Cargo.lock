@@ -2025,10 +2025,17 @@ name = "kiutrace"
 version = "0.1.0"
 dependencies = [
  "env_logger",
+ "kiu-adapter",
+ "kiu-engine",
+ "kiu-live",
+ "kiu-renderer",
  "log",
  "png",
+ "sdl3",
  "serde",
  "toml",
+ "winit",
+ "zakuro",
  "zakuro-common",
  "zakuro-core",
  "zakuro-cpu",

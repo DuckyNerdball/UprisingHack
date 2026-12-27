@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+kiu-adapter = { path = "../../crates/kiu-adapter" }
+kiu-live = { path = "../../crates/kiu-live" }
+kiu-engine = { path = "../../crates/kiu-engine" }
+kiu-renderer = { path = "../../crates/kiu-renderer" }
 zakuro-core.workspace = true
 zakuro-common.workspace = true
 zakuro-cpu.workspace = true
@@ -14,3 +18,10 @@ png = "0.18.1"
 log.workspace = true
 serde.workspace = true
 toml = "1.1.6"
+winit = "0.30"
+# its sound output, controllers and bindings
+zakuro = { path = "../../../crates/zakuro" }
+
+[dev-dependencies]
+# a controller for the tests
+sdl3 = "0.22.1"
