@@ -1,8 +1,8 @@
 //! How the scene lights and fogs one draw. Everything here is in world space, so any
 //! camera can use it. The game keeps lights in view space and turns them each frame.
 //!
-//! [`Light::decode`] knows only what Chapter 1's battles use: one directional light, two
-//! specular tables and normal maps. It refuses anything else instead of guessing.
+//! [`Light::decode`] knows what the game's materials use: up to two lights, tables for their
+//! highlights, reflections, alpha and distance, and normal maps. It refuses anything else instead of guessing.
 
 use std::sync::Arc;
 
@@ -43,6 +43,10 @@ pub enum Input {
     ViewHalf,
     NormalView,
     LightNormal,
+    /// the light and [`Light::spot`]
+    LightSpot,
+    /// Always 0. The PICA200 has the tangent's cosine only in a table layout the game does not use.
+    Zero,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,20 +66,53 @@ pub struct NormalMap {
     pub rebuild_z: bool,
 }
 
-/// One directional light on one material, whose colors are multiplied in already.
+/// The PICA200's numbers of a light's tables: the two distributions, Fresnel, then the
+/// reflections' red, green and blue.
+pub const TABLES: [usize; 6] = [0, 1, 3, 6, 5, 4];
+
+/// Makes a light weaker with the distance.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Light {
-    /// toward the light
+pub struct Attenuation {
+    pub table: Arc<Table>,
+    /// The table covers 0 to 1, which is this plus the distance times `scale`.
+    pub bias: f32,
+    pub scale: f32,
+}
+
+/// how many lights one draw may have
+pub const MOST_SOURCES: usize = 2;
+
+/// One light on one material, whose colors are multiplied in already.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LightSource {
+    /// toward a light without a place
     pub direction: [f32; 3],
+    pub place: Option<[f32; 3]>,
+    /// what it shines along, reversed
+    pub spot: [f32; 3],
+    pub attenuation: Option<Attenuation>,
     pub diffuse: [f32; 3],
+    /// the light's own
     pub ambient: [f32; 3],
     pub specular: [[f32; 3]; 2],
-    /// scales each specular color, by 1 without one
-    pub lookups: [Option<Lookup>; 2],
     /// divides that specular color by the half vector's squared length
     pub geometric: [bool; 2],
     /// lights the back too
     pub two_sided: bool,
+}
+
+/// The lights on one material and what they share. Their colors add up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Light {
+    /// from one to [`MOST_SOURCES`]
+    pub sources: Vec<LightSource>,
+    /// the scene's, which no distance weakens
+    pub global_ambient: [f32; 3],
+    /// By [`TABLES`]. The first two scale a specular color each, by 1 without one. The last three
+    /// scale the second color's red, green and blue: 1 without red's, and red's without their own.
+    pub lookups: [Option<Lookup>; TABLES.len()],
+    /// the third table's value for the last light is the alpha of the diffuse color, and of the specular one
+    pub fresnel: [bool; 2],
     /// no highlights where the light does not reach
     pub clamp_highlights: bool,
     pub normal_map: Option<NormalMap>,
@@ -112,14 +149,23 @@ pub struct DrawEnvironment {
     pub hemisphere: Option<Hemisphere>,
     /// Row-major 3x4 matrix from the world to a projected texture's coordinates, the third dividing the others.
     pub projector: Option<[f32; 12]>,
+    /// the same for the second texture unit
+    pub second_projector: Option<[f32; 12]>,
     pub fog: Option<Fog>,
 }
 
 impl DrawEnvironment {
     pub fn is_finite(&self) -> bool {
-        let light = self.light.iter().flat_map(|l| {
+        let ambient = self.light.iter().map(|l| l.global_ambient);
+        let sources = self.light.iter().flat_map(|l| &l.sources);
+        let light = sources.flat_map(|l| {
             [
                 l.direction,
+                l.place.unwrap_or_default(),
+                l.spot,
+                l.attenuation
+                    .as_ref()
+                    .map_or([0.0; 3], |a| [a.bias, a.scale, 0.0]),
                 l.diffuse,
                 l.ambient,
                 l.specular[0],
@@ -128,8 +174,16 @@ impl DrawEnvironment {
         });
         let hemisphere = self.hemisphere.iter();
         let hemisphere = hemisphere.flat_map(|h| [h.ground, h.sky, h.up, [h.bias; 3]]);
-        light.chain(hemisphere).flatten().all(f32::is_finite)
-            && self.projector.iter().flatten().all(|v| v.is_finite())
+        light
+            .chain(ambient)
+            .chain(hemisphere)
+            .flatten()
+            .all(f32::is_finite)
+            && [self.projector, self.second_projector]
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|v| v.is_finite())
             && self.fog.iter().all(|fog| {
                 let depth = fog.depth.as_flattened();
                 fog.color.iter().chain(depth).all(|v| v.is_finite())
@@ -152,11 +206,37 @@ const INPUT: usize = 0x1D1;
 const SCALE: usize = 0x1D2;
 const SLOTS: usize = 0x1D9;
 
+/// The PICA200's numbers of the lights that are on.
+fn numbers(read: impl Fn(usize) -> u32) -> impl Iterator<Item = usize> {
+    let slots = read(SLOTS);
+    (0..=read(COUNT) & 7).map(move |slot| (slots >> (slot * 4) & 7) as usize)
+}
+
 impl Light {
-    /// The registers [`Light::decode`] reads. The light itself is in a block that 1D9 names.
+    /// Whether the light reads a table of [`TABLES`], or the one of its distance, 16 and up.
+    /// It has to be on, and in the layout.
+    pub fn reads_table(read: impl Fn(usize) -> u32, number: usize) -> bool {
+        let (config, disabled) = (read(CONFIG), read(DISABLED));
+        let layout = config >> 4 & 15;
+        let (off, known) = match number {
+            0 => (16, layout != 1),
+            1 => (17, !matches!(layout, 0 | 1 | 5)),
+            // it also needs an alpha to replace
+            3 => (19, !matches!(layout, 0 | 2 | 4) && config >> 2 & 3 != 0),
+            6 => (20, layout != 3),
+            5 => (21, matches!(layout, 4 | 5 | 8)),
+            4 => (22, matches!(layout, 4 | 5 | 8)),
+            // each light has its own
+            16.. if numbers(&read).any(|light| light == number - 16) => (8 + number, true),
+            _ => return false,
+        };
+        known && disabled >> off & 1 == 0
+    }
+
+    /// The registers [`Light::decode`] reads. The lights themselves are in blocks that 1D9 names.
     pub fn registers(read: impl Fn(usize) -> u32) -> Vec<usize> {
-        let block = LIGHTS + (read(SLOTS) as usize & 7) * 0x10;
-        let mut all: Vec<usize> = (block..block + 12).collect();
+        let blocks = numbers(&read).map(|number| LIGHTS + number * 0x10);
+        let mut all: Vec<usize> = blocks.flat_map(|block| block..block + 12).collect();
         all.extend([
             GLOBAL_AMBIENT,
             COUNT,
@@ -183,22 +263,16 @@ impl Light {
         };
         let require = |known: bool, register| if known { Ok(()) } else { Err(refuse(register)) };
         let (config, disabled) = (read(CONFIG), read(DISABLED));
-        let number = read(SLOTS) as usize & 7;
-        let block = LIGHTS + number * 0x10;
         let layer = config >> 4 & 15;
-        require(read(COUNT) & 7 == 0, COUNT)?;
-        // no shadows, and no table layout but the first and third
-        require(config & 1 == 0 && matches!(layer, 0 | 2), CONFIG)?;
-        // no tables for reflected colors or distance. The first layout has one for a spotlight too.
-        let spotlight = layer == 0 && disabled >> (8 + number) & 1 == 0;
+        require((read(COUNT) & 7) < MOST_SOURCES as u32, COUNT)?;
+        // no shadows, and only the table layouts the game has
         require(
-            disabled >> 20 & 7 == 7 && disabled >> (24 + number) & 1 != 0 && !spotlight,
-            DISABLED,
+            config & 1 == 0 && matches!(layer, 0 | 1 | 2 | 3 | 5),
+            CONFIG,
         )?;
-        let flags = read(block + 9);
-        require(flags & 1 != 0, block + 9)?;
         let normal_map = match config >> 28 & 3 {
-            0 => None,
+            // a map of tangents changes only what `Input::Zero` would be
+            0 | 2 => None,
             1 => Some(NormalMap {
                 unit: (config >> 22 & 3) as u8,
                 rebuild_z: config >> 30 & 1 == 0,
@@ -208,7 +282,7 @@ impl Light {
         require(normal_map.is_none_or(|map| map.unit < 3), CONFIG)?;
 
         let lookup = |number: usize| -> Result<Option<Lookup>, Unknown> {
-            if disabled >> (16 + number) & 1 != 0 || (number == 1 && layer != 2) {
+            if !Light::reads_table(&read, number) {
                 return Ok(None);
             }
             let field = |register| read(register) >> (number * 4) & 7;
@@ -219,6 +293,8 @@ impl Light {
                     1 => Input::ViewHalf,
                     2 => Input::NormalView,
                     3 => Input::LightNormal,
+                    4 => Input::LightSpot,
+                    5 => Input::Zero,
                     _ => return Err(refuse(INPUT)),
                 },
                 positive: field(ABSOLUTE) & 2 == 0,
@@ -237,22 +313,64 @@ impl Light {
             let value = read(register);
             [20, 10, 0].map(|low| (value >> low & 0x3FF) as f32 / 255.0)
         };
-        let place = [
-            half(read(block + 4)),
-            half(read(block + 4) >> 16),
-            half(read(block + 5)),
-        ];
-        let length = place.iter().map(|v| v * v).sum::<f32>().sqrt();
-        require(length > 0.0 && length.is_finite(), block + 4)?;
-        let (own, global) = (color(block + 3), color(GLOBAL_AMBIENT));
+        let source = |number: usize| -> Result<LightSource, Unknown> {
+            let block = LIGHTS + number * 0x10;
+            // no light that shines in a cone, for which three layouts have a table
+            let spotlight = !matches!(layer, 2 | 3) && disabled >> (8 + number) & 1 == 0;
+            require(!spotlight, DISABLED)?;
+            let flags = read(block + 9);
+            let place = [
+                half(read(block + 4)),
+                half(read(block + 4) >> 16),
+                half(read(block + 5)),
+            ];
+            let length = place.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let directional = flags & 1 != 0;
+            // the distance to nowhere
+            let weakened = Light::reads_table(&read, 16 + number);
+            require(!(directional && weakened), DISABLED)?;
+            require(
+                length.is_finite() && (length > 0.0 || !directional),
+                block + 4,
+            )?;
+            let spot = [
+                fixed(read(block + 6)),
+                fixed(read(block + 6) >> 16),
+                fixed(read(block + 7)),
+            ];
+            let attenuation = match weakened {
+                true => Some(Attenuation {
+                    table: table(16 + number).ok_or(refuse(DISABLED))?,
+                    bias: float20(read(block + 10)),
+                    scale: float20(read(block + 11)),
+                }),
+                false => None,
+            };
+            Ok(LightSource {
+                direction: match directional {
+                    true => to_world(view, place.map(|v| v / length)),
+                    false => [0.0; 3],
+                },
+                place: (!directional)
+                    .then(|| to_world(view, [0, 1, 2].map(|i| place[i] - view[i * 4 + 3]))),
+                spot: to_world(view, spot),
+                attenuation,
+                diffuse: color(block + 2),
+                ambient: color(block + 3),
+                specular: [color(block), color(block + 1)],
+                geometric: [flags & 4 != 0, flags & 8 != 0],
+                two_sided: flags & 2 != 0,
+            })
+        };
+        let mut lookups = [const { None }; TABLES.len()];
+        for (made, number) in lookups.iter_mut().zip(TABLES) {
+            *made = lookup(number)?;
+        }
         Ok(Light {
-            direction: to_world(view, place.map(|v| v / length)),
-            diffuse: color(block + 2),
-            ambient: std::array::from_fn(|i| own[i] + global[i]),
-            specular: [color(block), color(block + 1)],
-            lookups: [lookup(0)?, lookup(1)?],
-            geometric: [flags & 4 != 0, flags & 8 != 0],
-            two_sided: flags & 2 != 0,
+            sources: numbers(&read).map(source).collect::<Result<_, _>>()?,
+            global_ambient: color(GLOBAL_AMBIENT),
+            lookups,
+            fresnel: [config & 4 != 0, config & 8 != 0],
             clamp_highlights: config >> 27 & 1 != 0,
             normal_map,
         })
@@ -315,6 +433,16 @@ fn float24(bits: u32) -> f32 {
     f32::from_bits(sign | ((bits >> 16 & 0x7F) + 64) << 23 | (bits & 0xFFFF) << 7)
 }
 
+/// A float with 12 bits of fraction and 7 of exponent.
+fn float20(bits: u32) -> f32 {
+    float24((bits & 0xF_FFFF) << 4)
+}
+
+/// A number with 11 bits of fraction, a whole bit and a sign.
+fn fixed(bits: u32) -> f32 {
+    ((bits << 19) as i32 >> 19) as f32 / 2047.0
+}
+
 /// A float with 10 bits of fraction and 5 of exponent, the least exponent being like any other.
 fn half(bits: u32) -> f32 {
     let bits = bits & 0xFFFF;
@@ -361,16 +489,22 @@ mod tests {
     #[test]
     fn a_light_decodes_into_the_world() {
         let light = decode(&face()).unwrap();
+        let [source] = &light.sources[..] else {
+            panic!("other lights");
+        };
         let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
         assert!(
-            near(light.direction, [0.8, 0.6, 0.0]),
+            near(source.direction, [0.8, 0.6, 0.0]),
             "{:?}",
-            light.direction
+            source.direction
         );
-        assert!(near(light.diffuse, [77. / 255.; 3]));
-        assert_eq!(light.geometric, [true, false]);
-        assert!(!light.two_sided && !light.clamp_highlights && light.normal_map.is_none());
-        let [first, second] = light.lookups.map(Option::unwrap);
+        assert!(near(source.diffuse, [77. / 255.; 3]));
+        assert!(source.place.is_none() && source.attenuation.is_none());
+        assert_eq!(source.geometric, [true, false]);
+        assert!(!source.two_sided && !light.clamp_highlights && light.normal_map.is_none());
+        let [Some(first), Some(second), None, None, None, None] = light.lookups else {
+            panic!("other tables");
+        };
         assert_eq!((first.input, first.scale), (Input::LightNormal, 8.0));
         assert_eq!((second.input, second.scale), (Input::NormalView, 2.0));
         assert!(first.positive && second.positive);
@@ -390,16 +524,101 @@ mod tests {
     }
 
     #[test]
+    fn each_layout_has_its_own_tables() {
+        // every table on, and both alphas
+        for (layout, want) in [
+            (0, [true, false, false, true, false, false]),
+            (1, [false, false, true, true, false, false]),
+            (2, [true, true, false, true, false, false]),
+            (3, [true, true, true, false, false, false]),
+            (5, [true, false, true, true, true, true]),
+        ] {
+            let mut registers = face();
+            registers.extend([(0x1C3, 0x8000_040C | layout << 4), (0x1C4, 0xFF00_FFFF)]);
+            let light = decode(&registers).unwrap();
+            assert_eq!(light.lookups.each_ref().map(Option::is_some), want);
+            assert_eq!(light.fresnel, [true; 2]);
+        }
+        // Fresnel without an alpha is not read, and each table has its own settings
+        let mut registers = face();
+        registers.extend([
+            (0x1C3, 0x8000_0450),
+            (0x1C4, 0xFF00_FFFF),
+            (0x1D1, 0x0123_0000),
+        ]);
+        let light = decode(&registers).unwrap();
+        assert!(light.lookups[2].is_none());
+        let inputs = [3, 4, 5].map(|i| light.lookups[i].as_ref().unwrap().input);
+        assert_eq!(
+            inputs,
+            [Input::ViewHalf, Input::NormalView, Input::LightNormal]
+        );
+    }
+
+    #[test]
+    fn a_light_with_a_place_decodes_into_the_world() {
+        let mut registers = face();
+        registers.extend([
+            // at 1, 2 and -4 in the view, shining along its -y
+            (0x144, 0x4000_3C00),
+            (0x145, 0xC400),
+            (0x146, 0x07FF_0000),
+            (0x149, 4),
+            // weaker from 0.25 on, by 0.5
+            (0x14A, 0x3_D000),
+            (0x14B, 0x3_E000),
+            (0x1C4, 0xFE7C_FFFF),
+            (0x1D1, 0x54),
+        ]);
+        let light = decode(&registers).unwrap();
+        // the view turns x, y, z into -z, y, x and then moves by 5, 6, 7
+        let source = &light.sources[0];
+        assert_eq!(source.place, Some([-11.0, -4.0, 4.0]));
+        assert_eq!(source.spot, [0.0, 1.0, 0.0]);
+        let weaker = source.attenuation.as_ref().unwrap();
+        assert_eq!([weaker.bias, weaker.scale], [0.25, 0.5]);
+        let inputs = [0, 1].map(|i| light.lookups[i].as_ref().unwrap().input);
+        assert_eq!(inputs, [Input::LightSpot, Input::Zero]);
+        // another light's table is not its own
+        assert!(!Light::reads_table(
+            |register| registers.get(&register).copied().unwrap_or(0),
+            17
+        ));
+    }
+
+    #[test]
+    fn two_lights_decode_in_their_order() {
+        let mut registers = face();
+        // light 3, which is green and shines from behind, then light 0
+        registers.extend([
+            (0x1C2, 1),
+            (0x1D9, 0x03),
+            (0x172, 0xFF << 10),
+            (0x175, 0xBC00),
+            (0x179, 3),
+        ]);
+        let read = |register: usize| registers.get(&register).copied().unwrap_or(0);
+        let light = decode(&registers).unwrap();
+        let [first, second] = &light.sources[..] else {
+            panic!("other lights");
+        };
+        assert_eq!(first.diffuse, [0.0, 1.0, 0.0]);
+        assert_eq!(first.direction, [-1.0, 0.0, 0.0]);
+        assert!(first.two_sided && !second.two_sided);
+        assert_eq!(*second, decode(&face()).unwrap().sources[0]);
+        let needed = Light::registers(read);
+        assert!([0x142, 0x172, 0x179].iter().all(|r| needed.contains(r)));
+    }
+
+    #[test]
     fn what_was_never_seen_is_refused() {
         for (register, value) in [
-            (0x1C2, 1),           // two lights
-            (0x149, 4),           // a light with a place
+            (0x1C2, 2),           // three lights
             (0x1C3, 0x8000_0421), // shadows
-            (0x1C3, 0x8000_0410), // another table layout
-            (0x1C3, 0xA000_0420), // tangent maps
-            (0x1C4, 0xFF6C_FFFF), // a table for reflected red
-            (0x1C4, 0xFE7C_FFFF), // attenuation
-            (0x1D1, 0x24),        // a spotlight's cosine
+            (0x1C3, 0x8000_0440), // another table layout
+            (0x1C3, 0xB000_0420), // another use of bump maps
+            (0x1C4, 0xFE7C_FFFF), // a distance without a place
+            (0x1D1, 0x26),
             (0x1D2, 0x14),
             (0x144, 0),
         ] {
@@ -410,6 +629,10 @@ mod tests {
             }
             assert_eq!(decode(&registers), Err(Unknown { register, value }));
         }
+        // Fresnel read by what the PICA200 does not have
+        let mut fresnel = face();
+        fresnel.extend([(0x1C3, 0x8000_0434), (0x1C4, 0xFF74_FFFF), (0x1D1, 0x6023)]);
+        assert!(decode(&fresnel).is_err());
         let mut spotlight = face();
         spotlight.extend([(0x1C3, 0x8000_0400), (0x1C4, 0xFF7E_FEFF)]);
         assert!(decode(&spotlight).is_err());

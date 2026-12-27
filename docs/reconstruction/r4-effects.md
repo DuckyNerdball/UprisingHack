@@ -45,6 +45,7 @@ These also reach a geometry shader as points. Register `28A` has the entry point
 | `114` | Particles, from the lists at `0x008DC470` | A particle |
 | `B6` | Target markers, texture `22515300`, and the glow of shots | A sprite |
 | `59` | Trails of shots | One side of a piece. Two make a piece. |
+| `4B` | Grind rails in Chapter 16, as tubes along a curve | Four make a tube. |
 
 **Particles.** Inputs 0 to 8 are the place, size, angles, color, alpha, the texture part's corner and size, its turn, and a second size. Uniforms 38 to 40 bring the place to the world, relative to the camera. Uniforms 29 to 31 bring directions to the view, 42 is a scale and 41 a pivot in halves of the size. Bools 1 to 4 choose how a particle is turned:
 
@@ -59,6 +60,8 @@ The boss's flames are in a space stretched along one axis. `Axis` therefore has 
 **Markers.** A place, a size, an angle, two opposite corners, a color and a part of the texture. A marker is above its target because both corners are. A turn of 8 or more, 16 too much, makes it a beam from the place to another, as thick as its size and longer by half of that at each end. Seen from its end it is a round sprite at its beginning, with the picture left of the beam's, and in between it is some of both. No capture has a beam. They are in fights, for example after a power, and were found and checked [live](r5-live.md). They are made for the camera in use.
 
 **Trails.** Each side is a cubic Bézier curve: a place and three others relative to it. The second point of a pair has the number of steps. A piece goes on from the one before unless the first point's w is negative. A trail is invisible up to 12 units in front of the camera and whole from 30. Another near plane, or a depth scaled by almost 1, moves that along.
+
+**Tubes.** Four points are a cubic Bézier curve. Each also has the two directions that a ring of corners spans. The first and last have the colors and radii of the ends. The second and third have how many corners the nearer half's rings have, and the texture's place along the tube. The places are not relative to the camera, and each rail's view has its own origin. The fade by distance is in the geometry shader's own uniform 4. `tubes_are_where_the_games_shader_puts_them` runs the game's shader on six tubes and compares every corner, color and texture coordinate, within 0.001. It needs `resident/10.bin` and is skipped without it.
 
 **Check.** The corners were compared with those that the emulated geometry shaders made: 14,364 corners of 2,582 sprites and six draws of a trail in eight captures. The largest difference is 0.37 pixels, on wing light seen almost from its end, and 260 corners are more than 0.05 pixels off. The shader uses a polynomial for sine and cosine. Markers and trails are within 0.001 pixels.
 
@@ -99,7 +102,7 @@ After the filter, a geometry shader at entry `5` adds five sprites to the pictur
 After the filter and the flare, the game draws quads flat over the picture: the health bar, the score, subtitles, and the gray wash over slot 9's cutscene. These are indexed draws without a geometry shader. An `OverlayBatch` is one such draw.
 
 - Corners are in pixels of a 400 by 240 screen, from the upper left. The vertex shader (entry `0`) only applies a fixed projection. Colors are bytes, and the uvs are used as they are. Four corners make the triangles 0 1 2 and 1 3 2.
-- The wash has no colors in its vertices. It is white there, and its material makes the gray.
+- The wash has no colors in its vertices. It is white there, and its material makes the gray. The start of Chapter 6 has a picture without colors, whose uvs are then the second input and not the third.
 - Each batch has its own texture and material. There is no depth test, and batches are drawn in order. The game writes subtitles into one texture in place, so the event names the image and not only its address.
 - The two Eyes have their own corners. The probe describes both.
 - A draw may be clipped to a part of the screen (registers `065` to `067`) and may write only some of the color channels (`107`). Both are in the batch. Captures from before 27 December 2026 lack the clip.

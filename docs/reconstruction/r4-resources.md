@@ -95,7 +95,9 @@ The shader's texture coordinates came from a local trace line in `zakuro-gpu` th
 **Still approximate or missing:**
 
 - Blending, depth, alpha test, wrap modes, texture units and combiners now carry over exactly. `AlphaMode` stays only as a summary of them.
-- Lighting, normal maps and vertex color follow the game. See [r4-lighting.md](r4-lighting.md). A draw without a light in its environment still falls back to its picture times vertex color.
+- A mesh may lack a set of texture coordinates that its material reads. The game sends zeros for it, in all 2,064 cases looked at, so the texture shows one color.
+- The stencil carries over too. The game's materials do not set which of its bits may change, so `MeshDraw::stencil` comes from the registers at the draw. One material with two stencils in a picture is refused. Captures have only the material's part, so `render_capture` marks nothing.
+- Lighting, normal maps and vertex color follow the game. See [r4-lighting.md](r4-lighting.md). A draw without an environment still falls back to its picture times vertex color.
 - Cube, reflection and projected textures are sampled. If one is missing, its unit stays on with no `texture`. An unlit blended draw whose color reads one is left out and counted in `draws_skipped`, as with `stg_a01m05_01 lambert1`. When only the alpha needs one, the draw counts as opaque: Air's water (`a01m02_mizu00_m`) and the sack of `EnmCario00` are both too solid.
 - Border wrap reads transparent black, not the unit's own border color. None of the 147 materials uses it.
 - No `ResourceFingerprint` is set. The probe's keys are 64-bit content hashes, not the 32-byte digest it wants.

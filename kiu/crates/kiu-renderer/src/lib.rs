@@ -27,7 +27,8 @@ use kiu_engine::geometry::{
     ResourceVersion, TextureFilter, TextureKey, WrapMode,
 };
 use kiu_engine::identity::{Eye, MeshKey};
-use kiu_engine::material::Mapping;
+use kiu_engine::lighting::{MOST_SOURCES, TABLES};
+use kiu_engine::material::{Mapping, Stencil, StencilOperation};
 use kiu_engine::overlay::OverlayBatch;
 use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
@@ -38,7 +39,11 @@ use thiserror::Error;
 pub use window::{Place, PresentedFrame, WindowOptions, WindowPicture, WindowTarget};
 
 const COLOR_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
-const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
+/// with a stencil, best first. Vulkan promises one of them.
+const DEPTH_FORMATS: [vk::Format; 2] = [
+    vk::Format::D32_SFLOAT_S8_UINT,
+    vk::Format::D24_UNORM_S8_UINT,
+];
 const MAX_DESCRIPTOR_SETS: u32 = 1024;
 
 /// Projection convention carried by a [`SceneSnapshot`]'s camera.
@@ -160,6 +165,7 @@ struct PipelineKey {
     cull: CullMode,
     depth_test: Option<CompareOp>,
     depth_write: bool,
+    stencil: Option<Stencil>,
     /// red, green, blue and alpha
     color_write: [bool; 4],
     blend: BlendState,
@@ -1631,19 +1637,22 @@ impl UnlitRenderer {
             }
             let environment = snapshot.environment(environment);
             let has_unit = |m: &MaterialResource| {
-                m.texture_units.map(|unit| {
-                    unit.is_some_and(|unit| {
+                std::array::from_fn(|number| {
+                    m.texture_units[number].is_some_and(|unit| {
                         let texture = unit
                             .texture
                             .and_then(|key| self.uploaded_textures.get(&key));
-                        let projected = environment.is_some_and(|e| e.projector.is_some());
-                        texture.is_some_and(|t| t.cube == (unit.mapping == Mapping::Cube))
+                        let projected = environment.is_some_and(|e| {
+                            [e.projector, e.second_projector][number.min(1)].is_some()
+                        });
+                        texture.is_some_and(|t| t.cube == unit.cube)
                             && (unit.mapping != Mapping::Projected || projected)
                     })
                 })
             };
-            let lit = environment.is_some_and(|e| e.light.is_some());
-            if mat.is_some_and(|m| m.blend.enabled && shader::lacks_texture(m, has_unit(m), lit)) {
+            if mat.is_some_and(|m| {
+                m.blend.enabled && shader::lacks_texture(m, has_unit(m), environment.is_some())
+            }) {
                 continue;
             }
             let bone_offset = frame_bones.len() as u32;
@@ -1720,7 +1729,7 @@ impl UnlitRenderer {
                 Some(m) if m.tev.is_some() => has_unit(m),
                 _ => desc_key.map(|(t, _)| t.is_some()),
             };
-            let mut places = [0; 2];
+            let mut places = [0; TABLES.len()];
             for (place, lookup) in places.iter_mut().zip(
                 environment
                     .iter()
@@ -1729,6 +1738,15 @@ impl UnlitRenderer {
             ) {
                 let Some(lookup) = lookup else { continue };
                 *place = frame_tables.place(lookup.table.0.as_slice());
+            }
+            let mut distance_tables = [0; MOST_SOURCES];
+            let light = environment.and_then(|e| e.light.as_ref());
+            let sources = light.iter().flat_map(|l| &l.sources);
+            for (place, source) in distance_tables.iter_mut().zip(sources) {
+                let Some(a) = &source.attenuation else {
+                    continue;
+                };
+                *place = frame_tables.place(a.table.0.as_slice());
             }
             let mesh_has_colors = match item {
                 Drawn::Mesh(draw) => store
@@ -1742,6 +1760,7 @@ impl UnlitRenderer {
                 view: active_camera.view,
                 mesh_has_colors,
                 tables: places,
+                distance_tables,
                 fog_table: environment
                     .and_then(|e| e.fog.as_ref())
                     .map_or(0, |fog| frame_tables.place(fog.table.0.as_slice())),
@@ -1761,6 +1780,7 @@ impl UnlitRenderer {
                             cull: m.cull_mode,
                             depth_test: m.depth_test,
                             depth_write: m.depth_write,
+                            stencil: m.stencil,
                             color_write: [!is_depth_only; 4],
                             blend,
                             filter: false,
@@ -1775,6 +1795,7 @@ impl UnlitRenderer {
                             cull: CullMode::None,
                             depth_test: Some(CompareOp::LessEqual),
                             depth_write: !is_trans,
+                            stencil: None,
                             color_write: [!is_depth_only; 4],
                             blend: if is_trans {
                                 BlendState::ALPHA_BLEND
@@ -1874,6 +1895,7 @@ impl UnlitRenderer {
                     cull: CullMode::None,
                     depth_test: None,
                     depth_write: false,
+                    stencil: None,
                     color_write: limits.map_or([true; 4], |batch| batch.writes),
                     blend: material.blend,
                     filter: true,
@@ -2749,10 +2771,14 @@ impl UnlitRenderer {
             Some(op) => (true, map_compare(op)),
             None => (false, vk::CompareOp::ALWAYS),
         };
+        let stencil = key.stencil.map_or_else(Default::default, map_stencil);
         let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(depth_test_enable)
             .depth_write_enable(key.depth_write)
-            .depth_compare_op(depth_compare_op);
+            .depth_compare_op(depth_compare_op)
+            .stencil_test_enable(key.stencil.is_some())
+            .front(stencil)
+            .back(stencil);
         let parts = [
             vk::ColorComponentFlags::R,
             vk::ColorComponentFlags::G,
@@ -2838,11 +2864,11 @@ impl UnlitRenderer {
                 .initial_layout(vk::ImageLayout::UNDEFINED)
                 .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
             vk::AttachmentDescription::default()
-                .format(DEPTH_FORMAT)
+                .format(depth_format(instance, physical_device))
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .load_op(vk::AttachmentLoadOp::CLEAR)
                 .store_op(vk::AttachmentStoreOp::DONT_CARE)
-                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
                 .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
                 .initial_layout(vk::ImageLayout::UNDEFINED)
                 .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
@@ -3442,6 +3468,40 @@ impl RenderTargets {
     }
 }
 
+fn depth_format(instance: &ash::Instance, device: vk::PhysicalDevice) -> vk::Format {
+    let can = |&format: &vk::Format| {
+        let found = unsafe { instance.get_physical_device_format_properties(device, format) };
+        let needed = vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT;
+        found.optimal_tiling_features.contains(needed)
+    };
+    DEPTH_FORMATS
+        .into_iter()
+        .find(can)
+        .unwrap_or(DEPTH_FORMATS[1])
+}
+
+fn map_stencil(stencil: Stencil) -> vk::StencilOpState {
+    let [fail, depth_fail, pass] = stencil.operations.map(|operation| match operation {
+        StencilOperation::Keep => vk::StencilOp::KEEP,
+        StencilOperation::Zero => vk::StencilOp::ZERO,
+        StencilOperation::Replace => vk::StencilOp::REPLACE,
+        StencilOperation::Increment => vk::StencilOp::INCREMENT_AND_CLAMP,
+        StencilOperation::Decrement => vk::StencilOp::DECREMENT_AND_CLAMP,
+        StencilOperation::Invert => vk::StencilOp::INVERT,
+        StencilOperation::IncrementWrap => vk::StencilOp::INCREMENT_AND_WRAP,
+        StencilOperation::DecrementWrap => vk::StencilOp::DECREMENT_AND_WRAP,
+    });
+    vk::StencilOpState {
+        fail_op: fail,
+        pass_op: pass,
+        depth_fail_op: depth_fail,
+        compare_op: map_compare(stencil.test),
+        compare_mask: stencil.compares.into(),
+        write_mask: stencil.writes.into(),
+        reference: stencil.reference.into(),
+    }
+}
+
 unsafe fn create_render_targets(
     instance: &ash::Instance,
     physical_device: vk::PhysicalDevice,
@@ -3476,9 +3536,9 @@ unsafe fn create_render_targets(
         height,
         1,
         1,
-        DEPTH_FORMAT,
+        depth_format(instance, physical_device),
         vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-        vk::ImageAspectFlags::DEPTH,
+        vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
     ) {
         Ok(triple) => triple,
         Err(err) => {
@@ -3749,7 +3809,7 @@ mod tests {
         SubmissionResolution,
     };
     use kiu_engine::lighting::{
-        DrawEnvironment, Fog, Hemisphere, Input, Light, Lookup, NormalMap, Table,
+        DrawEnvironment, Fog, Hemisphere, Input, Light, LightSource, Lookup, NormalMap, Table,
     };
     use kiu_engine::material::{Combine, Mapping, Operation, Source, Stage};
     use kiu_engine::overlay::{ScreenQuad, BOTTOM, SCREEN};
@@ -4748,6 +4808,7 @@ mod tests {
             wrap: [WrapMode::Clamp; 2],
             uv_channel: 0,
             mapping: Mapping::Uv,
+            cube: false,
             filter: TextureFilter::default(),
         });
         mat.tev = Some(TevState {
@@ -4905,6 +4966,7 @@ mod tests {
                 wrap: [WrapMode::Repeat; 2],
                 uv_channel: 0,
                 mapping: Mapping::Uv,
+                cube: false,
                 filter: TextureFilter::default(),
             });
             // the first stage takes the texture, the others pass it on
@@ -6033,6 +6095,81 @@ mod tests {
     }
 
     #[test]
+    fn a_stencil_shows_a_draw_only_where_another_marked_it() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let generation = SceneGeneration(1);
+        let fence = GpuFenceToken(0);
+        // the left half, then everything
+        let left = [[-9.0, 0.0, 0.25], [0.0, -9.0, 0.25], [0.0, 9.0, 0.25]];
+        let all = [[-1.0, -1.0, 0.5], [3.0, -1.0, 0.5], [-1.0, 3.0, 0.5]];
+        for (asset, corners) in [(30, left), (31, all)] {
+            let mesh = make_triangle(asset, 0, CoordinateSpace::World, corners);
+            canvas.store.upsert_mesh(generation, mesh, fence);
+        }
+        let paint = canvas.store.material(canvas.paint).unwrap().clone();
+        let mut paint = |key, color, test, reference, pass, writes| {
+            let material = MaterialResource {
+                key: MaterialKey(key),
+                base_color: color,
+                depth_test: None,
+                depth_write: false,
+                stencil: Some(Stencil {
+                    test,
+                    reference,
+                    compares: 0xFF,
+                    writes,
+                    operations: [StencilOperation::Keep, StencilOperation::Keep, pass],
+                }),
+                ..paint.clone()
+            };
+            canvas.store.upsert_material(generation, material, fence);
+        };
+        let (keep, replace) = (StencilOperation::Keep, StencilOperation::Replace);
+        paint(7, [1.0; 4], CompareOp::Always, 1, replace, 0xFF);
+        paint(8, [1.0, 0.0, 0.0, 1.0], CompareOp::Equal, 1, keep, 0xFF);
+        paint(9, [0.0, 0.0, 1.0, 1.0], CompareOp::Equal, 0, keep, 0xFF);
+        // marks nothing, as no bit may change
+        paint(10, [1.0; 4], CompareOp::Always, 1, replace, 0);
+        for (marks, want) in [
+            (7, [RED_PIXEL, BLUE_PIXEL, RED_PIXEL, BLUE_PIXEL]),
+            (10, [BLUE_PIXEL; 4]),
+        ] {
+            let frame = canvas.draw(|builder, store| {
+                let passes = [
+                    (30, marks, RenderPassKind::DepthOnly),
+                    (31, 8, RenderPassKind::Opaque),
+                    (31, 9, RenderPassKind::Opaque),
+                ];
+                for (asset, material, pass_kind) in passes {
+                    let mesh = MeshKey {
+                        asset: AssetKey(asset),
+                        part: MeshPart(0),
+                    };
+                    let draw = SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(1),
+                            mesh,
+                        },
+                        material: Some(MaterialKey(material)),
+                        pass_kind,
+                        pass_index: 0,
+                        transform: identity_3x4(0.0, 0.0, 0.0),
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    };
+                    builder.push_draw(Eye::Left, draw, Some(store)).unwrap();
+                }
+            });
+            assert_eq!(quarters(&frame), want);
+        }
+    }
+
+    #[test]
     fn a_shadows_texture_is_mirrored_from_its_middle() {
         let Some(mut canvas) = Canvas::new() else {
             return;
@@ -6215,15 +6352,30 @@ mod tests {
     const AWAY: [f32; 3] = [0.0, 0.0, -1.0];
 
     /// 0.8 of it falls on what faces the camera
-    fn light() -> Light {
-        Light {
+    fn source() -> LightSource {
+        LightSource {
             direction: [0.0, 0.6, 0.8],
+            place: None,
+            spot: [0.0; 3],
+            attenuation: None,
             diffuse: [1.0, 0.5, 0.0],
             ambient: [0.1; 3],
             specular: [[0.0; 3]; 2],
-            lookups: [None, None],
             geometric: [false; 2],
             two_sided: false,
+        }
+    }
+
+    fn light() -> Light {
+        shone([source()])
+    }
+
+    fn shone<const N: usize>(sources: [LightSource; N]) -> Light {
+        Light {
+            sources: sources.into(),
+            global_ambient: [0.0; 3],
+            lookups: Default::default(),
+            fresnel: [false; 2],
             clamp_highlights: false,
             normal_map: None,
         }
@@ -6245,10 +6397,10 @@ mod tests {
         let show = |normal, light| lit(normal, light).draw(|m| shows(m, Source::LightPrimary));
         check("lit", show(OUT, light()), [230, 128, 26]);
         check("behind", show(AWAY, light()), [26, 26, 26]);
-        let two_sided = Light {
+        let two_sided = shone([LightSource {
             two_sided: true,
-            ..light()
-        };
+            ..source()
+        }]);
         check("both sides", show(AWAY, two_sided), [230, 128, 26]);
     }
 
@@ -6281,7 +6433,6 @@ mod tests {
         let ramp = std::array::from_fn(|i| [i as f32 / 256.0, 1.0 / 256.0]);
         let ramp = Arc::new(Table(Box::new(ramp)));
         let shine = |input, positive, scale| Light {
-            specular: [[1.0, 0.5, 0.0], [0.0; 3]],
             lookups: [
                 Some(Lookup {
                     table: ramp.clone(),
@@ -6290,8 +6441,15 @@ mod tests {
                     scale,
                 }),
                 None,
+                None,
+                None,
+                None,
+                None,
             ],
-            ..light()
+            ..shone([LightSource {
+                specular: [[1.0, 0.5, 0.0], [0.0; 3]],
+                ..source()
+            }])
         };
         let show = |normal, light| lit(normal, light).draw(|m| shows(m, Source::LightSecondary));
         let by_light = |positive| shine(Input::LightNormal, positive, 1.0);
@@ -6313,23 +6471,24 @@ mod tests {
         check("normal and view", tilted, [204, 102, 0]);
 
         // without a table all of the color is added
-        let plain = Light {
+        let plain_source = LightSource {
             specular: [[0.0, 0.0, 0.5], [0.0, 0.5, 0.0]],
-            ..light()
+            ..source()
         };
+        let plain = shone([plain_source.clone()]);
         check("plain", show(OUT, plain.clone()), [0, 128, 128]);
         check("plain, behind", show(AWAY, plain.clone()), [0, 128, 128]);
         let clamped = Light {
             clamp_highlights: true,
-            ..plain.clone()
+            ..plain
         };
         check("clamped", show(OUT, clamped.clone()), [0, 128, 128]);
         check("clamped, behind", show(AWAY, clamped), [0, 0, 0]);
         // 0.8 / |(0, 0.6, 1.8)|^2
-        let geometric = Light {
+        let geometric = shone([LightSource {
             geometric: [true, false],
-            ..plain
-        };
+            ..plain_source
+        }]);
         check("geometric", show(OUT, geometric), [0, 128, 28]);
     }
 
@@ -6345,12 +6504,179 @@ mod tests {
             })
         };
         let two = Light {
-            specular: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            lookups: [lookup(flat(0.2)), lookup(flat(0.6))],
-            ..light()
+            lookups: [lookup(flat(0.2)), lookup(flat(0.6)), None, None, None, None],
+            ..shone([LightSource {
+                specular: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                ..source()
+            }])
         };
         let made = lit(OUT, two).draw(|m| shows(m, Source::LightSecondary));
         check("two tables", made, [51, 153, 0]);
+    }
+
+    #[test]
+    fn reflections_and_fresnel_have_tables() {
+        let flat = |value, scale| {
+            Some(Lookup {
+                table: Arc::new(Table(Box::new([[value, 0.0]; 256]))),
+                input: Input::NormalView,
+                positive: true,
+                scale,
+            })
+        };
+        let shine = |tables, fresnel| Light {
+            lookups: tables,
+            fresnel,
+            ..shone([LightSource {
+                specular: [[0.0; 3], [1.0; 3]],
+                ..source()
+            }])
+        };
+        let show = |light, source| lit(OUT, light).draw(|m| shows(m, source));
+        let colors = [
+            None,
+            flat(0.5, 1.0),
+            None,
+            flat(0.2, 1.0),
+            flat(0.2, 2.0),
+            flat(0.2, 4.0),
+        ];
+        let made = show(shine(colors, [false; 2]), Source::LightSecondary);
+        check("each color", made, [26, 51, 102]);
+        let red = [None, None, None, flat(0.4, 1.0), None, None];
+        let made = show(shine(red, [false; 2]), Source::LightSecondary);
+        check("red for all", made, [102; 3]);
+
+        // the alpha as a color
+        let alpha = |fresnel, source| {
+            let tables = [None, None, flat(0.3, 1.0), None, None, None];
+            lit(OUT, shine(tables, fresnel)).draw(|m| {
+                shows(m, source);
+                m.tev.as_mut().unwrap().stages[0].color.operands[0] = 2;
+            })
+        };
+        let (primary, secondary) = (Source::LightPrimary, Source::LightSecondary);
+        check("diffuse", alpha([true, false], primary), [77; 3]);
+        check("not specular", alpha([true, false], secondary), [255; 3]);
+        check("specular", alpha([false, true], secondary), [77; 3]);
+        check("not diffuse", alpha([false, true], primary), [255; 3]);
+    }
+
+    /// Every table layout of the game's materials, with random colors, tables, directions and settings.
+    #[test]
+    fn lights_are_shaded_as_the_emulator_does() {
+        use zakuro_gpu::lighting::{Lighting, Tables, REG_ENABLE, REG_TABLE_INDEX};
+        // xorshift, so that each run has the same numbers
+        let mut seed = 0x2545_F491u32;
+        let mut random = move |below: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) % below
+        };
+        for case in 0..100 {
+            let layout = [0, 1, 2, 3, 5][case % 5];
+            let mut registers = vec![0; 0x300];
+            registers[REG_ENABLE] = 1;
+            // half of them have two lights
+            let lights = 1 + case / 5 % 2;
+            registers[0x1C2] = lights as u32 - 1;
+            registers[0x1D9] = 0x10;
+            let share = 1.0 / lights as f32;
+            for color in (0..lights)
+                .flat_map(|light| (0x140..0x144).map(move |color| color + light * 0x10))
+                .chain([0x1C0])
+            {
+                let limit = if matches!(color & 15, 3 | 0) && color > 0x142 && color != 0x150 {
+                    60
+                } else {
+                    (256.0 * share) as u32
+                };
+                registers[color] = random(limit) << 20 | random(limit) << 10 | random(limit);
+            }
+            for block in (0..lights).map(|light| 0x140 + light * 0x10) {
+                // halves between -1 and 1 for x and y, and 0.5 to 1 for z
+                let mut side = || random(0x3C00) | random(2) << 15;
+                registers[block + 4] = side() | side() << 16;
+                registers[block + 5] = 0x3800 | random(0x400);
+                // directional, then two sided and both geometric factors
+                registers[block + 9] = random(2) | random(8) << 1;
+                // what it shines along, and the distance times 0.06 to 0.25 on 0.25 to 0.5
+                registers[block + 6] = random(0x1000) | random(0x1000) << 16;
+                registers[block + 7] = random(0x1000);
+                registers[block + 10] = 0x3_D000 | random(0x1000);
+                registers[block + 11] = 0x3_B000 | random(0x2000);
+            }
+            registers[0x1C3] =
+                0x8000_0400 | random(2) << 29 | layout << 4 | random(4) << 2 | random(2) << 27;
+            registers[0x1C4] = 0xFF00_FFFF | random(128) << 16;
+            for light in 0..lights {
+                if registers[0x149 + light * 0x10] & 1 == 0 {
+                    registers[0x1C4] ^= random(2) << (24 + light);
+                }
+            }
+            registers[0x1D0] = random(1 << 28) & 0x222_2222;
+            for table in [0, 1, 3, 4, 5, 6] {
+                registers[0x1D1] |= random(6) << (table * 4);
+                registers[0x1D2] |= [0, 1, 6, 7][random(4) as usize] << (table * 4);
+            }
+            let mut tables = Tables::default();
+            let mut sent = Vec::new();
+            for number in 0..18 {
+                // a line that goes on through zero, whose negative half comes last
+                let (at_zero, slope) = (random(2000) + 1000, random(1000));
+                let signed = number < 7 && registers[0x1D0] >> (number * 4 + 1) & 1 != 0;
+                let words: [u32; 256] = std::array::from_fn(|i| {
+                    let i = if signed && i > 127 {
+                        i as i32 - 256
+                    } else {
+                        i as i32
+                    };
+                    let value = at_zero as i32 + slope as i32 * i / 256;
+                    value as u32 | (slope * 2047 / 4095 / 256) << 12
+                });
+                registers[REG_TABLE_INDEX] = number << 8;
+                tables.write_all(&mut registers, [&words, &[]]);
+                sent.push(Arc::new(Table::decode(&words)));
+            }
+            let normal = [random(200), random(200)].map(|v| v as f32 / 200.0 - 0.5);
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + 0.49).sqrt();
+            let normal = [normal[0] / length, normal[1] / length, 0.7 / length];
+
+            // from the pixel to the camera, which is half a pixel off the middle
+            let beside = 7.0 * 0.5f32.tan() / 64.0;
+            let seen = [-beside, beside, 7.0];
+            // turns z to the normal
+            let turn = [-normal[1], normal[0], 0.0, 1.0 + normal[2]];
+            let shaded = Lighting::read(&registers).unwrap();
+            let wanted = shaded.shade(&tables, turn, seen, &[[0.0; 4]; 4]);
+            let view = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., -5.];
+            let light = Light::decode(|r| registers[r], |t| Some(sent[t].clone()), &view).unwrap();
+            for (source, wanted) in [
+                (Source::LightPrimary, wanted.0),
+                (Source::LightSecondary, wanted.1),
+            ] {
+                for (operand, wanted) in
+                    [(0, [wanted[0], wanted[1], wanted[2]]), (2, [wanted[3]; 3])]
+                {
+                    let got = lit(normal, light.clone()).draw(|m| {
+                        shows(m, source);
+                        m.tev.as_mut().unwrap().stages[0].color.operands[0] = operand;
+                    });
+                    let Some((pixel, _)) = got else { return };
+                    // the emulator rounds down, and this to the nearest
+                    let near = pixel
+                        .iter()
+                        .zip(wanted)
+                        .all(|(&a, b)| (f32::from(a) - b * 255.0).abs() <= 2.0);
+                    assert!(
+                        near,
+                        "case {case}, layout {layout}, {source:?} {operand}: {pixel:?}, not {:?}",
+                        wanted.map(|v| v * 255.0)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -6358,11 +6684,13 @@ mod tests {
         // 0.6 along the texture's x
         let show = |blue, rebuild_z, tangent, direction| {
             let light = Light {
-                direction,
-                diffuse: [1.0; 3],
-                ambient: [0.0; 3],
                 normal_map: Some(NormalMap { unit: 0, rebuild_z }),
-                ..light()
+                ..shone([LightSource {
+                    direction,
+                    diffuse: [1.0; 3],
+                    ambient: [0.0; 3],
+                    ..source()
+                }])
             };
             let scene = Lit {
                 tangent,
@@ -6453,7 +6781,8 @@ mod tests {
             };
             scene.draw(|m| {
                 shows(m, Source::Texture0);
-                m.texture_units[0].as_mut().unwrap().mapping = Mapping::Cube;
+                let unit = m.texture_units[0].as_mut().unwrap();
+                (unit.mapping, unit.cube) = (Mapping::Cube, true);
             })
         };
         // the camera is toward +z, so these mirror it to each side
@@ -6495,7 +6824,10 @@ mod tests {
                 texture,
                 ..Lit::default()
             };
-            let made = scene.draw(|m| m.texture_units[0].as_mut().unwrap().mapping = mapping);
+            let made = scene.draw(|m| {
+                let unit = m.texture_units[0].as_mut().unwrap();
+                (unit.mapping, unit.cube) = (mapping, mapping == Mapping::Cube);
+            });
             assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 1)));
         }
     }
@@ -6536,6 +6868,91 @@ mod tests {
         // nothing says where from
         let made = show(None);
         assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 1)));
+    }
+
+    #[test]
+    fn the_second_unit_has_its_own_projection() {
+        let projector = [0., 0., 0.3, 1.35, 0., 0., 0., 1.5, 0., 0., 0., 3.];
+        let show = |second_projector| {
+            let scene = Lit {
+                environment: DrawEnvironment {
+                    second_projector,
+                    ..DrawEnvironment::default()
+                },
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture1);
+                m.texture_units[1] = m.texture_units[0].take();
+                m.texture_units[1].as_mut().unwrap().mapping = Mapping::Projected;
+            })
+        };
+        check("the green half", show(Some(projector)), [0, 255, 0]);
+        let right = projector.map(|v| if v == 1.35 { 2.85 } else { v });
+        check("the blue half", show(Some(right)), [0, 0, 255]);
+    }
+
+    #[test]
+    fn any_coordinates_read_any_texture() {
+        let faces = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [255, 255, 0],
+            [0, 255, 255],
+            [255, 0, 255],
+        ];
+        let show = |normal, mapping, projector| {
+            let (key, version) = (TextureKey(1), ResourceVersion(0));
+            let plain = faces.map(|[r, g, b]| vec![[r, g, b, 255].repeat(4)]);
+            let cube = TextureResource::cube(key, version, 2, TextureFormat::Rgba8Unorm, plain);
+            let scene = Lit {
+                normal: Some(normal),
+                texture: cube.unwrap(),
+                environment: DrawEnvironment {
+                    projector,
+                    ..DrawEnvironment::default()
+                },
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture0);
+                let unit = m.texture_units[0].as_mut().unwrap();
+                (unit.mapping, unit.cube) = (mapping, true);
+            })
+        };
+        // the place itself is the direction: -y, and then -z
+        let down = [0., 0., 0., 0.1, 0., 0., 0., -1., 0., 0., 0.1, 0.];
+        check(
+            "a projection's cube",
+            show(OUT, Mapping::Projected, Some(down)),
+            faces[3],
+        );
+        let away = [0., 0., 0., 0.1, 0., 0., 0., 0.2, 0., 0., 1., 0.];
+        check(
+            "behind",
+            show(OUT, Mapping::Projected, Some(away)),
+            faces[5],
+        );
+        // 1 to the right and 0.5 up
+        let made = show([1.0, 0.0, 0.0], Mapping::Sphere, None);
+        check("a sphere map's cube", made, faces[0]);
+
+        // mirrored to about 0.75 on the right, in the blue half, or on the left, in the green one
+        for (side, channel) in [(0.4114, 2), (-0.4114, 1)] {
+            let scene = Lit {
+                normal: Some([side, 0.0, 0.9114]),
+                ..Lit::default()
+            };
+            let made = scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().mapping = Mapping::Cube;
+            });
+            assert!(
+                made.is_none_or(|(pixel, _)| pixel[channel] > 200),
+                "{side}: {made:?}"
+            );
+        }
     }
 
     /// red, green, blue and white from 8 texels to 1
@@ -6659,7 +7076,7 @@ mod tests {
         let made = scene.draw(|m| {
             shows(m, Source::Texture0);
             let unit = m.texture_units[0].as_mut().unwrap();
-            unit.mapping = Mapping::Cube;
+            (unit.mapping, unit.cube) = (Mapping::Cube, true);
             unit.filter.levels = [2, 2];
         });
         check("cube level", made, [9, 99, 199]);
@@ -6722,7 +7139,7 @@ mod tests {
             scale: 1.0,
         };
         let light = Light {
-            lookups: [Some(lookup), None],
+            lookups: [Some(lookup), None, None, None, None, None],
             ..light()
         };
         check("with a light", show(fog, Some(light)), [0, 64, 191]);
@@ -6787,13 +7204,6 @@ mod tests {
             m.blend = BlendState::OPAQUE;
         });
         assert!(made.is_none_or(|made| made == ([255; 4], 0)));
-        // so does a lit one, whose color falls back
-        let made = over_red(0.25, |m| {
-            unread(m);
-            m.base_color = [0.0, 1.0, 0.0, 1.0];
-            m.tev.as_mut().unwrap().stages[5].color.sources[0] = Source::LightPrimary;
-        });
-        assert!(made.is_none_or(|made| made == ([255, 255, 0, 255], 0)));
         // nor does it matter to a stage that only names it
         let made = over_red(0.25, |m| {
             unread(m);
@@ -6807,13 +7217,27 @@ mod tests {
     }
 
     #[test]
+    fn a_light_that_is_off_is_black_without_alpha() {
+        for source in [Source::LightPrimary, Source::LightSecondary] {
+            let show = |operand| {
+                Lit::default().draw(|m| {
+                    shows(m, source);
+                    m.tev.as_mut().unwrap().stages[0].color.operands[0] = operand;
+                })
+            };
+            check("color", show(0), [0; 3]);
+            check("alpha", show(2), [0; 3]);
+        }
+    }
+
+    #[test]
     fn a_lit_material_keeps_its_own_alpha() {
         let clear = |m: &mut MaterialResource, source| {
             let last = &mut m.tev.as_mut().unwrap().stages[5];
             last.color.sources[0] = source;
             last.alpha.sources[0] = Source::Constant;
         };
-        // its color falls back to the picture, but its alpha is 0
+        // its color does not matter, as its alpha is 0
         let made = over_red(0.25, |m| clear(m, Source::LightPrimary));
         assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 0)));
         // lighting in an argument that the operation does not read is not lighting

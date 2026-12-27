@@ -1,6 +1,7 @@
 //! What a material asks of the GPU, decoded from the PICA200 register values
 //! it sets. Lights, fog and the camera belong to the scene and are not here.
 
+use crate::geometry::CompareOp;
 use crate::mesh::Usage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +206,68 @@ pub struct Coordinates {
     pub matrix: [f32; 12],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StencilOperation {
+    Keep,
+    Zero,
+    Replace,
+    /// up to 255
+    Increment,
+    /// down to 0
+    Decrement,
+    Invert,
+    IncrementWrap,
+    DecrementWrap,
+}
+
+/// Compares and changes the number that each pixel has besides its depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Stencil {
+    /// with `reference` on the left
+    pub test: CompareOp,
+    pub reference: u8,
+    /// the bits that are compared
+    pub compares: u8,
+    /// the bits that may change
+    pub writes: u8,
+    /// if the test fails, if only the depth's does, and if both pass
+    pub operations: [StencilOperation; 3],
+}
+
+impl Stencil {
+    /// The game's materials do not set which bits may change, so `read` has to give the registers at the draw.
+    pub fn decode(read: impl Fn(usize) -> u32) -> Option<Stencil> {
+        let (test, operations) = (read(STENCIL_TEST), read(STENCIL_OPERATION));
+        let [flags, writes, reference, compares] = test.to_le_bytes();
+        let on = flags & 1 != 0;
+        // a test that is off passes everywhere, but the operations still work
+        if !on && (writes == 0 || operations & 0x777 == 0) {
+            return None;
+        }
+        Some(Stencil {
+            test: match on {
+                true => compare(u32::from(flags) >> 4 & 7).into(),
+                false => CompareOp::Always,
+            },
+            reference,
+            compares,
+            writes,
+            operations: [0, 4, 8].map(|low| {
+                [
+                    StencilOperation::Keep,
+                    StencilOperation::Zero,
+                    StencilOperation::Replace,
+                    StencilOperation::Increment,
+                    StencilOperation::Decrement,
+                    StencilOperation::Invert,
+                    StencilOperation::IncrementWrap,
+                    StencilOperation::DecrementWrap,
+                ][operations as usize >> low & 7]
+            }),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub cull: Cull,
@@ -214,8 +277,8 @@ pub struct Material {
     pub color_write: [bool; 4],
     pub alpha_test: Option<(Compare, u8)>,
     pub output: Output,
-    /// the raw test and operations, None when off
-    pub stencil: Option<[u32; 2]>,
+    /// None when it neither tests nor changes anything
+    pub stencil: Option<Stencil>,
     pub textures: [Option<Texture>; 3],
     /// which texture coordinates units 2 and 3 use, from 0x80
     pub unit2_uses_uv1: bool,
@@ -316,7 +379,7 @@ impl Material {
                 )
             }),
             output,
-            stencil: on(STENCIL_TEST).then(|| [read(STENCIL_TEST), read(STENCIL_OPERATION)]),
+            stencil: Stencil::decode(&read),
             textures,
             unit2_uses_uv1: units >> 13 & 1 != 0,
             stages: stages
@@ -709,5 +772,33 @@ mod tests {
             let error = Material::decode(registers(&[(register, value)])).unwrap_err();
             assert_eq!(error.register, register);
         }
+    }
+
+    #[test]
+    fn a_stencil_decodes() {
+        let decode = |test, operations| {
+            Stencil::decode(|register| match register {
+                0x105 => test,
+                0x106 => operations,
+                _ => 0,
+            })
+        };
+        let marks = Stencil {
+            test: CompareOp::Always,
+            reference: 1,
+            compares: 0xFF,
+            writes: 0x0F,
+            operations: [
+                StencilOperation::Keep,
+                StencilOperation::Invert,
+                StencilOperation::Replace,
+            ],
+        };
+        assert_eq!(decode(0xFF01_0F11, 0x250), Some(marks));
+        // off, but it still marks
+        assert_eq!(decode(0xFF01_0F20, 0x250), Some(marks));
+        assert_eq!(decode(0xFF01_0F20, 0), None);
+        assert_eq!(decode(0xFF01_0020, 0x250), None);
+        assert_eq!(decode(0xFF01_0021, 0).unwrap().test, CompareOp::Equal);
     }
 }

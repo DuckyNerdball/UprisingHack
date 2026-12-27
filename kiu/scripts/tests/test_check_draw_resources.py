@@ -136,6 +136,15 @@ class DrawResources(unittest.TestCase):
                 rows[i][1] += 0.01
                 scene.draw["environment"][part] = rows
                 self.refused(scene, what)
+        for i, k in ((0, 1), (2, 3), (3, 0)):
+            scene = self.lit()
+            scene.uniforms[19] = [0.5, 0.5, 0.25, 0.75]
+            scene.draw["environment"]["projector"][3] = scene.uniforms[19]
+            second = [*(list(row) for row in scene.uniforms[14:17]), [0.25, 0.75, 0, 0]]
+            scene.draw["environment"]["second_projector"] = second
+            scene.check()
+            second[i][k] += 0.01
+            self.refused(scene, "second projector")
         scene = self.lit()
         scene.draw["environment"]["light"] = None
         self.refused(scene, "is lit")

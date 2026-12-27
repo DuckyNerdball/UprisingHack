@@ -21,7 +21,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConvertError {
     NoSubmesh(usize),
-    /// the texture coordinates asked for are not a set of them, or the mesh has none
+    /// the texture coordinates asked for are not a set of them
     NoCoordinates(Usage),
     Resource(GeometryError),
 }
@@ -60,17 +60,18 @@ impl Mesh {
         let directions = |usage| -> Option<Vec<[f32; 3]>> {
             values(usage).map(|all| all.into_iter().map(|[x, y, z, _]| [x, y, z]).collect())
         };
-        let raw_uv = |set: Usage| -> Option<Vec<[f32; 2]>> {
-            values(set).map(|vals| vals.into_iter().map(|[u, v, ..]| [u, v]).collect())
+        // the game sends zeros for a set that the mesh does not have
+        let raw_uv = |set: Usage| -> Vec<[f32; 2]> {
+            values(set).map_or(vec![[0.0; 2]; used.len()], |vals| {
+                vals.into_iter().map(|[u, v, ..]| [u, v]).collect()
+            })
         };
         let uv0 = match uv {
             None => None,
-            Some(set @ (Usage::Uv0 | Usage::Uv1 | Usage::Uv2)) => {
-                Some(raw_uv(set).ok_or(ConvertError::NoCoordinates(set))?)
-            }
+            Some(set @ (Usage::Uv0 | Usage::Uv1 | Usage::Uv2)) => Some(raw_uv(set)),
             Some(other) => return Err(ConvertError::NoCoordinates(other)),
         };
-        let uv_sets = [raw_uv(Usage::Uv0), raw_uv(Usage::Uv1), raw_uv(Usage::Uv2)];
+        let uv_sets = [Usage::Uv0, Usage::Uv1, Usage::Uv2].map(|set| Some(raw_uv(set)));
         let skin_weights = (part.skinning != Skinning::Single).then(|| {
             used.iter()
                 .map(|&vertex| {
@@ -184,11 +185,12 @@ impl Material {
             Output::Blend { constant, .. } => constant.map(|c| f32::from(c) / 255.0),
             Output::Logic(_) => [0.0; 4],
         };
-        material.depth_test = self.depth_test.map(map_compare);
+        material.depth_test = self.depth_test.map(CompareOp::from);
         material.depth_write = self.depth_write;
+        material.stencil = self.stencil;
         material.alpha_test = self
             .alpha_test
-            .map(|(cmp, value)| (map_compare(cmp), f32::from(value) / 255.0));
+            .map(|(cmp, value)| (cmp.into(), f32::from(value) / 255.0));
 
         let mut units = [None; 3];
         for (unit, slot) in units.iter_mut().enumerate() {
@@ -203,10 +205,13 @@ impl Material {
             let mapping = coordinates
                 .get(coord_idx)
                 .map_or(Mapping::Uv, |set| set.mapping);
-            let made = match mapping {
-                Mapping::Uv | Mapping::Sphere => tex.kind == 0,
-                Mapping::Cube => tex.kind == 1,
-                Mapping::Projected => tex.kind == 3,
+            // Any coordinates may read any texture. The game projects the first unit's by the
+            // PICA200's own division, and the second's by the vertex shader's.
+            let made = match (tex.kind, mapping) {
+                (0, Mapping::Projected) => coord_idx == 1,
+                (0, _) => true,
+                (1, _) => unit == 0,
+                (kind, mapping) => kind == 3 && mapping == Mapping::Projected,
             };
             let (tex_matrix, uv_channel) = match coordinates.get(coord_idx) {
                 Some(coord) => {
@@ -241,6 +246,7 @@ impl Material {
                 },
                 uv_channel,
                 mapping,
+                cube: tex.kind == 1,
             });
         }
         material.texture_units = units;
@@ -252,16 +258,18 @@ impl Material {
     }
 }
 
-fn map_compare(cmp: Compare) -> CompareOp {
-    match cmp {
-        Compare::Never => CompareOp::Never,
-        Compare::Always => CompareOp::Always,
-        Compare::Equal => CompareOp::Equal,
-        Compare::NotEqual => CompareOp::NotEqual,
-        Compare::Less => CompareOp::Less,
-        Compare::LessEqual => CompareOp::LessEqual,
-        Compare::Greater => CompareOp::Greater,
-        Compare::GreaterEqual => CompareOp::GreaterEqual,
+impl From<Compare> for CompareOp {
+    fn from(cmp: Compare) -> CompareOp {
+        match cmp {
+            Compare::Never => CompareOp::Never,
+            Compare::Always => CompareOp::Always,
+            Compare::Equal => CompareOp::Equal,
+            Compare::NotEqual => CompareOp::NotEqual,
+            Compare::Less => CompareOp::Less,
+            Compare::LessEqual => CompareOp::LessEqual,
+            Compare::Greater => CompareOp::Greater,
+            Compare::GreaterEqual => CompareOp::GreaterEqual,
+        }
     }
 }
 
@@ -386,10 +394,12 @@ mod tests {
     fn takes_the_coordinates_asked_for() {
         let part = mesh().geometry(KEY, 0, Some(Usage::Uv1)).unwrap();
         assert_eq!(part.uv0().unwrap(), [[0.0, 0.25], [0.0, 0.5], [0.0, 1.0]]);
-        for uv in [Usage::Uv2, Usage::Color] {
-            let error = mesh().geometry(KEY, 0, Some(uv)).unwrap_err();
-            assert_eq!(error, ConvertError::NoCoordinates(uv));
-        }
+        // a set that is not there is all zeros, and not another one
+        assert_eq!(part.uv_set(2).unwrap(), [[0.0; 2]; 3]);
+        let part = mesh().geometry(KEY, 0, Some(Usage::Uv2)).unwrap();
+        assert_eq!(part.uv0().unwrap(), [[0.0; 2]; 3]);
+        let error = mesh().geometry(KEY, 0, Some(Usage::Color)).unwrap_err();
+        assert_eq!(error, ConvertError::NoCoordinates(Usage::Color));
         let error = mesh().geometry(KEY, 2, None).unwrap_err();
         assert_eq!(error, ConvertError::NoSubmesh(2));
     }
@@ -450,13 +460,18 @@ mod tests {
         let reflection = none.texture_units[0].unwrap();
         assert_eq!(reflection.mapping, Mapping::Sphere);
         assert_eq!(reflection.texture, Some(TextureKey(8)));
-        // a plain texture cannot be read as a cube
-        let cube = [set(Usage::Uv0, Mapping::Cube, SCROLLED)];
-        let made_cube = convert(&material(0b1, &[]), &cube);
-        assert_eq!(
-            made_cube.texture_units[0].map(|unit| unit.texture),
-            Some(None)
-        );
+        // a flat texture can be read by a reflection, but the first unit has to divide a projection
+        let read_by = |mapping| {
+            let made = convert(&material(0b1, &[]), &[set(Usage::Uv0, mapping, SCROLLED)]);
+            made.texture_units[0].unwrap()
+        };
+        assert!(read_by(Mapping::Cube).texture.is_some() && !read_by(Mapping::Cube).cube);
+        assert!(read_by(Mapping::Projected).texture.is_none());
+        let second = [set(Usage::Uv0, Mapping::Projected, SCROLLED); 2];
+        assert!(convert(&both, &second).texture_units[1]
+            .unwrap()
+            .texture
+            .is_some());
         assert_eq!(
             made.texture_units[1].and_then(|unit| unit.texture),
             Some(TextureKey(16))

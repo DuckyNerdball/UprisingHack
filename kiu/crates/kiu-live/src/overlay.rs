@@ -13,14 +13,11 @@ fn is_close(rows: [[f32; 4]; 2], wanted: [[f32; 4]; 2]) -> bool {
     rows.as_flattened().iter().zip(wanted.as_flattened()).all(|(a, b)| (a - b).abs() <= 1e-6)
 }
 
-/// `inputs` are in drawing order. `rows` are the first two of the projection. A draw without colors is white, and one with them has
-/// its texture coordinates after them.
-pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: bool, textured: bool) -> Result<Vec<ScreenQuad>, String> {
+/// `inputs` are in drawing order. `rows` are the first two of the projection. A draw without colors is white.
+/// `uvs` is the input with the texture coordinates, if there is a texture.
+pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
     if !is_close(rows, usual(screen)) {
         return Err(format!("another projection {rows:?}"));
-    }
-    if textured && !colored {
-        return Err("a texture without colors".into());
     }
     let (quads, rest) = inputs.as_chunks::<6>();
     if !rest.is_empty() {
@@ -33,7 +30,7 @@ pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: 
         let corners = [a, b, c, e];
         Ok(ScreenQuad {
             corners: corners.map(|input| [input[0][0], input[0][1]]),
-            uvs: corners.map(|input| if textured { [input[2][0], input[2][1]] } else { [0.0; 2] }),
+            uvs: corners.map(|input| uvs.map_or([0.0; 2], |uvs| [input[uvs][0], input[uvs][1]])),
             colors: corners.map(|input| if colored { input[1].map(|v| v / 255.0) } else { [1.0; 4] }),
         })
     };
@@ -127,32 +124,34 @@ mod tests {
 
     #[test]
     fn two_triangles_make_a_quad() {
-        let quads = decode(&[quad(0.0), quad(204.0)].concat(), SCREEN, ROWS, true, true).unwrap();
+        let quads = decode(&[quad(0.0), quad(204.0)].concat(), SCREEN, ROWS, true, Some(2)).unwrap();
         assert_eq!(quads.len(), 2);
         assert_eq!(quads[1].corners, [[204.0, 0.0], [255.0, 0.0], [204.0, 25.0], [255.0, 25.0]]);
         assert_eq!(quads[0].uvs[3], [0.51, 0.25]);
         assert_eq!((quads[0].colors[0], quads[1].colors[1]), ([1.0, 0.2, 0.0, 0.0], [1.0, 0.2, 0.0, 1.0]));
-        let plain = decode(&quad(0.0), SCREEN, ROWS, true, false).unwrap();
+        let plain = decode(&quad(0.0), SCREEN, ROWS, true, None).unwrap();
         assert_eq!((plain[0].uvs, plain[0].colors[1]), ([[0.0; 2]; 4], [1.0, 0.2, 0.0, 0.2]));
-        let white = decode(&quad(0.0), SCREEN, ROWS, false, false).unwrap();
+        let white = decode(&quad(0.0), SCREEN, ROWS, false, None).unwrap();
         assert_eq!(white[0].colors, [[1.0; 4]; 4]);
+        // the coordinates take the colors' place
+        let picture = decode(&quad(0.0), SCREEN, ROWS, false, Some(1)).unwrap();
+        assert_eq!((picture[0].uvs[0], picture[0].colors), ([255.0, 51.0], [[1.0; 4]; 4]));
     }
 
     #[test]
     fn other_layouts_are_refused() {
-        let refused = |inputs: &[Input], rows, colored| decode(inputs, SCREEN, rows, colored, true).unwrap_err();
+        let refused = |inputs: &[Input], rows| decode(inputs, SCREEN, rows, true, Some(2)).unwrap_err();
         let inputs = quad(0.0);
-        assert!(refused(&inputs[..5], ROWS, true).contains("5 vertices"));
-        assert!(refused(&inputs, ROWS, false).contains("without colors"));
+        assert!(refused(&inputs[..5], ROWS).contains("5 vertices"));
         for (from, to) in [(0, 3), (0, 5)] {
             let mut other = inputs;
             other[to] = other[from];
-            assert!(refused(&other, ROWS, true).contains("quads"));
+            assert!(refused(&other, ROWS).contains("quads"));
         }
         let mut wide = ROWS;
         wide[1][0] = -0.00625;
-        assert!(refused(&inputs, wide, true).contains("projection"));
-        assert!(decode(&inputs, BOTTOM, wide, true, true).is_ok(), "it is the bottom screen's");
+        assert!(refused(&inputs, wide).contains("projection"));
+        assert!(decode(&inputs, BOTTOM, wide, true, Some(2)).is_ok(), "it is the bottom screen's");
     }
 
     /// The vertices of letters, as the game always has them.

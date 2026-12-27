@@ -8,7 +8,7 @@ use kiu_adapter::environment::{self, EnvironmentEvent, Hex, Registers};
 use kiu_adapter::feed::{Camera, Feed, MeshDraw, Recovered};
 use kiu_engine::geometry::TextureKey;
 use kiu_engine::identity::Eye;
-use kiu_engine::material::Texture;
+use kiu_engine::material::{Stencil, Texture};
 use kiu_engine::mesh::Mesh;
 use kiu_engine::overlay::ScreenQuad;
 use kiu_engine::scene::{GpuFenceToken, SceneSnapshot};
@@ -289,6 +289,7 @@ impl Live {
             offset,
             palette: owner.palette,
             writes_color: registers[0x107] >> 8 & 0xF != 0,
+            stencil: Stencil::decode(|register| registers[register]),
             environment,
             camera: Camera { projection, view },
         });

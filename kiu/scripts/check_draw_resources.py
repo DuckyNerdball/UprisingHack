@@ -207,6 +207,11 @@ def check_draw(owner, resource, mesh, material, record, pixels, snapped, scene=N
             exported.append((environment["hemisphere"], range(HEMISPHERE, HEMISPHERE + 3), "hemisphere light"))
         if environment["projector"]:
             exported.append((environment["projector"], [*range(COORDINATES[0], COORDINATES[0] + 3), PROJECTION_OFFSET], "projector"))
+        second = environment.get("second_projector")
+        if second:
+            # its offset is the row's other half
+            exported.append((second[:3], range(COORDINATES[1], COORDINATES[1] + 3), "second projector"))
+            near(uniforms[PROJECTION_OFFSET][2:], second[3][:2], f"{name} second projector")
         fog = environment.get("fog")
         if fog:
             exported.append((fog["rows"], range(PROJECTION + 2, PROJECTION + 4), "fog depth"))

@@ -3,7 +3,7 @@
 //! view-model composition.
 
 use kiu_engine::geometry::{CompareOp, MaterialResource, MeshGeometry};
-use kiu_engine::lighting::{DrawEnvironment, Input};
+use kiu_engine::lighting::{DrawEnvironment, Input, MOST_SOURCES, TABLES};
 use kiu_engine::material::{Operation, Source};
 use naga::back::spv;
 use naga::front::glsl;
@@ -26,8 +26,8 @@ pub const SKINNED_VERTEX_STRIDE: u32 = 108;
 /// Push-constant payload size in bytes (`mat4 proj` + `uvec4 meta`).
 pub const DRAW_PUSH_CONSTANT_BYTES: u32 = 80;
 
-/// Packed std430 size of one `GpuMaterial` entry (`43 * 16 = 688` bytes).
-pub const GPU_MATERIAL_BYTES: usize = 688;
+/// Packed std430 size of one `GpuMaterial` entry (`63 * 16 = 1008` bytes).
+pub const GPU_MATERIAL_BYTES: usize = 1008;
 
 /// Bytes of one lighting table in `set 0, binding 9`. Fog's have half as many.
 pub const GPU_TABLE_BYTES: usize = 256 * 8;
@@ -39,6 +39,16 @@ macro_rules! gpu_material {
 struct TevStage {
     vec4 constant_color;
     uvec4 cfg; // x=color_packed, y=color_scale_buf, z=alpha_packed, w=alpha_scale_buf
+};
+
+struct GpuLight {
+    vec4 direction; // toward it in view space, w=1 if it is there
+    vec4 diffuse; // w=two sided
+    vec4 ambient; // w=1 if the distance weakens the light
+    vec4 specular[2]; // w=geometric factor
+    vec4 place; // in view space, w=1 if it has one
+    vec4 spot; // in view space
+    vec4 attenuation; // x=bias, y=scale, z=first table entry's bits
 };
 
 struct GpuMaterial {
@@ -53,16 +63,17 @@ struct GpuMaterial {
     vec4 up; // in view space, w=bias
     vec4 to_world[3]; // rows from view space
     vec4 projector[3]; // rows from view space
-    uvec4 mapping; // per unit 0=uv, 1=cube, 2=sphere, 3=projected
-    vec4 light_direction; // toward it in view space, w=1 if there is a light
-    vec4 light_diffuse; // w=two sided
-    vec4 light_ambient; // w=no highlights where it does not reach
-    vec4 light_specular[2]; // w=geometric factor
-    uvec4 lookups[2]; // x=on, y=input, z=positive, w=first table entry
-    vec4 lookup_scales; // xy, z=normal map unit + 1, w=rebuild its z
+    uvec4 mapping; // per unit 0=uv, 1=reflection, 2=sphere, 3=projected, w=unit 0 has a cube
+    GpuLight lights[2]; // the second only after a first
+    // Two distributions, Fresnel, then the reflection's red, green and blue.
+    // x=on (Fresnel: 1=diffuse alpha, 2=specular alpha), y=input, z=positive, w=first table entry
+    uvec4 lookups[6];
+    vec4 lookup_scales[2]; // six, then normal map unit + 1 and rebuild its z
     uvec4 fog; // x=on, y=first table entry, z=table starts at depth 1
     vec4 fog_color;
     vec4 fog_depth; // xy and zw times (view z, 1), divided
+    vec4 global_ambient; // w=no highlights where a light does not reach
+    vec4 second_projector[3]; // the second unit's, rows from view space
 };
 "#
     };
@@ -208,11 +219,20 @@ vec2 pick_uv(uint channel) {
 }
 
 vec2 apply_uv(uint mapping, vec4 row0, vec4 row1) {
+    if (mapping == 1u) return v_reflection.xy;
     if (mapping == 3u) return v_projected.xy / v_projected.z;
     vec2 uv = pick_uv(uint(row1.w + 0.5));
     if (mapping == 2u) uv = v_normal.xy * 0.5 + vec2(0.5);
     vec3 uv_h = vec3(uv, 1.0);
     return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
+}
+
+/// The second unit's coordinates, which the third may share.
+vec2 second_uv(GpuMaterial m, uint mapping, vec4 row0, vec4 row1) {
+    if (mapping != 3u) return apply_uv(mapping, row0, row1);
+    vec4 place = vec4(-v_view, 1.0);
+    vec2 uv = vec2(dot(m.second_projector[0], place), dot(m.second_projector[1], place));
+    return uv / dot(m.second_projector[2], place);
 }
 
 float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
@@ -233,24 +253,26 @@ float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
     return scale * (found.x + found.y * (place - entry));
 }
 
-float table_cosine(uint which, vec3 normal, vec3 viewer, vec3 toward, vec3 halfway) {
+float table_cosine(uint which, vec3 normal, vec3 viewer, vec3 toward, vec3 halfway, vec3 spot) {
     if (which == 0u) return dot(normal, halfway);
     if (which == 1u) return dot(viewer, halfway);
     if (which == 2u) return dot(normal, viewer);
-    return dot(toward, normal);
+    if (which == 3u) return dot(toward, normal);
+    if (which == 4u) return dot(toward, spot);
+    return 0.0;
 }
 
 /// The surface's normal, turned by the normal map if there is one.
 vec3 surface_normal(GpuMaterial m, vec4 t0, vec4 t1, vec4 t2) {
     if (dot(v_normal, v_normal) < 1e-12) return vec3(0.0, 0.0, 1.0);
     vec3 n = normalize(v_normal);
-    uint unit = uint(m.lookup_scales.z + 0.5);
+    uint unit = uint(m.lookup_scales[1].z + 0.5);
     if (unit == 0u) return n;
     vec3 texel = t0.rgb;
     if (unit == 2u) texel = t1.rgb;
     if (unit == 3u) texel = t2.rgb;
     vec3 bump = texel * 2.0 - vec3(1.0);
-    if (m.lookup_scales.w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
+    if (m.lookup_scales[1].w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
     vec3 t;
     vec3 b;
     if (dot(v_tangent, v_tangent) > 1e-12) {
@@ -356,17 +378,20 @@ void main() {
     vec4 t1 = vec4(1.0);
     vec4 t2 = vec4(1.0);
     if (m.tex_matrices[0].w > 0.5) {
-        if (m.mapping.x == 1u) {
-            t0 = texture(samplerCube(cube0, samp0), v_reflection);
+        if (m.mapping.w != 0u) {
+            vec3 toward = v_reflection;
+            if (m.mapping.x == 3u) toward = v_projected;
+            if (m.mapping.x == 0u || m.mapping.x == 2u) toward = vec3(apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]), 0.0);
+            t0 = texture(samplerCube(cube0, samp0), toward);
         } else {
             t0 = texture(sampler2D(tex0, samp0), apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]));
         }
     }
     if (m.tex_matrices[2].w > 0.5) {
-        t1 = texture(sampler2D(tex1, samp1), apply_uv(m.mapping.y, m.tex_matrices[2], m.tex_matrices[3]));
+        t1 = texture(sampler2D(tex1, samp1), second_uv(m, m.mapping.y, m.tex_matrices[2], m.tex_matrices[3]));
     }
     if (m.tex_matrices[4].w > 0.5) {
-        t2 = texture(sampler2D(tex2, samp2), apply_uv(m.mapping.z, m.tex_matrices[4], m.tex_matrices[5]));
+        t2 = texture(sampler2D(tex2, samp2), second_uv(m, m.mapping.z, m.tex_matrices[4], m.tex_matrices[5]));
     }
 
     // what the game's vertex shader hands to the combiners
@@ -376,33 +401,56 @@ void main() {
     if (m.flags.w == 2u) result *= t1;
     if (m.flags.w == 3u) result *= t2;
     if (m.flags.x != 0u) {
-        vec4 light_primary = vec4(0.0, 0.0, 0.0, 1.0);
-        vec4 light_secondary = vec4(0.0, 0.0, 0.0, 1.0);
-        if (m.light_direction.w > 0.5) {
-            bool two_sided = m.light_diffuse.w > 0.5;
+        // nothing at all with the lights off, not even alpha
+        vec4 light_primary = vec4(0.0);
+        vec4 light_secondary = vec4(0.0);
+        if (m.lights[0].direction.w > 0.5) {
+            light_primary = vec4(m.global_ambient.rgb, 1.0);
+            light_secondary.a = 1.0;
             vec3 normal = surface_normal(m, t0, t1, t2);
             vec3 viewer = normalize(v_view);
-            vec3 toward = m.light_direction.xyz;
-            vec3 halfway = viewer + toward;
-            float half_size = dot(halfway, halfway);
-            halfway = half_size > 0.0 ? halfway / sqrt(half_size) : vec3(0.0);
-            float facing = dot(toward, normal);
-            facing = two_sided ? abs(facing) : max(facing, 0.0);
-            light_primary.rgb = clamp(m.light_diffuse.rgb * facing + m.light_ambient.rgb, vec3(0.0), vec3(1.0));
-            vec3 shine = vec3(0.0);
-            for (int i = 0; i < 2; ++i) {
-                float amount = 1.0;
-                if (m.lookups[i].x != 0u) {
-                    float cosine = table_cosine(m.lookups[i].y, normal, viewer, toward, halfway);
-                    amount = look_up(m.lookups[i], m.lookup_scales[i], cosine, two_sided);
+            for (int number = 0; number < 2; ++number) {
+                // from the buffer: choosing from the copy in m makes a frame more than half again as slow
+                GpuLight light = materials.mats[pc.meta.y].lights[number];
+                if (light.direction.w < 0.5) break;
+                bool two_sided = light.diffuse.w > 0.5;
+                vec3 toward = light.direction.xyz;
+                vec3 away = light.place.xyz + v_view;
+                float far = length(away);
+                if (light.place.w > 0.5) toward = far > 0.0 ? away / far : vec3(0.0);
+                float strength = 1.0;
+                if (light.ambient.w > 0.5) {
+                    uvec4 table = uvec4(1u, 0u, 1u, floatBitsToUint(light.attenuation.z));
+                    strength = look_up(table, 1.0, min(light.attenuation.x + light.attenuation.y * far, 1.0), false);
                 }
-                if (m.light_specular[i].w > 0.5) {
-                    amount *= half_size > 0.0 ? min(facing / half_size, 1.0) : 0.0;
+                vec3 halfway = viewer + toward;
+                float half_size = dot(halfway, halfway);
+                halfway = half_size > 0.0 ? halfway / sqrt(half_size) : vec3(0.0);
+                float facing = dot(toward, normal);
+                facing = two_sided ? abs(facing) : max(facing, 0.0);
+                light_primary.rgb += (light.diffuse.rgb * facing + light.ambient.rgb) * strength;
+                float found[6];
+                for (int i = 0; i < 6; ++i) {
+                    // green and blue take red's without their own
+                    found[i] = i > 3 ? found[3] : 1.0;
+                    if (m.lookups[i].x != 0u) {
+                        float cosine = table_cosine(m.lookups[i].y, normal, viewer, toward, halfway, light.spot.xyz);
+                        found[i] = look_up(m.lookups[i], m.lookup_scales[i / 4][i % 4], cosine, two_sided);
+                    }
                 }
-                shine += amount * m.light_specular[i].rgb;
+                // the last light's stays
+                if ((m.lookups[2].x & 1u) != 0u) light_primary.a = found[2];
+                if ((m.lookups[2].x & 2u) != 0u) light_secondary.a = found[2];
+                float geometric = half_size > 0.0 ? min(facing / half_size, 1.0) : 0.0;
+                vec3 first = found[0] * light.specular[0].rgb;
+                vec3 second = found[1] * vec3(found[3], found[4], found[5]) * light.specular[1].rgb;
+                if (light.specular[0].w > 0.5) first *= geometric;
+                if (light.specular[1].w > 0.5) second *= geometric;
+                bool reached = m.global_ambient.w < 0.5 || facing != 0.0;
+                if (reached) light_secondary.rgb += (first + second) * strength;
             }
-            if (m.light_ambient.w > 0.5 && facing == 0.0) shine = vec3(0.0);
-            light_secondary.rgb = clamp(shine, vec3(0.0), vec3(1.0));
+            light_primary = clamp(light_primary, vec4(0.0), vec4(1.0));
+            light_secondary = clamp(light_secondary, vec4(0.0), vec4(1.0));
         }
         vec4 prev = primary;
         vec4 buf = vec4(0.0);
@@ -699,13 +747,13 @@ fn encode_compare(cmp: Option<CompareOp>) -> u32 {
     }
 }
 
-/// Which of a material's color and alpha its combiners can make. A draw that
-/// is not `lit` has no light for those that read it.
-pub fn tev_channels(m: &MaterialResource, lit: bool) -> [bool; 2] {
+/// Which of a material's color and alpha its combiners can make. Without
+/// an environment nothing says what light there is for those that read it.
+pub fn tev_channels(m: &MaterialResource, known: bool) -> [bool; 2] {
     let Some(tev) = &m.tev else {
         return [false; 2];
     };
-    if lit {
+    if known {
         return [true; 2];
     }
     let light = |s| matches!(s, Source::LightPrimary | Source::LightSecondary);
@@ -728,15 +776,15 @@ pub fn tev_channels(m: &MaterialResource, lit: bool) -> [bool; 2] {
     [unlit, unlit || alpha]
 }
 
-/// Returns `true` when `m`'s combiners read no light, so they work on a draw without one.
+/// Returns `true` when `m`'s combiners read no light, so they work on a draw without an environment.
 pub fn material_uses_tev(m: &MaterialResource) -> bool {
     tev_channels(m, false)[0]
 }
 
 /// Whether the combiners' color needs a texture that is on but cannot be sampled.
 /// One that only their alpha needs counts as opaque.
-pub fn lacks_texture(m: &MaterialResource, has_tex: [bool; 3], lit: bool) -> bool {
-    let (Some(tev), [true, _]) = (&m.tev, tev_channels(m, lit)) else {
+pub fn lacks_texture(m: &MaterialResource, has_tex: [bool; 3], known: bool) -> bool {
+    let (Some(tev), [true, _]) = (&m.tev, tev_channels(m, known)) else {
         return false;
     };
     let mut used = tev.stages.iter().flat_map(|stage| stage.color.used());
@@ -758,7 +806,9 @@ pub struct DrawContext<'a> {
     pub view: [f32; 12],
     pub mesh_has_colors: bool,
     /// where each of the light's tables starts among the frame's entries
-    pub tables: [u32; 2],
+    pub tables: [u32; TABLES.len()],
+    /// the same for each source's distance
+    pub distance_tables: [u32; MOST_SOURCES],
     /// the same for the fog's
     pub fog_table: u32,
 }
@@ -809,7 +859,7 @@ pub fn pack_gpu_material_le(
         Some((op, r)) => (encode_compare(Some(op)), r),
         None => (8, 0.0),
     };
-    let [tev_color, tev_alpha] = tev_channels(m, light.is_some());
+    let [tev_color, tev_alpha] = tev_channels(m, environment.is_some());
     let mut picture = u32::from(has_tex[0]);
 
     if m.tev.is_some() {
@@ -908,26 +958,50 @@ pub fn pack_gpu_material_le(
     for i in 0..3 {
         row(400 + i * 16, [v[i], v[4 + i], v[8 + i]], 0.0);
     }
-    if let Some(projector) = environment.and_then(|e| e.projector) {
+    let projectors = environment.map_or([None; 2], |e| [e.projector, e.second_projector]);
+    for (projector, at) in projectors.into_iter().zip([448, 960]) {
+        let Some(projector) = projector else { continue };
         let from_view = mul_row_major_4x4_f64(&expand_3x4_f64(&projector), &inverse_view_f64(v));
         for i in 0..3 {
             let [x, y, z, w] = [0, 1, 2, 3].map(|c| from_view[i * 4 + c] as f32);
-            row(448 + i * 16, [x, y, z], w);
+            row(at + i * 16, [x, y, z], w);
         }
     }
     if let Some(light) = light {
-        row(512, to_view(light.direction), 1.0);
-        row(528, light.diffuse, flag(light.two_sided));
-        row(544, light.ambient, flag(light.clamp_highlights));
-        for i in 0..2 {
-            row(560 + i * 16, light.specular[i], flag(light.geometric[i]));
+        for (number, source) in light.sources.iter().take(MOST_SOURCES).enumerate() {
+            let at = 512 + number * 128;
+            let attenuation = source.attenuation.as_ref();
+            row(at, to_view(source.direction), 1.0);
+            row(at + 16, source.diffuse, flag(source.two_sided));
+            row(at + 32, source.ambient, flag(attenuation.is_some()));
+            for i in 0..2 {
+                row(
+                    at + 48 + i * 16,
+                    source.specular[i],
+                    flag(source.geometric[i]),
+                );
+            }
+            if let Some(p) = source.place {
+                let turned = to_view(p);
+                row(at + 80, [0, 1, 2].map(|i| turned[i] + v[i * 4 + 3]), 1.0);
+            }
+            row(at + 96, to_view(source.spot), 0.0);
+            if let Some(a) = attenuation {
+                let table = f32::from_bits(draw.distance_tables[number]);
+                row(at + 112, [a.bias, a.scale, table], 0.0);
+            }
         }
-        let scales = [0, 1].map(|i| light.lookups[i].as_ref().map_or(1.0, |l| l.scale));
+        row(944, light.global_ambient, flag(light.clamp_highlights));
+        let scales = light
+            .lookups
+            .each_ref()
+            .map(|l| l.as_ref().map_or(1.0, |l| l.scale));
         let map = light.normal_map;
         let unit = map.map_or(0.0, |map| f32::from(map.unit) + 1.0);
+        row(864, [scales[0], scales[1], scales[2]], scales[3]);
         row(
-            624,
-            [scales[0], scales[1], unit],
+            880,
+            [scales[4], scales[5], unit],
             flag(map.is_some_and(|map| map.rebuild_z)),
         );
         for (i, lookup) in light.lookups.iter().enumerate() {
@@ -937,10 +1011,16 @@ pub fn pack_gpu_material_le(
                 Input::ViewHalf => 1,
                 Input::NormalView => 2,
                 Input::LightNormal => 3,
+                Input::LightSpot => 4,
+                Input::Zero => 5,
             };
-            let words = [1, input, u32::from(lookup.positive), draw.tables[i]];
+            let on = match i {
+                2 => u32::from(light.fresnel[0]) | u32::from(light.fresnel[1]) << 1,
+                _ => 1,
+            };
+            let words = [on, input, u32::from(lookup.positive), draw.tables[i]];
             for (k, word) in words.into_iter().enumerate() {
-                write_u32(&mut out, 592 + i * 16 + k * 4, word);
+                write_u32(&mut out, 768 + i * 16 + k * 4, word);
             }
         }
     }
@@ -949,13 +1029,13 @@ pub fn pack_gpu_material_le(
             .into_iter()
             .enumerate()
         {
-            write_u32(&mut out, 640 + k * 4, word);
+            write_u32(&mut out, 896 + k * 4, word);
         }
         for (k, v) in fog.color.into_iter().enumerate() {
-            write_f32(&mut out, 656 + k * 4, v);
+            write_f32(&mut out, 912 + k * 4, v);
         }
         for (k, v) in fog.depth.as_flattened().iter().enumerate() {
-            write_f32(&mut out, 672 + k * 4, *v);
+            write_f32(&mut out, 928 + k * 4, *v);
         }
     }
     if let Some(color) = m.vertex_color {
@@ -970,6 +1050,8 @@ pub fn pack_gpu_material_le(
         let mapping = binding.map_or(0, |binding| binding.mapping as u32);
         write_u32(&mut out, 496 + unit * 4, mapping);
     }
+    let cube = m.texture_units[0].is_some_and(|binding| binding.cube);
+    write_u32(&mut out, 508, u32::from(cube));
 
     out
 }

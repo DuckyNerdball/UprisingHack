@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kiu_engine::geometry::{ResourceVersion, TextureFormat, TextureKey, TextureResource};
-use kiu_engine::lighting::{to_world, DrawEnvironment, Fog, FogTable, Hemisphere, Light, Table};
+use kiu_engine::lighting::{DrawEnvironment, Fog, FogTable, Hemisphere, Light, Table, to_world};
 use kiu_engine::material::Texture;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
@@ -61,7 +61,8 @@ pub struct Tables {
 #[derive(Clone, Deserialize)]
 pub struct LightEvent {
     pub state: Registers,
-    pub tables: [Option<Hex>; 2],
+    /// by the PICA200's numbers. Older captures have only the first two.
+    pub tables: Vec<Option<Hex>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -79,6 +80,8 @@ pub struct EnvironmentEvent {
     pub view: [[f32; 4]; 3],
     pub hemisphere: Option<[[f32; 4]; 3]>,
     pub projector: Option<[[f32; 4]; 4]>,
+    /// the second texture unit's
+    pub second_projector: Option<[[f32; 4]; 4]>,
     pub light: Option<LightEvent>,
     pub fog: Option<FogEvent>,
 }
@@ -142,10 +145,19 @@ impl EnvironmentEvent {
             Some(event) => {
                 let light = Light::decode(
                     |register| event.state.get(register),
-                    |number| tables.light.get(&event.tables[number]?.0).cloned(),
+                    |number| {
+                        let key = (*event.tables.get(number)?)?;
+                        tables.light.get(&key.0).cloned()
+                    },
                     &view,
                 );
-                Some(light.map_err(|e| format!("{e:X?}"))?)
+                let mut light = light.map_err(|e| format!("{e:X?}"))?;
+                for place in light.sources.iter_mut().flat_map(|s| &mut s.place) {
+                    for (place, offset) in place.iter_mut().zip(offset) {
+                        *place -= offset;
+                    }
+                }
+                Some(light)
             }
         };
         let fog = match &self.fog {
@@ -162,7 +174,7 @@ impl EnvironmentEvent {
             up: to_world(&view, [up[0], up[1], up[2]]),
             bias: up[3],
         });
-        let projector = self.projector.map(|rows| {
+        let project = |rows: [[f32; 4]; 4]| {
             let mut matrix = [0.0; 12];
             for (i, row) in matrix.chunks_mut(4).enumerate() {
                 for (k, value) in row.iter_mut().enumerate() {
@@ -172,11 +184,12 @@ impl EnvironmentEvent {
                 row[3] = (f64::from(row[3]) + moved.sum::<f64>()) as f32;
             }
             matrix
-        });
+        };
         Ok(DrawEnvironment {
             light,
             hemisphere,
-            projector,
+            projector: self.projector.map(project),
+            second_projector: self.second_projector.map(project),
             fog,
         })
     }

@@ -13,7 +13,7 @@ use kiu_engine::identity::{
     AssetKey, DrawSubmission, Eye, LifetimeProof, MatchEvidence, MeshKey, MeshPart, ObjectSlot,
     SceneGeneration, SceneTracker, SubmissionResolution,
 };
-use kiu_engine::material::{Coordinates, Material, Texture};
+use kiu_engine::material::{Coordinates, Material, Stencil, Texture};
 use kiu_engine::mesh::{Mesh, Usage};
 use kiu_engine::overlay::{OverlayBatch, ScreenQuad, BOTTOM, SCREEN};
 use kiu_engine::scene::{
@@ -102,6 +102,8 @@ pub struct MeshDraw {
     pub offset: [f32; 3],
     pub palette: Rc<Vec<[f32; 12]>>,
     pub writes_color: bool,
+    /// from the registers at the draw, as the material does not have all of it
+    pub stencil: Option<Stencil>,
     pub environment: EnvironmentEvent,
     pub camera: Camera,
 }
@@ -540,8 +542,13 @@ impl Feed {
                 );
             }
             let key = MaterialKey(u64::from(*address));
-            let material = recovered.resource(key, |texture| self.images.find(texture))?;
-            self.used.insert(Used::Material(key), self.count);
+            let mut material = recovered.resource(key, |texture| self.images.find(texture))?;
+            material.stencil = draw.stencil;
+            // the picture's draws share what the store has when it is done
+            let shared = self.used.insert(Used::Material(key), self.count) == Some(self.count);
+            if shared && store.material(key).is_some_and(|m| m.stencil != draw.stencil) {
+                return Err(format!("two stencils of the material at {address:08X}").into());
+            }
             let alpha_mode = material.alpha_mode;
             keep_material(store, generation, material, fence);
 
@@ -689,6 +696,7 @@ mod tests {
             ],
             hemisphere: None,
             projector: None,
+            second_projector: None,
             light: None,
             fog: None,
         }
@@ -710,6 +718,7 @@ mod tests {
             offset: [0.0; 3],
             palette: Rc::new(vec![identity]),
             writes_color: true,
+            stencil: None,
             environment: environment(),
             camera: Camera {
                 projection: [[0.0; 4]; 4],

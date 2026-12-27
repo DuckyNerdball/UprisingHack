@@ -5,7 +5,7 @@
 //! and allocation limits at construction time before entering the scene store.
 
 use crate::identity::MeshKey;
-use crate::material::Mapping;
+use crate::material::{Mapping, Stencil};
 
 /// Monotonic revision of an uploaded CPU resource.
 ///
@@ -939,6 +939,8 @@ pub struct TextureUnitBinding {
     pub wrap: [WrapMode; 2],
     pub filter: TextureFilter,
     pub uv_channel: u8,
+    /// reads the six faces of a cube map, with the coordinates as a direction
+    pub cube: bool,
 }
 
 /// How a unit blends texels and picks among a texture's sizes.
@@ -999,6 +1001,7 @@ pub struct MaterialResource {
     pub blend_constant: [f32; 4],
     pub depth_test: Option<CompareOp>,
     pub depth_write: bool,
+    pub stencil: Option<Stencil>,
     /// Independent alpha test (kept even when blending is enabled).
     pub alpha_test: Option<(CompareOp, f32)>,
     pub wrap: [WrapMode; 2],
@@ -1077,6 +1080,7 @@ impl MaterialResource {
             blend_constant: [0.0; 4],
             depth_test: Some(CompareOp::Less),
             depth_write,
+            stencil: None,
             alpha_test,
             wrap: [WrapMode::Repeat; 2],
             texture_units: [None; 3],

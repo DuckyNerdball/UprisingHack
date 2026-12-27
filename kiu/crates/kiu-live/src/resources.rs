@@ -33,6 +33,7 @@ const COLOR_MASK: u32 = 0x00D4_DC60;
 const MOST_VERTICES: u32 = 0x1_0000;
 /// where the geometry shader that lays round shadows on the ground starts
 const GROUND_SHADER: u32 = 0x2C;
+const GEOMETRY: u32 = sprites::GEOMETRY;
 
 /// a register's bits that a material sets
 #[derive(Clone, Copy, Default)]
@@ -51,8 +52,8 @@ pub struct Resource {
     expected: BTreeMap<usize, Expected>,
     /// expected registers its own commands did not write, an earlier material did
     inherited: Vec<usize>,
-    /// its first texture is projected from the scene
-    projected: bool,
+    /// its first and second texture are projected from the scene
+    projected: [bool; 2],
 }
 
 /// a decoded mesh with its key, and all that it was decoded from
@@ -71,7 +72,7 @@ pub struct Resources {
     /// what the command list set the vertex shader's numbers to
     uniforms: Box<[Option<[f32; 4]>; 256]>,
     /// where the next of those goes, and the words of it that came
-    uniform: (u32, bool, [u32; 4], usize),
+    uniform: [(u32, bool, [u32; 4], usize); 2],
     /// the lighting tables' words by table and entry
     tables: Box<[[u32; 256]; 32]>,
     table_seen: [[u64; 4]; 32],
@@ -99,7 +100,7 @@ impl Default for Resources {
             printed: HashSet::new(),
             fixed: [None; 16],
             uniforms: Box::new([None; 256]),
-            uniform: (0, false, [0; 4], 0),
+            uniform: [(0, false, [0; 4], 0); 2],
             tables: Box::new([[0; 256]; 32]),
             table_seen: [[0; 4]; 32],
             table_keys: [None; 32],
@@ -122,7 +123,7 @@ type Row = [f32; 4];
 struct Environment {
     view: [Option<Row>; 3],
     hemisphere: Option<[Option<Row>; 3]>,
-    projector: Option<[Option<Row>; 4]>,
+    projectors: [Option<[Option<Row>; 4]>; 2],
     light: Option<LightEvent>,
     fog: Option<(Registers, Option<Hex>)>,
     depth: [Option<Row>; 2],
@@ -245,13 +246,13 @@ impl Resources {
             return;
         }
         match register {
-            0x2C0 => {
-                self.uniform.0 = registers[0x2C0] & 0xFF;
-                self.uniform.1 = registers[0x2C0] >> 31 != 0;
-                self.uniform.3 = 0;
+            0x2C0 | 0x290 => {
+                let geometry = usize::from(register == 0x290);
+                let number = registers[register];
+                self.uniform[geometry] = (number & 0x7F | (GEOMETRY * geometry as u32), number >> 31 != 0, [0; 4], 0);
             }
-            0x2C1..=0x2C8 => {
-                let (at, wide, words, len) = &mut self.uniform;
+            0x2C1..=0x2C8 | 0x291..=0x298 => {
+                let (at, wide, words, len) = &mut self.uniform[usize::from(register < 0x2C0)];
                 if *len < 4 {
                     words[*len] = registers[register];
                     *len += 1;
@@ -414,12 +415,12 @@ impl Resources {
         let shape = if registers[0x229] & 3 == 2 {
             let entry = registers[0x28A] & 0xFFFF;
             if entry == GROUND_SHADER {
-                Shape::Ground(ground(system, registers), self.environment(registers, false, [90, 91, 92], [88, 89]))
+                Shape::Ground(ground(system, registers), self.environment(registers, [false; 2], [90, 91, 92], [88, 89]))
             } else if let Some((view, depth)) = sprites::matrices(entry) {
                 let uniform = |number| self.uniform_at(number);
                 let shapes = self.inputs(system, registers, indexed);
                 let shapes = shapes.and_then(|inputs| sprites::decode(entry, &inputs, uniform, registers[0x2B0]));
-                Shape::Effect(shapes, self.environment(registers, false, view, depth))
+                Shape::Effect(shapes, self.environment(registers, [false; 2], view, depth))
             } else {
                 return self.unknown(target, || format!("geometry shader {entry}"));
             }
@@ -508,7 +509,10 @@ impl Resources {
     fn flat(&mut self, system: &System, registers: &[u32], indexed: bool, screen: [f32; 2]) -> Flat {
         let units = registers[0x080] & 7;
         let quads = streams(registers).and_then(|streams| {
-            let colored = streams.iter().any(|stream| stream.register == 1 && stream.kind == 1);
+            let has = |register, kind| streams.iter().any(|stream| (stream.register, stream.kind) == (register, kind));
+            let colored = has(1, 1);
+            // floats, after the colors if there are any
+            let uvs = if colored { 2 } else { 1 };
             let uniform = |number| self.uniform_at(number);
             let row = |number| uniform(number).ok_or(format!("uniform {number} was not seen"));
             if units > 1 {
@@ -518,7 +522,10 @@ impl Resources {
             if overlay::has_letters(rows, screen) {
                 return overlay::letters(&inputs, uniform);
             }
-            overlay::decode(&inputs, screen, rows, colored, units == 1)
+            if units == 1 && !has(uvs, 3) {
+                return Err("a texture without coordinates".into());
+            }
+            overlay::decode(&inputs, screen, rows, colored, (units == 1).then_some(uvs as usize))
         });
         let (material, state) = decode(registers);
         let texture = material.and_then(|material| material.textures[0]);
@@ -546,11 +553,12 @@ impl Resources {
 
     /// As the draw's registers and uniforms have it. `view` and `depth` are where the shader has the view, and the last two
     /// rows of the projection.
-    fn environment(&mut self, registers: &[u32], projected: bool, view: [u32; 3], depth: [u32; 2]) -> Environment {
+    fn environment(&mut self, registers: &[u32], projected: [bool; 2], view: [u32; 3], depth: [u32; 2]) -> Environment {
         let state = |numbers: Vec<usize>| Registers(numbers.into_iter().map(|register| (register, registers[register])).collect());
         let mut light = None;
         if registers[0x08F] & 1 != 0 && registers[0x1C6] & 1 == 0 {
-            let tables = [0, 1].map(|number| if registers[0x1C4] >> (16 + number) & 1 != 0 { None } else { self.describe_table(number).map(Hex) });
+            let reads = |number| Light::reads_table(|register| registers[register], number);
+            let tables = (0..24).map(|number| if reads(number) { self.describe_table(number as u32).map(Hex) } else { None }).collect();
             light = Some(LightEvent { state: state(Light::registers(|register| registers[register]).into_iter().collect()), tables });
         }
         let mut fog = None;
@@ -563,7 +571,11 @@ impl Resources {
             // bool 5 of the vertex shader adds the hemisphere light
             hemisphere: (registers[0x2B0] >> 5 & 1 != 0).then(|| [22, 23, 24].map(row)),
             // the last row is added to the first two, times the third
-            projector: projected.then(|| [11, 12, 13, 19].map(row)),
+            projectors: [
+                projected[0].then(|| [11, 12, 13, 19].map(row)),
+                // the second unit's is in the other half of the same row
+                projected[1].then(|| [row(14), row(15), row(16), row(19).map(|[_, _, x, y]| [x, y, 0.0, 0.0])]),
+            ],
             light,
             fog,
             depth: depth.map(row),
@@ -888,10 +900,11 @@ impl Environment {
         let light = |light: &LightEvent| format!("{{\"state\":{},\"tables\":[{}]}}", state_json(&light.state), light.tables.iter().map(key).collect::<Vec<_>>().join(","));
         let fog = |(state, table): &(Registers, Option<Hex>)| format!("{{\"state\":{},\"table\":{},\"rows\":{}}}", state_json(state), key(table), rows(&self.depth));
         format!(
-            "{{\"view\":{},\"hemisphere\":{},\"projector\":{},\"light\":{},\"fog\":{}}}",
+            "{{\"view\":{},\"hemisphere\":{},\"projector\":{},\"second_projector\":{},\"light\":{},\"fog\":{}}}",
             rows(&self.view),
             self.hemisphere.as_ref().map_or_else(null, |some| rows(some)),
-            self.projector.as_ref().map_or_else(null, |some| rows(some)),
+            self.projectors[0].as_ref().map_or_else(null, |some| rows(some)),
+            self.projectors[1].as_ref().map_or_else(null, |some| rows(some)),
             self.light.as_ref().map_or_else(null, light),
             self.fog.as_ref().map_or_else(null, fog)
         )
@@ -908,7 +921,8 @@ impl Environment {
         Ok(EnvironmentEvent {
             view: seen(self.view)?,
             hemisphere: self.hemisphere.map(seen).transpose()?,
-            projector: self.projector.map(seen).transpose()?,
+            projector: self.projectors[0].map(seen).transpose()?,
+            second_projector: self.projectors[1].map(seen).transpose()?,
             light: self.light,
             fog: self.fog.map(|(state, table)| Ok::<_, String>(FogEvent { state, table, rows: seen(depth)? })).transpose()?,
         })
@@ -930,11 +944,12 @@ fn decode(registers: &[u32]) -> (Option<Material>, Registers) {
     (material.ok(), Registers(read.into_inner()))
 }
 
-/// Whether a material's first texture is projected from the scene.
-fn projected(system: &System, material: u32) -> bool {
+/// Whether a material's first and second texture are projected from the scene.
+fn projected(system: &System, material: u32) -> [bool; 2] {
     let word = |address| system.memory.plain_read32(address);
     let section = word(material + 0x38).unwrap_or(0);
-    word(section + 0x168).unwrap_or(0) > 0 && word(section + 0x170) == Some(3)
+    let count = word(section + 0x168).unwrap_or(0);
+    [0, 1].map(|set| set < count && word(section + 0x170 + set * 0x58) == Some(3))
 }
 
 /// What a material adds to the registers: its colors, by their places in the file.

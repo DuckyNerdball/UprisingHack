@@ -14,10 +14,17 @@ pub type Input = [Row; 9];
 const PARTICLES: u32 = 276;
 const FACING: u32 = 182;
 const TRAILS: u32 = 89;
+const TUBES: u32 = 75;
+
+/// The geometry shader's own numbers follow the vertex shader's from here.
+pub const GEOMETRY: u32 = 128;
 const FLARE: u32 = 5;
 
 /// a trail nearer than the first is gone and one farther than the second whole, counted from the near plane as clip z is
 const TRAIL_FADE: [f32; 2] = [2.0, 20.0];
+
+/// for strips whose colors have it already
+const NO_FADE: [f32; 2] = [-2e6, -1e6];
 
 /// a beam whose ends are this close together on the screen, as the cosine between them, is only its round sprite
 const END_ON: f32 = 0.999_595_64;
@@ -33,7 +40,7 @@ pub enum Shapes {
 pub fn matrices(entry: u32) -> Option<([u32; 3], [u32; 2])> {
     match entry {
         PARTICLES => Some(([90, 91, 92], [88, 89])),
-        FACING | TRAILS => Some(([4, 5, 6], [2, 3])),
+        FACING | TRAILS | TUBES => Some(([4, 5, 6], [2, 3])),
         FLARE => Some(([25, 26, 27], [88, 89])),
         _ => None,
     }
@@ -60,6 +67,7 @@ pub fn decode(entry: u32, inputs: &[Input], uniform: impl Fn(u32) -> Option<Row>
             }
             trails(inputs, TRAIL_FADE.map(|depth| (depth + z[3]) / z[2])).map(Shapes::Strips)
         }
+        TUBES => tubes(inputs, row).map(Shapes::Strips),
         _ => Err(format!("geometry shader {entry}")),
     }
 }
@@ -273,6 +281,104 @@ fn trails(inputs: &[Input], fade: [f32; 2]) -> Result<Vec<Strip>, String> {
     Ok(strips)
 }
 
+/// Four points make a tube around a curve from the first to the last. All four pull the middle and its two sides along. The
+/// first and last have the colors and radii of the ends. The second and third have how many corners the nearer half's rings
+/// have, and the texture's place along the tube.
+fn tubes(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>) -> Result<Vec<Strip>, String> {
+    #[derive(Clone, Copy)]
+    struct Ring {
+        /// the middle and the directions of its corners
+        frame: [[f32; 3]; 3],
+        radius: f32,
+        along: f32,
+        color: Row,
+        corners: f32,
+    }
+    let view = [row(4)?, row(5)?, row(6)?];
+    // Unlike the others', these places are not relative to the camera. Each tube has its own origin.
+    let origin: [f32; 3] = std::array::from_fn(|k| view.iter().map(|row| row[k] * row[3]).sum());
+    let (depth, [_, gone, whole, slope]) = (row(2)?, row(GEOMETRY + 4)?);
+    let faded = |ring: Ring| {
+        let seen = view.map(|row| dot(row, ring.frame[0]) + row[3]);
+        let away = -(dot(depth, seen) + depth[3]);
+        let mut color = ring.color;
+        color[3] *= if away < whole { (slope * (away - gone)).max(0.0) } else { 1.0 };
+        color
+    };
+    // The next corner's direction and place around the ring. One with fewer corners than the other waits at its last.
+    let next = |([x, y], u, left): ([f32; 2], f32, f32), corners: f32| {
+        if left <= LAST {
+            return ([1.0, 0.0], 1.0, left - 1.0);
+        }
+        let (sin, cos) = if corners > 2.0 { (2.0 * PI / corners).sin_cos() } else { (0.0, -1.0) };
+        ([cos * x - sin * y, sin * x + cos * y], u + 1.0 / corners, left - 1.0)
+    };
+    /// as the shader counts, with room for rounding
+    const LAST: f32 = 1.01;
+
+    let mut strips = Vec::new();
+    for piece in inputs.as_chunks::<4>().0 {
+        let modes = piece.map(|point| point[4]);
+        if modes.map(|mode| mode[0] < 0.01) != [true, false, false, true] {
+            return Err("a tube's points in another order".into());
+        }
+        let [[_, steps, first_radius, _], [_, first_corners, first_along, _], [_, last_corners, last_along, _], [_, _, last_radius, _]] = modes;
+        if [steps, first_corners, last_corners].iter().any(|count| !(0.0..256.0).contains(count)) {
+            return Err(format!("a tube of {steps} steps with {first_corners} and {last_corners} corners"));
+        }
+        let end = |point: &Input, radius, along, corners| Ring {
+            frame: [0, 1, 2].map(|i| [point[i][0], point[i][1], point[i][2]]),
+            radius,
+            along,
+            color: point[3].map(|v| v / 255.0),
+            corners,
+        };
+        let first = end(&piece[0], first_radius, first_along, first_corners);
+        let last = end(&piece[3], last_radius, last_along, last_corners);
+        let mut from = first;
+        for step in 1..=steps.round() as u32 {
+            let t = step as f32 / steps;
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            let to = if step as f32 + LAST > steps + 1.0 {
+                last
+            } else {
+                let back = 1.0 - t;
+                let shares = [back * back * back, 3.0 * back * back * t, 3.0 * back * t * t, t * t * t];
+                let pulled = |i: usize| std::array::from_fn(|k| (0..4).map(|point| shares[point] * piece[point][i][k]).sum());
+                let direction = |i| {
+                    let v: [f32; 3] = pulled(i);
+                    v.map(|x| x / length(v))
+                };
+                Ring {
+                    frame: [pulled(0), direction(1), direction(2)],
+                    radius: mix(first.radius, last.radius),
+                    along: mix(first.along, last.along),
+                    color: std::array::from_fn(|i| mix(first.color[i], last.color[i])),
+                    corners: if t <= 0.5 { first.corners } else { last.corners },
+                }
+            };
+            let rings = [from, to];
+            let colors = rings.map(faded);
+            let corner = |i: usize, ([x, y], u, _): ([f32; 2], f32, f32)| {
+                let Ring { frame: [middle, right, up], radius, along, .. } = rings[i];
+                (std::array::from_fn(|k| origin[k] + middle[k] + radius * (x * right[k] + y * up[k])), [along, u])
+            };
+            let mut at = rings.map(|ring| ([1.0, 0.0], 0.0, ring.corners));
+            while at.iter().any(|(_, _, left)| *left > 0.01) {
+                let to = [0, 1].map(|i| next(at[i], rings[i].corners));
+                let points = [0, 1].map(|i| {
+                    let [(a, a_uv), (b, b_uv)] = [corner(i, to[i]), corner(i, at[i])];
+                    StripPoint { sides: [a, b], uvs: [a_uv, b_uv], color: colors[i] }
+                });
+                strips.push(Strip { points: points.to_vec(), fade: NO_FADE });
+                at = to;
+            }
+            from = to;
+        }
+    }
+    Ok(strips)
+}
+
 pub fn json(shapes: &Shapes) -> String {
     let list = |items: Vec<String>| format!("[{}]", items.join(","));
     match shapes {
@@ -319,6 +425,138 @@ mod tests {
         input[6] = [1.0, 1.0, 0.0, 0.0];
         input[8] = [2.0, 2.0, 1.0, 1.0];
         input
+    }
+
+    /// A tube of three steps, from three corners to five, that turns, grows and fades from red to blue.
+    fn tube() -> [Input; 4] {
+        let mut points = [[[0.0; 4]; 9]; 4];
+        let places = [[0.0, 0.0, -6.0], [1.0, 0.5, -8.0], [2.0, -0.5, -10.0], [4.0, 1.0, -30.0]];
+        for (point, place) in points.iter_mut().zip(places) {
+            point[0] = [place[0], place[1], place[2], 1.0];
+            point[1] = [1.0, 0.1 * place[0], 0.0, 1.0];
+            point[2] = [0.0, 1.0, 0.1 * place[1], 1.0];
+        }
+        (points[0][3], points[3][3]) = ([255.0, 0.0, 0.0, 255.0], [0.0, 0.0, 255.0, 51.0]);
+        points[0][4] = [0.0, 3.0, 0.5, 1.0];
+        points[1][4] = [1.0, 3.0, 0.25, 1.0];
+        points[2][4] = [1.0, 5.0, 0.75, 1.0];
+        points[3][4] = [0.0, 0.0, 2.0, 1.0];
+        points
+    }
+
+    /// Looks from a place of its own, turned about the y axis.
+    fn tube_uniform(number: u32) -> Option<Row> {
+        Some(match number {
+            0 => [1.5, 0.0, 0.0, 0.0],
+            1 => [0.0, 2.0, 0.0, 0.0],
+            2 => [0.0, 0.0, 0.99, 0.5],
+            3 => [0.0, 0.0, -1.0, 0.0],
+            4 => [0.8, 0.0, 0.6, -2.0],
+            5 => [0.0, 1.0, 0.0, 0.5],
+            6 => [-0.6, 0.0, 0.8, 1.0],
+            7..=10 => [0.0; 4],
+            132 => [0.0, 2.0, 12.0, 0.1],
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn four_points_make_a_tube() {
+        let Ok(Shapes::Strips(strips)) = decode(TUBES, &tube(), tube_uniform, 0) else { panic!("no tube") };
+        // rings of 3, 3, 5 and 5 corners, joined by as many sides as the larger has
+        assert_eq!(strips.len(), 3 + 5 + 5);
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+        let start = strips[0].points[0];
+        assert!(near(&start.sides[1], &[-1.7, 0.5, -6.4]), "{start:?}");
+        // a third around, with 0.866 up
+        assert!(near(&start.sides[0], &[-2.45, 0.933, -6.4]), "{start:?}");
+        assert!(near(start.uvs.as_flattened(), &[0.25, 1.0 / 3.0, 0.25, 0.0]));
+        // 3.262 away, of which 2 do not show and 10 make it whole
+        assert!(near(&start.color, &[1.0, 0.0, 0.0, 0.1262]), "{start:?}");
+        let end = strips[12].points[1];
+        assert!(near(&end.sides[0], &[3.8, 2.3, -30.4]) && near(&end.color, &[0.0, 0.0, 1.0, 0.2]), "{end:?}");
+        assert!(near(end.uvs.as_flattened(), &[0.75, 1.0, 0.75, 0.8]));
+
+        let mut other = tube();
+        other[1][4][0] = 0.0;
+        assert!(decode(TUBES, &other, tube_uniform, 0).is_err());
+        other[1][4] = [1.0, 1e9, 0.0, 0.0];
+        assert!(decode(TUBES, &other, tube_uniform, 0).is_err());
+    }
+
+    /// `KIU_SHADER=10.bin cargo test -p kiu-live tubes_are -- --ignored`, with that file out of `us/0.arc`
+    #[test]
+    #[ignore = "needs a shader of the game"]
+    fn tubes_are_where_the_games_shader_puts_them() {
+        use zakuro_gpu::shader::{continue_geometry, run_vertices, Emitter, ShaderState, ShaderUnit};
+        let file = std::fs::read(std::env::var("KIU_SHADER").unwrap()).unwrap();
+        let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        let binary = 8 + word(4) as usize * 4;
+        let unit = |program: usize| {
+            let mut unit = ShaderUnit::new();
+            let (code, codes, swizzles, count) = (word(binary + 8), word(binary + 12), word(binary + 16), word(binary + 20));
+            (0..codes).for_each(|i| unit.upload_program(word(binary + (code + i * 4) as usize)));
+            (0..count).for_each(|i| unit.upload_descriptor(word(binary + (swizzles + i * 8) as usize)));
+            let at = word(8 + program * 4) as usize;
+            unit.entry_point = word(at + 8);
+            for i in 0..word(at + 0x1C) as usize {
+                let constant = at + word(at + 0x18) as usize + i * 20;
+                match word(constant) & 0xFFFF {
+                    0 => unit.bool_uniforms |= ((word(constant + 4) & 1) as u16) << (word(constant) >> 16),
+                    2 => {
+                        unit.float_uniforms[(word(constant) >> 16) as usize] = [4, 8, 12, 16].map(|k| {
+                            let bits = word(constant + k);
+                            if bits & 0x7F_FFFF == 0 { 0.0 } else { f32::from_bits(bits >> 23 << 31 | ((bits >> 16 & 0x7F) + 64) << 23 | (bits & 0xFFFF) << 7) }
+                        });
+                    }
+                    kind => panic!("constant {kind}"),
+                }
+            }
+            unit
+        };
+        let (mut vertex, mut geometry) = (unit(0), unit(1));
+        for i in 0..11 {
+            vertex.float_uniforms[i as usize] = tube_uniform(i).unwrap();
+        }
+        for i in 0..4 {
+            geometry.float_uniforms[i as usize] = tube_uniform(i).unwrap();
+        }
+        geometry.float_uniforms[4] = tube_uniform(132).unwrap();
+
+        for [steps, first, last] in [[3, 3, 5], [1, 4, 4], [7, 6, 2], [4, 1, 3], [16, 12, 12], [2, 8, 3]] {
+            let mut points = tube();
+            (points[0][4][1], points[1][4][1], points[2][4][1]) = (steps as f32, first as f32, last as f32);
+            let mut inputs = [[[0.0; 4]; 16]; 4];
+            for (all, some) in inputs.iter_mut().zip(points) {
+                all[..9].copy_from_slice(&some);
+            }
+            for (i, made) in run_vertices(&vertex, &inputs).iter().enumerate() {
+                geometry.float_uniforms[20 + i * 5..25 + i * 5].copy_from_slice(&made[..5]);
+            }
+            let mut emitter = Emitter::default();
+            continue_geometry(&geometry, &mut ShaderState::new(), &mut emitter);
+            let Ok(Shapes::Strips(strips)) = decode(TUBES, &points, tube_uniform, 0) else { panic!("no tube") };
+            assert_eq!(emitter.triangles.len(), strips.len() * 2, "{steps} {first} {last}");
+            for (strip, pair) in strips.iter().zip(emitter.triangles.as_chunks::<2>().0) {
+                let [from, to] = [strip.points[0], strip.points[1]];
+                let want = |(point, side): (StripPoint, usize)| {
+                    let row = |i| tube_uniform(i).unwrap();
+                    let seen = [4, 5, 6].map(|i| dot(row(i), point.sides[side]));
+                    let mut all: Vec<f32> = (0..4).map(|i| dot(row(i), seen) + row(i)[3]).collect();
+                    all.extend(point.color);
+                    all.extend(point.uvs[side]);
+                    all
+                };
+                // any corner may be first, but they turn the same way
+                let [a, b, next_a, next_b] = [(from, 1), (to, 1), (from, 0), (to, 0)].map(want);
+                for (triangle, want) in pair.iter().zip([[&a, &b, &next_a], [&b, &next_b, &next_a]]) {
+                    let got = triangle.map(|vertex| [vertex[0].as_slice(), &vertex[1], &vertex[2][..2]].concat());
+                    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+                    let same = (0..3).any(|first| (0..3).all(|i| near(&got[(first + i) % 3], want[i])));
+                    assert!(same, "{steps} {first} {last}: {got:?}, not {want:?}");
+                }
+            }
+        }
     }
 
     /// The particles' space is the world moved by 10 along x and twice as large.

@@ -18,12 +18,19 @@ The formulas for vertex color and generated coordinates were checked separately,
 
 ## The light on a pixel
 
-Every lit draw seen has one directional light. `kiu_engine::lighting::Light::decode` reads it from the lighting registers and turns it into the world with the draw's view. It refuses anything not seen: more lights, lights with a place, spotlights, distance, shadows, Fresnel, tables for reflected colors, tangent maps and other table layouts.
+Every lit draw in Chapter 1 has one directional light. `kiu_engine::lighting::Light::decode` reads it from the lighting registers and turns it into the world with the draw's view. A few draws in Chapters 5, 9 and 14 have two, whose colors add up. The tables, normal map and global ambient are the draw's, and the last light's Fresnel counts. It refuses what was not seen: more lights, spotlights with a cone, shadows, tangent maps, and table layouts other than 0, 1, 2, 3 and 5.
 
 - **Primary color:** diffuse × cosine + ambient + global ambient. Two-sided lights use the cosine's absolute value.
 - **Secondary color:** two specular colors, each times its table and scale. A color without a table is added in full. Some lights divide by the half vector's squared length, and some drop highlights where the light does not reach.
-- **Tables:** 256 values with the step to the next. They are read by the cosine of normal and half, view and half, normal and view, or light and normal. Some cover 0 to 1, others -1 to 1 with the negative half last.
-- **Normal maps:** in the frame of normal and tangent, with Z rebuilt if only X and Y are stored. Without tangents the frame is half a turn around the axis between the view's Z and the normal.
+- **Tables:** 256 values with the step to the next. They are read by the cosine of normal and half, view and half, normal and view, or light and normal. A spotlight's cosine is read as well. The tangent's is always 0 in the layouts used. Some cover 0 to 1, others -1 to 1 with the negative half last.
+- **Reflected colors:** up to three more tables scale the second specular color's red, green and blue. Green and blue use red's without their own.
+- **Fresnel:** a table whose value replaces the alpha of the primary color, the secondary color or both.
+- **Point lights:** the direction goes from the pixel to the light's place. A table over the distance can weaken both colors.
+- **Normal maps:** in the frame of normal and tangent, with Z rebuilt if only X and Y are stored. Bump mode 2 changes only the tangent, which nothing used here reads. Without tangents the frame is half a turn around the axis between the view's Z and the normal.
+
+Chapter 1 has no reflected colors, Fresnel or point lights. They were added for later chapters, which [asset-census.md](asset-census.md) lists. A test compares all of the above with the emulator's lighting in 100 random cases over the five layouts, half with two lights, within 2 of 255.
+
+A draw with its lights off gives its combiners black with an alpha of 0, as the emulator does.
 
 A scene has one to four light directions, which stay fixed in the world. Only the game's registers are per view.
 
@@ -51,6 +58,10 @@ One vertex shader draws every mesh. Uniform rows:
 | Cube | The view mirrored at the normal, turned into the world |
 | Projected | Rows 11-13 on the place in the world, divided by the third |
 
+The mapping and the kind of texture are independent. A cube map on the first unit takes any of these as a direction, with a third value of 0 where there is none. The second unit can project too, with rows 14-16 and the other half of row 19.
+
+The material's switch for vertex lighting does nothing: the shader never reads `IsVertL`. With the 3D slider up, the shader also moves what is near the camera toward its place in a middle view (rows 25-28). This is not done, as for [particles](r4-effects.md).
+
 ### The emulator and cube maps
 
 Zakuro read a cube map as a flat texture until December 2026: its first face, at the vector's X and Y. Its older pictures of Air's water (`a01m02_mizu00_m`) and Land's `g01m01_matome00_m` are therefore not a reference.
@@ -73,12 +84,12 @@ A texture's sizes follow each other in memory, each half the last and none under
 
 ## Using it
 
-- `SceneSnapshotBuilder::push_environment` takes a `DrawEnvironment`: light, hemisphere, projector and fog, independent of the camera. A `SceneInstanceDraw` refers to it. The renderer turns it into the view of whichever camera draws, so `InspectionCamera` works too.
+- `SceneSnapshotBuilder::push_environment` takes a `DrawEnvironment`: light, hemisphere, projectors and fog, independent of the camera. A `SceneInstanceDraw` refers to it. The renderer turns it into the view of whichever camera draws, so `InspectionCamera` works too.
 - `MaterialResource::vertex_color` selects the game's rule for vertex color. Without it the color is `base_color` times the mesh's.
-- `TextureResource::cube` takes six images with their levels. A unit whose texture is of another kind than its `mapping` counts as missing.
-- A draw without a light falls back as before: its picture times vertex color, if its combiners need the light.
+- `TextureResource::cube` takes six images with their levels. `TextureUnitBinding::cube` says which kind a unit reads. A unit whose texture is of the other kind counts as missing.
+- A draw without an environment falls back as before: its picture times vertex color, if its combiners need the light.
 
-The `resources` probe adds an `environment` to each `draw` event and a `table` event for each lighting or fog table. Captures without them, or without mipmaps, still load and lack those effects. `check_draw_resources.py` compares view, hemisphere, projector and fog rows with the shader's uniforms. The light registers come from the draw itself.
+The `resources` probe adds an `environment` to each `draw` event and a `table` event for each lighting or fog table. Captures without them, or without mipmaps, still load and lack those effects. `check_draw_resources.py` compares view, hemisphere, projectors and fog rows with the shader's uniforms. The light registers come from the draw itself.
 
 ## A combiner fix
 
@@ -87,4 +98,4 @@ The combiner operation "add, then multiply" clamps the sum to 1 first. The rende
 ## Not done
 
 - Shadows, particles, markers, the picture filter and the HUD are in [r4-effects.md](r4-effects.md).
-- Other chapters. A light that `decode` does not know is an error, not a guess.
+- Three or more lights on one draw. A light that `decode` does not know is an error, not a guess. Other gaps are in [asset-census.md](asset-census.md#compared-with-the-emulator-in-every-chapter).
