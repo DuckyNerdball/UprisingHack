@@ -77,6 +77,10 @@ pub fn kid_icarus(program_id: u64) -> bool {
 /// into the same VRAM at its own size, 240 by 320, which is kept.
 pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1800_0000, dimensions: 0x011F_F100 };
 
+/// the top screen's left eye (240x400 at 0x18080000), skipped by the emulator
+/// GPU only while the native preview is actively supplying the top screen.
+pub const LEFT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1808_0000, dimensions: 0x011F_F100 };
+
 /// Extra hook addresses that share a function with an entry in `PLACES`
 /// (historically omitted from `PLACES` because `interpret_at` interpreted whole
 /// functions, but required explicitly for per-instruction native `HOOK()` sites).
@@ -106,6 +110,20 @@ pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
         .chain(SHARED_FUNCTION_HOOKS)
         .chain(pause_settings::PLACES)
         .chain(variable_step::SIXTY_FPS_HOOKS)
+}
+
+/// Fast membership test for whether `pc` is handled by `aim_mouse` or `variable_step`
+/// (as opposed to an observer-only hook such as the native preview probe).
+#[inline]
+pub(crate) fn is_hook_address(system: &System, pc: u32) -> bool {
+    static USA_HOOKS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    let hooks = USA_HOOKS.get_or_init(|| {
+        let mut addrs: Vec<u32> = hook_addresses(region::Build::Usa).collect();
+        addrs.sort_unstable();
+        addrs.dedup();
+        addrs
+    });
+    hooks.binary_search(&region::usa(system, pc)).is_ok()
 }
 
 /// Intra-function resume targets that hooks may jump to, so recompiled code

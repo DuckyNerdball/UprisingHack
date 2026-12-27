@@ -81,10 +81,11 @@ pub enum Stop {
 }
 
 /// what the callbacks reach thru the context
-struct Machine<'a> {
+struct Machine<'a, 'obs> {
     /// the system the code runs in, the lib's out of it meanwhile
     system: *mut System,
     library: &'a Library,
+    observer: Option<&'a mut crate::Observer<'obs>>,
     /// what the interpreter stopped w/ inside a callback
     pending: Option<Exit>,
     /// cycle count and budget when the code started (or went on after an svc), and instrs it ran b4
@@ -111,7 +112,7 @@ struct Machine<'a> {
     tick_wanted: bool,
 }
 
-impl Machine<'_> {
+impl Machine<'_, '_> {
     /// what tick_in_place, wait_in_place and release_in_place would have done for the svcs the code answered
     /// itself since the host last looked
     /// see recomp_abi::Context, the ones in the trail (last at tick_last) or ticks from tick_at for pre v8 code
@@ -213,7 +214,7 @@ impl Machine<'_> {
 /// # Safety
 ///
 /// ctx must be a context run set up, its user field pointing at a live Machine
-unsafe fn machine<'a>(ctx: *mut Context) -> &'a mut Machine<'a> {
+unsafe fn machine<'a, 'obs>(ctx: *mut Context) -> &'a mut Machine<'a, 'obs> {
     unsafe { &mut *((*ctx).user as *mut Machine) }
 }
 
@@ -417,12 +418,26 @@ unsafe extern "C" fn svc(ctx: *mut Context, number: u32) {
 unsafe extern "C" fn hook(ctx: *mut Context, address: u32) {
     unsafe {
         let machine = machine(ctx);
+        let system = &mut *machine.system;
+        // Fast path for observer-only sites (e.g. native preview probe):
+        // skip aim_mouse/60fps dispatch, CPSR sync, mutex take_back, and register writeback.
+        if !crate::aim_mouse::is_hook_address(system, address) {
+            if let Some(observe) = &mut machine.observer {
+                let ctx = &mut *ctx;
+                system.cpu.regs = ctx.r;
+                system.cpu.regs[15] = address;
+                observe(crate::Observation(system));
+            }
+            return;
+        }
         let ctx = &mut *ctx;
         machine.caught_up(ctx);
         machine.take_back(ctx);
-        let system = &mut *machine.system;
         load(ctx, &mut system.cpu);
         system.cpu.regs[15] = address;
+        if let Some(observe) = &mut machine.observer {
+            observe(crate::Observation(system));
+        }
         // Only native code needs to emulate patched instructions. The interpreter
         // reads the patched word and must visit the hook immediately after it.
         crate::aim_mouse::variable_step::apply_sixty_fps(system, address);
@@ -574,6 +589,17 @@ impl Library {
         marked
     }
 
+    /// takes back one interpret_at for each of these addresses, so what only
+    /// they kept in the interpreter runs recompiled again.
+    pub fn stop_interpreting(&mut self, addresses: &[u32], memory: &mut Memory) {
+        for address in addresses {
+            if let Some(at) = self.interpreted.iter().rposition(|kept| kept == address) {
+                self.interpreted.remove(at);
+            }
+        }
+        self.check(memory);
+    }
+
     /// tells the code of the module called name where the title loaded it,
     /// zero when it unloads it, and checks the module's code once it is in
     /// memory.
@@ -597,6 +623,12 @@ impl Library {
     /// the code runs what svcs it can in place, deadline, event and limit are what the step had for those
     /// the lib must be out of the system, the code gets it to itself
     pub fn run(&self, system: &mut System, budget: u64, deadline: Option<u64>, event: Option<u64>, limit: u64) -> (u64, Stop, Option<u64>) {
+        self.run_observed(system, budget, deadline, event, limit, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_observed(&self, system: &mut System, budget: u64, deadline: Option<u64>, event: Option<u64>, limit: u64,
+        observer: Option<&mut crate::Observer<'_>>) -> (u64, Stop, Option<u64>) {
         let system: *mut System = system;
         let budget = budget.min(i32::MAX as u64) as i32;
         // safe bc everything the code reaches of the system comes from this one ptr, nothing else uses it till the run's over
@@ -661,6 +693,7 @@ impl Library {
         let mut machine = Machine {
             system,
             library: self,
+            observer,
             pending: None,
             cycles,
             budget,

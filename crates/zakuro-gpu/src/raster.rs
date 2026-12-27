@@ -655,6 +655,20 @@ fn process_vertices<'a>(
     // each vertex made once, by the threads that shade it
     let plan = VertexPlan::new(&map, registers[REG_VS_OUTPUT_MASK]);
     let vertices = shade_with(vertex_shader, inputs, |outputs| plan.vertex(&outputs));
+    // Pair each sample with its shader state in one record. Worker completion
+    // order can differ from draw order. Disable shade-ahead for ordered traces.
+    if log::log_enabled!(target: "vertex_sample", log::Level::Trace) {
+        let samples: Vec<_> = inputs.iter().zip(&vertices).take(32).map(|(input, vertex)| [input[0], vertex.clip]).collect();
+        log::trace!(
+            target: "vertex_sample",
+            "target={:08X} viewport={:?} count={} indexed={} uniforms={:?} samples={samples:?}",
+            loc_register(registers, REG_COLOR_BUFFER_ADDRESS),
+            viewport(registers),
+            registers[REG_VERTEX_COUNT],
+            order.is_some(),
+            vertex_shader.float_uniforms,
+        );
+    }
     (vertices, order)
 }
 
@@ -2444,24 +2458,33 @@ impl DepthStencil {
         })
     }
 
-    /// the stored depth (as 0..1) and stencil
-    fn read_sample(&self, surface: &mut Band, index: u32) -> (f32, u8) {
+    /// a depth (as 0..1) in the buffer's own steps, which is how depths are compared too,
+    /// so what's drawn twice in one place passes a less or equal test the second time
+    fn steps(&self, depth: f32) -> u32 {
+        match self.bytes {
+            2 => (depth * 65535.0) as u32,
+            _ => (depth * 16_777_215.0) as u32,
+        }
+    }
+
+    /// the stored depth (in steps) and stencil
+    fn read_sample(&self, surface: &mut Band, index: u32) -> (u32, u8) {
         let mut raw = [0u8; 4];
         raw[..self.bytes as usize].copy_from_slice(surface.at(index));
         let value = u32::from_le_bytes(raw);
         match self.bytes {
-            2 => (value as f32 / 65535.0, 0),
-            _ => ((value & 0x00FF_FFFF) as f32 / 16_777_215.0, (value >> 24) as u8),
+            2 => (value, 0),
+            _ => (value & 0x00FF_FFFF, (value >> 24) as u8),
         }
     }
 
-    fn write_depth(&self, surface: &mut Band, index: u32, depth: f32) {
+    fn write_depth(&self, surface: &mut Band, index: u32, steps: u32) {
         let sample = surface.at(index);
         if self.bytes == 2 {
-            sample.copy_from_slice(&((depth * 65535.0) as u16).to_le_bytes());
+            sample.copy_from_slice(&(steps as u16).to_le_bytes());
         } else {
             // only the low three bytes, the stencil shares the word
-            sample[..3].copy_from_slice(&((depth * 16_777_215.0) as u32).to_le_bytes()[..3]);
+            sample[..3].copy_from_slice(&steps.to_le_bytes()[..3]);
         }
     }
 
@@ -2737,7 +2760,7 @@ fn fill_triangle(
                 .map(|(buffer, surface)| buffer.read_sample(surface, index));
             if let (Some(buffer), Some((stored_depth, _))) = (&state.depth_stencil, stored) {
                 if buffer.stencil.is_none()
-                    && buffer.test.is_some_and(|test| !test.passes(depth, stored_depth))
+                    && buffer.test.is_some_and(|test| !test.passes(buffer.steps(depth), stored_depth))
                 {
                     stats.depth_failed += 1;
                     continue;
@@ -2841,7 +2864,7 @@ fn fill_triangle(
                         continue;
                     }
                 }
-                let depth_passes = buffer.test.is_none_or(|test| test.passes(depth, stored_depth));
+                let depth_passes = buffer.test.is_none_or(|test| test.passes(buffer.steps(depth), stored_depth));
                 if let Some(stencil) = &buffer.stencil {
                     let op = if depth_passes { stencil.pass } else { stencil.depth_fail };
                     buffer.write_stencil(surface, index, stencil.update(stored_stencil, op));
@@ -2851,7 +2874,7 @@ fn fill_triangle(
                     continue;
                 }
                 if buffer.write_depth {
-                    buffer.write_depth(surface, index, depth);
+                    buffer.write_depth(surface, index, buffer.steps(depth));
                 }
             }
 
@@ -3885,6 +3908,39 @@ mod tests {
         rasterize_shaded(&registers, &mut memory, &mut Resources::default(), &cover(-0.8, GREEN));
         rasterize_shaded(&registers, &mut memory, &mut Resources::default(), &cover(-0.3, BLUE));
         assert!(pixels(&mut memory).iter().all(|&p| p == [0, 255, 0, 255]));
+    }
+
+    /// Kid Icarus fades Pit in by drawing his depth and then his colors where the depth is less or equal
+    #[test]
+    fn a_surface_drawn_twice_passes_a_less_or_equal_test() {
+        #[cfg_attr(not(feature = "vulkan"), allow(unused_mut))]
+        let mut renderers = vec![("the CPU", Resources::default())];
+        #[cfg(feature = "vulkan")]
+        if let Ok(hardware) = hardware::Hardware::new() {
+            renderers.push(("the GPU", Resources { hardware: Some(hardware), ..Default::default() }));
+        }
+        for (renderer, mut resources) in renderers {
+            for format in [0, 2, 3] {
+                for step in 1..20 {
+                    let z = -0.0137 * step as f32;
+                    let mut registers = target_registers();
+                    registers[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
+                    registers[REG_DEPTHMAP_ENABLE] = 1;
+                    registers[REG_DEPTH_BUFFER_FORMAT] = format;
+                    let mut memory = ConsoleMemory::default();
+                    // whatever is there, then w/ the test
+                    registers[REG_DEPTH_COLOR_MASK] |= 1 | (1 << 4) | (1 << 12);
+                    rasterize_shaded(&registers, &mut memory, &mut resources, &cover(z, RED));
+                    registers[REG_DEPTH_COLOR_MASK] ^= (1 << 4) ^ (5 << 4);
+                    rasterize_shaded(&registers, &mut memory, &mut resources, &cover(z, GREEN));
+                    #[cfg(feature = "vulkan")]
+                    if let Some(hardware) = resources.hardware.as_mut() {
+                        hardware.flush(&mut memory).unwrap();
+                    }
+                    assert!(pixels(&mut memory).iter().all(|&p| p == [0, 255, 0, 255]), "{renderer}, format {format}, z {z}");
+                }
+            }
+        }
     }
 
     #[test]

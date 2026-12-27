@@ -405,6 +405,18 @@ pub enum StepOutcome {
     Faulted,
 }
 
+/// A synchronous observer may read guest state and request GPU writeback.
+/// The compiled library still holds page pointers, so do not expose mutable
+/// access to the machine or let the observer replace its memory.
+pub struct Observation<'a>(&'a mut System);
+
+impl Observation<'_> {
+    pub fn system(&self) -> &System { self.0 }
+    pub fn sync_gpu(&mut self, address: u32, size: u32) { self.0.sync_gpu(address, size); }
+}
+
+type Observer<'a> = dyn FnMut(Observation<'_>) + 'a;
+
 impl System {
     /// the virtual address the game reaches a physical one at (a GPU
     /// register's), in the linear heap or VRAM; others are left as they are
@@ -584,6 +596,26 @@ impl System {
 
     /// runs one frame of emulation
     pub fn run_frame(&mut self) -> FrameOutcome {
+        self.run_frame_observed(|_| {})
+    }
+
+    /// Run the same frame lifecycle with a probe before each host step.
+    /// A recompiled step may cover many instructions. The probe should change nothing the title
+    /// can tell, but may have the host GPU write back what it reads (sync_gpu).
+    pub fn run_frame_observed(&mut self, mut observe: impl FnMut(&mut Self)) -> FrameOutcome {
+        self.frame_with_step(|system, deadline| {
+            observe(system);
+            system.step(deadline)
+        })
+    }
+
+    /// Visits compiled hooks inside a step as well as ordinary step boundaries.
+    /// A native entry is reported by its callback, or once on interpreter fallback.
+    pub fn run_frame_with_hooks(&mut self, mut observe: impl FnMut(Observation<'_>)) -> FrameOutcome {
+        self.frame_with_step(|system, deadline| system.step_observed(deadline, Some(&mut observe)))
+    }
+
+    fn frame_with_step(&mut self, mut step: impl FnMut(&mut Self, Option<u64>) -> StepOutcome) -> FrameOutcome {
         // HID samples its inputs on its own, pressed or not
         let input = self.services.hid.input;
         self.idle_interrupted(false);
@@ -594,7 +626,7 @@ impl System {
         // not again when the next frame's first step sees it passed
         let deadline = self.next_frame_boundary;
         while self.cpu.cycles < deadline {
-            match self.step(Some(deadline)) {
+            match step(self, Some(deadline)) {
                 StepOutcome::Ran => {}
                 StepOutcome::Exited => return FrameOutcome::Exited,
                 StepOutcome::Faulted => return FrameOutcome::Faulted,
@@ -607,6 +639,10 @@ impl System {
 
     /// moves the machine one instr forward, doing any due scheduling first
     pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
+        self.step_observed(deadline, None)
+    }
+
+    fn step_observed(&mut self, deadline: Option<u64>, mut observer: Option<&mut Observer<'_>>) -> StepOutcome {
         if self.exited {
             return StepOutcome::Exited;
         }
@@ -692,6 +728,9 @@ impl System {
 
         let native_hooked = self.recompiled.as_ref().is_some_and(|library| library.has_hook(pc));
         if !native_hooked {
+            if let Some(observe) = &mut observer {
+                observe(Observation(self));
+            }
             if self.aim_mouse.is_some() {
                 let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
                 aim_mouse::apply(self, pc);
@@ -706,7 +745,7 @@ impl System {
 
         self.note(pc);
 
-        let exit = match self.run_recompiled(deadline) {
+        let exit = match self.run_recompiled(deadline, &mut observer) {
             Some(exit) => {
                 self.ran_recompiled();
                 exit
@@ -715,6 +754,9 @@ impl System {
                 // if a native hook site fell back to the interpreter (e.g. zero budget left),
                 // run the hook before interpreting the instruction so it is never missed.
                 if native_hooked && self.cpu.regs[15] == pc {
+                    if let Some(observe) = &mut observer {
+                        observe(Observation(self));
+                    }
                     if self.aim_mouse.is_some() {
                         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
                         aim_mouse::apply(self, pc);
@@ -798,7 +840,7 @@ impl System {
 
     /// runs recompiled code from the pc to the next thing the scheduler must look at, when the lib has code there
     /// its return stands in for what one interpreted step would give
-    fn run_recompiled(&mut self, deadline: Option<u64>) -> Option<Option<Exit>> {
+    fn run_recompiled(&mut self, deadline: Option<u64>, observer: &mut Option<&mut Observer<'_>>) -> Option<Option<Exit>> {
         let library = self.recompiled.as_ref()?;
         if !library.has_code(self.cpu.regs[15] | self.cpu.cpsr.thumb as u32) {
             return None;
@@ -810,7 +852,7 @@ impl System {
         let library = self.recompiled.take()?;
         self.sync_gpu_for_cpu();
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
-        let (ran, stop, event) = library.run(self, budget, deadline, event, limit);
+        let (ran, stop, event) = library.run_observed(self, budget, deadline, event, limit, observer.as_deref_mut());
         if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
             timing.compiled.record(start);
         }
@@ -3047,6 +3089,18 @@ mod tests {
         assert!(steps_to(&mut system, audio, 40_000) < 20_000, "skipped");
         assert_eq!(system.cpu.cycles, audio, "to the audio frame, not past it");
         assert!(system.idle.skipped > 0);
+    }
+
+    #[test]
+    fn observed_interpreter_steps_visit_each_instruction_once() {
+        let mut system = System::new(Config::default());
+        one_thread_running(&mut system, &[0xE590_1000, 0xE281_1001, 0xE580_1000, 0xEAFF_FFFB]);
+        let mut visited = Vec::new();
+        for _ in 0..8 {
+            system.step_observed(None, Some(&mut |view| visited.push(view.system().cpu.regs[15])));
+        }
+        assert_eq!(visited, [0x0010_0000, 0x0010_0004, 0x0010_0008, 0x0010_000c].repeat(2));
+        assert_eq!(system.memory.read32(0x0010_0800), 2);
     }
 
     /// a loop counting in memory changes smth every turn and runs every one

@@ -26,6 +26,29 @@ impl SharedDevice {
     pub fn new() -> Result<SharedDevice, String> {
         crate::raster::hardware::own_device()
     }
+
+    /// the device's handles, for another renderer to draw on it. they stay valid as long as this does, and the queue
+    /// is only for the window's thread
+    pub fn raw(&self) -> RawDevice {
+        RawDevice {
+            entry: self._entry.clone(),
+            instance: self.instance.clone(),
+            physical: self.physical,
+            family: self.family,
+            device: self.device.clone(),
+            queue: self.queue,
+        }
+    }
+}
+
+/// what SharedDevice::raw gives
+pub struct RawDevice {
+    pub entry: ash::Entry,
+    pub instance: ash::Instance,
+    pub physical: vk::PhysicalDevice,
+    pub family: u32,
+    pub device: ash::Device,
+    pub queue: vk::Queue,
 }
 
 impl std::fmt::Debug for SharedDevice {

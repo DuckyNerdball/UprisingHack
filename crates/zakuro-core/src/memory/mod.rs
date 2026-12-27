@@ -1003,6 +1003,17 @@ impl Memory {
         Some(u32::from_le_bytes([page[offset], page[offset + 1], page[offset + 2], page[offset + 3]]))
     }
 
+    /// the bytes from addr to the end of its page, where plain_read32 reads words
+    pub fn plain_page(&self, addr: VAddr) -> Option<&[u8]> {
+        let ptr = self.cpu_read_table[(addr >> PAGE_BITS) as usize];
+        if ptr.is_null() {
+            return None;
+        }
+        // safe like cpu_page_read, a non null entry is a whole page
+        let page = unsafe { std::slice::from_raw_parts(ptr, PAGE_SIZE as usize) };
+        Some(&page[(addr & PAGE_MASK) as usize..])
+    }
+
     /// a word of guest memory as anything but the cpu reads it, GPU drawing or not
     pub fn peek32(&mut self, addr: VAddr) -> u32 {
         let mut buf = [0u8; 4];

@@ -230,9 +230,10 @@ pub struct Gpu {
     /// the vertex work of each draw the walk ahead got to, in order, none
     /// for one it handed out nothing for
     ahead: std::collections::VecDeque<Option<raster::Handed>>,
-    /// a target the title draws into that is never shown, whose draws are
-    /// dropped: a 3D title's right eye with the 3D off.
-    unseen_target: Option<UnseenTarget>,
+    /// targets the title draws into that are never shown, whose draws are
+    /// dropped: e.g. a 3D title's right eye with 3D off, or a surface replaced
+    /// by the native preview.
+    unseen_targets: [Option<UnseenTarget>; 2],
 }
 
 /// a colour buffer at a size, as the title's draws set it: its physical
@@ -278,7 +279,7 @@ impl Gpu {
             scout: None,
             scouting: false,
             ahead: std::collections::VecDeque::new(),
-            unseen_target: None,
+            unseen_targets: [None; 2],
         }
     }
 
@@ -424,6 +425,7 @@ impl Gpu {
         output_dimensions: u32,
         flags: u32,
     ) {
+        log::trace!(target: "vertex_sample", "transfer {input_paddr:08X} -> {output_paddr:08X}");
         let input_width = input_dimensions & 0xFFFF;
         let input_height = input_dimensions >> 16;
 
@@ -694,7 +696,7 @@ impl Gpu {
         scout.vertex_shader.clone_from(&self.vertex_shader);
         scout.geometry_shader.clone_from(&self.geometry_shader);
         scout.fixed_attributes = self.fixed_attributes;
-        scout.unseen_target = self.unseen_target;
+        scout.unseen_targets = self.unseen_targets;
         scout.fixed_attribute_staging = self.fixed_attribute_staging;
         scout.fixed_attribute_words = self.fixed_attribute_words;
         scout.immediate.attributes = self.immediate.attributes;
@@ -830,7 +832,13 @@ impl Gpu {
 
     /// drops every draw into a target from now on, or none.
     pub fn set_unseen_target(&mut self, target: Option<UnseenTarget>) {
-        self.unseen_target = target;
+        self.unseen_targets[0] = target;
+    }
+
+    /// drops every draw into a second unseen target (e.g. a surface replaced by
+    /// the native preview) without disturbing the primary unseen target.
+    pub fn set_extra_unseen_target(&mut self, target: Option<UnseenTarget>) {
+        self.unseen_targets[1] = target;
     }
 
     /// the title's frame is done, its draws are the ones the next frame's
@@ -1241,15 +1249,21 @@ impl Gpu {
         self.vertices_drawn += vertices as u64;
     }
 
-    /// whether the target the draws go into now is the unseen one.
+    /// whether the target the draws go into now is an unseen one.
     fn unseen(&self) -> bool {
+        if self.unseen_targets[0].is_none() && self.unseen_targets[1].is_none() {
+            return false;
+        }
         let target = UnseenTarget {
             address: (self.internal[REG_COLOR_BUFFER_ADDRESS] & 0x0FFF_FFFF) << 3,
             dimensions: self.internal[REG_FRAMEBUFFER_DIMENSIONS],
         };
         // only the size counts, not bit 24 (whether the buffer's upside down)
         let size = |dimensions: u32| dimensions & (0x7FF | 0x3FF << 12);
-        self.unseen_target.is_some_and(|unseen| unseen.address == target.address && size(unseen.dimensions) == size(target.dimensions))
+        self.unseen_targets
+            .into_iter()
+            .flatten()
+            .any(|unseen| unseen.address == target.address && size(unseen.dimensions) == size(target.dimensions))
     }
 
     /// trades the vertex shader's float uniforms for the ones given, the

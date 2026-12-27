@@ -33,6 +33,15 @@ pub struct GpuScreen {
     pub(crate) bounds: [f32; 4],
 }
 
+#[cfg(feature = "vulkan")]
+impl GpuScreen {
+    /// a picture another renderer drew on the shared device, upright and all of its image, in the general layout
+    pub fn whole(view: ash::vk::ImageView, [width, height]: [u32; 2]) -> GpuScreen {
+        let [x, y] = [0.5 / width as f32, 0.5 / height as f32];
+        GpuScreen { view, area: [0.0, 0.0, 1.0, 1.0], bounds: [x, y, 1.0 - x, 1.0 - y] }
+    }
+}
+
 /// what's drawn over the screens, a UI, as textured triangles in window pixels
 #[derive(Default)]
 pub struct Overlay {
