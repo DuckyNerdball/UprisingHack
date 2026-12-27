@@ -16,6 +16,7 @@ tools/*
 !tools/kiutrace/
 !tools/funclist/
 !tools/kiu-recon/
+!tools/kiu-census/
 tools/kiutrace/target*/
 tools/funclist/target/
 *:Zone.Identifier

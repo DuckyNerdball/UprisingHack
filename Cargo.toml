@@ -10,6 +10,7 @@ members = [
     "kiu/tools/kiutrace",
     "kiu/tools/funclist",
     "kiu/tools/kiu-recon",
+    "kiu/tools/kiu-census",
     "kiu/crates/kiu-adapter",
     "kiu/crates/kiu-engine",
     "kiu/crates/kiu-live",

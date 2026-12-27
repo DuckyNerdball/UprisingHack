@@ -1981,6 +1981,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiu-census"
+version = "0.1.0"
+dependencies = [
+ "kiu-engine",
+ "zakuro-fs",
+]
+
+[[package]]
 name = "kiu-engine"
 version = "0.1.0"
 
