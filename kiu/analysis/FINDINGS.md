@@ -2932,7 +2932,7 @@ Each live menu is a task-tree node carrying its name inline at `+0x20`
 (`MENUID_HOME`, `MENUID_STAGE_SELECT`); node `+4` is the node itself,
 `+8` its child, the Screen's controller (vtable `0x00CFC3D0` for the hub,
 `0x00CF243C` for Chapter Select), whose own `+8` points back at the named
-node. From `/mnt/c/.../states/0004000000030100/2.state` (Chapter Select,
+node. From the player's slot 2 (`2.state`, Chapter Select,
 going back to the hub on load): the hub's named node and controller are
 built during the 19th frame (after `run 18`), and Chapter Select's are
 unlinked then. The name is not unique to one node: every object the menu
