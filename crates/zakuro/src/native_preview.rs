@@ -1,0 +1,311 @@
+//! The native renderer's pictures of a battle in place of the emulator's, a
+//! developer preview that is off by default (ADR 0023).
+//!
+//! The emulator draws all the same. Each screen shows its picture whenever
+//! there is no native one, and layouts, menus and touch stay the presenter's.
+
+use std::sync::Arc;
+use std::time::Duration;
+use kiu_live::watch::{self, Part};
+
+use kiu_engine::identity::Eye;
+use kiu_engine::scene::SceneSnapshot;
+use kiu_live::live::{self, Live};
+use kiu_live::owners::{self, Owners};
+use kiu_renderer::{HostDevice, ProjectionMode, RenderError, Sampled, UnlitRenderer};
+use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
+use zakuro_core::{FrameOutcome, System};
+use zakuro_gpu::{GpuScreen, SharedDevice};
+
+/// how long a native picture stays up without a new one, in the game's time.
+/// the game draws one every other refresh of a 3DS, so a tenth of a second
+/// is three that did not come.
+const PATIENCE: u64 = CPU_CLOCK_HZ / 10;
+
+/// every picture has something drawn all over
+const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+const NOTHING_YET: &str = "no native picture yet";
+
+/// what one screen shows
+struct Shown {
+    picture: Option<SceneSnapshot>,
+    /// that picture as it was drawn, and its size
+    drawn: Option<(GpuScreen, [u32; 2])>,
+    /// the cycle of the last one
+    since: u64,
+    /// why there is none
+    reason: String,
+}
+
+impl Shown {
+    fn new() -> Shown {
+        Shown { picture: None, drawn: None, since: 0, reason: NOTHING_YET.into() }
+    }
+
+    fn drop_picture(&mut self, reason: impl Into<String>) {
+        (self.picture, self.drawn) = (None, None);
+        self.reason = reason.into();
+    }
+
+    /// takes what a refresh that ended at cycle `now` made of the screen
+    fn take(&mut self, made: Option<Result<SceneSnapshot, String>>, now: u64) {
+        match made {
+            Some(Ok(picture)) => {
+                (self.picture, self.drawn, self.since) = (Some(picture), None, now);
+            }
+            Some(Err(reason)) => self.drop_picture(reason),
+            None if self.picture.is_some() && now.saturating_sub(self.since) > PATIENCE => self.drop_picture("no new native picture"),
+            None => {}
+        }
+    }
+}
+
+/// Totals for the same interval as the frontend FPS log.
+#[derive(Default)]
+struct Timing {
+    frames: u64,
+    parts: [Duration; watch::PARTS],
+    // Fresh, reused and fallback requests, separately for top and bottom.
+    routes: [[u64; 3]; 2],
+}
+
+pub struct NativePreview {
+    timing: Option<Timing>,
+    skip_emu_top: bool,
+    probe: Owners,
+    renderer: UnlitRenderer,
+    top: Shown,
+    bottom: Shown,
+}
+
+impl NativePreview {
+    /// has the probe follow the game from its next frame on. An error leaves
+    /// the game as it was.
+    pub fn start(system: &mut System, device: Arc<SharedDevice>) -> Result<NativePreview, String> {
+        let raw = device.raw();
+        let host = HostDevice {
+            entry: raw.entry,
+            instance: raw.instance,
+            physical_device: raw.physical,
+            device: raw.device,
+            queue: raw.queue,
+            queue_family: raw.family,
+        };
+        // SAFETY: the handles are the shared device's, which the renderer keeps, and everything that submits to its queue
+        // runs on the window's thread
+        let renderer = unsafe { UnlitRenderer::on_device(host, device, 400, 240) }.map_err(|error| error.to_string())?;
+        let mut probe = Owners::default();
+        live::begin(system, &mut probe)?;
+        if let Some(library) = &system.recompiled {
+            let native = owners::hook_addresses().filter(|&at| library.has_hook(at)).count();
+            log::info!("preview hooks: {native} in-place, {} via interpreter fallback", owners::hook_addresses().count() - native);
+        }
+        let timing = (std::env::var("KIU_PREVIEW_TIMING").as_deref() == Ok("1")).then(Timing::default);
+        let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() != Ok("0");
+        Ok(NativePreview { timing, skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
+    }
+
+    /// lets the game go on without the probe, as fast as before it.
+    pub fn stop(self, system: &mut System) {
+        system.gpu.set_extra_unseen_target(None);
+        owners::release(system);
+    }
+
+    /// forgets the pictures, after the game's memory was replaced.
+    pub fn restart(&mut self) {
+        self.top = Shown::new();
+        self.bottom = Shown::new();
+        self.probe.interrupted();
+    }
+
+    /// runs the game's next frame and takes the pictures it finished.
+    pub fn run_frame(&mut self, system: &mut System, frame: u64) -> FrameOutcome {
+        if self.timing.is_some() {
+            watch::start();
+        }
+        let outcome = self.observe_frame(system, frame);
+        if let Some(timing) = &mut self.timing {
+            timing.frames += 1;
+            for (total, elapsed) in timing.parts.iter_mut().zip(watch::stop()) {
+                *total += elapsed;
+            }
+        }
+        outcome
+    }
+
+    pub fn report_timing(&mut self) {
+        let Some(timing) = &mut self.timing else { return };
+        let waits = self.renderer.take_waits();
+        let Timing { parts, frames, routes } = std::mem::take(timing);
+        if frames == 0 { return; }
+        let ms = |duration: Duration| duration.as_secs_f64() * 1000.0 / frames as f64;
+        let part = |p: Part| ms(parts[p as usize]);
+        log::info!(
+            target: "zakuro::preview",
+            "frames={frames} ms/frame game={:.3} sites={:.3} models={:.3} materials={:.3} lists={:.3} sync={:.3} textures={:.3} adapter={:.3} fence={:.3} upload={:.3} fresh/reused/fallback top={:?} bottom={:?}",
+            part(Part::Game), part(Part::Sites), part(Part::Models), part(Part::Materials),
+            part(Part::Lists), part(Part::Sync), part(Part::Textures), part(Part::Adapter),
+            ms(waits.fence), ms(waits.upload), routes[0], routes[1]
+        );
+    }
+
+    fn observe_frame(&mut self, system: &mut System, frame: u64) -> FrameOutcome {
+        // Only skip emulator top-screen 3D draws while a valid native top picture
+        // is already live; restore immediately on scene cuts, reloads, or fallback.
+        let skip = self.skip_emu_top && self.top.picture.is_some();
+        system.gpu.set_extra_unseen_target(skip.then_some(zakuro_core::aim_mouse::LEFT_EYE));
+        // starts afresh by itself when a frame ran without it
+        self.probe.begin(system);
+        let outcome = system.run_frame_with_hooks(|system| self.probe.observe(system, frame));
+        if outcome != FrameOutcome::Completed {
+            return outcome;
+        }
+        self.probe.end(system);
+        let now = system.cpu.cycles;
+        let Some(live) = live::live(&mut self.probe) else { return outcome };
+        // a transition from Air to Land and a loading screen end what was known of the scene
+        live.observe_stage(system);
+        let identity = live.feed.view_identity();
+        let (top, bottom) = (Live::take(live), Live::take_below(live));
+        for (shown, made) in [(&mut self.top, top), (&mut self.bottom, bottom)] {
+            // a picture never outlives its scene
+            if shown.picture.as_ref().is_some_and(|picture| (picture.scene_generation, picture.shot) != identity) {
+                shown.drop_picture("the scene changed");
+            }
+            shown.take(made, now);
+        }
+        if self.top.picture.is_none() {
+            system.gpu.set_extra_unseen_target(None);
+        }
+        outcome
+    }
+
+    /// the native picture a screen shows, drawn at `size`, or none when the
+    /// emulator's shows. An error is the device's, and ends the preview.
+    pub fn picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2]) -> Result<Option<GpuScreen>, String> {
+        let Some(_) = self.timing else { return self.draw_picture(screen, size) };
+        let (index, shown) = match screen {
+            zakuro_common::Screen::Top => (0, &self.top),
+            zakuro_common::Screen::Bottom => (1, &self.bottom),
+        };
+        let reused = shown.drawn.is_some_and(|(_, extent)| extent == size);
+        let result = self.draw_picture(screen, size)?;
+        if let Some(timing) = &mut self.timing {
+            let route = if result.is_none() { 2 } else { usize::from(reused) };
+            timing.routes[index][route] += 1;
+        }
+        Ok(result)
+    }
+
+    fn draw_picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2]) -> Result<Option<GpuScreen>, String> {
+        let (shown, sampled) = match screen {
+            zakuro_common::Screen::Top => (&mut self.top, Sampled::Own),
+            zakuro_common::Screen::Bottom => (&mut self.bottom, Sampled::Beside),
+        };
+        let Some(picture) = &shown.picture else { return Ok(None) };
+        if let Some((drawn, _)) = shown.drawn.filter(|&(_, drawn)| drawn == size) {
+            return Ok(Some(drawn));
+        }
+        let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
+        let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
+        live.fence = self.renderer.last_fence();
+        match drawn {
+            Ok(view) => {
+                let drawn = GpuScreen::whole(view, size);
+                shown.drawn = Some((drawn, size));
+                Ok(Some(drawn))
+            }
+            Err(error @ (RenderError::MissingResources(_) | RenderError::MissingEye(_) | RenderError::InvalidBonePaletteRange)) => {
+                shown.drop_picture(error.to_string());
+                Ok(None)
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// which renderer each screen shows, and why not the native one, for the
+    /// Debug window.
+    pub fn routes(&self) -> [String; 2] {
+        [("Top", &self.top), ("Bottom", &self.bottom)].map(|(name, shown)| match shown.picture {
+            Some(_) => format!("{name} screen: native"),
+            None => format!("{name} screen: emulator, {}", shown.reason),
+        })
+    }
+}
+
+/// what the preview needs to know to be allowed
+pub struct Situation {
+    pub shares_device: bool,
+    pub multiplayer: bool,
+    pub stereo: bool,
+    pub in_between: bool,
+    pub program_id: Option<u64>,
+}
+
+/// why the preview can't run now, if it can't.
+pub fn refused(situation: &Situation) -> Option<&'static str> {
+    if situation.program_id != Some(0x0004_0000_0003_0100) {
+        Some("only the USA version")
+    } else if situation.multiplayer {
+        Some("not in multiplayer")
+    } else if !situation.shares_device {
+        Some("needs Vulkan for the window and the 3D")
+    } else if situation.stereo {
+        Some("not with Stereo 3D")
+    } else if situation.in_between {
+        Some("not with pictures drawn in between")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiu_engine::identity::SceneGeneration;
+    use kiu_engine::CameraSample;
+    use kiu_engine::scene::SceneSnapshotBuilder;
+
+    fn picture() -> SceneSnapshot {
+        let shot = kiu_engine::Shot { generation: 1, battle: kiu_engine::Battle::Land };
+        let (mut view, mut projection) = ([0.0; 12], [0.0; 16]);
+        for at in [0, 5, 10] {
+            (view[at], projection[at]) = (1.0, 1.0);
+        }
+        projection[15] = 1.0;
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        builder.set_eye_camera(Eye::Left, CameraSample { shot, tick: 0, view, projection }).unwrap();
+        builder.build().unwrap()
+    }
+
+    #[test]
+    fn a_picture_stays_until_it_is_refused_or_none_follows() {
+        let mut shown = Shown::new();
+        assert!(shown.picture.is_none());
+        shown.take(Some(Ok(picture())), 100);
+        shown.take(None, 100 + PATIENCE);
+        assert!(shown.picture.is_some());
+        shown.take(None, 101 + PATIENCE);
+        assert!(shown.picture.is_none());
+        shown.take(Some(Ok(picture())), 200 + PATIENCE);
+        shown.take(Some(Err("unknown effect".into())), 201 + PATIENCE);
+        assert!(shown.picture.is_none());
+        assert_eq!(shown.reason, "unknown effect");
+        // and the next good one brings it back at once
+        shown.take(Some(Ok(picture())), 202 + PATIENCE);
+        assert!(shown.picture.is_some());
+    }
+
+    #[test]
+    fn the_preview_runs_only_where_it_is_known_to_work() {
+        let fine = || Situation { shares_device: true, multiplayer: false, stereo: false, in_between: false, program_id: Some(0x0004_0000_0003_0100) };
+        assert_eq!(refused(&fine()), None);
+        assert!(refused(&Situation { shares_device: false, ..fine() }).is_some());
+        assert!(refused(&Situation { multiplayer: true, ..fine() }).is_some());
+        assert!(refused(&Situation { stereo: true, ..fine() }).is_some());
+        assert!(refused(&Situation { in_between: true, ..fine() }).is_some());
+        assert!(refused(&Situation { program_id: Some(0x0004_0000_0003_0200), ..fine() }).is_some());
+        assert!(refused(&Situation { program_id: None, ..fine() }).is_some());
+    }
+}

@@ -41,6 +41,9 @@ pub struct DebugView {
     /// why Warp can't go now
     pub refused: Option<&'static str>,
     pub warping: bool,
+    /// is the native renderer's preview on, and what each screen shows or why it can't run
+    pub native: bool,
+    pub native_state: Vec<String>,
 }
 
 /// a pending local Mod import preview shown inside the Mod List window
@@ -225,6 +228,8 @@ pub enum Action {
     DebugHearts(u32),
     DebugWarp(zakuro_core::aim_mouse::debug_tool::Stage),
     DebugCauldronChapter(u8),
+    /// the native renderer's preview on or off
+    DebugNative(bool),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -1098,6 +1103,14 @@ impl Menus {
                     actions.push(Action::DebugHearts(self.debug_hearts));
                 }
             });
+            heading(ui, "Renderer");
+            let mut native = view.native;
+            if ui.checkbox(&mut native, "Native renderer").on_hover_text("Shows the port's own renderer where it can draw what the game does, and the emulator's picture elsewhere. Unfinished, and slower: both draw.").changed() {
+                actions.push(Action::DebugNative(native));
+            }
+            for line in view.native_state.iter().filter(|_| view.native) {
+                ui.label(RichText::new(line).weak().small());
+            }
             heading(ui, "Warp");
             egui::ComboBox::from_id_salt("debug chapter")
                 .selected_text(format!("Chapter {}", self.debug_chapter + 1))

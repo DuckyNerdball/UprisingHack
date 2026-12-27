@@ -862,6 +862,9 @@ pub struct Settings {
     pub show_fps: bool,
     /// the Debug window on F7 (warp, invincibility, hearts), for testing
     pub developer_tools: bool,
+    /// the native renderer's pictures where it has them, with Developer tools
+    /// on (ADR 0023)
+    pub native_preview: bool,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
     pub show_log: bool,
@@ -928,6 +931,7 @@ impl Default for Settings {
             update_channel: crate::updater::UpdateChannel::Stable,
             show_fps: false,
             developer_tools: false,
+            native_preview: false,
             show_log: true,
             background: None,
             background_opacity: 0.35,

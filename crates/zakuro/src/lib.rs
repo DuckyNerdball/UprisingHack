@@ -3,15 +3,15 @@
 
 mod app_dir;
 pub mod archive;
-mod audio;
-mod bindings;
+pub mod audio;
+pub mod bindings;
 mod camera;
 mod cli;
-mod gamepad;
+pub mod gamepad;
 mod editor_window;
 mod gui;
-mod gyro;
-mod input;
+pub mod gyro;
+pub mod input;
 mod layout_file;
 mod layout_storage;
 mod library;
@@ -19,14 +19,15 @@ mod menu_pad;
 mod menus;
 pub mod mod_import;
 mod move_data;
-mod preferences;
+mod native_preview;
+pub mod preferences;
 mod microphone;
 mod present;
 mod recompile;
 mod report;
 pub mod save_transfer;
 mod row_settings;
-mod settings;
+pub mod settings;
 mod soft_raster;
 pub mod voice_pack;
 mod compiler;
@@ -306,6 +307,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         dlp_own: None,
         wireless_reboot: None,
         maximized_before_full_screen: false,
+        native: None,
+        native_failure: None,
         resize_after_full_screen: false,
     };
 
@@ -586,7 +589,10 @@ struct Running {
 }
 
 impl Running {
-    fn new(system: System, path: PathBuf, name: String) -> Running {
+    fn new(mut system: System, path: PathBuf, name: String) -> Running {
+        if std::env::var("KIU_HOST_TIMING").as_deref() == Ok("1") {
+            system.host_timings = Some(Default::default());
+        }
         Running {
             system,
             path,
@@ -800,7 +806,14 @@ struct App {
     /// the layout or the scale changed while the window was full screen, which kept its size,
     /// so leaving full screen fits the window to them
     resize_after_full_screen: bool,
+    /// the native renderer's preview while it runs, and why it stopped until
+    /// it is turned on again (ADR 0023)
+    native: Option<native_preview::NativePreview>,
+    native_failure: Option<String>,
 }
+
+/// a screen's pixels, or where they are on the GPU
+type Picture = (zakuro_core::Screen, Option<GpuScreen>);
 
 /// how long each step of the loop took, its mean and its longest
 #[derive(Default)]
@@ -913,7 +926,7 @@ const MAX_SKIPPED: u32 = 4;
 
 /// does what the actions a press started do outside the console's buttons:
 /// a power, or a vehicle's ability or exit.
-fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
+pub fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
     for action in started {
         match action {
             bindings::Action::Dodge => mouse.dodge(frame),
@@ -922,6 +935,21 @@ fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started:
             bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
             _ => {}
         }
+    }
+}
+
+/// takes the aiming stick out of a battle's input, and gives what it and
+/// the gyroscope's turning aim by.
+pub fn take_analog_aim(aim: &preferences::Aim, input: &mut zakuro_core::services::hid::InputState, turning: [f32; 3]) -> zakuro_core::aim_mouse::AnalogAim {
+    let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
+    (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
+    // the console's y is up and its gyro turns left and
+    // up positive; the reticle's go right and down
+    let [pitch, yaw, _] = turning;
+    zakuro_core::aim_mouse::AnalogAim {
+        stick: [lean[0], -lean[1]],
+        stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
+        gyro: [-yaw, -pitch],
     }
 }
 
@@ -936,7 +964,7 @@ fn menu_wheel_delta(delta: MouseScrollDelta, shift: bool) -> [f32; 2] {
 
 /// the way the wheel turns, up being away from the player, and how far,
 /// in notches.
-fn wheel_turn(delta: MouseScrollDelta) -> f32 {
+pub fn wheel_turn(delta: MouseScrollDelta) -> f32 {
     match delta {
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
@@ -1452,6 +1480,8 @@ impl App {
     /// starts the game at path in place of any other, w/ what it has of its own in the settings
     fn play(&mut self, path: &Path) -> Result<(), String> {
         // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
+        self.native = None;
+        self.native_failure = None;
         self.game = None;
         self.scripted_layout_fallback = false;
         self.overlay_corner = None;
@@ -1634,6 +1664,7 @@ impl App {
 
     /// the Setup Screen in place of the game
     fn back_to_library(&mut self) {
+        self.native = None;
         self.game = None;
         self.scripted_layout_fallback = false;
         self.apply_present_mode();
@@ -3522,6 +3553,11 @@ impl App {
                     mouse.debug.warp(stage);
                 }
             }
+            Action::DebugNative(on) => {
+                self.settings.native_preview = on;
+                self.native_failure = None;
+                self.save_settings();
+            }
             Action::ReloadCheats => {
                 if let (Some(path), Some(game)) = (self.cheats_path(), &mut self.game) {
                     let enhancements: Vec<_> = game.system.cheats.drain(..).filter(|cheat| cheat.builtin).collect();
@@ -3807,7 +3843,23 @@ impl App {
         if let Some(game) = &mut self.game {
             // read even when no frame ran, so a stall drops the game's rate
             game.fps = game.rate.read(now);
+            if let Some(native) = &mut self.native {
+                native.report_timing();
+            }
             let Spent { emulating, showing } = std::mem::take(&mut self.spent);
+            if let Some(host) = &mut game.system.host_timings {
+                let h = std::mem::take(host);
+                let calls: Duration = h.syscalls.values().map(|span| span.elapsed).sum();
+                let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0 / emulating.count.max(1) as f64;
+                if emulating.count > 0 {
+                    log::info!(
+                        target: "zakuro::host",
+                        "frames={} ms/frame compiled={:.3} interpreted={:.3} hooks={:.3} audio={:.3} end={:.3} syscalls={:.3} gpu_in_syscalls={:.3}",
+                        emulating.count, ms(h.compiled.elapsed), ms(h.interpreted.elapsed), ms(h.hooks.elapsed),
+                        ms(h.audio.elapsed), ms(h.frame.elapsed), ms(calls), ms(h.gpu_commands.elapsed)
+                    );
+                }
+            }
             // the variable step's research build logs its pace to the file, where the player can send it
             let level = if game.system.variable_step() { log::Level::Info } else { log::Level::Debug };
             log::log!(
@@ -3839,6 +3891,7 @@ impl App {
         self.older_frame_host = self.frame_host;
         self.frame_host = host_clock;
         let high_refresh = self.high_refresh();
+        self.update_native();
         let Some(game) = &mut self.game else { return };
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
@@ -3884,18 +3937,7 @@ impl App {
                     // keys) and the gyro aim through the port's own hooks,
                     // and the game sees neither: the C-stick and gyroscope
                     // would only aim again through a patch made for them
-                    Some(mouse) if analog_battle => {
-                        let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
-                        (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
-                        // the console's y is up and its gyro turns left and
-                        // up positive; the reticle's go right and down
-                        let [pitch, yaw, _] = turning;
-                        mouse.analog = zakuro_core::aim_mouse::AnalogAim {
-                            stick: [lean[0], -lean[1]],
-                            stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
-                            gyro: [-yaw, -pitch],
-                        };
-                    }
+                    Some(mouse) if analog_battle => mouse.analog = take_analog_aim(aim, &mut input, turning),
                     Some(_) => {}
                     None if self.keyboard.acting() => input.gyro = turning,
                     None => {}
@@ -3936,7 +3978,10 @@ impl App {
         }
         game.system.set_input(input);
         let pictures = game.system.pictures();
-        let outcome = game.system.run_frame();
+        let outcome = match &mut self.native {
+            Some(native) => native.run_frame(&mut game.system, game.frame),
+            None => game.system.run_frame(),
+        };
         // the overlay reads the game the program was built on, not another one its library opened
         let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
         if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
@@ -3981,6 +4026,59 @@ impl App {
                 self.back_to_library();
             }
         }
+    }
+
+    /// why the native renderer's preview can't run now, if it can't.
+    fn native_refused(&self) -> Option<&'static str> {
+        native_preview::refused(&native_preview::Situation {
+            shares_device: self.backend.as_ref().is_some_and(|backend| backend.shared_device().is_some()),
+            multiplayer: self.in_multiplayer(),
+            stereo: self.active.stereo != settings::Stereo3d::Off,
+            in_between: self.high_refresh(),
+            program_id: self.program_id(),
+        })
+    }
+
+    /// starts and stops the native renderer's preview between two frames, as
+    /// the settings and what else is going on say.
+    fn update_native(&mut self) {
+        let wanted = self.settings.developer_tools && self.settings.native_preview;
+        if !wanted {
+            self.native_failure = None;
+        }
+        let runs = wanted && self.native_failure.is_none() && self.native_refused().is_none();
+        if runs == self.native.is_some() {
+            return;
+        }
+        let Some(game) = &mut self.game else { return };
+        if let Some(native) = self.native.take() {
+            native.stop(&mut game.system);
+            log::info!("native renderer preview off");
+            return;
+        }
+        let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
+        match native_preview::NativePreview::start(&mut game.system, device) {
+            Ok(native) => {
+                self.native = Some(native);
+                log::info!("native renderer preview on");
+            }
+            Err(error) => {
+                log::warn!("the native renderer preview could not start: {error}");
+                self.native_failure = Some(error);
+            }
+        }
+    }
+
+    /// what the Debug window says of the preview.
+    fn native_state(&self) -> Vec<String> {
+        if let Some(native) = &self.native {
+            return native.routes().into();
+        }
+        let why = self.native_failure.as_deref().or(self.native_refused());
+        vec![match why {
+            Some(why) => format!("Off: {why}"),
+            None => "Starts with the next frame".into(),
+        }]
     }
 
     /// the name the player goes by, the console's too
@@ -4295,6 +4393,9 @@ impl App {
         match loaded {
             Ok(()) => {
                 log::info!("loaded the state from {}", path.display());
+                if let Some(native) = &mut self.native {
+                    native.restart();
+                }
                 if self.options.menu_editor {
                     if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                         mouse.set_editor_navigation(self.navigation.clone());
@@ -4368,6 +4469,7 @@ impl App {
             })
         };
         let program_id = self.program_id();
+        let (native, native_state) = (self.settings.native_preview, if self.menus.debug_open { self.native_state() } else { Vec::new() });
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
@@ -4409,6 +4511,8 @@ impl App {
                 cauldron: debug_tool::cauldron_chapter(system),
                 refused: debug_tool::warp_refused(system),
                 warping,
+                native,
+                native_state,
             })
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -4530,6 +4634,33 @@ impl App {
         overlay
     }
 
+    /// the screens with the native renderer's pictures where it has them.
+    fn with_native(&mut self, top: Picture, bottom: Picture) -> (Picture, Picture) {
+        let (Some(native), Some(game)) = (&mut self.native, &self.game) else { return (top, bottom) };
+        let scale = game.system.gpu.scale();
+        let shown = self.layout.screens();
+        let mut screens = [(Screen::Bottom, bottom), (Screen::Top, top)];
+        for (screen, picture) in &mut screens {
+            let hidden = if *screen == Screen::Top { zakuro_gpu::ScreenLayout::BottomOnly } else { zakuro_gpu::ScreenLayout::TopOnly };
+            if shown == hidden {
+                continue;
+            }
+            // as large as the emulator's, so the presenter treats both the same
+            let size = [screen.width() * scale, screen.height() * scale];
+            match native.picture(*screen, size) {
+                Ok(Some(gpu)) => *picture = ((std::sync::Arc::new(Vec::new()), size[0], size[1]), Some(gpu)),
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("the native renderer preview failed: {error}");
+                    self.native_failure = Some(error);
+                    break;
+                }
+            }
+        }
+        let [(_, bottom), (_, top)] = screens;
+        (top, bottom)
+    }
+
     fn present(&mut self, event_loop: &ActiveEventLoop, host_rate: bool) {
         let overlay = self.interface(event_loop);
         let blank = |screen: Screen| ((std::sync::Arc::new(Vec::new()), screen.width(), screen.height()), None);
@@ -4566,6 +4697,7 @@ impl App {
             self.shown_host += self.host_step;
         }
         let right = right.unwrap_or_else(|| blank(Screen::Top));
+        let (top, bottom) = self.with_native(top, bottom);
         let Some(backend) = &mut self.backend else { return };
         let (((top, top_width, top_height), top_gpu), ((bottom, bottom_width, bottom_height), bottom_gpu)) = (top, bottom);
         let ((right, right_width, right_height), right_gpu) = right;

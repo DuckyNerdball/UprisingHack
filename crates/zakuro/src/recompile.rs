@@ -764,6 +764,7 @@ pub fn stamp() -> String {
     }
     for addr in zakuro_core::aim_mouse::hook_addresses(zakuro_core::aim_mouse::region::Build::Usa)
         .chain(zakuro_core::aim_mouse::hook_targets(zakuro_core::aim_mouse::region::Build::Usa))
+        .chain(kiu_live::owners::hook_addresses())
     {
         for byte in addr.to_le_bytes() {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
@@ -884,6 +885,12 @@ impl PinnedHooks {
         let eur_targets = translate(&usa_targets, Build::Eur);
         let jpn_addrs = translate(&usa_addrs, Build::Jpn);
         let jpn_targets = translate(&usa_targets, Build::Jpn);
+        // The scene probe is specific to the US executable. Do not translate
+        // these sites through the other regions' aim-hook mappings.
+        let mut usa_addrs = usa_addrs;
+        usa_addrs.extend(kiu_live::owners::hook_addresses());
+        usa_addrs.sort_unstable();
+        usa_addrs.dedup();
         Self { usa_addrs, usa_targets, eur_addrs, eur_targets, jpn_addrs, jpn_targets }
     }
 
@@ -1013,6 +1020,15 @@ fn is_module(path: &str) -> bool {
 mod tests {
     use super::*;
     use zakuro_fs::romfs_build::{self, BuildFile};
+
+    #[test]
+    fn preview_hooks_are_pinned_once_to_the_usa_build() {
+        let pinned = PinnedHooks::load();
+        assert!(pinned.usa_addrs.windows(2).all(|pair| pair[0] < pair[1]));
+        for address in kiu_live::owners::hook_addresses() {
+            assert!(pinned.usa_addrs.binary_search(&address).is_ok());
+        }
+    }
 
     /// the twelve recovered functions, every one, for the one code.
     #[test]

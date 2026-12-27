@@ -16,6 +16,10 @@ path = "src/main.rs"
 zakuro-common.workspace = true
 zakuro-core.workspace = true
 zakuro-fs.workspace = true
+# the native renderer's developer preview
+kiu-engine = { path = "../../kiu/crates/kiu-engine" }
+kiu-live = { path = "../../kiu/crates/kiu-live" }
+kiu-renderer = { path = "../../kiu/crates/kiu-renderer" }
 zakuro-gpu = { workspace = true, features = ["opengl", "vulkan"] }
 log.workspace = true
 env_logger = "0.11"

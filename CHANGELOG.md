@@ -12,6 +12,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Native renderer** in the Debug window (F7, with Developer tools on), off by default: shows the port's own unfinished renderer in battles of the USA version, and the usual picture wherever it can't draw one.
 - **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.
 - **Import** on the Mod List (picker or drag-and-drop for folders and ZIP archives): previews detected Mod roots, duplicate names, conflicts, and restart requirements, and reloads textures-only Mods immediately when the game is running.
 - **Voice language** on the Settings Window (Sound & interface): install and select an optional local voice pack overlay for USA and European games without replacing saves or text language, while preserving the Undub boot path.
@@ -50,6 +51,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **HUD and System in Options → Controls**: two new buttons beside More Controls, each opening its own list. HUD has the battle displays, Wi-Fi Icon, Autosave Display and Show FPS; System has Dual Screen, Integer Scale and Mute. More Controls now also has Flick to Dash, Walk by Default and inversion for the mouse, stick and gyro. The buttons and the new rows need a USA or European game in English; other languages keep one More Controls list.
 
 ### Changed
+
+- The native renderer preview can now keep battle functions running in recompiled code after the USA game library is rebuilt.
 
 - With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes. The speakers' portraits on the top screen dim too, each while Pit or his target is behind it. (#157)
 - With the battle UI on the top screen, the pictures shown during dialogue, the "You got treasure!" box and the subtitles now dim too, each while Pit or his target is behind it. (#162)
