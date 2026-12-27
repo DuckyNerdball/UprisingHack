@@ -1,0 +1,301 @@
+//! The images that a [`PictureFilter`](kiu_engine::filter::PictureFilter) draws to and reads.
+
+use ash::vk;
+use kiu_engine::filter::{FilterPass, Image};
+
+use crate::{create_image_and_view, RenderError, COLOR_FORMAT};
+
+/// An image, and the layout it is in at this point of the commands.
+pub(crate) struct Target {
+    pub size: [u32; 2],
+    pub image: vk::Image,
+    memory: vk::DeviceMemory,
+    pub view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    layout: vk::ImageLayout,
+}
+
+pub(crate) struct FilterImages {
+    /// Draws over what an image has, without a depth buffer.
+    pub render_pass: vk::RenderPass,
+    /// The frame's color image, which the renderer owns.
+    picture: Target,
+    /// Passes read the picture from here, since they cannot read what they draw to.
+    copy: Target,
+    copied: bool,
+    works: Vec<Target>,
+}
+
+const WHOLE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
+    aspect_mask: vk::ImageAspectFlags::COLOR,
+    base_mip_level: 0,
+    level_count: 1,
+    base_array_layer: 0,
+    layer_count: 1,
+};
+
+unsafe fn framebuffer(
+    device: &ash::Device,
+    render_pass: vk::RenderPass,
+    view: vk::ImageView,
+    [width, height]: [u32; 2],
+) -> Result<vk::Framebuffer, RenderError> {
+    let views = [view];
+    let info = vk::FramebufferCreateInfo::default()
+        .render_pass(render_pass)
+        .attachments(&views)
+        .width(width)
+        .height(height)
+        .layers(1);
+    Ok(device.create_framebuffer(&info, None)?)
+}
+
+impl Target {
+    unsafe fn new(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        render_pass: vk::RenderPass,
+        size: [u32; 2],
+    ) -> Result<Target, RenderError> {
+        let (image, memory, view) = create_image_and_view(
+            instance,
+            physical_device,
+            device,
+            size[0],
+            size[1],
+            1,
+            1,
+            COLOR_FORMAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::ImageAspectFlags::COLOR,
+        )?;
+        Ok(Target {
+            size,
+            image,
+            memory,
+            view,
+            framebuffer: framebuffer(device, render_pass, view, size)?,
+            layout: vk::ImageLayout::UNDEFINED,
+        })
+    }
+
+    unsafe fn destroy(&self, device: &ash::Device) {
+        device.destroy_framebuffer(self.framebuffer, None);
+        device.destroy_image_view(self.view, None);
+        device.destroy_image(self.image, None);
+        device.free_memory(self.memory, None);
+    }
+
+    /// Waits for what was done with the image, and gets it ready for `layout`.
+    unsafe fn change(
+        &mut self,
+        device: &ash::Device,
+        commands: vk::CommandBuffer,
+        layout: vk::ImageLayout,
+    ) {
+        let stages = vk::PipelineStageFlags::TRANSFER
+            | vk::PipelineStageFlags::FRAGMENT_SHADER
+            | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
+        let barrier = vk::ImageMemoryBarrier::default()
+            .old_layout(self.layout)
+            .new_layout(layout)
+            .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+            .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(self.image)
+            .subresource_range(WHOLE);
+        let none = vk::DependencyFlags::empty();
+        device.cmd_pipeline_barrier(commands, stages, stages, none, &[], &[], &[barrier]);
+        self.layout = layout;
+    }
+}
+
+impl FilterImages {
+    pub unsafe fn new(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        picture: vk::Image,
+        picture_view: vk::ImageView,
+        size: [u32; 2],
+    ) -> Result<FilterImages, RenderError> {
+        let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+        let attachments = [vk::AttachmentDescription::default()
+            .format(COLOR_FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(layout)
+            .final_layout(layout)];
+        let color = [vk::AttachmentReference {
+            attachment: 0,
+            layout,
+        }];
+        let subpasses = [vk::SubpassDescription::default()
+            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+            .color_attachments(&color)];
+        let info = vk::RenderPassCreateInfo::default()
+            .attachments(&attachments)
+            .subpasses(&subpasses);
+        let render_pass = device.create_render_pass(&info, None)?;
+        Ok(FilterImages {
+            render_pass,
+            picture: Target {
+                size,
+                image: picture,
+                memory: vk::DeviceMemory::null(),
+                view: picture_view,
+                framebuffer: framebuffer(device, render_pass, picture_view, size)?,
+                layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            },
+            copy: Target::new(instance, physical_device, device, render_pass, size)?,
+            copied: false,
+            works: Vec::new(),
+        })
+    }
+
+    pub unsafe fn destroy(&self, device: &ash::Device) {
+        self.works.iter().for_each(|work| work.destroy(device));
+        self.copy.destroy(device);
+        // its image is not this one's
+        device.destroy_framebuffer(self.picture.framebuffer, None);
+        device.destroy_render_pass(self.render_pass, None);
+    }
+
+    /// Makes the work images `sizes` long and wide. Tells whether that replaced any, which
+    /// must not be in use.
+    pub unsafe fn resize(
+        &mut self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        sizes: &[[u32; 2]],
+    ) -> Result<bool, RenderError> {
+        if self.works.iter().map(|work| &work.size).eq(sizes) {
+            return Ok(false);
+        }
+        for work in self.works.drain(..) {
+            work.destroy(device);
+        }
+        for &size in sizes {
+            let made = Target::new(instance, physical_device, device, self.render_pass, size);
+            self.works.push(made?);
+        }
+        Ok(true)
+    }
+
+    /// What a pass reads. A texture is not here.
+    pub fn view(&self, image: Image) -> Option<vk::ImageView> {
+        match image {
+            Image::Picture => Some(self.copy.view),
+            Image::Work(work) => Some(self.works.get(work)?.view),
+            Image::Texture(_) => None,
+        }
+    }
+
+    /// Starts a frame, whose picture is done and ready to be copied from. Work images begin black.
+    pub unsafe fn begin(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {
+        self.picture.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        self.copied = false;
+        for work in &mut self.works {
+            work.layout = vk::ImageLayout::UNDEFINED;
+            let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+            work.change(device, commands, layout);
+            let black = vk::ClearColorValue { float32: [0.0; 4] };
+            device.cmd_clear_color_image(commands, work.image, layout, &black, &[WHOLE]);
+        }
+    }
+
+    /// Begins a render pass over all of the pass's target, with its sources ready to read.
+    pub unsafe fn begin_pass(
+        &mut self,
+        device: &ash::Device,
+        commands: vk::CommandBuffer,
+        pass: &FilterPass,
+    ) {
+        for source in pass.sources.iter().flatten() {
+            match source {
+                Image::Texture(_) => {}
+                Image::Picture if self.copied => {}
+                Image::Picture => {
+                    self.copy_picture(device, commands);
+                    self.copied = true;
+                }
+                &Image::Work(work) => {
+                    let layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+                    self.works[work].change(device, commands, layout);
+                }
+            }
+        }
+        let target = match pass.target {
+            Image::Picture => {
+                self.copied = false;
+                &mut self.picture
+            }
+            Image::Work(work) => &mut self.works[work],
+            Image::Texture(_) => unreachable!("a filter's targets are checked"),
+        };
+        target.change(device, commands, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        let [width, height] = target.size;
+        let area = vk::Rect2D {
+            offset: vk::Offset2D::default(),
+            extent: vk::Extent2D { width, height },
+        };
+        let info = vk::RenderPassBeginInfo::default()
+            .render_pass(self.render_pass)
+            .framebuffer(target.framebuffer)
+            .render_area(area);
+        device.cmd_begin_render_pass(commands, &info, vk::SubpassContents::INLINE);
+        let viewport = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        device.cmd_set_viewport(commands, 0, &[viewport]);
+        device.cmd_set_scissor(commands, 0, &[area]);
+    }
+
+    unsafe fn copy_picture(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {
+        let [from, to] = [
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        ];
+        self.picture.change(device, commands, from);
+        self.copy.layout = vk::ImageLayout::UNDEFINED;
+        self.copy.change(device, commands, to);
+        let layers = vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            mip_level: 0,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let [width, height] = self.picture.size;
+        let region = vk::ImageCopy::default()
+            .src_subresource(layers)
+            .dst_subresource(layers)
+            .extent(vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            });
+        let (picture, copy) = (self.picture.image, self.copy.image);
+        device.cmd_copy_image(commands, picture, from, copy, to, &[region]);
+        let layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        self.copy.change(device, commands, layout);
+    }
+
+    /// Leaves the picture as [`FilterImages::begin`] found it.
+    pub unsafe fn end(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {
+        let layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        self.picture.change(device, commands, layout);
+    }
+}

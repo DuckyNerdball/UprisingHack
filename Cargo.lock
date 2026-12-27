@@ -1972,6 +1972,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kiu-adapter"
+version = "0.1.0"
+dependencies = [
+ "kiu-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kiu-engine"
+version = "0.1.0"
+
+[[package]]
+name = "kiu-live"
+version = "0.1.0"
+dependencies = [
+ "kiu-adapter",
+ "kiu-engine",
+ "zakuro-core",
+ "zakuro-gpu",
+]
+
+[[package]]
+name = "kiu-recon"
+version = "0.1.0"
+dependencies = [
+ "kiu-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kiu-renderer"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "ash-window",
+ "kiu-adapter",
+ "kiu-engine",
+ "naga",
+ "png",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "winit",
+]
+
+[[package]]
 name = "kiutrace"
 version = "0.1.0"
 dependencies = [

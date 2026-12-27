@@ -9,6 +9,11 @@ members = [
     "crates/zakuro",
     "kiu/tools/kiutrace",
     "kiu/tools/funclist",
+    "kiu/tools/kiu-recon",
+    "kiu/crates/kiu-adapter",
+    "kiu/crates/kiu-engine",
+    "kiu/crates/kiu-live",
+    "kiu/crates/kiu-renderer",
     "kiu/android",
 ]
 

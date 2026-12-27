@@ -1,0 +1,453 @@
+//! Hands what the probe reads to kiu-adapter's feed, which makes a scene of each picture the running game draws.
+//! docs/reconstruction/r5-live.md explains it.
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use kiu_adapter::effects::{EffectEvent, FacingEvent, FilterEvent, FlareEvent, FlareSpriteEvent, GroundEvent, OverlayEvent, PointEvent, ScreenQuadEvent, SpriteEvent, StripEvent, StripPointEvent};
+use kiu_adapter::environment::{self, EnvironmentEvent, Hex, Registers};
+use kiu_adapter::feed::{Camera, Feed, MeshDraw, Recovered};
+use kiu_engine::geometry::TextureKey;
+use kiu_engine::identity::Eye;
+use kiu_engine::material::Texture;
+use kiu_engine::mesh::Mesh;
+use kiu_engine::overlay::ScreenQuad;
+use kiu_engine::scene::{GpuFenceToken, SceneSnapshot};
+use kiu_engine::sprite::Facing;
+use kiu_engine::Battle;
+use zakuro_core::FrameOutcome;
+use zakuro_core::aim_mouse::debug_tool::{self, Stage};
+use zakuro_core::services::hid::InputState;
+
+use super::System;
+use super::kept::Kept;
+use super::owners::{self, Owners};
+use super::watch::{Part, enter};
+use super::resources::{Flat, GroundPoint, Resources, Texels};
+use super::sprites::Shapes;
+
+/// What the owners probe knows of a mesh's draw.
+pub struct MeshOwner {
+    pub recorded: u64,
+    pub eye: &'static str,
+    pub submesh: i32,
+    pub model: (u32, u32),
+    pub asset: u32,
+    pub pass: u32,
+    pub material: u32,
+    pub world: Option<[f32; 12]>,
+    pub offset: Option<[f32; 3]>,
+    pub palette: Rc<Vec<[f32; 12]>>,
+}
+
+/// Which texture a register set names. Its bytes may be other ones in each list.
+type Named = (u32, u32, u32, u32, u8);
+
+/// Observes read-only game stage & health state to detect Air <-> Land transitions
+/// and loading-screen boundaries without guessing from elapsed frame counts.
+#[derive(Default, Debug, Clone, Copy)]
+struct StageObserver {
+    stage: Option<Stage>,
+    in_battle: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StageChange {
+    None,
+    BattleTransition(Battle),
+    SceneCut,
+}
+
+impl StageObserver {
+    fn battle_of(stage: Stage) -> Battle {
+        if stage.part == 0 {
+            Battle::Air
+        } else {
+            Battle::Land
+        }
+    }
+
+    fn update(&mut self, stage: Option<Stage>, in_battle: bool) -> StageChange {
+        let prev_stage = self.stage;
+        let prev_in_battle = self.in_battle;
+        self.stage = stage;
+        self.in_battle = Some(in_battle);
+
+        let (Some(prev), Some(curr)) = (prev_stage, stage) else {
+            if let Some(curr) = stage {
+                return StageChange::BattleTransition(Self::battle_of(curr));
+            }
+            return StageChange::None;
+        };
+
+        let prev_battle = Self::battle_of(prev);
+        let curr_battle = Self::battle_of(curr);
+        if curr_battle != prev_battle || curr.chapter != prev.chapter {
+            return StageChange::BattleTransition(curr_battle);
+        }
+
+        // Entering a loading screen (health disappears) or landing in a new area/sub-area
+        // after a loading screen breaks scene/camera history cleanly.
+        let entered_loading = prev_in_battle == Some(true) && !in_battle;
+        let exited_loading = prev_in_battle == Some(false) && in_battle;
+        let area_changed = curr.area != prev.area || curr.sub != prev.sub;
+        if entered_loading || (exited_loading && area_changed) {
+            return StageChange::SceneCut;
+        }
+        StageChange::None
+    }
+}
+
+pub struct Live {
+    pub feed: Feed,
+    /// what the renderer drew last, set before the game runs on
+    pub fence: GpuFenceToken,
+    done: Option<Result<SceneSnapshot, String>>,
+    /// the bottom screen's
+    done_below: Option<Result<SceneSnapshot, String>>,
+    /// the textures the current list read already
+    seen: HashMap<Named, Option<u64>>,
+    /// their bytes, to know them again in later lists
+    texels: Kept<Named, Texels>,
+    stage: StageObserver,
+    /// observed Air <-> Land transitions and loading-screen cuts
+    pub transitions: u32,
+    pub cuts: u32,
+}
+
+impl Default for Live {
+    fn default() -> Live {
+        Live::new()
+    }
+}
+
+impl Live {
+    pub fn new() -> Live {
+        Live {
+            feed: Feed::new(Eye::Left),
+            fence: GpuFenceToken(0),
+            done: None,
+            done_below: None,
+            seen: HashMap::new(),
+            texels: Kept::default(),
+            stage: StageObserver::default(),
+            transitions: 0,
+            cuts: 0,
+        }
+    }
+
+    pub fn restart(mut self) -> Live {
+        // Retire the previous generation explicitly at the last completed/in-flight fence
+        // so the renderer reclaims old GPU meshes, textures, and descriptors immediately.
+        self.feed.restart_at(self.fence);
+        Live {
+            done: None,
+            done_below: None,
+            seen: HashMap::new(),
+            texels: Kept::default(),
+            stage: StageObserver::default(),
+            ..self
+        }
+    }
+
+    /// Reads the game's stage and player-health presence (read-only) to detect
+    /// Air <-> Land transitions and loading-screen boundaries automatically.
+    pub fn observe_stage(&mut self, system: &mut System) {
+        let info = debug_tool::live(system);
+        let retire_fence = GpuFenceToken(self.fence.0.saturating_add(1));
+        match self.stage.update(info.stage, info.health.is_some()) {
+            StageChange::None => {}
+            StageChange::BattleTransition(battle) => {
+                if self.feed.sync_battle(battle, retire_fence) {
+                    self.transitions += 1;
+                    self.done = None;
+                    self.done_below = None;
+                    self.texels = Kept::default();
+                    self.seen.clear();
+                }
+            }
+            StageChange::SceneCut => {
+                self.feed.scene_cut(retire_fence);
+                self.cuts += 1;
+                self.done = None;
+                self.done_below = None;
+                self.texels = Kept::default();
+                self.seen.clear();
+            }
+        }
+    }
+
+    /// The newest picture that was finished since the last call.
+    pub fn take(&mut self) -> Option<Result<SceneSnapshot, String>> {
+        self.done.take()
+    }
+
+    pub fn finish(&mut self) -> bool {
+        let _within = enter(Part::Adapter);
+        let made = self.feed.finish(self.fence);
+        let finished = made.is_some();
+        if let Some(made) = made {
+            self.done = Some(made.map_err(|error| error.to_string()));
+            self.texels.picture_done();
+        }
+        finished
+    }
+
+    /// The same for the bottom screen.
+    pub fn take_below(&mut self) -> Option<Result<SceneSnapshot, String>> {
+        self.done_below.take()
+    }
+
+    /// The game draws all of the bottom screen in one list. Whether it was this one.
+    pub fn finish_bottom(&mut self) -> bool {
+        let _within = enter(Part::Adapter);
+        let made = self.feed.finish_bottom(self.fence);
+        let finished = made.is_some();
+        if let Some(made) = made {
+            self.done_below = Some(made.map_err(|error| error.to_string()));
+        }
+        finished
+    }
+
+    pub fn list_done(&mut self) {
+        self.seen.clear();
+    }
+
+    pub fn fail(&mut self, reason: impl ToString) {
+        self.feed.fail(reason);
+    }
+
+    /// A draw nothing here can make sense of. Only the picture shown counts.
+    pub fn unknown(&mut self, target: u32, what: impl FnOnce() -> String) {
+        if self.feed.is_picture(target) {
+            self.feed.fail(what());
+        } else {
+            self.feed.fail_top(target, what);
+        }
+    }
+
+    pub fn table(&mut self, key: u64, words: &[u32]) {
+        let _within = enter(Part::Adapter);
+        if !self.feed.has_table(key) {
+            self.feed.table(key, words);
+        }
+    }
+
+    pub fn texture(&mut self, system: &System, texture: &Texture) -> Option<u64> {
+        let named = (texture.address, texture.width, texture.height, texture.levels(), texture.format);
+        if let Some(&key) = self.seen.get(&named) {
+            return key;
+        }
+        let within = enter(Part::Textures);
+        let texels = self.texels.get(&named, |texels| texels.is_same(system, texture), || Texels::read(system, texture));
+        drop(within);
+        let key = texels.as_ref().map(|texels| texels.key);
+        self.seen.insert(named, key);
+        if let Some(texels) = texels {
+            let _within = enter(Part::Adapter);
+            let key = TextureKey(texels.key);
+            let counts = [texels.faces, texture.levels() as usize];
+            self.feed.image(texture, key, || environment::texture(key, [texture.width, texture.height], counts, &texels.pixels(texture)));
+        }
+        key
+    }
+
+    pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), recovered: Rc<Recovered>, environment: EnvironmentEvent, rows: &[[f32; 4]], registers: &[u32]) {
+        let eye = match owner.eye {
+            "left" => Eye::Left,
+            "right" => Eye::Right,
+            _ => return self.fail("a mesh drawn for neither Eye"),
+        };
+        if eye != Eye::Left {
+            return;
+        }
+        let target = registers[0x11D] << 3;
+        if registers[0x229] & 3 == 2 {
+            return self.unknown(target, || "a mesh with a geometry shader".into());
+        }
+        // the end of the last picture was not seen
+        if self.feed.tick().is_some_and(|tick| tick != owner.recorded) {
+            self.finish();
+        }
+        let (Some(world), Some(offset), Ok(submesh)) = (owner.world, owner.offset, usize::try_from(owner.submesh)) else {
+            return self.fail("a mesh without its place");
+        };
+        let (Ok(projection), Ok(view)) = (rows[..4].try_into(), rows[4..].try_into()) else {
+            return self.fail("no camera");
+        };
+        let _within = enter(Part::Adapter);
+        self.feed.mesh(MeshDraw {
+            tick: owner.recorded,
+            eye,
+            target,
+            model: owner.model,
+            asset: owner.asset,
+            pass: owner.pass,
+            mesh,
+            submesh,
+            material: (owner.material, recovered),
+            world,
+            offset,
+            palette: owner.palette,
+            writes_color: registers[0x107] >> 8 & 0xF != 0,
+            environment,
+            camera: Camera { projection, view },
+        });
+    }
+
+    pub fn ground(&mut self, target: u32, points: Option<Vec<GroundPoint>>, environment: Result<EnvironmentEvent, String>, state: Registers) {
+        if !self.feed.is_picture(target) {
+            return self.feed.fail_top(target, || "shadows without a scene".into());
+        }
+        let environment = match environment {
+            Ok(environment) => environment,
+            Err(error) => return self.fail(error),
+        };
+        let _within = enter(Part::Adapter);
+        let point = |p: GroundPoint| PointEvent { center: p.center, normal: p.normal, axis: p.axis, size: p.size, color: p.color };
+        let points = points.map(|points| points.into_iter().map(point).collect());
+        self.feed.ground(GroundEvent { target: hex(target), points, environment, state });
+    }
+
+    pub fn effect(&mut self, target: u32, shapes: Result<Shapes, String>, environment: Result<EnvironmentEvent, String>, state: Registers) {
+        if !self.feed.is_picture(target) {
+            return self.feed.fail_top(target, || "an effect without a scene".into());
+        }
+        let environment = match environment {
+            Ok(environment) => environment,
+            Err(error) => return self.fail(error),
+        };
+        let _within = enter(Part::Adapter);
+        let mut event = EffectEvent { target: hex(target), sprites: None, strips: None, flare: None, error: None, environment, state };
+        match shapes {
+            Ok(Shapes::Sprites(sprites)) => {
+                let sprite = |s: kiu_engine::sprite::Sprite| SpriteEvent {
+                    center: s.center,
+                    facing: match s.facing {
+                        Facing::Camera => FacingEvent::Camera,
+                        Facing::Axis { axis, space } => FacingEvent::Axis { axis, space },
+                        Facing::Plane(sides) => FacingEvent::Plane(sides),
+                    },
+                    turn: s.turn,
+                    corners: s.corners,
+                    uvs: s.uvs,
+                    color: s.color,
+                };
+                event.sprites = Some(sprites.into_iter().map(sprite).collect());
+            }
+            Ok(Shapes::Strips(strips)) => {
+                let point = |p: kiu_engine::sprite::StripPoint| StripPointEvent { sides: p.sides, uvs: p.uvs, color: p.color };
+                event.strips = Some(strips.into_iter().map(|s| StripEvent { fade: s.fade, points: s.points.into_iter().map(point).collect() }).collect());
+            }
+            Ok(Shapes::Flare(toward, sprites)) => {
+                let sprites = sprites.iter().map(|s| FlareSpriteEvent { along: s.along, size: s.size, uvs: s.uvs }).collect();
+                event.flare = Some(FlareEvent { toward, sprites });
+            }
+            Err(error) => event.error = Some(error),
+        }
+        self.feed.effect(event);
+    }
+
+    pub fn filter(&mut self, frame: u64, target: u32, size: [f32; 2], corners: [[[f32; 2]; 3]; 4], state: Registers) {
+        let _within = enter(Part::Adapter);
+        self.feed.filter_pass(FilterEvent { frame, target: hex(target), size, corners, state });
+    }
+
+    pub fn overlay(&mut self, frame: u64, target: u32, flat: Flat) {
+        let _within = enter(Part::Adapter);
+        let event = overlay_event(frame, target, flat);
+        if self.feed.is_picture(target) {
+            self.feed.overlay(event);
+        } else {
+            self.feed.top(event);
+        }
+    }
+
+    pub fn bottom(&mut self, frame: u64, target: u32, flat: Flat) {
+        let _within = enter(Part::Adapter);
+        self.feed.bottom(overlay_event(frame, target, flat));
+    }
+}
+
+fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, state }: Flat) -> OverlayEvent {
+    let quad = |q: ScreenQuad| ScreenQuadEvent { corners: q.corners, uvs: q.uvs, colors: q.colors };
+    let (quads, error) = match quads {
+        Ok(quads) => (Some(quads.into_iter().map(quad).collect()), None),
+        Err(error) => (None, Some(error)),
+    };
+    OverlayEvent { frame, target: hex(target), quads, error, texture: texture.map(Hex), clip, state }
+}
+
+/// Has the probe feed a live scene, if it does not yet.
+pub fn begin(system: &mut System, probe: &mut Owners) -> Result<(), String> {
+    if !probe.resources.as_ref().is_some_and(|resources| resources.live.is_some()) {
+        owners::check(system)?;
+        *probe = Owners::default();
+        probe.resources = Some(Resources::live(Live::new()));
+    }
+    probe.begin(system);
+    Ok(())
+}
+
+/// Runs the game for a refresh of its screens and gives the picture it finished, if any.
+pub fn refresh(system: &mut System, probe: &mut Owners, input: InputState, frame: &mut u64) -> Result<Option<Result<SceneSnapshot, String>>, String> {
+    system.set_input(input);
+    let outcome = system.run_frame_with_hooks(|system| probe.observe(system, *frame));
+    *frame += 1;
+    if outcome != FrameOutcome::Completed {
+        return Err(format!("the game stopped: {outcome:?}"));
+    }
+    probe.end(system);
+    if let Some(live) = live(probe) {
+        live.observe_stage(system);
+        return Ok(live.take());
+    }
+    Ok(None)
+}
+
+pub fn live(probe: &mut Owners) -> Option<&mut Live> {
+    probe.resources.as_mut()?.live.as_mut()
+}
+
+fn hex(value: u32) -> Hex {
+    Hex(u64::from(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_observer_detects_loading_cut_and_air_to_land_transition() {
+        let mut obs = StageObserver::default();
+        let air = Stage { chapter: 0, part: 0, area: 0, sub: 0 };
+        let land = Stage { chapter: 0, part: 1, area: 0, sub: 0 };
+
+        // First observation syncs to Air.
+        assert_eq!(obs.update(Some(air), true), StageChange::BattleTransition(Battle::Air));
+        // Steady-state Air frames produce no spurious transitions or cuts.
+        assert_eq!(obs.update(Some(air), true), StageChange::None);
+        assert_eq!(obs.update(Some(air), true), StageChange::None);
+        // Entering the black loading screen (health disappears) triggers a scene cut.
+        assert_eq!(obs.update(Some(air), false), StageChange::SceneCut);
+        assert_eq!(obs.update(Some(air), false), StageChange::None);
+        // Stage flips to Land -> automatic Air-to-Land battle transition.
+        assert_eq!(obs.update(Some(land), true), StageChange::BattleTransition(Battle::Land));
+        assert_eq!(obs.update(Some(land), true), StageChange::None);
+    }
+
+    #[test]
+    fn live_restart_explicitly_retires_previous_generation() {
+        let mut live = Live::new();
+        live.fence = GpuFenceToken(12);
+        live.feed.still([4, 2], &[5; 32], GpuFenceToken(1)).unwrap();
+        assert_eq!(live.feed.store.texture_count(), 1);
+
+        let before = live.feed.view_identity();
+        let mut restarted = live.restart();
+        assert_ne!(restarted.feed.view_identity().0, before.0);
+        assert_eq!(restarted.feed.store.pending_retirement_count(), 1);
+        assert_eq!(restarted.feed.store.reclaim_completed(GpuFenceToken(12)).len(), 1);
+        assert_eq!(restarted.feed.store.texture_count(), 0);
+        assert_eq!(restarted.feed.store.pending_retirement_count(), 0);
+    }
+}

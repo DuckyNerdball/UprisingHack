@@ -1,0 +1,12 @@
+[package]
+name = "kiu-live"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kiu-adapter = { path = "../kiu-adapter" }
+kiu-engine = { path = "../kiu-engine" }
+zakuro-core.workspace = true
+zakuro-gpu.workspace = true

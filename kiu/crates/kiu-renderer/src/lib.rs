@@ -1,0 +1,7199 @@
+//! Standalone Vulkan (`ash`) renderer for R4 prototyping, which reads its pictures back or
+//! shows them in a window.
+//!
+//! Consumes immutable [`kiu_engine::scene::SceneSnapshot`] values and a
+//! [`kiu_engine::scene::ResourceStore`] without depending on Zakuro, guest
+//! memory. Supports skeletal bone palettes, 3 texture
+//! units with per-axis wrap samplers, cached blend/depth/cull pipelines,
+//! PICA200 6-stage TEV combiners, alpha testing, `f64` view-model math, and
+//! PICA-pivoted or standard Vulkan projections.
+
+mod filter;
+pub mod present;
+pub mod shader;
+mod window;
+
+use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+
+use ash::vk;
+use kiu_engine::effect::EffectBatch;
+use kiu_engine::filter::{FilterPass, Image};
+use kiu_engine::geometry::{
+    BlendFactor, BlendOp, BlendState, CompareOp, CoordinateSpace, CullMode, MaterialResource,
+    ResourceVersion, TextureFilter, TextureKey, WrapMode,
+};
+use kiu_engine::identity::{Eye, MeshKey};
+use kiu_engine::material::Mapping;
+use kiu_engine::overlay::OverlayBatch;
+use kiu_engine::scene::{
+    GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
+    RetiredResource, SceneInstanceDraw, SceneSnapshot,
+};
+use thiserror::Error;
+
+pub use window::{Place, PresentedFrame, WindowOptions, WindowPicture, WindowTarget};
+
+const COLOR_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
+const MAX_DESCRIPTOR_SETS: u32 = 1024;
+
+/// Projection convention carried by a [`SceneSnapshot`]'s camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectionMode {
+    /// Standard Vulkan projection (as produced by [`InspectionCamera`]).
+    VulkanStandard,
+    /// Raw PICA200 pivoted LCD projection (`z/w in [-1, 0]`, rotated 90°).
+    PicaPivoted,
+}
+
+#[derive(Debug, Error)]
+pub enum RenderError {
+    #[error("render target dimensions must be non-zero")]
+    InvalidDimensions,
+    #[error("failed to load Vulkan loader: {0}")]
+    VulkanLoad(String),
+    #[error("Vulkan device unavailable during {stage}: {code}")]
+    DeviceUnavailable {
+        stage: &'static str,
+        code: vk::Result,
+    },
+    #[error("Vulkan error: {0}")]
+    Vulkan(#[from] vk::Result),
+    #[error("shader compilation failed: {0}")]
+    ShaderCompile(String),
+    #[error("no suitable Vulkan graphics device found")]
+    NoSuitableDevice,
+    #[error("no suitable Vulkan memory type found")]
+    UnsupportedMemoryType,
+    #[error("snapshot references non-resident resources: {0:?}")]
+    MissingResources(MissingResources),
+    #[error("snapshot does not contain eye {0:?}")]
+    MissingEye(Eye),
+    #[error("the window cannot be drawn to: {0}")]
+    Window(String),
+    #[error("the renderer was made without a window")]
+    NoWindow,
+    #[error("draw references invalid bone palette range")]
+    InvalidBonePaletteRange,
+}
+
+impl RenderError {
+    /// Returns `true` when initialization failed because no usable Vulkan
+    /// loader, driver, or graphics device is exposed in this environment.
+    ///
+    /// Returns `false` for shader compilation errors, invalid arguments,
+    /// missing scene resources, and Vulkan errors raised after a graphics
+    /// device has been discovered.
+    pub fn is_device_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::VulkanLoad(_) | Self::NoSuitableDevice | Self::DeviceUnavailable { .. }
+        )
+    }
+}
+
+fn is_unavailable_vk_result(code: vk::Result) -> bool {
+    matches!(
+        code,
+        vk::Result::ERROR_INCOMPATIBLE_DRIVER | vk::Result::ERROR_INITIALIZATION_FAILED
+    )
+}
+
+/// How long the CPU was held up by Vulkan. See [`UnlitRenderer::take_waits`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    /// for submitted frames to be done
+    pub fence: std::time::Duration,
+    /// uploading new meshes and textures, which waits for each texture
+    pub upload: std::time::Duration,
+    /// for an image of the window
+    pub acquire: std::time::Duration,
+    /// submitting a frame for the window and handing it over
+    pub present: std::time::Duration,
+}
+
+/// CPU readback of one rendered offscreen frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba8: Vec<u8>,
+    pub draws_submitted: usize,
+    /// draws left out for want of a texture that cannot be sampled yet
+    pub draws_skipped: usize,
+    pub filter_passes: usize,
+    pub uploaded_meshes: usize,
+    pub uploaded_textures: usize,
+    pub fence: GpuFenceToken,
+}
+
+impl RenderedFrame {
+    /// Returns the `[R, G, B, A]` byte value at `(x, y)`.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let idx = ((y * self.width + x) * 4) as usize;
+        [
+            self.rgba8[idx],
+            self.rgba8[idx + 1],
+            self.rgba8[idx + 2],
+            self.rgba8[idx + 3],
+        ]
+    }
+
+    /// Writes the rendered frame as an RGB binary PPM (`P6`) image.
+    pub fn write_ppm(&self, path: &Path) -> std::io::Result<()> {
+        let mut file = std::fs::File::create(path)?;
+        write!(file, "P6\n{} {}\n255\n", self.width, self.height)?;
+        let mut rgb = Vec::with_capacity((self.width * self.height * 3) as usize);
+        for px in self.rgba8.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        file.write_all(&rgb)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct PipelineKey {
+    cull: CullMode,
+    depth_test: Option<CompareOp>,
+    depth_write: bool,
+    /// red, green, blue and alpha
+    color_write: [bool; 4],
+    blend: BlendState,
+    /// draws in a filter's render pass, which has no depth buffer
+    filter: bool,
+}
+
+/// The lighting and fog tables that a frame's draws read, one after another.
+#[derive(Default)]
+struct FrameTables<'a> {
+    tables: Vec<(u32, &'a [[f32; 2]])>,
+    entries: u32,
+}
+
+impl<'a> FrameTables<'a> {
+    /// Where a table starts, in entries. They are few, and equal ones are mostly the same one.
+    fn place(&mut self, table: &'a [[f32; 2]]) -> u32 {
+        let known = self
+            .tables
+            .iter()
+            .find(|(_, t)| std::ptr::eq(*t, table) || *t == table);
+        if let Some((at, _)) = known {
+            return *at;
+        }
+        let at = self.entries;
+        self.tables.push((at, table));
+        self.entries += table.len() as u32;
+        at
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let values = self.tables.iter().flat_map(|(_, t)| t.as_flattened());
+        values.flat_map(|v| v.to_le_bytes()).collect()
+    }
+}
+
+type SamplerKey = ([WrapMode; 2], TextureFilter);
+type DescriptorKey = [(Option<Reads>, SamplerKey); 3];
+
+/// What a texture unit reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reads {
+    Texture(TextureKey),
+    Image(Image),
+}
+
+/// One of an Eye's draws, in the game's order.
+#[derive(Clone, Copy)]
+enum Drawn<'a> {
+    Mesh(&'a SceneInstanceDraw),
+    Effect(&'a EffectBatch),
+}
+
+/// What is known about a draw before its commands are recorded.
+struct Planned {
+    pipeline: PipelineKey,
+    descriptors: DescriptorKey,
+    blend_constant: [f32; 4],
+    bone_offset: u32,
+    shape: Shape,
+}
+
+enum Shape {
+    Mesh(MeshKey),
+    /// this frame's own vertices
+    Vertices {
+        first: u32,
+        count: u32,
+    },
+}
+
+/// The pipeline and descriptors that the commands use at this point.
+#[derive(Default)]
+struct Bound {
+    pipeline: vk::Pipeline,
+    set: vk::DescriptorSet,
+}
+
+const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+/// Two triangles from corners in the order upper left, upper right, lower left, lower right.
+const QUAD: [usize; 6] = [0, 1, 2, 1, 3, 2];
+/// A place on the screen, where each texture unit reads there, and the color.
+type ScreenCorner = ([f32; 2], [[f32; 2]; 3], [f32; 4]);
+/// A pass, its quads, and the batch that limits it, if one does.
+type ScreenPass<'a> = (
+    &'a FilterPass,
+    Vec<[ScreenCorner; 4]>,
+    Option<&'a OverlayBatch>,
+);
+
+struct GpuMesh {
+    version: ResourceVersion,
+    vertex_buffer: vk::Buffer,
+    vertex_memory: vk::DeviceMemory,
+    index_buffer: vk::Buffer,
+    index_memory: vk::DeviceMemory,
+    index_count: u32,
+}
+
+impl GpuMesh {
+    fn destroy(&self, device: &ash::Device) {
+        unsafe {
+            device.destroy_buffer(self.vertex_buffer, None);
+            device.free_memory(self.vertex_memory, None);
+            device.destroy_buffer(self.index_buffer, None);
+            device.free_memory(self.index_memory, None);
+        }
+    }
+}
+
+struct GpuTexture {
+    version: ResourceVersion,
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+    view: vk::ImageView,
+    cube: bool,
+}
+
+impl GpuTexture {
+    fn destroy(&self, device: &ash::Device) {
+        unsafe {
+            device.destroy_image_view(self.view, None);
+            device.destroy_image(self.image, None);
+            device.free_memory(self.memory, None);
+        }
+    }
+}
+
+struct DrawnFrame {
+    /// `false` if there was no window to draw for
+    shown: bool,
+    draws_submitted: usize,
+    draws_skipped: usize,
+    filter_passes: usize,
+}
+
+impl DrawnFrame {
+    const NOT_SHOWN: DrawnFrame = DrawnFrame {
+        shown: false,
+        draws_submitted: 0,
+        draws_skipped: 0,
+        filter_passes: 0,
+    };
+}
+
+/// Where a drawn picture goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    ToCpu,
+    ToWindow(Place),
+    /// It stays in the image it was drawn to, ready to be copied.
+    Nowhere,
+    /// The same, ready for shaders to read in the general layout.
+    ToShaders,
+}
+
+/// A Vulkan device that is open already, with a queue of its.
+pub struct HostDevice {
+    pub entry: ash::Entry,
+    pub instance: ash::Instance,
+    pub physical_device: vk::PhysicalDevice,
+    pub device: ash::Device,
+    pub queue: vk::Queue,
+    pub queue_family: u32,
+}
+
+/// Which of its two pictures the renderer draws.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sampled {
+    Own,
+    Beside,
+}
+
+/// Images to draw another picture to than the renderer's own.
+struct Second {
+    targets: RenderTargets,
+    filter_images: Option<filter::FilterImages>,
+    size: [u32; 2],
+}
+
+fn reads_image(key: &DescriptorKey) -> bool {
+    key.iter()
+        .any(|(reads, _)| matches!(reads, Some(Reads::Image(_))))
+}
+
+/// What the GPU reads and signals while it draws a picture. The one beside has its own, so that it
+/// can still be under way when the next is prepared.
+struct Work {
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    under_way: bool,
+    bone_buffer: vk::Buffer,
+    bone_memory: vk::DeviceMemory,
+    bone_capacity_bytes: usize,
+    material_buffer: vk::Buffer,
+    material_memory: vk::DeviceMemory,
+    material_capacity_bytes: usize,
+    table_buffer: vk::Buffer,
+    table_memory: vk::DeviceMemory,
+    table_capacity_bytes: usize,
+    quad_buffer: vk::Buffer,
+    quad_memory: vk::DeviceMemory,
+    quad_capacity_bytes: usize,
+    staging_buffer: vk::Buffer,
+    staging_memory: vk::DeviceMemory,
+    staging_capacity_bytes: usize,
+    /// they name the buffers above and the images drawn to
+    descriptor_cache: BTreeMap<DescriptorKey, vk::DescriptorSet>,
+}
+
+impl Work {
+    /// Nothing may be under way. The command buffer and the sets go with their pools.
+    unsafe fn destroy(&self, device: &ash::Device) {
+        for (buffer, memory) in [
+            (self.bone_buffer, self.bone_memory),
+            (self.material_buffer, self.material_memory),
+            (self.table_buffer, self.table_memory),
+            (self.quad_buffer, self.quad_memory),
+            (self.staging_buffer, self.staging_memory),
+        ] {
+            device.destroy_buffer(buffer, None);
+            device.free_memory(memory, None);
+        }
+        device.destroy_fence(self.fence, None);
+    }
+}
+
+/// Vulkan renderer for R4/R6 geometry, skinning, material, and camera comparisons. It draws to
+/// an image of its own, and then reads that back or shows it in a window.
+///
+/// At most one frame is under way, and the picture beside it. They still are when
+/// [`Self::present_eye`] returns, and everything that would disturb them waits for them first.
+pub struct UnlitRenderer {
+    _entry: ash::Entry,
+    /// what keeps the device alive if it is somebody else's, who then destroys it
+    host: Option<Arc<dyn Any>>,
+    instance: ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device_name: String,
+    device: ash::Device,
+    queue: vk::Queue,
+    command_pool: vk::CommandPool,
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    render_pass: vk::RenderPass,
+    color_image: vk::Image,
+    color_memory: vk::DeviceMemory,
+    color_view: vk::ImageView,
+    depth_image: vk::Image,
+    depth_memory: vk::DeviceMemory,
+    depth_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    readback_buffer: vk::Buffer,
+    readback_memory: vk::DeviceMemory,
+    descriptor_set_layout: vk::DescriptorSetLayout,
+    descriptor_pool: vk::DescriptorPool,
+    pipeline_layout: vk::PipelineLayout,
+    vert_module: vk::ShaderModule,
+    frag_module: vk::ShaderModule,
+    pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
+    samplers: BTreeMap<SamplerKey, vk::Sampler>,
+    bone_buffer: vk::Buffer,
+    bone_memory: vk::DeviceMemory,
+    bone_capacity_bytes: usize,
+    material_buffer: vk::Buffer,
+    material_memory: vk::DeviceMemory,
+    material_capacity_bytes: usize,
+    table_buffer: vk::Buffer,
+    table_memory: vk::DeviceMemory,
+    table_capacity_bytes: usize,
+    /// vertices of quads that are only there for one frame
+    quad_buffer: vk::Buffer,
+    quad_memory: vk::DeviceMemory,
+    quad_capacity_bytes: usize,
+    /// reusable host-visible transfer buffer for batched texture uploads
+    staging_buffer: vk::Buffer,
+    staging_memory: vk::DeviceMemory,
+    staging_capacity_bytes: usize,
+    filter_images: Option<filter::FilterImages>,
+    second: Option<Second>,
+    /// what that one is drawn with, whatever its size
+    second_work: Option<Work>,
+    /// what the last picture replaced, which sets of the other may still name
+    replaced_textures: BTreeSet<TextureKey>,
+    fallback_texture: GpuTexture,
+    fallback_cube: GpuTexture,
+    width: u32,
+    height: u32,
+    /// The last frame that is known to be done.
+    last_fence: GpuFenceToken,
+    /// A frame was submitted and not waited for.
+    under_way: bool,
+    window: Option<window::Window>,
+    uploaded_meshes: BTreeMap<MeshKey, GpuMesh>,
+    uploaded_textures: BTreeMap<TextureKey, GpuTexture>,
+    descriptor_cache: BTreeMap<DescriptorKey, vk::DescriptorSet>,
+    waits: Waits,
+}
+
+impl UnlitRenderer {
+    /// Initializes a headless Vulkan instance, device, offscreen color+depth target,
+    /// descriptors, and shader modules for `width x height`.
+    pub fn new(width: u32, height: u32) -> Result<Self, RenderError> {
+        Self::open(width, height, None)
+    }
+
+    /// A renderer that can also show its pictures, which are `width x height`, in a window. It
+    /// keeps the window until it is dropped.
+    pub fn for_window(
+        target: Arc<dyn WindowTarget>,
+        width: u32,
+        height: u32,
+        options: WindowOptions,
+    ) -> Result<Self, RenderError> {
+        let source = window::Source::Window(target);
+        Self::open(width, height, Some((source, options)))
+    }
+
+    fn open(
+        width: u32,
+        height: u32,
+        shown: Option<(window::Source, WindowOptions)>,
+    ) -> Result<Self, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::InvalidDimensions);
+        }
+
+        let entry =
+            unsafe { ash::Entry::load() }.map_err(|e| RenderError::VulkanLoad(e.to_string()))?;
+        let app_info = vk::ApplicationInfo::default()
+            .application_name(c"kiu-renderer")
+            .engine_name(c"kiu-engine")
+            .api_version(vk::API_VERSION_1_1);
+        let extensions = match &shown {
+            Some((source, _)) => source.extensions()?,
+            None => Vec::new(),
+        };
+        let instance_info = vk::InstanceCreateInfo::default()
+            .application_info(&app_info)
+            .enabled_extension_names(&extensions);
+        let instance = unsafe { entry.create_instance(&instance_info, None) }.map_err(|code| {
+            if is_unavailable_vk_result(code) {
+                RenderError::DeviceUnavailable {
+                    stage: "vkCreateInstance",
+                    code,
+                }
+            } else {
+                RenderError::Vulkan(code)
+            }
+        })?;
+
+        let surface = shown.map(|(source, options)| {
+            let made = unsafe { window::Surface::new(&entry, &instance, source) };
+            made.map(|surface| (surface, options))
+        });
+        let surface = match surface.transpose() {
+            Ok(surface) => surface,
+            Err(err) => {
+                unsafe { instance.destroy_instance(None) };
+                return Err(err);
+            }
+        };
+        let close = |surface: Option<(window::Surface, WindowOptions)>| unsafe {
+            if let Some((surface, _)) = surface {
+                surface.destroy();
+            }
+            instance.destroy_instance(None);
+        };
+
+        let target = surface.as_ref().map(|(surface, _)| surface);
+        let (physical_device, queue_family, device_name) = match pick_device(&instance, target) {
+            Ok(dev) => dev,
+            Err(err) => {
+                close(surface);
+                return Err(err);
+            }
+        };
+
+        let priorities = [1.0f32];
+        let queue_infos = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(queue_family)
+            .queue_priorities(&priorities)];
+        let swapchains = [ash::khr::swapchain::NAME.as_ptr()];
+        let extensions = if surface.is_some() {
+            &swapchains[..]
+        } else {
+            &[]
+        };
+        let device_info = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queue_infos)
+            .enabled_extension_names(extensions);
+        let device = match unsafe { instance.create_device(physical_device, &device_info, None) } {
+            Ok(dev) => dev,
+            Err(err) => {
+                close(surface);
+                return Err(RenderError::Vulkan(err));
+            }
+        };
+        let queue = unsafe { device.get_device_queue(queue_family, 0) };
+
+        let opened = HostDevice {
+            entry,
+            instance: instance.clone(),
+            physical_device,
+            device: device.clone(),
+            queue,
+            queue_family,
+        };
+        let mut made = match Self::with_device(opened, device_name, None, width, height) {
+            Ok(made) => made,
+            Err(err) => {
+                unsafe { device.destroy_device(None) };
+                close(surface);
+                return Err(err);
+            }
+        };
+        if let Some((surface, options)) = surface {
+            let window = window::Window::new(&made.instance, &made.device, surface, options);
+            made.window = Some(window);
+        }
+        Ok(made)
+    }
+
+    /// A renderer on a device of somebody else's, for pictures that are shown with the same
+    /// device. `keep` keeps that alive. Vulkan 1.1 and a queue for graphics are enough.
+    ///
+    /// # Safety
+    ///
+    /// The handles must belong together and stay valid as long as `keep` does. The queue must
+    /// not be used by two threads at once, and the renderer uses it when it draws and is dropped.
+    pub unsafe fn on_device(
+        host: HostDevice,
+        keep: Arc<dyn Any>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::InvalidDimensions);
+        }
+        let properties = host
+            .instance
+            .get_physical_device_properties(host.physical_device);
+        let name = properties.device_name_as_c_str();
+        let name = name.map_or_else(|_| "unknown".into(), |name| name.to_string_lossy().into());
+        Self::with_device(host, name, Some(keep), width, height)
+    }
+
+    fn with_device(
+        opened: HostDevice,
+        device_name: String,
+        host: Option<Arc<dyn Any>>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RenderError> {
+        let HostDevice {
+            entry,
+            instance,
+            physical_device,
+            device,
+            queue,
+            queue_family,
+        } = opened;
+        let res = unsafe {
+            Self::create_resources(
+                &instance,
+                physical_device,
+                &device,
+                queue,
+                queue_family,
+                width,
+                height,
+            )?
+        };
+        Ok(Self {
+            _entry: entry,
+            host,
+            instance,
+            physical_device,
+            device_name,
+            device,
+            queue,
+            command_pool: res.command_pool,
+            command_buffer: res.command_buffer,
+            fence: res.fence,
+            render_pass: res.render_pass,
+            color_image: res.color_image,
+            color_memory: res.color_memory,
+            color_view: res.color_view,
+            depth_image: res.depth_image,
+            depth_memory: res.depth_memory,
+            depth_view: res.depth_view,
+            framebuffer: res.framebuffer,
+            readback_buffer: res.readback_buffer,
+            readback_memory: res.readback_memory,
+            descriptor_set_layout: res.descriptor_set_layout,
+            descriptor_pool: res.descriptor_pool,
+            pipeline_layout: res.pipeline_layout,
+            vert_module: res.vert_module,
+            frag_module: res.frag_module,
+            pipelines: BTreeMap::new(),
+            samplers: BTreeMap::new(),
+            bone_buffer: res.bone_buffer,
+            bone_memory: res.bone_memory,
+            bone_capacity_bytes: res.bone_capacity_bytes,
+            material_buffer: res.material_buffer,
+            material_memory: res.material_memory,
+            material_capacity_bytes: res.material_capacity_bytes,
+            table_buffer: res.table_buffer,
+            table_memory: res.table_memory,
+            table_capacity_bytes: res.table_capacity_bytes,
+            quad_buffer: vk::Buffer::null(),
+            quad_memory: vk::DeviceMemory::null(),
+            quad_capacity_bytes: 0,
+            staging_buffer: vk::Buffer::null(),
+            staging_memory: vk::DeviceMemory::null(),
+            staging_capacity_bytes: 0,
+            filter_images: None,
+            second: None,
+            second_work: None,
+            replaced_textures: BTreeSet::new(),
+            fallback_texture: res.fallback_texture,
+            fallback_cube: res.fallback_cube,
+            width,
+            height,
+            last_fence: GpuFenceToken(0),
+            under_way: false,
+            window: None,
+            uploaded_meshes: BTreeMap::new(),
+            uploaded_textures: BTreeMap::new(),
+            descriptor_cache: BTreeMap::new(),
+            waits: Waits::default(),
+        })
+    }
+
+    /// Waits for what is under way, if anything is.
+    pub fn finish(&mut self) -> Result<(), RenderError> {
+        self.finish_beside()?;
+        self.finish_own()
+    }
+
+    /// Waits for the last picture that was drawn with what the renderer draws with now.
+    fn finish_own(&mut self) -> Result<(), RenderError> {
+        self.wait_for(self.fence, self.under_way)?;
+        self.under_way = false;
+        Ok(())
+    }
+
+    /// Waits for the picture beside, if it is under way.
+    fn finish_beside(&mut self) -> Result<(), RenderError> {
+        if let Some((fence, under_way)) = self.second_work.as_ref().map(|w| (w.fence, w.under_way))
+        {
+            self.wait_for(fence, under_way)?;
+        }
+        if let Some(work) = &mut self.second_work {
+            work.under_way = false;
+        }
+        Ok(())
+    }
+
+    fn wait_for(&mut self, fence: vk::Fence, under_way: bool) -> Result<(), RenderError> {
+        if under_way {
+            let started = std::time::Instant::now();
+            unsafe {
+                self.device.wait_for_fences(&[fence], true, u64::MAX)?;
+                self.device.reset_fences(&[fence])?;
+            }
+            self.waits.fence += started.elapsed();
+            self.last_fence = GpuFenceToken(self.last_fence.0.saturating_add(1));
+        }
+        Ok(())
+    }
+
+    /// What the CPU waited for since the last call. The times do not overlap.
+    pub fn take_waits(&mut self) -> Waits {
+        std::mem::take(&mut self.waits)
+    }
+
+    /// The size of the window's pictures. It is 0 before the first, and while the window has
+    /// no room.
+    pub fn window_size(&self) -> Option<[u32; 2]> {
+        self.window.as_ref().map(|window| window.size())
+    }
+
+    /// Tells the renderer about the window's new size, in pixels. The size of what is drawn
+    /// stays, and [`Self::resize`] changes that.
+    pub fn resize_window(&mut self, width: u32, height: u32) {
+        if let Some(window) = &mut self.window {
+            window.resize([width, height]);
+        }
+    }
+
+    /// Shows a finished picture in the window too, such as another screen's, from the next
+    /// [`Self::present_eye`] on. It has 4 bytes a pixel and rows from the top, and lies over what
+    /// is drawn. `None` takes it away.
+    pub fn show_beside(
+        &mut self,
+        picture: Option<(&[u8], [u32; 2], Place)>,
+    ) -> Result<(), RenderError> {
+        self.finish()?;
+        let window = self.window.as_mut().ok_or(RenderError::NoWindow)?;
+        let (instance, physical) = (&self.instance, self.physical_device);
+        unsafe { window.set_beside(instance, physical, &self.device, picture) }
+    }
+
+    /// Draws a snapshot and shows it in the window too, as [`Self::show_beside`] does with a
+    /// finished picture. It is drawn as large as its place. Waits for the frame before, and not
+    /// for this picture: the GPU draws it before the one that [`Self::present_eye`] puts it on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_beside(
+        &mut self,
+        store: &ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        place: Place,
+    ) -> Result<(), RenderError> {
+        self.show_beside(None)?;
+        let size = [place.width, place.height];
+        if size.contains(&0) {
+            return Ok(());
+        }
+        let goes = Goes::Nowhere;
+        let made = self.draw_second(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            size,
+            goes,
+        );
+        let image = made?;
+        if let Some(window) = &mut self.window {
+            window.set_drawn(image, size, place);
+        }
+        Ok(())
+    }
+
+    /// Draws one of two pictures on a device that shows them itself, which it can as soon as this
+    /// returns: the view is in the general layout for shaders of commands that are submitted
+    /// later to the same queue. It is valid until the same picture is drawn with another size.
+    /// Waits for the picture before of the same kind, and not for this one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_for_shaders(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        picture: Sampled,
+        [width, height]: [u32; 2],
+    ) -> Result<vk::ImageView, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::InvalidDimensions);
+        }
+        self.reclaim_retired(store);
+        let goes = Goes::ToShaders;
+        match picture {
+            Sampled::Own => {
+                self.resize(width, height)?;
+                let mode = projection_mode;
+                self.draw_eye(store, snapshot, eye, clear_color, mode, None, goes)?;
+                Ok(self.color_view)
+            }
+            Sampled::Beside => {
+                let (size, mode) = ([width, height], projection_mode);
+                self.draw_second(store, snapshot, eye, clear_color, mode, size, goes)?;
+                let second = self.second.as_ref();
+                second
+                    .map(|second| second.targets.color_view)
+                    .ok_or(RenderError::InvalidDimensions)
+            }
+        }
+    }
+
+    /// Draws to the second images, and gives the one with the picture.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_second(
+        &mut self,
+        store: &ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        size: [u32; 2],
+        goes: Goes,
+    ) -> Result<vk::Image, RenderError> {
+        self.finish()?;
+        let mut second = match self.second.take_if(|second| second.size == size) {
+            Some(second) => second,
+            None => {
+                let targets = unsafe {
+                    create_render_targets(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.render_pass,
+                        size[0],
+                        size[1],
+                    )?
+                };
+                Second {
+                    targets,
+                    filter_images: None,
+                    size,
+                }
+            }
+        };
+        // one of another size is not needed any more, and nothing is under way
+        if let Some(old) = self.second.take() {
+            if goes == Goes::ToShaders {
+                // but whoever shows it may still read it
+                unsafe { self.device.device_wait_idle()? };
+            }
+            if let Some(mut work) = self.second_work.take() {
+                self.free_sets_of(&mut work.descriptor_cache, reads_image);
+                self.second_work = Some(work);
+            }
+            unsafe { old.destroy(&self.device) };
+        }
+        let mut work = match self.second_work.take() {
+            Some(work) => work,
+            None => match unsafe { self.create_work() } {
+                Ok(work) => work,
+                Err(error) => {
+                    unsafe { second.destroy(&self.device) };
+                    return Err(error);
+                }
+            },
+        };
+        self.swap_targets(&mut second, &mut work);
+        self.replaced_textures.clear();
+        let drawn = self.draw_eye(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            None,
+            goes,
+        );
+        self.swap_targets(&mut second, &mut work);
+        let image = second.targets.color_image;
+        self.second = Some(second);
+        self.second_work = Some(work);
+        // the sets of the renderer's own picture were not there to be looked at
+        let replaced = std::mem::take(&mut self.replaced_textures);
+        if !replaced.is_empty() {
+            self.finish_beside()?;
+            self.invalidate_descriptor_sets_for(&replaced);
+        }
+        drawn?;
+        Ok(image)
+    }
+
+    unsafe fn create_work(&self) -> Result<Work, RenderError> {
+        let buffer = |size: usize| {
+            create_host_buffer(
+                &self.instance,
+                self.physical_device,
+                &self.device,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                &vec![0u8; size],
+            )
+        };
+        let mut work = Work {
+            command_buffer: vk::CommandBuffer::null(),
+            fence: vk::Fence::null(),
+            under_way: false,
+            bone_buffer: vk::Buffer::null(),
+            bone_memory: vk::DeviceMemory::null(),
+            // made when they are needed, before any set names them
+            bone_capacity_bytes: 0,
+            material_buffer: vk::Buffer::null(),
+            material_memory: vk::DeviceMemory::null(),
+            material_capacity_bytes: 0,
+            table_buffer: vk::Buffer::null(),
+            table_memory: vk::DeviceMemory::null(),
+            table_capacity_bytes: shader::GPU_TABLE_BYTES * 16,
+            quad_buffer: vk::Buffer::null(),
+            quad_memory: vk::DeviceMemory::null(),
+            quad_capacity_bytes: 0,
+            staging_buffer: vk::Buffer::null(),
+            staging_memory: vk::DeviceMemory::null(),
+            staging_capacity_bytes: 0,
+            descriptor_cache: BTreeMap::new(),
+        };
+        let mut make = || -> Result<(), RenderError> {
+            // not every picture has tables, and the sets name them always
+            (work.table_buffer, work.table_memory) = buffer(work.table_capacity_bytes)?;
+            work.fence = self
+                .device
+                .create_fence(&vk::FenceCreateInfo::default(), None)?;
+            work.command_buffer = self.device.allocate_command_buffers(
+                &vk::CommandBufferAllocateInfo::default()
+                    .command_pool(self.command_pool)
+                    .level(vk::CommandBufferLevel::PRIMARY)
+                    .command_buffer_count(1),
+            )?[0];
+            Ok(())
+        };
+        if let Err(error) = make() {
+            work.destroy(&self.device);
+            return Err(error);
+        }
+        Ok(work)
+    }
+
+    /// Has the renderer draw to the other images, with what belongs to them.
+    fn swap_targets(&mut self, second: &mut Second, work: &mut Work) {
+        use std::mem::swap;
+        let Second {
+            targets,
+            filter_images,
+            size: [width, height],
+        } = second;
+        swap(&mut self.color_image, &mut targets.color_image);
+        swap(&mut self.color_memory, &mut targets.color_memory);
+        swap(&mut self.color_view, &mut targets.color_view);
+        swap(&mut self.depth_image, &mut targets.depth_image);
+        swap(&mut self.depth_memory, &mut targets.depth_memory);
+        swap(&mut self.depth_view, &mut targets.depth_view);
+        swap(&mut self.framebuffer, &mut targets.framebuffer);
+        swap(&mut self.readback_buffer, &mut targets.readback_buffer);
+        swap(&mut self.readback_memory, &mut targets.readback_memory);
+        swap(&mut self.filter_images, filter_images);
+        swap(&mut self.width, width);
+        swap(&mut self.height, height);
+        swap(&mut self.command_buffer, &mut work.command_buffer);
+        swap(&mut self.fence, &mut work.fence);
+        swap(&mut self.under_way, &mut work.under_way);
+        swap(&mut self.bone_buffer, &mut work.bone_buffer);
+        swap(&mut self.bone_memory, &mut work.bone_memory);
+        swap(&mut self.bone_capacity_bytes, &mut work.bone_capacity_bytes);
+        swap(&mut self.material_buffer, &mut work.material_buffer);
+        swap(&mut self.material_memory, &mut work.material_memory);
+        swap(
+            &mut self.material_capacity_bytes,
+            &mut work.material_capacity_bytes,
+        );
+        swap(&mut self.table_buffer, &mut work.table_buffer);
+        swap(&mut self.table_memory, &mut work.table_memory);
+        swap(
+            &mut self.table_capacity_bytes,
+            &mut work.table_capacity_bytes,
+        );
+        swap(&mut self.quad_buffer, &mut work.quad_buffer);
+        swap(&mut self.quad_memory, &mut work.quad_memory);
+        swap(&mut self.quad_capacity_bytes, &mut work.quad_capacity_bytes);
+        swap(&mut self.staging_buffer, &mut work.staging_buffer);
+        swap(&mut self.staging_memory, &mut work.staging_memory);
+        swap(
+            &mut self.staging_capacity_bytes,
+            &mut work.staging_capacity_bytes,
+        );
+        swap(&mut self.descriptor_cache, &mut work.descriptor_cache);
+    }
+
+    pub fn device_name(&self) -> &str {
+        &self.device_name
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Resizes the offscreen color/depth attachments, framebuffer, and readback
+    /// buffer while preserving pipelines, samplers, descriptors, and resident
+    /// meshes/textures.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::InvalidDimensions);
+        }
+        if width == self.width && height == self.height {
+            return Ok(());
+        }
+        self.finish()?;
+        let targets = unsafe {
+            create_render_targets(
+                &self.instance,
+                self.physical_device,
+                &self.device,
+                self.render_pass,
+                width,
+                height,
+            )?
+        };
+        unsafe {
+            if let Err(err) = self.device.device_wait_idle() {
+                targets.destroy(&self.device);
+                return Err(RenderError::Vulkan(err));
+            }
+        }
+        // Picture filters borrow the old color view through framebuffers and descriptors.
+        self.invalidate_image_sets();
+        unsafe {
+            if let Some(images) = self.filter_images.take() {
+                images.destroy(&self.device);
+            }
+            self.device.destroy_buffer(self.readback_buffer, None);
+            self.device.free_memory(self.readback_memory, None);
+            self.device.destroy_framebuffer(self.framebuffer, None);
+            self.device.destroy_image_view(self.depth_view, None);
+            self.device.destroy_image(self.depth_image, None);
+            self.device.free_memory(self.depth_memory, None);
+            self.device.destroy_image_view(self.color_view, None);
+            self.device.destroy_image(self.color_image, None);
+            self.device.free_memory(self.color_memory, None);
+        }
+        self.color_image = targets.color_image;
+        self.color_memory = targets.color_memory;
+        self.color_view = targets.color_view;
+        self.depth_image = targets.depth_image;
+        self.depth_memory = targets.depth_memory;
+        self.depth_view = targets.depth_view;
+        self.framebuffer = targets.framebuffer;
+        self.readback_buffer = targets.readback_buffer;
+        self.readback_memory = targets.readback_memory;
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+
+    /// The last frame that is done. One under way for a window is the next.
+    pub fn last_fence(&self) -> GpuFenceToken {
+        self.last_fence
+    }
+
+    pub fn uploaded_mesh_count(&self) -> usize {
+        self.uploaded_meshes.len()
+    }
+
+    pub fn uploaded_texture_count(&self) -> usize {
+        self.uploaded_textures.len()
+    }
+
+    pub fn descriptor_set_count(&self) -> usize {
+        let beside = self.second_work.as_ref();
+        self.descriptor_cache.len() + beside.map_or(0, |work| work.descriptor_cache.len())
+    }
+
+    pub fn pipeline_count(&self) -> usize {
+        self.pipelines.len()
+    }
+
+    pub fn sampler_count(&self) -> usize {
+        self.samplers.len()
+    }
+
+    /// Reclaims all retired resources whose fence token has completed,
+    /// destroying matching uploaded GPU meshes, textures, and stale descriptor sets.
+    /// Waits for a frame under way, which may use them.
+    pub fn reclaim_retired(&mut self, store: &mut ResourceStore) -> usize {
+        if self.finish_own().is_err() {
+            return 0;
+        }
+        let reclaimed = store.reclaim_completed(self.last_fence);
+        // The picture beside may use what is destroyed here. That is rare, so it is only waited
+        // for then.
+        let is_uploaded =
+            |item: &RetiredResource| !matches!(item, RetiredResource::Material { .. });
+        if reclaimed.iter().any(is_uploaded) && self.finish_beside().is_err() {
+            return 0;
+        }
+        let mut destroyed = 0;
+        let mut removed_textures = BTreeSet::new();
+        for item in reclaimed {
+            match item {
+                RetiredResource::Mesh { key, version } => {
+                    let matches = self
+                        .uploaded_meshes
+                        .get(&key)
+                        .is_some_and(|gpu| gpu.version == version);
+                    if matches {
+                        if let Some(gpu) = self.uploaded_meshes.remove(&key) {
+                            gpu.destroy(&self.device);
+                            destroyed += 1;
+                        }
+                    }
+                }
+                RetiredResource::Texture { key, version } => {
+                    let matches = self
+                        .uploaded_textures
+                        .get(&key)
+                        .is_some_and(|gpu| gpu.version == version);
+                    if matches {
+                        removed_textures.insert(key);
+                        if let Some(gpu) = self.uploaded_textures.remove(&key) {
+                            gpu.destroy(&self.device);
+                            destroyed += 1;
+                        }
+                    }
+                }
+                RetiredResource::Material { .. } => {}
+            }
+        }
+        if !removed_textures.is_empty() {
+            self.invalidate_descriptor_sets_for(&removed_textures);
+        }
+        if self.uploaded_meshes.is_empty()
+            && self.uploaded_textures.is_empty()
+            && self.descriptor_set_count() > 0
+            && self.finish_beside().is_ok()
+        {
+            self.free_sets(|_| true);
+        }
+        destroyed
+    }
+
+    /// Forgets the sets of both pictures that name these textures. Neither may be under way.
+    fn invalidate_descriptor_sets_for(&mut self, keys: &BTreeSet<TextureKey>) {
+        self.free_sets(|key| {
+            key.iter()
+                .any(|(reads, _)| matches!(reads, Some(Reads::Texture(key)) if keys.contains(key)))
+        });
+    }
+
+    /// Forgets the sets that name images of the renderer's own. Those of the picture beside name
+    /// other images.
+    fn invalidate_image_sets(&mut self) {
+        let mut sets = std::mem::take(&mut self.descriptor_cache);
+        self.free_sets_of(&mut sets, reads_image);
+        self.descriptor_cache = sets;
+    }
+
+    fn free_sets(&mut self, is_gone: impl Fn(&DescriptorKey) -> bool) {
+        let mut sets = std::mem::take(&mut self.descriptor_cache);
+        self.free_sets_of(&mut sets, &is_gone);
+        self.descriptor_cache = sets;
+        if let Some(mut work) = self.second_work.take() {
+            self.free_sets_of(&mut work.descriptor_cache, &is_gone);
+            self.second_work = Some(work);
+        }
+    }
+
+    fn free_sets_of(
+        &self,
+        sets: &mut BTreeMap<DescriptorKey, vk::DescriptorSet>,
+        is_gone: impl Fn(&DescriptorKey) -> bool,
+    ) {
+        let mut stale = Vec::new();
+        sets.retain(|key, set| {
+            let goes = is_gone(key);
+            if goes {
+                stale.push(*set);
+            }
+            !goes
+        });
+        if !stale.is_empty() {
+            unsafe {
+                let _ = self
+                    .device
+                    .free_descriptor_sets(self.descriptor_pool, &stale);
+            }
+        }
+    }
+
+    /// Renders `eye` of `snapshot` using [`ProjectionMode::VulkanStandard`].
+    pub fn render_eye(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        inspection_camera: Option<&InspectionCamera>,
+    ) -> Result<RenderedFrame, RenderError> {
+        self.render_eye_with_mode(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            ProjectionMode::VulkanStandard,
+            inspection_camera,
+        )
+    }
+
+    /// Renders `eye` of `snapshot` into the offscreen target and reads back RGBA8 pixels.
+    pub fn render_eye_with_mode(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        inspection_camera: Option<&InspectionCamera>,
+    ) -> Result<RenderedFrame, RenderError> {
+        let drawn = self.draw_eye(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            inspection_camera,
+            Goes::ToCpu,
+        )?;
+        self.finish()?;
+        self.reclaim_retired(store);
+
+        let byte_len = (self.width as usize) * (self.height as usize) * 4;
+        let mut rgba8 = vec![0u8; byte_len];
+        unsafe {
+            let ptr = self.device.map_memory(
+                self.readback_memory,
+                0,
+                byte_len as vk::DeviceSize,
+                vk::MemoryMapFlags::empty(),
+            )? as *const u8;
+            std::ptr::copy_nonoverlapping(ptr, rgba8.as_mut_ptr(), byte_len);
+            self.device.unmap_memory(self.readback_memory);
+        }
+
+        Ok(RenderedFrame {
+            width: self.width,
+            height: self.height,
+            rgba8,
+            draws_submitted: drawn.draws_submitted,
+            draws_skipped: drawn.draws_skipped,
+            filter_passes: drawn.filter_passes,
+            uploaded_meshes: self.uploaded_meshes.len(),
+            uploaded_textures: self.uploaded_textures.len(),
+            fence: self.last_fence,
+        })
+    }
+
+    /// Draws `eye` of `snapshot` and shows it at `place` in the window, stretched to it. The
+    /// rest of the window is black. Waits for the frame before, and not for this one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_eye(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        inspection_camera: Option<&InspectionCamera>,
+        place: Place,
+    ) -> Result<PresentedFrame, RenderError> {
+        let Some(is_checked) = self.window.as_ref().map(|window| window.is_checked()) else {
+            return Err(RenderError::NoWindow);
+        };
+        self.reclaim_retired(store);
+        let drawn = self.draw_eye(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            inspection_camera,
+            Goes::ToWindow(place),
+        )?;
+        let mut picture = None;
+        if is_checked && drawn.shown {
+            self.finish()?;
+            if let Some(window) = &self.window {
+                picture = Some(unsafe { window.picture(&self.device)? });
+            }
+        }
+        Ok(PresentedFrame {
+            shown: drawn.shown,
+            draws_submitted: drawn.draws_submitted,
+            draws_skipped: drawn.draws_skipped,
+            filter_passes: drawn.filter_passes,
+            picture,
+        })
+    }
+
+    /// Draws `eye` and submits it.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_eye(
+        &mut self,
+        store: &ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        inspection_camera: Option<&InspectionCamera>,
+        goes: Goes,
+    ) -> Result<DrawnFrame, RenderError> {
+        let eye_view = snapshot.eye_view(eye).ok_or(RenderError::MissingEye(eye))?;
+        let missing = snapshot.missing_resources(store);
+        if !missing.meshes.is_empty() {
+            return Err(RenderError::MissingResources(missing));
+        }
+        for draw in &eye_view.draws {
+            if let Some(range) = draw.skin_palette {
+                if snapshot.bone_palette(range).is_none() {
+                    return Err(RenderError::InvalidBonePaletteRange);
+                }
+            }
+        }
+        self.finish_own()?;
+
+        // Upload missing or bumped-version meshes.
+        let uploading = std::time::Instant::now();
+        for &mesh_key in &snapshot.required_meshes {
+            let mesh = store
+                .mesh(mesh_key)
+                .expect("checked missing.meshes is empty");
+            let needs_upload = self
+                .uploaded_meshes
+                .get(&mesh_key)
+                .is_none_or(|gpu| gpu.version != mesh.version());
+            if needs_upload {
+                let vb_bytes = shader::pack_skinned_vertices_le(mesh);
+                let ib_bytes = mesh.pack_triangle_indices_le();
+                let index_count = (ib_bytes.len() / 4) as u32;
+                let (vertex_buffer, vertex_memory) = create_host_buffer(
+                    &self.instance,
+                    self.physical_device,
+                    &self.device,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    &vb_bytes,
+                )?;
+                let (index_buffer, index_memory) = match create_host_buffer(
+                    &self.instance,
+                    self.physical_device,
+                    &self.device,
+                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    &ib_bytes,
+                ) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        unsafe {
+                            self.device.destroy_buffer(vertex_buffer, None);
+                            self.device.free_memory(vertex_memory, None);
+                        }
+                        return Err(err);
+                    }
+                };
+                if let Some(old) = self.uploaded_meshes.insert(
+                    mesh_key,
+                    GpuMesh {
+                        version: mesh.version(),
+                        vertex_buffer,
+                        vertex_memory,
+                        index_buffer,
+                        index_memory,
+                        index_count,
+                    },
+                ) {
+                    self.finish_beside()?;
+                    old.destroy(&self.device);
+                }
+            }
+        }
+
+        // Upload missing or bumped-version textures across all texture units.
+        let mut needed_textures = BTreeSet::new();
+        for &mat_key in &snapshot.required_materials {
+            if let Some(mat) = store.material(mat_key) {
+                if let Some(tex_key) = mat.albedo_texture {
+                    if store.texture(tex_key).is_some() {
+                        needed_textures.insert(tex_key);
+                    }
+                }
+                for unit in mat.texture_units.iter().flatten() {
+                    if let Some(tex_key) = unit.texture {
+                        if store.texture(tex_key).is_some() {
+                            needed_textures.insert(tex_key);
+                        }
+                    }
+                }
+            }
+        }
+        let resident = |key: &TextureKey| store.texture(*key).is_some();
+        needed_textures.extend(snapshot.picture_textures().filter(resident));
+        let mut replaced_textures = BTreeSet::new();
+        let mut to_upload = Vec::new();
+        let mut staging_bytes = 0usize;
+        for tex_key in needed_textures {
+            let tex = store.texture(tex_key).expect("checked texture is resident");
+            let needs_upload = self
+                .uploaded_textures
+                .get(&tex_key)
+                .is_none_or(|gpu| gpu.version != tex.version());
+            if needs_upload {
+                let bytes: usize = [tex.mip_levels()]
+                    .into_iter()
+                    .chain(tex.cube_faces().iter().map(Vec::as_slice))
+                    .flat_map(|levels| levels.iter())
+                    .map(Vec::len)
+                    .sum();
+                staging_bytes = staging_bytes.next_multiple_of(4) + bytes;
+                to_upload.push((tex_key, tex));
+            }
+        }
+        struct PendingTextureUpload {
+            image: vk::Image,
+            levels: u32,
+            count: u32,
+            regions: Vec<vk::BufferImageCopy>,
+        }
+        let mut pending_uploads = Vec::with_capacity(to_upload.len());
+        if !to_upload.is_empty() {
+            self.ensure_staging_buffer(staging_bytes)?;
+            let mapped = unsafe {
+                self.device.map_memory(
+                    self.staging_memory,
+                    0,
+                    staging_bytes as vk::DeviceSize,
+                    vk::MemoryMapFlags::empty(),
+                )? as *mut u8
+            };
+            let mut offset = 0usize;
+            let mut stage_err = None;
+            for (tex_key, tex) in to_upload {
+                offset = offset.next_multiple_of(4);
+                let faces = tex.cube_faces().iter().map(Vec::as_slice);
+                let layers: Vec<&[Vec<u8>]> = [tex.mip_levels()].into_iter().chain(faces).collect();
+                let count = layers.len() as u32;
+                let levels = layers[0].len() as u32;
+                let mut regions = Vec::with_capacity((count * levels) as usize);
+                for (layer, images) in layers.iter().enumerate() {
+                    for (level, image_bytes) in images.iter().enumerate() {
+                        regions.push(
+                            vk::BufferImageCopy::default()
+                                .buffer_offset(offset as vk::DeviceSize)
+                                .image_subresource(vk::ImageSubresourceLayers {
+                                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                                    mip_level: level as u32,
+                                    base_array_layer: layer as u32,
+                                    layer_count: 1,
+                                })
+                                .image_extent(vk::Extent3D {
+                                    width: (tex.width() >> level).max(1),
+                                    height: (tex.height() >> level).max(1),
+                                    depth: 1,
+                                }),
+                        );
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                image_bytes.as_ptr(),
+                                mapped.add(offset),
+                                image_bytes.len(),
+                            );
+                        }
+                        offset += image_bytes.len();
+                    }
+                }
+                let created = unsafe {
+                    create_image_and_view(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        tex.width(),
+                        tex.height(),
+                        count,
+                        levels,
+                        COLOR_FORMAT,
+                        vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+                        vk::ImageAspectFlags::COLOR,
+                    )
+                };
+                match created {
+                    Ok((image, memory, view)) => {
+                        let gpu_tex = GpuTexture {
+                            version: tex.version(),
+                            image,
+                            memory,
+                            view,
+                            cube: count == 6,
+                        };
+                        pending_uploads.push(PendingTextureUpload {
+                            image,
+                            levels,
+                            count,
+                            regions,
+                        });
+                        if let Some(old) = self.uploaded_textures.insert(tex_key, gpu_tex) {
+                            if let Err(err) = self.finish_beside() {
+                                old.destroy(&self.device);
+                                stage_err = Some(err);
+                                break;
+                            }
+                            old.destroy(&self.device);
+                            replaced_textures.insert(tex_key);
+                        }
+                    }
+                    Err(err) => {
+                        stage_err = Some(err);
+                        break;
+                    }
+                }
+            }
+            unsafe {
+                self.device.unmap_memory(self.staging_memory);
+            }
+            if let Some(err) = stage_err {
+                return Err(err);
+            }
+        }
+        if !replaced_textures.is_empty() {
+            self.invalidate_descriptor_sets_for(&replaced_textures);
+            self.replaced_textures.append(&mut replaced_textures);
+        }
+        self.waits.upload += uploading.elapsed();
+
+        let (active_camera, active_mode) = match inspection_camera {
+            Some(cam) => (
+                cam.as_camera_sample(snapshot.shot, snapshot.tick),
+                ProjectionMode::VulkanStandard,
+            ),
+            None => (eye_view.camera, projection_mode),
+        };
+        let mut proj_row_major = match active_mode {
+            ProjectionMode::VulkanStandard => active_camera.projection,
+            ProjectionMode::PicaPivoted => {
+                shader::pica_projection_to_vulkan_upright(&active_camera.projection)
+            }
+        };
+        if inspection_camera.is_some() {
+            // InspectionCamera uses +Y up; Vulkan NDC uses +Y down. Flipping row 1
+            // makes the output both upright and front-face winding consistent.
+            for v in &mut proj_row_major[4..8] {
+                *v = -*v;
+            }
+        }
+        let proj_col_major = shader::transpose_4x4(&proj_row_major);
+
+        // Assemble per-frame bone SSBO (f64 view*model) and material SSBO.
+        let mut frame_bones: Vec<[f32; 16]> = Vec::new();
+        let mut material_bytes =
+            Vec::with_capacity(eye_view.draws.len().max(1) * shader::GPU_MATERIAL_BYTES);
+        let mut planned: Vec<Planned> = Vec::with_capacity(eye_view.draws.len());
+        let mut quad_bytes = Vec::new();
+        let mut items = Vec::with_capacity(eye_view.draws.len() + eye_view.effects.len());
+        for place in 0..=eye_view.draws.len() {
+            let effects = eye_view.effects.iter();
+            items.extend(
+                effects
+                    .filter(|effect| effect.after == place)
+                    .map(Drawn::Effect),
+            );
+            items.extend(eye_view.draws.get(place).map(Drawn::Mesh));
+        }
+
+        // A blended draw that would add a texture it cannot sample is left out. An opaque one stays
+        // and hides what is behind it.
+        let mut frame_tables = FrameTables::default();
+        for item in &items {
+            let (material, environment, pass_kind) = match item {
+                Drawn::Mesh(draw) => (draw.material, draw.environment, draw.pass_kind),
+                Drawn::Effect(batch) => (
+                    Some(batch.material),
+                    batch.environment,
+                    RenderPassKind::Translucent,
+                ),
+            };
+            let mat = material.and_then(|k| store.material(k));
+            if mat.is_none() && matches!(item, Drawn::Effect(_)) {
+                continue;
+            }
+            let environment = snapshot.environment(environment);
+            let has_unit = |m: &MaterialResource| {
+                m.texture_units.map(|unit| {
+                    unit.is_some_and(|unit| {
+                        let texture = unit
+                            .texture
+                            .and_then(|key| self.uploaded_textures.get(&key));
+                        let projected = environment.is_some_and(|e| e.projector.is_some());
+                        texture.is_some_and(|t| t.cube == (unit.mapping == Mapping::Cube))
+                            && (unit.mapping != Mapping::Projected || projected)
+                    })
+                })
+            };
+            let lit = environment.is_some_and(|e| e.light.is_some());
+            if mat.is_some_and(|m| m.blend.enabled && shader::lacks_texture(m, has_unit(m), lit)) {
+                continue;
+            }
+            let bone_offset = frame_bones.len() as u32;
+            let shape = match item {
+                Drawn::Mesh(draw) => Shape::Mesh(draw.key.mesh),
+                Drawn::Effect(batch) => {
+                    let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+                    for quad in batch.effect.quads(&active_camera.view) {
+                        for corner in QUAD.map(|i| quad[i]) {
+                            let uvs = [corner.uv; 3];
+                            let (place, color) = (corner.position, corner.color);
+                            shader::pack_vertex_le(&mut quad_bytes, place, uvs, color);
+                        }
+                    }
+                    let end = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+                    Shape::Vertices {
+                        first,
+                        count: end - first,
+                    }
+                }
+            };
+            let skin_palette = match item {
+                Drawn::Mesh(draw) => draw.skin_palette,
+                Drawn::Effect(_) => None,
+            };
+            if let Some(range) = skin_palette {
+                let palette = snapshot
+                    .bone_palette(range)
+                    .ok_or(RenderError::InvalidBonePaletteRange)?;
+                for bone in palette {
+                    frame_bones.push(shader::compose_view_model_f64_col_major(
+                        &active_camera.view,
+                        Some(bone),
+                    ));
+                }
+            } else {
+                let model = match item {
+                    Drawn::Mesh(draw) => {
+                        let mesh_cpu = store
+                            .mesh(draw.key.mesh)
+                            .expect("checked missing.meshes is empty");
+                        match mesh_cpu.coordinate_space() {
+                            CoordinateSpace::Local => Some(&draw.transform),
+                            CoordinateSpace::World => None,
+                        }
+                    }
+                    Drawn::Effect(_) => None,
+                };
+                frame_bones.push(shader::compose_view_model_f64_col_major(
+                    &active_camera.view,
+                    model,
+                ));
+            }
+
+            let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default()));
+            let desc_key: DescriptorKey = match mat {
+                Some(m) if m.tev.is_some() => std::array::from_fn(|u| match m.texture_units[u] {
+                    Some(b) => {
+                        let key = b.texture.filter(|k| self.uploaded_textures.contains_key(k));
+                        (key.map(Reads::Texture), (b.wrap, b.filter))
+                    }
+                    None => unused,
+                }),
+                Some(m) => {
+                    let key = m
+                        .albedo_texture
+                        .filter(|k| self.uploaded_textures.contains_key(k));
+                    let key = key.map(Reads::Texture);
+                    [(key, (m.wrap, TextureFilter::default())), unused, unused]
+                }
+                None => [unused; 3],
+            };
+            let has_tex = match mat {
+                Some(m) if m.tev.is_some() => has_unit(m),
+                _ => desc_key.map(|(t, _)| t.is_some()),
+            };
+            let mut places = [0; 2];
+            for (place, lookup) in places.iter_mut().zip(
+                environment
+                    .iter()
+                    .filter_map(|e| e.light.as_ref())
+                    .flat_map(|l| &l.lookups),
+            ) {
+                let Some(lookup) = lookup else { continue };
+                *place = frame_tables.place(lookup.table.0.as_slice());
+            }
+            let mesh_has_colors = match item {
+                Drawn::Mesh(draw) => store
+                    .mesh(draw.key.mesh)
+                    .is_some_and(|mesh| mesh.colors().is_some()),
+                Drawn::Effect(_) => true,
+            };
+            let context = shader::DrawContext {
+                has_tex,
+                environment,
+                view: active_camera.view,
+                mesh_has_colors,
+                tables: places,
+                fog_table: environment
+                    .and_then(|e| e.fog.as_ref())
+                    .map_or(0, |fog| frame_tables.place(fog.table.0.as_slice())),
+            };
+            material_bytes.extend_from_slice(&shader::pack_gpu_material_le(mat, &context));
+
+            let is_depth_only = pass_kind == RenderPassKind::DepthOnly;
+            let (pipe_key, blend_const) = match mat {
+                Some(m) => {
+                    let blend = if is_depth_only {
+                        BlendState::OPAQUE
+                    } else {
+                        m.blend
+                    };
+                    (
+                        PipelineKey {
+                            cull: m.cull_mode,
+                            depth_test: m.depth_test,
+                            depth_write: m.depth_write,
+                            color_write: [!is_depth_only; 4],
+                            blend,
+                            filter: false,
+                        },
+                        m.blend_constant,
+                    )
+                }
+                None => {
+                    let is_trans = pass_kind == RenderPassKind::Translucent;
+                    (
+                        PipelineKey {
+                            cull: CullMode::None,
+                            depth_test: Some(CompareOp::LessEqual),
+                            depth_write: !is_trans,
+                            color_write: [!is_depth_only; 4],
+                            blend: if is_trans {
+                                BlendState::ALPHA_BLEND
+                            } else {
+                                BlendState::OPAQUE
+                            },
+                            filter: false,
+                        },
+                        [0.0; 4],
+                    )
+                }
+            };
+            planned.push(Planned {
+                pipeline: pipe_key,
+                descriptors: desc_key,
+                blend_constant: blend_const,
+                bone_offset,
+                shape,
+            });
+        }
+        let scene_draws = planned.len();
+
+        // The filter's passes are quads over all of their target, whose bone does nothing.
+        // One that reads a texture there is not is left out.
+        let passes = eye_view.filter.iter().flat_map(|filter| filter.passes());
+        let passes: Vec<_> = passes
+            .filter(|pass| {
+                pass.sources.iter().flatten().all(|source| match source {
+                    Image::Texture(key) => self.uploaded_textures.get(key).is_some_and(|t| !t.cube),
+                    _ => true,
+                })
+            })
+            .collect();
+        // The flare is one more pass, whose quads are only where its sprites are.
+        // So is each overlay. One whose texture is not there is left out too.
+        let is_there = |key| self.uploaded_textures.get(&key).is_some_and(|t| !t.cube);
+        let over = |texture: Option<TextureKey>, material: &MaterialResource| FilterPass {
+            target: Image::Picture,
+            sources: [texture.map(Image::Texture), None, None],
+            corners: [[[0.0; 2]; 3]; 4],
+            material: material.clone(),
+        };
+        let flare = eye_view.flare.as_ref();
+        let flare = flare.filter(|flare| is_there(flare.texture));
+        let flare_pass = flare.map(|flare| over(Some(flare.texture), &flare.material));
+        let overlays = eye_view.overlays.iter();
+        let overlays: Vec<_> = overlays
+            .filter(|batch| batch.texture.is_none_or(is_there))
+            .map(|batch| (batch, over(batch.texture, &batch.material)))
+            .collect();
+        let filter_passes = passes.len();
+        let whole = |pass: &FilterPass| {
+            let places = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+            vec![std::array::from_fn(|i| {
+                (places[i], pass.corners[i], [1.0; 4])
+            })]
+        };
+        let mut passes: Vec<ScreenPass> = passes
+            .into_iter()
+            .map(|pass| (pass, whole(pass), None))
+            .collect();
+        if let Some((flare, pass)) = flare.zip(flare_pass.as_ref()) {
+            let aspect = self.width as f32 / self.height as f32;
+            let quads = flare.quads(&active_camera.view, &proj_row_major, aspect);
+            let quads = quads
+                .into_iter()
+                .map(|quad| quad.map(|(place, uv)| (place, [uv; 3], [1.0; 4])));
+            passes.push((pass, quads.collect(), None));
+        }
+        for (batch, pass) in &overlays {
+            let quads = batch.quads.iter().map(|quad| {
+                let places = quad.places(batch.screen);
+                std::array::from_fn(|i| (places[i], [quad.uvs[i]; 3], quad.colors[i]))
+            });
+            passes.push((pass, quads.collect(), Some(batch)));
+        }
+        let filter_bone = frame_bones.len() as u32;
+        if !passes.is_empty() {
+            frame_bones.push(IDENTITY);
+        }
+        for (pass, quads, limits) in &passes {
+            let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+            for quad in quads {
+                for ([x, y], uvs, color) in QUAD.map(|i| quad[i]) {
+                    shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
+                }
+            }
+            let context = shader::DrawContext {
+                has_tex: pass.sources.map(|source| source.is_some()),
+                ..shader::DrawContext::default()
+            };
+            let material = &pass.material;
+            material_bytes
+                .extend_from_slice(&shader::pack_gpu_material_le(Some(material), &context));
+            planned.push(Planned {
+                pipeline: PipelineKey {
+                    cull: CullMode::None,
+                    depth_test: None,
+                    depth_write: false,
+                    color_write: limits.map_or([true; 4], |batch| batch.writes),
+                    blend: material.blend,
+                    filter: true,
+                },
+                descriptors: std::array::from_fn(|unit| {
+                    let sampler = material.texture_units[unit]
+                        .map_or(([WrapMode::Repeat; 2], TextureFilter::default()), |b| {
+                            (b.wrap, b.filter)
+                        });
+                    let reads = pass.sources[unit].map(|source| match source {
+                        Image::Texture(key) => Reads::Texture(key),
+                        image => Reads::Image(image),
+                    });
+                    (reads, sampler)
+                }),
+                blend_constant: material.blend_constant,
+                bone_offset: filter_bone,
+                shape: Shape::Vertices {
+                    first,
+                    count: (quads.len() * QUAD.len()) as u32,
+                },
+            });
+        }
+
+        if frame_bones.is_empty() {
+            frame_bones.push(IDENTITY);
+        }
+        if material_bytes.is_empty() {
+            material_bytes.extend_from_slice(&shader::pack_gpu_material_le(
+                None,
+                &shader::DrawContext::default(),
+            ));
+        }
+
+        let bone_bytes_needed = frame_bones.len() * 64;
+        self.ensure_bone_buffer(bone_bytes_needed)?;
+        let mut bone_bytes = Vec::with_capacity(bone_bytes_needed);
+        for mat in &frame_bones {
+            for &val in mat {
+                bone_bytes.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+        self.upload_to_host_memory(self.bone_memory, &bone_bytes)?;
+
+        self.ensure_material_buffer(material_bytes.len())?;
+        self.upload_to_host_memory(self.material_memory, &material_bytes)?;
+
+        let table_bytes = frame_tables.bytes();
+        if !table_bytes.is_empty() {
+            self.ensure_table_buffer(table_bytes.len())?;
+            self.upload_to_host_memory(self.table_memory, &table_bytes)?;
+        }
+
+        if !quad_bytes.is_empty() {
+            self.ensure_quad_buffer(quad_bytes.len())?;
+            self.upload_to_host_memory(self.quad_memory, &quad_bytes)?;
+        }
+        if !passes.is_empty() {
+            let sizes = eye_view.filter.as_ref().map_or(&[][..], |f| f.sizes());
+            self.ensure_filter_images(sizes)?;
+        }
+
+        // Pre-create all needed pipelines and descriptor sets before recording.
+        for plan in &planned {
+            self.get_or_create_pipeline(plan.pipeline)?;
+            self.get_or_create_descriptor_set(plan.descriptors)?;
+        }
+
+        // The last thing that may find nothing to do, so that no image is taken in vain.
+        let image = match (goes, &mut self.window) {
+            (Goes::ToWindow(_), Some(window)) => {
+                let (instance, physical) = (&self.instance, self.physical_device);
+                let started = std::time::Instant::now();
+                let image = unsafe { window.acquire(instance, physical, &self.device)? };
+                self.waits.acquire += started.elapsed();
+                match image {
+                    Some(image) => Some(image),
+                    None => return Ok(DrawnFrame::NOT_SHOWN),
+                }
+            }
+            _ => None,
+        };
+        let mut shown = false;
+
+        let clear_values = [
+            vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: clear_color,
+                },
+            },
+            vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: 1.0,
+                    stencil: 0,
+                },
+            },
+        ];
+
+        let mut draws_submitted = 0usize;
+        unsafe {
+            self.device
+                .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())?;
+            self.device.begin_command_buffer(
+                self.command_buffer,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )?;
+            if !pending_uploads.is_empty() {
+                let pre_barriers: Vec<_> = pending_uploads
+                    .iter()
+                    .map(|upload| {
+                        vk::ImageMemoryBarrier::default()
+                            .old_layout(vk::ImageLayout::UNDEFINED)
+                            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                            .image(upload.image)
+                            .subresource_range(vk::ImageSubresourceRange {
+                                aspect_mask: vk::ImageAspectFlags::COLOR,
+                                base_mip_level: 0,
+                                level_count: upload.levels,
+                                base_array_layer: 0,
+                                layer_count: upload.count,
+                            })
+                    })
+                    .collect();
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::TOP_OF_PIPE,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &pre_barriers,
+                );
+                for upload in &pending_uploads {
+                    self.device.cmd_copy_buffer_to_image(
+                        self.command_buffer,
+                        self.staging_buffer,
+                        upload.image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &upload.regions,
+                    );
+                }
+                let post_barriers: Vec<_> = pending_uploads
+                    .iter()
+                    .map(|upload| {
+                        vk::ImageMemoryBarrier::default()
+                            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                            .dst_access_mask(vk::AccessFlags::SHADER_READ)
+                            .image(upload.image)
+                            .subresource_range(vk::ImageSubresourceRange {
+                                aspect_mask: vk::ImageAspectFlags::COLOR,
+                                base_mip_level: 0,
+                                level_count: upload.levels,
+                                base_array_layer: 0,
+                                layer_count: upload.count,
+                            })
+                    })
+                    .collect();
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &post_barriers,
+                );
+            }
+            let rp_begin = vk::RenderPassBeginInfo::default()
+                .render_pass(self.render_pass)
+                .framebuffer(self.framebuffer)
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: vk::Extent2D {
+                        width: self.width,
+                        height: self.height,
+                    },
+                })
+                .clear_values(&clear_values);
+            self.device.cmd_begin_render_pass(
+                self.command_buffer,
+                &rp_begin,
+                vk::SubpassContents::INLINE,
+            );
+            self.device.cmd_set_viewport(
+                self.command_buffer,
+                0,
+                &[vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: self.width as f32,
+                    height: self.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                }],
+            );
+            self.device.cmd_set_scissor(
+                self.command_buffer,
+                0,
+                &[vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: vk::Extent2D {
+                        width: self.width,
+                        height: self.height,
+                    },
+                }],
+            );
+
+            let (scene, filter) = planned.split_at(scene_draws);
+            let mut bound = Bound::default();
+            for (number, plan) in scene.iter().enumerate() {
+                self.record(plan, number, &proj_col_major, &mut bound);
+                draws_submitted += 1;
+            }
+            self.device.cmd_end_render_pass(self.command_buffer);
+            if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
+                images.begin(&self.device, self.command_buffer);
+                for (i, ((pass, _, limits), plan)) in passes.iter().zip(filter).enumerate() {
+                    images.begin_pass(&self.device, self.command_buffer, pass);
+                    let size = [self.width, self.height];
+                    if let Some([x, y, width, height]) = limits.and_then(|b| b.clip_in(size)) {
+                        let area = vk::Rect2D {
+                            offset: vk::Offset2D {
+                                x: x as i32,
+                                y: y as i32,
+                            },
+                            extent: vk::Extent2D { width, height },
+                        };
+                        self.device.cmd_set_scissor(self.command_buffer, 0, &[area]);
+                    }
+                    self.record(plan, scene_draws + i, &IDENTITY, &mut bound);
+                    self.device.cmd_end_render_pass(self.command_buffer);
+                }
+                images.end(&self.device, self.command_buffer);
+                self.filter_images = Some(images);
+            }
+            match (goes, &self.window, image) {
+                (Goes::ToWindow(place), Some(window), Some(image)) => window.record(
+                    &self.device,
+                    self.command_buffer,
+                    image,
+                    self.color_image,
+                    [self.width, self.height],
+                    place,
+                ),
+                (Goes::Nowhere, ..) => {}
+                (Goes::ToShaders, ..) => self.record_for_shaders(),
+                _ => self.record_readback(),
+            }
+            self.device.end_command_buffer(self.command_buffer)?;
+            match (&mut self.window, image) {
+                (Some(window), Some(image)) => {
+                    let started = std::time::Instant::now();
+                    shown = window.present(
+                        &self.device,
+                        self.queue,
+                        self.command_buffer,
+                        self.fence,
+                        image,
+                        &mut self.under_way,
+                    )?;
+                    self.waits.present += started.elapsed();
+                }
+                _ => {
+                    let cmd_bufs = [self.command_buffer];
+                    self.device.queue_submit(
+                        self.queue,
+                        &[vk::SubmitInfo::default().command_buffers(&cmd_bufs)],
+                        self.fence,
+                    )?;
+                    self.under_way = true;
+                }
+            }
+        }
+
+        Ok(DrawnFrame {
+            shown,
+            draws_submitted,
+            draws_skipped: items.len() - scene_draws,
+            filter_passes,
+        })
+    }
+
+    /// Records the change of the finished picture for shaders to read it.
+    unsafe fn record_for_shaders(&self) {
+        let barrier = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(self.color_image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            });
+        self.device.cmd_pipeline_barrier(
+            self.command_buffer,
+            // the scene's pass and the last filter's end there
+            vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[barrier],
+        );
+    }
+
+    /// Records the copy of the finished picture to the readback buffer.
+    unsafe fn record_readback(&self) {
+        self.device.cmd_copy_image_to_buffer(
+            self.command_buffer,
+            self.color_image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            self.readback_buffer,
+            &[vk::BufferImageCopy::default()
+                .image_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .image_extent(vk::Extent3D {
+                    width: self.width,
+                    height: self.height,
+                    depth: 1,
+                })],
+        );
+        let_the_cpu_read(&self.device, self.command_buffer);
+    }
+
+    /// Records a draw whose material is at `number` in the frame's.
+    unsafe fn record(
+        &self,
+        plan: &Planned,
+        number: usize,
+        proj_col_major: &[f32; 16],
+        bound: &mut Bound,
+    ) {
+        let commands = self.command_buffer;
+        let pipeline = self.pipelines[&plan.pipeline];
+        if pipeline != bound.pipeline {
+            self.device
+                .cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, pipeline);
+            bound.pipeline = pipeline;
+        }
+        self.device
+            .cmd_set_blend_constants(commands, &plan.blend_constant);
+        let set = self.descriptor_cache[&plan.descriptors];
+        if set != bound.set {
+            self.device.cmd_bind_descriptor_sets(
+                commands,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[set],
+                &[],
+            );
+            bound.set = set;
+        }
+        self.device.cmd_push_constants(
+            commands,
+            self.pipeline_layout,
+            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+            0,
+            &shader::pack_draw_push_constants_le(proj_col_major, plan.bone_offset, number as u32),
+        );
+        match &plan.shape {
+            Shape::Mesh(key) => {
+                let gpu = &self.uploaded_meshes[key];
+                self.device
+                    .cmd_bind_vertex_buffers(commands, 0, &[gpu.vertex_buffer], &[0]);
+                self.device.cmd_bind_index_buffer(
+                    commands,
+                    gpu.index_buffer,
+                    0,
+                    vk::IndexType::UINT32,
+                );
+                self.device
+                    .cmd_draw_indexed(commands, gpu.index_count, 1, 0, 0, 0);
+            }
+            &Shape::Vertices { count: 0, .. } => {}
+            &Shape::Vertices { first, count } => {
+                self.device
+                    .cmd_bind_vertex_buffers(commands, 0, &[self.quad_buffer], &[0]);
+                self.device.cmd_draw(commands, count, 1, first, 0);
+            }
+        }
+    }
+
+    fn ensure_quad_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
+        if required_bytes <= self.quad_capacity_bytes {
+            return Ok(());
+        }
+        let new_cap = required_bytes.max(self.quad_capacity_bytes * 2).max(4096);
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+            &vec![0u8; new_cap],
+        )?;
+        unsafe {
+            self.device.destroy_buffer(self.quad_buffer, None);
+            self.device.free_memory(self.quad_memory, None);
+        }
+        self.quad_buffer = buf;
+        self.quad_memory = mem;
+        self.quad_capacity_bytes = new_cap;
+        Ok(())
+    }
+
+    fn ensure_staging_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
+        if required_bytes <= self.staging_capacity_bytes {
+            return Ok(());
+        }
+        let new_cap = required_bytes
+            .max(self.staging_capacity_bytes * 2)
+            .max(65_536);
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            &vec![0u8; new_cap],
+        )?;
+        unsafe {
+            self.device.destroy_buffer(self.staging_buffer, None);
+            self.device.free_memory(self.staging_memory, None);
+        }
+        self.staging_buffer = buf;
+        self.staging_memory = mem;
+        self.staging_capacity_bytes = new_cap;
+        Ok(())
+    }
+
+    fn ensure_filter_images(&mut self, sizes: &[[u32; 2]]) -> Result<(), RenderError> {
+        let (instance, physical_device) = (&self.instance, self.physical_device);
+        if self.filter_images.is_none() {
+            self.filter_images = Some(unsafe {
+                filter::FilterImages::new(
+                    instance,
+                    physical_device,
+                    &self.device,
+                    self.color_image,
+                    self.color_view,
+                    [self.width, self.height],
+                )?
+            });
+        }
+        let Some(images) = &mut self.filter_images else {
+            return Ok(());
+        };
+        // every frame is waited for, so none still uses the old ones
+        if unsafe { images.resize(instance, physical_device, &self.device, sizes)? } {
+            self.invalidate_image_sets();
+        }
+        Ok(())
+    }
+
+    fn upload_to_host_memory(
+        &self,
+        memory: vk::DeviceMemory,
+        bytes: &[u8],
+    ) -> Result<(), RenderError> {
+        unsafe {
+            let ptr = self.device.map_memory(
+                memory,
+                0,
+                bytes.len() as vk::DeviceSize,
+                vk::MemoryMapFlags::empty(),
+            )? as *mut u8;
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            self.device.unmap_memory(memory);
+        }
+        Ok(())
+    }
+
+    fn ensure_bone_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
+        if required_bytes <= self.bone_capacity_bytes {
+            return Ok(());
+        }
+        let new_cap = required_bytes.max(self.bone_capacity_bytes * 2).max(4096);
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; new_cap],
+        )?;
+        unsafe {
+            self.device.destroy_buffer(self.bone_buffer, None);
+            self.device.free_memory(self.bone_memory, None);
+        }
+        self.bone_buffer = buf;
+        self.bone_memory = mem;
+        self.bone_capacity_bytes = new_cap;
+        self.rebind_storage_buffer(0, self.bone_buffer, self.bone_capacity_bytes);
+        Ok(())
+    }
+
+    fn ensure_material_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
+        if required_bytes <= self.material_capacity_bytes {
+            return Ok(());
+        }
+        let new_cap = required_bytes
+            .max(self.material_capacity_bytes * 2)
+            .max(shader::GPU_MATERIAL_BYTES * 64);
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; new_cap],
+        )?;
+        unsafe {
+            self.device.destroy_buffer(self.material_buffer, None);
+            self.device.free_memory(self.material_memory, None);
+        }
+        self.material_buffer = buf;
+        self.material_memory = mem;
+        self.material_capacity_bytes = new_cap;
+        self.rebind_storage_buffer(1, self.material_buffer, self.material_capacity_bytes);
+        Ok(())
+    }
+
+    fn ensure_table_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
+        if required_bytes <= self.table_capacity_bytes {
+            return Ok(());
+        }
+        let new_cap = required_bytes.max(self.table_capacity_bytes * 2);
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; new_cap],
+        )?;
+        unsafe {
+            self.device.destroy_buffer(self.table_buffer, None);
+            self.device.free_memory(self.table_memory, None);
+        }
+        self.table_buffer = buf;
+        self.table_memory = mem;
+        self.table_capacity_bytes = new_cap;
+        self.rebind_storage_buffer(9, self.table_buffer, self.table_capacity_bytes);
+        Ok(())
+    }
+
+    fn rebind_storage_buffer(&self, binding: u32, buffer: vk::Buffer, range: usize) {
+        if self.descriptor_cache.is_empty() {
+            return;
+        }
+        let info = [vk::DescriptorBufferInfo {
+            buffer,
+            offset: 0,
+            range: range as vk::DeviceSize,
+        }];
+        let writes: Vec<_> = self
+            .descriptor_cache
+            .values()
+            .map(|&dst_set| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(binding)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&info)
+            })
+            .collect();
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
+    }
+
+    fn get_or_create_sampler(&mut self, key: SamplerKey) -> Result<vk::Sampler, RenderError> {
+        let (wrap, filter) = key;
+        if let Some(&s) = self.samplers.get(&key) {
+            return Ok(s);
+        }
+        let mode = |w: WrapMode| match w {
+            WrapMode::Clamp => vk::SamplerAddressMode::CLAMP_TO_EDGE,
+            WrapMode::Border => vk::SamplerAddressMode::CLAMP_TO_BORDER,
+            WrapMode::Repeat => vk::SamplerAddressMode::REPEAT,
+            WrapMode::Mirror => vk::SamplerAddressMode::MIRRORED_REPEAT,
+        };
+        let texels = |linear| match linear {
+            true => vk::Filter::LINEAR,
+            false => vk::Filter::NEAREST,
+        };
+        let most_bias = unsafe {
+            let of = self
+                .instance
+                .get_physical_device_properties(self.physical_device);
+            of.limits.max_sampler_lod_bias
+        };
+        let sampler = unsafe {
+            self.device.create_sampler(
+                &vk::SamplerCreateInfo::default()
+                    .mag_filter(texels(filter.linear_magnify))
+                    .min_filter(texels(filter.linear_minify))
+                    .mipmap_mode(if filter.linear_mipmaps {
+                        vk::SamplerMipmapMode::LINEAR
+                    } else {
+                        vk::SamplerMipmapMode::NEAREST
+                    })
+                    .mip_lod_bias((f32::from(filter.bias) / 256.0).clamp(-most_bias, most_bias))
+                    .min_lod(f32::from(filter.levels[0]))
+                    .max_lod(f32::from(filter.levels[1]))
+                    .address_mode_u(mode(wrap[0]))
+                    .address_mode_v(mode(wrap[1]))
+                    .address_mode_w(vk::SamplerAddressMode::REPEAT),
+                None,
+            )?
+        };
+        self.samplers.insert(key, sampler);
+        Ok(sampler)
+    }
+
+    fn get_or_create_descriptor_set(
+        &mut self,
+        key: DescriptorKey,
+    ) -> Result<vk::DescriptorSet, RenderError> {
+        if let Some(&set) = self.descriptor_cache.get(&key) {
+            return Ok(set);
+        }
+        let s0 = self.get_or_create_sampler(key[0].1)?;
+        let s1 = self.get_or_create_sampler(key[1].1)?;
+        let s2 = self.get_or_create_sampler(key[2].1)?;
+        // a unit's texture is bound as what it is, and white as what it is not
+        let view_as = |reads: Option<Reads>, cube: bool| -> vk::ImageView {
+            let fallback = if cube {
+                &self.fallback_cube
+            } else {
+                &self.fallback_texture
+            };
+            let t = match (reads, &self.filter_images) {
+                (Some(Reads::Image(image)), Some(images)) if !cube => {
+                    return images.view(image).unwrap_or(fallback.view)
+                }
+                (Some(Reads::Texture(key)), _) => Some(key),
+                _ => None,
+            };
+            t.and_then(|k| self.uploaded_textures.get(&k))
+                .filter(|g| g.cube == cube)
+                .map_or(fallback.view, |g| g.view)
+        };
+        let view_for = |t| view_as(t, false);
+        let layouts = [self.descriptor_set_layout];
+        let set = unsafe {
+            self.device.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(self.descriptor_pool)
+                    .set_layouts(&layouts),
+            )?[0]
+        };
+        let bone_info = [vk::DescriptorBufferInfo {
+            buffer: self.bone_buffer,
+            offset: 0,
+            range: self.bone_capacity_bytes as vk::DeviceSize,
+        }];
+        let mat_info = [vk::DescriptorBufferInfo {
+            buffer: self.material_buffer,
+            offset: 0,
+            range: self.material_capacity_bytes as vk::DeviceSize,
+        }];
+        let img0 = [vk::DescriptorImageInfo {
+            sampler: vk::Sampler::null(),
+            image_view: view_for(key[0].0),
+            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        }];
+        let img1 = [vk::DescriptorImageInfo {
+            sampler: vk::Sampler::null(),
+            image_view: view_for(key[1].0),
+            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        }];
+        let img2 = [vk::DescriptorImageInfo {
+            sampler: vk::Sampler::null(),
+            image_view: view_for(key[2].0),
+            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        }];
+        let cube0 = [vk::DescriptorImageInfo {
+            sampler: vk::Sampler::null(),
+            image_view: view_as(key[0].0, true),
+            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        }];
+        let table_info = [vk::DescriptorBufferInfo {
+            buffer: self.table_buffer,
+            offset: 0,
+            range: self.table_capacity_bytes as vk::DeviceSize,
+        }];
+        let samp0 = [vk::DescriptorImageInfo {
+            sampler: s0,
+            image_view: vk::ImageView::null(),
+            image_layout: vk::ImageLayout::UNDEFINED,
+        }];
+        let samp1 = [vk::DescriptorImageInfo {
+            sampler: s1,
+            image_view: vk::ImageView::null(),
+            image_layout: vk::ImageLayout::UNDEFINED,
+        }];
+        let samp2 = [vk::DescriptorImageInfo {
+            sampler: s2,
+            image_view: vk::ImageView::null(),
+            image_layout: vk::ImageLayout::UNDEFINED,
+        }];
+        unsafe {
+            self.device.update_descriptor_sets(
+                &[
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(0)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .buffer_info(&bone_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .buffer_info(&mat_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(2)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&img0),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(3)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&img1),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(4)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&img2),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(8)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&cube0),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(9)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .buffer_info(&table_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(5)
+                        .descriptor_type(vk::DescriptorType::SAMPLER)
+                        .image_info(&samp0),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(6)
+                        .descriptor_type(vk::DescriptorType::SAMPLER)
+                        .image_info(&samp1),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(7)
+                        .descriptor_type(vk::DescriptorType::SAMPLER)
+                        .image_info(&samp2),
+                ],
+                &[],
+            );
+        }
+        self.descriptor_cache.insert(key, set);
+        Ok(set)
+    }
+
+    fn get_or_create_pipeline(&mut self, key: PipelineKey) -> Result<vk::Pipeline, RenderError> {
+        if let Some(&pipe) = self.pipelines.get(&key) {
+            return Ok(pipe);
+        }
+        let render_pass = match &self.filter_images {
+            Some(images) if key.filter => images.render_pass,
+            _ => self.render_pass,
+        };
+        let stages = [
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::VERTEX)
+                .module(self.vert_module)
+                .name(c"main"),
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::FRAGMENT)
+                .module(self.frag_module)
+                .name(c"main"),
+        ];
+        let bindings = [vk::VertexInputBindingDescription {
+            binding: 0,
+            stride: shader::SKINNED_VERTEX_STRIDE,
+            input_rate: vk::VertexInputRate::VERTEX,
+        }];
+        let attrs = [
+            vk::VertexInputAttributeDescription {
+                location: 0,
+                binding: 0,
+                format: vk::Format::R32G32B32_SFLOAT,
+                offset: 0,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 1,
+                binding: 0,
+                format: vk::Format::R32G32_SFLOAT,
+                offset: 12,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 2,
+                binding: 0,
+                format: vk::Format::R32G32_SFLOAT,
+                offset: 20,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 3,
+                binding: 0,
+                format: vk::Format::R32G32_SFLOAT,
+                offset: 28,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 4,
+                binding: 0,
+                format: vk::Format::R32G32B32A32_SFLOAT,
+                offset: 36,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 5,
+                binding: 0,
+                format: vk::Format::R32G32B32A32_UINT,
+                offset: 52,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 6,
+                binding: 0,
+                format: vk::Format::R32G32B32A32_SFLOAT,
+                offset: 68,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 7,
+                binding: 0,
+                format: vk::Format::R32G32B32_SFLOAT,
+                offset: 84,
+            },
+            vk::VertexInputAttributeDescription {
+                location: 8,
+                binding: 0,
+                format: vk::Format::R32G32B32_SFLOAT,
+                offset: 96,
+            },
+        ];
+        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
+            .vertex_binding_descriptions(&bindings)
+            .vertex_attribute_descriptions(&attrs);
+        let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+            .viewport_count(1)
+            .scissor_count(1);
+        let raster = vk::PipelineRasterizationStateCreateInfo::default()
+            .polygon_mode(vk::PolygonMode::FILL)
+            .cull_mode(match key.cull {
+                CullMode::None => vk::CullModeFlags::NONE,
+                CullMode::Front => vk::CullModeFlags::FRONT,
+                CullMode::Back => vk::CullModeFlags::BACK,
+            })
+            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .line_width(1.0);
+        let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let (depth_test_enable, depth_compare_op) = match key.depth_test {
+            Some(op) => (true, map_compare(op)),
+            None => (false, vk::CompareOp::ALWAYS),
+        };
+        let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(depth_test_enable)
+            .depth_write_enable(key.depth_write)
+            .depth_compare_op(depth_compare_op);
+        let parts = [
+            vk::ColorComponentFlags::R,
+            vk::ColorComponentFlags::G,
+            vk::ColorComponentFlags::B,
+            vk::ColorComponentFlags::A,
+        ];
+        let color_write = parts
+            .into_iter()
+            .zip(key.color_write)
+            .filter(|&(_, writes)| writes)
+            .fold(vk::ColorComponentFlags::empty(), |all, (part, _)| {
+                all | part
+            });
+        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(key.blend.enabled)
+            .color_blend_op(map_blend_op(key.blend.color_op))
+            .src_color_blend_factor(map_blend_factor(key.blend.src_color))
+            .dst_color_blend_factor(map_blend_factor(key.blend.dst_color))
+            .alpha_blend_op(map_blend_op(key.blend.alpha_op))
+            .src_alpha_blend_factor(map_blend_factor(key.blend.src_alpha))
+            .dst_alpha_blend_factor(map_blend_factor(key.blend.dst_alpha))
+            .color_write_mask(color_write)];
+        let color_blend =
+            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+        let dynamic_states = [
+            vk::DynamicState::VIEWPORT,
+            vk::DynamicState::SCISSOR,
+            vk::DynamicState::BLEND_CONSTANTS,
+        ];
+        let dynamic_state =
+            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+        let pipe_info = [vk::GraphicsPipelineCreateInfo::default()
+            .stages(&stages)
+            .vertex_input_state(&vertex_input)
+            .input_assembly_state(&input_assembly)
+            .viewport_state(&viewport_state)
+            .rasterization_state(&raster)
+            .multisample_state(&multisample)
+            .depth_stencil_state(&depth_stencil)
+            .color_blend_state(&color_blend)
+            .dynamic_state(&dynamic_state)
+            .layout(self.pipeline_layout)
+            .render_pass(render_pass)
+            .subpass(0)];
+        let pipeline = unsafe {
+            self.device
+                .create_graphics_pipelines(vk::PipelineCache::null(), &pipe_info, None)
+                .map_err(|(_, err)| RenderError::Vulkan(err))?[0]
+        };
+        self.pipelines.insert(key, pipeline);
+        Ok(pipeline)
+    }
+
+    unsafe fn create_resources(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        queue: vk::Queue,
+        queue_family: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<RendererResources, RenderError> {
+        let pool_info = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(queue_family)
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        let command_pool = device.create_command_pool(&pool_info, None)?;
+        let command_buffer = device.allocate_command_buffers(
+            &vk::CommandBufferAllocateInfo::default()
+                .command_pool(command_pool)
+                .level(vk::CommandBufferLevel::PRIMARY)
+                .command_buffer_count(1),
+        )?[0];
+        let fence = device.create_fence(&vk::FenceCreateInfo::default(), None)?;
+
+        let attachments = [
+            vk::AttachmentDescription::default()
+                .format(COLOR_FORMAT)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+            vk::AttachmentDescription::default()
+                .format(DEPTH_FORMAT)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+        ];
+        let color_ref = [vk::AttachmentReference {
+            attachment: 0,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        }];
+        let depth_ref = vk::AttachmentReference {
+            attachment: 1,
+            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        let subpasses = [vk::SubpassDescription::default()
+            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+            .color_attachments(&color_ref)
+            .depth_stencil_attachment(&depth_ref)];
+        let deps = [
+            // whoever still reads the last picture is done before this one is drawn over it
+            vk::SubpassDependency::default()
+                .src_subpass(vk::SUBPASS_EXTERNAL)
+                .dst_subpass(0)
+                .src_stage_mask(
+                    vk::PipelineStageFlags::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags::TRANSFER
+                        | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                        | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                )
+                .dst_stage_mask(
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                )
+                .src_access_mask(
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                )
+                .dst_access_mask(
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                ),
+            vk::SubpassDependency::default()
+                .src_subpass(0)
+                .dst_subpass(vk::SUBPASS_EXTERNAL)
+                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
+                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
+        ];
+        let render_pass = device.create_render_pass(
+            &vk::RenderPassCreateInfo::default()
+                .attachments(&attachments)
+                .subpasses(&subpasses)
+                .dependencies(&deps),
+            None,
+        )?;
+
+        let targets = create_render_targets(
+            instance,
+            physical_device,
+            device,
+            render_pass,
+            width,
+            height,
+        )?;
+        let color_image = targets.color_image;
+        let color_memory = targets.color_memory;
+        let color_view = targets.color_view;
+        let depth_image = targets.depth_image;
+        let depth_memory = targets.depth_memory;
+        let depth_view = targets.depth_view;
+        let framebuffer = targets.framebuffer;
+        let readback_buffer = targets.readback_buffer;
+        let readback_memory = targets.readback_memory;
+
+        let dsl_bindings = [
+            vk::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::VERTEX,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 1,
+                descriptor_type: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 2,
+                descriptor_type: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 3,
+                descriptor_type: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 4,
+                descriptor_type: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 5,
+                descriptor_type: vk::DescriptorType::SAMPLER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 6,
+                descriptor_type: vk::DescriptorType::SAMPLER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 7,
+                descriptor_type: vk::DescriptorType::SAMPLER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 8,
+                descriptor_type: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 9,
+                descriptor_type: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+        ];
+        let descriptor_set_layout = device.create_descriptor_set_layout(
+            &vk::DescriptorSetLayoutCreateInfo::default().bindings(&dsl_bindings),
+            None,
+        )?;
+        let pool_sizes = [
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::STORAGE_BUFFER,
+                descriptor_count: MAX_DESCRIPTOR_SETS * 3,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLED_IMAGE,
+                descriptor_count: MAX_DESCRIPTOR_SETS * 4,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLER,
+                descriptor_count: MAX_DESCRIPTOR_SETS * 3,
+            },
+        ];
+        let descriptor_pool = device.create_descriptor_pool(
+            &vk::DescriptorPoolCreateInfo::default()
+                .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
+                .max_sets(MAX_DESCRIPTOR_SETS)
+                .pool_sizes(&pool_sizes),
+            None,
+        )?;
+
+        let bone_capacity_bytes = 4096;
+        let (bone_buffer, bone_memory) = create_host_buffer(
+            instance,
+            physical_device,
+            device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; bone_capacity_bytes],
+        )?;
+        let material_capacity_bytes = shader::GPU_MATERIAL_BYTES * 64;
+        let (material_buffer, material_memory) = create_host_buffer(
+            instance,
+            physical_device,
+            device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; material_capacity_bytes],
+        )?;
+
+        let table_capacity_bytes = shader::GPU_TABLE_BYTES * 16;
+        let (table_buffer, table_memory) = create_host_buffer(
+            instance,
+            physical_device,
+            device,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            &vec![0u8; table_capacity_bytes],
+        )?;
+
+        let white: &[Vec<u8>] = &[vec![255; 4]];
+        let fallback_cube = upload_gpu_texture(
+            instance,
+            physical_device,
+            device,
+            queue,
+            command_buffer,
+            fence,
+            ResourceVersion(0),
+            1,
+            1,
+            &[white; 6],
+        )?;
+        let fallback_texture = upload_gpu_texture(
+            instance,
+            physical_device,
+            device,
+            queue,
+            command_buffer,
+            fence,
+            ResourceVersion(0),
+            1,
+            1,
+            &[white],
+        )?;
+
+        let vert_spv =
+            shader::compile_glsl_to_spirv(shader::SCENE_VERTEX_GLSL, naga::ShaderStage::Vertex)
+                .map_err(RenderError::ShaderCompile)?;
+        let frag_spv =
+            shader::compile_glsl_to_spirv(shader::SCENE_FRAGMENT_GLSL, naga::ShaderStage::Fragment)
+                .map_err(RenderError::ShaderCompile)?;
+        let vert_module = device
+            .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert_spv), None)?;
+        let frag_module = device
+            .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag_spv), None)?;
+
+        let set_layouts = [descriptor_set_layout];
+        let push_ranges = [vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+            offset: 0,
+            size: shader::DRAW_PUSH_CONSTANT_BYTES,
+        }];
+        let pipeline_layout = device.create_pipeline_layout(
+            &vk::PipelineLayoutCreateInfo::default()
+                .set_layouts(&set_layouts)
+                .push_constant_ranges(&push_ranges),
+            None,
+        )?;
+
+        Ok(RendererResources {
+            command_pool,
+            command_buffer,
+            fence,
+            render_pass,
+            color_image,
+            color_memory,
+            color_view,
+            depth_image,
+            depth_memory,
+            depth_view,
+            framebuffer,
+            readback_buffer,
+            readback_memory,
+            descriptor_set_layout,
+            descriptor_pool,
+            pipeline_layout,
+            vert_module,
+            frag_module,
+            bone_buffer,
+            bone_memory,
+            bone_capacity_bytes,
+            material_buffer,
+            material_memory,
+            material_capacity_bytes,
+            table_buffer,
+            table_memory,
+            table_capacity_bytes,
+            fallback_texture,
+            fallback_cube,
+        })
+    }
+}
+
+impl Drop for UnlitRenderer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.device.device_wait_idle();
+            if let Some(window) = &mut self.window {
+                window.destroy(&self.device);
+            }
+            for gpu in self.uploaded_meshes.values() {
+                gpu.destroy(&self.device);
+            }
+            for tex in self.uploaded_textures.values() {
+                tex.destroy(&self.device);
+            }
+            self.fallback_texture.destroy(&self.device);
+            self.fallback_cube.destroy(&self.device);
+            if let Some(images) = &self.filter_images {
+                images.destroy(&self.device);
+            }
+            self.device.destroy_buffer(self.quad_buffer, None);
+            self.device.free_memory(self.quad_memory, None);
+            self.device.destroy_buffer(self.staging_buffer, None);
+            self.device.free_memory(self.staging_memory, None);
+            self.device.destroy_buffer(self.table_buffer, None);
+            self.device.free_memory(self.table_memory, None);
+            for &sampler in self.samplers.values() {
+                self.device.destroy_sampler(sampler, None);
+            }
+            for &pipe in self.pipelines.values() {
+                self.device.destroy_pipeline(pipe, None);
+            }
+            self.device.destroy_shader_module(self.vert_module, None);
+            self.device.destroy_shader_module(self.frag_module, None);
+            if let Some(second) = self.second.take() {
+                second.destroy(&self.device);
+            }
+            if let Some(work) = self.second_work.take() {
+                work.destroy(&self.device);
+            }
+            self.device.destroy_buffer(self.material_buffer, None);
+            self.device.free_memory(self.material_memory, None);
+            self.device.destroy_buffer(self.bone_buffer, None);
+            self.device.free_memory(self.bone_memory, None);
+            self.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
+            self.device.destroy_buffer(self.readback_buffer, None);
+            self.device.free_memory(self.readback_memory, None);
+            self.device.destroy_framebuffer(self.framebuffer, None);
+            self.device.destroy_image_view(self.depth_view, None);
+            self.device.destroy_image(self.depth_image, None);
+            self.device.free_memory(self.depth_memory, None);
+            self.device.destroy_image_view(self.color_view, None);
+            self.device.destroy_image(self.color_image, None);
+            self.device.free_memory(self.color_memory, None);
+            self.device.destroy_render_pass(self.render_pass, None);
+            self.device.destroy_fence(self.fence, None);
+            self.device.destroy_command_pool(self.command_pool, None);
+            if self.host.is_none() {
+                self.device.destroy_device(None);
+                self.instance.destroy_instance(None);
+            }
+        }
+    }
+}
+
+struct RendererResources {
+    command_pool: vk::CommandPool,
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    render_pass: vk::RenderPass,
+    color_image: vk::Image,
+    color_memory: vk::DeviceMemory,
+    color_view: vk::ImageView,
+    depth_image: vk::Image,
+    depth_memory: vk::DeviceMemory,
+    depth_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    readback_buffer: vk::Buffer,
+    readback_memory: vk::DeviceMemory,
+    descriptor_set_layout: vk::DescriptorSetLayout,
+    descriptor_pool: vk::DescriptorPool,
+    pipeline_layout: vk::PipelineLayout,
+    vert_module: vk::ShaderModule,
+    frag_module: vk::ShaderModule,
+    bone_buffer: vk::Buffer,
+    bone_memory: vk::DeviceMemory,
+    bone_capacity_bytes: usize,
+    material_buffer: vk::Buffer,
+    material_memory: vk::DeviceMemory,
+    material_capacity_bytes: usize,
+    table_buffer: vk::Buffer,
+    table_memory: vk::DeviceMemory,
+    table_capacity_bytes: usize,
+    fallback_texture: GpuTexture,
+    fallback_cube: GpuTexture,
+}
+
+fn map_compare(op: CompareOp) -> vk::CompareOp {
+    match op {
+        CompareOp::Never => vk::CompareOp::NEVER,
+        CompareOp::Always => vk::CompareOp::ALWAYS,
+        CompareOp::Equal => vk::CompareOp::EQUAL,
+        CompareOp::NotEqual => vk::CompareOp::NOT_EQUAL,
+        CompareOp::Less => vk::CompareOp::LESS,
+        CompareOp::LessEqual => vk::CompareOp::LESS_OR_EQUAL,
+        CompareOp::Greater => vk::CompareOp::GREATER,
+        CompareOp::GreaterEqual => vk::CompareOp::GREATER_OR_EQUAL,
+    }
+}
+
+fn map_blend_op(op: BlendOp) -> vk::BlendOp {
+    match op {
+        BlendOp::Add => vk::BlendOp::ADD,
+        BlendOp::Subtract => vk::BlendOp::SUBTRACT,
+        BlendOp::ReverseSubtract => vk::BlendOp::REVERSE_SUBTRACT,
+        BlendOp::Min => vk::BlendOp::MIN,
+        BlendOp::Max => vk::BlendOp::MAX,
+    }
+}
+
+fn map_blend_factor(f: BlendFactor) -> vk::BlendFactor {
+    match f {
+        BlendFactor::Zero => vk::BlendFactor::ZERO,
+        BlendFactor::One => vk::BlendFactor::ONE,
+        BlendFactor::SrcColor => vk::BlendFactor::SRC_COLOR,
+        BlendFactor::OneMinusSrcColor => vk::BlendFactor::ONE_MINUS_SRC_COLOR,
+        BlendFactor::DstColor => vk::BlendFactor::DST_COLOR,
+        BlendFactor::OneMinusDstColor => vk::BlendFactor::ONE_MINUS_DST_COLOR,
+        BlendFactor::SrcAlpha => vk::BlendFactor::SRC_ALPHA,
+        BlendFactor::OneMinusSrcAlpha => vk::BlendFactor::ONE_MINUS_SRC_ALPHA,
+        BlendFactor::DstAlpha => vk::BlendFactor::DST_ALPHA,
+        BlendFactor::OneMinusDstAlpha => vk::BlendFactor::ONE_MINUS_DST_ALPHA,
+        BlendFactor::ConstantColor => vk::BlendFactor::CONSTANT_COLOR,
+        BlendFactor::OneMinusConstantColor => vk::BlendFactor::ONE_MINUS_CONSTANT_COLOR,
+        BlendFactor::ConstantAlpha => vk::BlendFactor::CONSTANT_ALPHA,
+        BlendFactor::OneMinusConstantAlpha => vk::BlendFactor::ONE_MINUS_CONSTANT_ALPHA,
+        BlendFactor::SrcAlphaSaturate => vk::BlendFactor::SRC_ALPHA_SATURATE,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+/// `layers` has one image, or the six of a cube. Each has the same number of levels.
+unsafe fn upload_gpu_texture(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    queue: vk::Queue,
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    version: ResourceVersion,
+    width: u32,
+    height: u32,
+    layers: &[&[Vec<u8>]],
+) -> Result<GpuTexture, RenderError> {
+    let count = layers.len() as u32;
+    let levels = layers[0].len() as u32;
+    let mut regions = Vec::new();
+    let mut at = 0;
+    for (layer, images) in layers.iter().enumerate() {
+        for (level, image) in images.iter().enumerate() {
+            regions.push(
+                vk::BufferImageCopy::default()
+                    .buffer_offset(at)
+                    .image_subresource(vk::ImageSubresourceLayers {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        mip_level: level as u32,
+                        base_array_layer: layer as u32,
+                        layer_count: 1,
+                    })
+                    .image_extent(vk::Extent3D {
+                        width: (width >> level).max(1),
+                        height: (height >> level).max(1),
+                        depth: 1,
+                    }),
+            );
+            at += image.len() as vk::DeviceSize;
+        }
+    }
+    let (staging_buf, staging_mem) = create_host_buffer(
+        instance,
+        physical_device,
+        device,
+        vk::BufferUsageFlags::TRANSFER_SRC,
+        &layers.concat().concat(),
+    )?;
+    let (image, memory, view) = match create_image_and_view(
+        instance,
+        physical_device,
+        device,
+        width,
+        height,
+        count,
+        levels,
+        COLOR_FORMAT,
+        vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    ) {
+        Ok(triple) => triple,
+        Err(err) => {
+            device.destroy_buffer(staging_buf, None);
+            device.free_memory(staging_mem, None);
+            return Err(err);
+        }
+    };
+
+    device.reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())?;
+    device.begin_command_buffer(
+        command_buffer,
+        &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+    )?;
+    device.cmd_pipeline_barrier(
+        command_buffer,
+        vk::PipelineStageFlags::TOP_OF_PIPE,
+        vk::PipelineStageFlags::TRANSFER,
+        vk::DependencyFlags::empty(),
+        &[],
+        &[],
+        &[vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .image(image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: levels,
+                base_array_layer: 0,
+                layer_count: count,
+            })],
+    );
+    device.cmd_copy_buffer_to_image(
+        command_buffer,
+        staging_buf,
+        image,
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        &regions,
+    );
+    device.cmd_pipeline_barrier(
+        command_buffer,
+        vk::PipelineStageFlags::TRANSFER,
+        vk::PipelineStageFlags::FRAGMENT_SHADER,
+        vk::DependencyFlags::empty(),
+        &[],
+        &[],
+        &[vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ)
+            .image(image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: levels,
+                base_array_layer: 0,
+                layer_count: count,
+            })],
+    );
+    device.end_command_buffer(command_buffer)?;
+    let cmd_bufs = [command_buffer];
+    device.queue_submit(
+        queue,
+        &[vk::SubmitInfo::default().command_buffers(&cmd_bufs)],
+        fence,
+    )?;
+    device.wait_for_fences(&[fence], true, u64::MAX)?;
+    device.reset_fences(&[fence])?;
+    device.destroy_buffer(staging_buf, None);
+    device.free_memory(staging_mem, None);
+
+    Ok(GpuTexture {
+        version,
+        image,
+        memory,
+        view,
+        cube: count == 6,
+    })
+}
+
+struct RenderTargets {
+    color_image: vk::Image,
+    color_memory: vk::DeviceMemory,
+    color_view: vk::ImageView,
+    depth_image: vk::Image,
+    depth_memory: vk::DeviceMemory,
+    depth_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    readback_buffer: vk::Buffer,
+    readback_memory: vk::DeviceMemory,
+}
+
+impl Second {
+    unsafe fn destroy(self, device: &ash::Device) {
+        if let Some(images) = &self.filter_images {
+            images.destroy(device);
+        }
+        self.targets.destroy(device);
+    }
+}
+
+impl RenderTargets {
+    unsafe fn destroy(&self, device: &ash::Device) {
+        device.destroy_buffer(self.readback_buffer, None);
+        device.free_memory(self.readback_memory, None);
+        device.destroy_framebuffer(self.framebuffer, None);
+        device.destroy_image_view(self.depth_view, None);
+        device.destroy_image(self.depth_image, None);
+        device.free_memory(self.depth_memory, None);
+        device.destroy_image_view(self.color_view, None);
+        device.destroy_image(self.color_image, None);
+        device.free_memory(self.color_memory, None);
+    }
+}
+
+unsafe fn create_render_targets(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    render_pass: vk::RenderPass,
+    width: u32,
+    height: u32,
+) -> Result<RenderTargets, RenderError> {
+    let readback_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(RenderError::InvalidDimensions)?;
+    let (color_image, color_memory, color_view) = create_image_and_view(
+        instance,
+        physical_device,
+        device,
+        width,
+        height,
+        1,
+        1,
+        COLOR_FORMAT,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let (depth_image, depth_memory, depth_view) = match create_image_and_view(
+        instance,
+        physical_device,
+        device,
+        width,
+        height,
+        1,
+        1,
+        DEPTH_FORMAT,
+        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+        vk::ImageAspectFlags::DEPTH,
+    ) {
+        Ok(triple) => triple,
+        Err(err) => {
+            device.destroy_image_view(color_view, None);
+            device.destroy_image(color_image, None);
+            device.free_memory(color_memory, None);
+            return Err(err);
+        }
+    };
+    let fb_attachments = [color_view, depth_view];
+    let framebuffer = match device.create_framebuffer(
+        &vk::FramebufferCreateInfo::default()
+            .render_pass(render_pass)
+            .attachments(&fb_attachments)
+            .width(width)
+            .height(height)
+            .layers(1),
+        None,
+    ) {
+        Ok(fb) => fb,
+        Err(err) => {
+            device.destroy_image_view(depth_view, None);
+            device.destroy_image(depth_image, None);
+            device.free_memory(depth_memory, None);
+            device.destroy_image_view(color_view, None);
+            device.destroy_image(color_image, None);
+            device.free_memory(color_memory, None);
+            return Err(RenderError::Vulkan(err));
+        }
+    };
+    let (readback_buffer, readback_memory) = match create_host_buffer(
+        instance,
+        physical_device,
+        device,
+        vk::BufferUsageFlags::TRANSFER_DST,
+        &vec![0u8; readback_len],
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            device.destroy_framebuffer(framebuffer, None);
+            device.destroy_image_view(depth_view, None);
+            device.destroy_image(depth_image, None);
+            device.free_memory(depth_memory, None);
+            device.destroy_image_view(color_view, None);
+            device.destroy_image(color_image, None);
+            device.free_memory(color_memory, None);
+            return Err(err);
+        }
+    };
+    Ok(RenderTargets {
+        color_image,
+        color_memory,
+        color_view,
+        depth_image,
+        depth_memory,
+        depth_view,
+        framebuffer,
+        readback_buffer,
+        readback_memory,
+    })
+}
+
+/// Makes what was copied to a buffer ready for the CPU, once the commands are done.
+unsafe fn let_the_cpu_read(device: &ash::Device, commands: vk::CommandBuffer) {
+    let barrier = vk::MemoryBarrier::default()
+        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+        .dst_access_mask(vk::AccessFlags::HOST_READ);
+    device.cmd_pipeline_barrier(
+        commands,
+        vk::PipelineStageFlags::TRANSFER,
+        vk::PipelineStageFlags::HOST,
+        vk::DependencyFlags::empty(),
+        &[barrier],
+        &[],
+        &[],
+    );
+}
+
+/// The best device, and its queues that draw. With a surface, they must also be able to show it.
+fn pick_device(
+    instance: &ash::Instance,
+    surface: Option<&window::Surface>,
+) -> Result<(vk::PhysicalDevice, u32, String), RenderError> {
+    let devices = unsafe { instance.enumerate_physical_devices() }.map_err(|code| {
+        if is_unavailable_vk_result(code) {
+            RenderError::DeviceUnavailable {
+                stage: "vkEnumeratePhysicalDevices",
+                code,
+            }
+        } else {
+            RenderError::Vulkan(code)
+        }
+    })?;
+    let mut best: Option<(u8, vk::PhysicalDevice, u32, String)> = None;
+    for dev in devices {
+        let props = unsafe { instance.get_physical_device_properties(dev) };
+        let families = unsafe { instance.get_physical_device_queue_family_properties(dev) };
+        let can_show = |family: usize| {
+            surface.is_none_or(|s| unsafe { s.is_shown_by(instance, dev, family as u32) })
+        };
+        let mut numbered = families.iter().enumerate();
+        let found = numbered
+            .find(|(i, f)| f.queue_flags.contains(vk::QueueFlags::GRAPHICS) && can_show(*i));
+        let Some((q_idx, _)) = found else {
+            continue;
+        };
+        let rank = match props.device_type {
+            vk::PhysicalDeviceType::DISCRETE_GPU => 3,
+            vk::PhysicalDeviceType::INTEGRATED_GPU => 2,
+            vk::PhysicalDeviceType::VIRTUAL_GPU => 1,
+            _ => 0,
+        };
+        let name = props
+            .device_name_as_c_str()
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "unknown".to_owned());
+        if best.as_ref().is_none_or(|(r, _, _, _)| rank > *r) {
+            best = Some((rank, dev, q_idx as u32, name));
+        }
+    }
+    best.map(|(_, dev, q, name)| (dev, q, name))
+        .ok_or(RenderError::NoSuitableDevice)
+}
+
+fn find_memory_type(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    type_bits: u32,
+    required: vk::MemoryPropertyFlags,
+) -> Result<u32, RenderError> {
+    let mem = unsafe { instance.get_physical_device_memory_properties(physical_device) };
+    for i in 0..mem.memory_type_count {
+        let supported = (type_bits & (1 << i)) != 0;
+        let has_flags = mem.memory_types[i as usize]
+            .property_flags
+            .contains(required);
+        if supported && has_flags {
+            return Ok(i);
+        }
+    }
+    Err(RenderError::UnsupportedMemoryType)
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_image_and_view(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    width: u32,
+    height: u32,
+    layers: u32,
+    levels: u32,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+    aspect: vk::ImageAspectFlags,
+) -> Result<(vk::Image, vk::DeviceMemory, vk::ImageView), RenderError> {
+    let info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(format)
+        .extent(vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        })
+        .mip_levels(levels)
+        .array_layers(layers)
+        .flags(if layers == 6 {
+            vk::ImageCreateFlags::CUBE_COMPATIBLE
+        } else {
+            vk::ImageCreateFlags::empty()
+        })
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(usage)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    let image = device.create_image(&info, None)?;
+    let req = device.get_image_memory_requirements(image);
+    let mem_type = find_memory_type(
+        instance,
+        physical_device,
+        req.memory_type_bits,
+        vk::MemoryPropertyFlags::DEVICE_LOCAL,
+    )?;
+    let memory = device.allocate_memory(
+        &vk::MemoryAllocateInfo::default()
+            .allocation_size(req.size)
+            .memory_type_index(mem_type),
+        None,
+    )?;
+    device.bind_image_memory(image, memory, 0)?;
+    let view = device.create_image_view(
+        &vk::ImageViewCreateInfo::default()
+            .image(image)
+            .view_type(if layers == 6 {
+                vk::ImageViewType::CUBE
+            } else {
+                vk::ImageViewType::TYPE_2D
+            })
+            .format(format)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: aspect,
+                base_mip_level: 0,
+                level_count: levels,
+                base_array_layer: 0,
+                layer_count: layers,
+            }),
+        None,
+    )?;
+    Ok((image, memory, view))
+}
+
+fn create_host_buffer(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    usage: vk::BufferUsageFlags,
+    data: &[u8],
+) -> Result<(vk::Buffer, vk::DeviceMemory), RenderError> {
+    let size = data.len().max(4) as vk::DeviceSize;
+    unsafe {
+        let buffer = device.create_buffer(
+            &vk::BufferCreateInfo::default()
+                .size(size)
+                .usage(usage)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE),
+            None,
+        )?;
+        let req = device.get_buffer_memory_requirements(buffer);
+        let find = |flags| find_memory_type(instance, physical_device, req.memory_type_bits, flags);
+        let coherent =
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        // the CPU reads what is copied here, which is slow without its cache
+        let mem_type = if usage == vk::BufferUsageFlags::TRANSFER_DST {
+            find(coherent | vk::MemoryPropertyFlags::HOST_CACHED).or_else(|_| find(coherent))?
+        } else {
+            find(coherent)?
+        };
+        let memory = device.allocate_memory(
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(req.size)
+                .memory_type_index(mem_type),
+            None,
+        )?;
+        device.bind_buffer_memory(buffer, memory, 0)?;
+        let ptr = device.map_memory(memory, 0, size, vk::MemoryMapFlags::empty())? as *mut u8;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        device.unmap_memory(memory);
+        Ok((buffer, memory))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiu_engine::effect::Effect;
+    use kiu_engine::filter::PictureFilter;
+    use kiu_engine::flare::{FlareSprite, LensFlare};
+    use kiu_engine::geometry::VertexColor;
+    use kiu_engine::geometry::{
+        AlphaMode, MaterialKey, MaterialResource, MeshGeometry, MeshGeometryDesc, SkinWeights,
+        TevState, TextureFormat, TextureResource, TextureUnitBinding, Topology,
+        IDENTITY_TEXTURE_MATRIX,
+    };
+    use kiu_engine::ground::GroundQuad;
+    use kiu_engine::identity::{
+        AssetKey, DrawSubmission, HistoryInvalidation, InstanceId, InstanceMeshKey, LifetimeProof,
+        MatchEvidence, MeshPart, MotionHistory, ObjectSlot, SceneGeneration, SceneTracker,
+        SubmissionResolution,
+    };
+    use kiu_engine::lighting::{
+        DrawEnvironment, Fog, Hemisphere, Input, Light, Lookup, NormalMap, Table,
+    };
+    use kiu_engine::material::{Combine, Mapping, Operation, Source, Stage};
+    use kiu_engine::overlay::{ScreenQuad, BOTTOM, SCREEN};
+    use kiu_engine::scene::{project_world_to_clip, SceneSnapshotBuilder};
+    use kiu_engine::sprite::{Facing, Sprite, Strip, StripPoint};
+    use kiu_engine::{Battle, CameraSample, Shot};
+    use std::sync::Arc;
+
+    const REQUIRE_GPU_ENV: &str = "KIU_RENDERER_REQUIRE_GPU";
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum TestInitOutcome {
+        SkipUnavailable(String),
+        Fail(String),
+    }
+
+    fn env_flag_enabled(value: Option<&str>) -> bool {
+        value.is_some_and(|raw| {
+            let trimmed = raw.trim();
+            !trimmed.is_empty()
+                && !trimmed.eq_ignore_ascii_case("0")
+                && !trimmed.eq_ignore_ascii_case("false")
+                && !trimmed.eq_ignore_ascii_case("no")
+        })
+    }
+
+    fn classify_test_init(err: &RenderError, require_gpu: bool) -> TestInitOutcome {
+        if err.is_device_unavailable() {
+            if require_gpu {
+                TestInitOutcome::Fail(format!(
+                    "Vulkan GPU required ({REQUIRE_GPU_ENV}), but initialization failed: {err}"
+                ))
+            } else {
+                TestInitOutcome::SkipUnavailable(err.to_string())
+            }
+        } else {
+            TestInitOutcome::Fail(format!("Vulkan renderer failure: {err}"))
+        }
+    }
+
+    /// Opens a headless Vulkan renderer for tests.
+    ///
+    /// Distinguishes an unavailable Vulkan loader/driver/device from a renderer
+    /// failure. Set `KIU_RENDERER_REQUIRE_GPU=1` for strict GPU runs that must
+    /// fail when Vulkan is unavailable.
+    pub(crate) fn open_test_renderer(width: u32, height: u32) -> Option<UnlitRenderer> {
+        let require_gpu = env_flag_enabled(std::env::var(REQUIRE_GPU_ENV).ok().as_deref());
+        match UnlitRenderer::new(width, height) {
+            Ok(renderer) => Some(renderer),
+            Err(err) => match classify_test_init(&err, require_gpu) {
+                TestInitOutcome::SkipUnavailable(reason) => {
+                    eprintln!("skipping Vulkan GPU test (device unavailable): {reason}");
+                    None
+                }
+                TestInitOutcome::Fail(message) => panic!("{message}"),
+            },
+        }
+    }
+
+    fn fnv1a_64(bytes: &[u8]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    #[test]
+    fn vulkan_test_startup_distinguishes_unavailable_device_from_renderer_failure() {
+        assert!(!env_flag_enabled(None));
+        assert!(!env_flag_enabled(Some("")));
+        assert!(!env_flag_enabled(Some("0")));
+        assert!(!env_flag_enabled(Some("false")));
+        assert!(!env_flag_enabled(Some("NO")));
+        assert!(env_flag_enabled(Some("1")));
+        assert!(env_flag_enabled(Some("true")));
+        assert!(env_flag_enabled(Some("strict")));
+
+        let unavailable_cases = [
+            RenderError::VulkanLoad("libvulkan.so.1 missing".into()),
+            RenderError::NoSuitableDevice,
+            RenderError::DeviceUnavailable {
+                stage: "vkCreateInstance",
+                code: vk::Result::ERROR_INCOMPATIBLE_DRIVER,
+            },
+            RenderError::DeviceUnavailable {
+                stage: "vkEnumeratePhysicalDevices",
+                code: vk::Result::ERROR_INITIALIZATION_FAILED,
+            },
+        ];
+        for err in &unavailable_cases {
+            assert!(err.is_device_unavailable(), "expected unavailable: {err}");
+            assert!(matches!(
+                classify_test_init(err, false),
+                TestInitOutcome::SkipUnavailable(_)
+            ));
+            assert!(matches!(
+                classify_test_init(err, true),
+                TestInitOutcome::Fail(_)
+            ));
+        }
+
+        let failure_cases = [
+            RenderError::InvalidDimensions,
+            RenderError::ShaderCompile("syntax error".into()),
+            RenderError::UnsupportedMemoryType,
+            RenderError::MissingEye(Eye::Left),
+            RenderError::InvalidBonePaletteRange,
+            RenderError::Vulkan(vk::Result::ERROR_DEVICE_LOST),
+            RenderError::Vulkan(vk::Result::ERROR_INITIALIZATION_FAILED),
+            RenderError::Vulkan(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY),
+        ];
+        for err in &failure_cases {
+            assert!(!err.is_device_unavailable(), "expected hard failure: {err}");
+            assert!(matches!(
+                classify_test_init(err, false),
+                TestInitOutcome::Fail(_)
+            ));
+            assert!(matches!(
+                classify_test_init(err, true),
+                TestInitOutcome::Fail(_)
+            ));
+        }
+    }
+
+    fn identity_3x4(tx: f32, ty: f32, tz: f32) -> [f32; 12] {
+        [1.0, 0.0, 0.0, tx, 0.0, 1.0, 0.0, ty, 0.0, 0.0, 1.0, tz]
+    }
+
+    fn make_triangle(
+        asset: u64,
+        part: u32,
+        space: CoordinateSpace,
+        verts: [[f32; 3]; 3],
+    ) -> MeshGeometry {
+        MeshGeometry::new(MeshGeometryDesc {
+            key: MeshKey {
+                asset: AssetKey(asset),
+                part: MeshPart(part),
+            },
+            version: ResourceVersion(0),
+            coordinate_space: space,
+            topology: Topology::Triangles,
+            positions: verts.to_vec(),
+            normals: None,
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn shader_compiles_to_valid_spirv() {
+        let vert =
+            shader::compile_glsl_to_spirv(shader::SCENE_VERTEX_GLSL, naga::ShaderStage::Vertex)
+                .unwrap();
+        let frag =
+            shader::compile_glsl_to_spirv(shader::SCENE_FRAGMENT_GLSL, naga::ShaderStage::Fragment)
+                .unwrap();
+        assert_eq!(vert[0], 0x0723_0203);
+        assert_eq!(frag[0], 0x0723_0203);
+    }
+
+    #[test]
+    fn compose_mvp_matches_engine_projection() {
+        let cam = InspectionCamera::new(
+            [1.0, 2.0, 10.0],
+            0.25,
+            -0.1,
+            std::f32::consts::FRAC_PI_3,
+            400.0 / 240.0,
+            0.1,
+            100.0,
+        )
+        .unwrap();
+        let view = cam.view_matrix_3x4();
+        let proj = cam.projection_matrix_4x4();
+        let model = identity_3x4(3.0, -1.0, -4.0);
+        let local = [0.5f32, 1.5, -2.0];
+        let world = [local[0] + 3.0, local[1] - 1.0, local[2] - 4.0];
+
+        let expected = project_world_to_clip(&view, &proj, world);
+        let mvp = shader::compose_mvp_col_major(&proj, &view, Some(&model));
+        let mut actual = [0.0f32; 4];
+        for r in 0..4 {
+            actual[r] =
+                mvp[r] * local[0] + mvp[4 + r] * local[1] + mvp[8 + r] * local[2] + mvp[12 + r];
+        }
+        for i in 0..4 {
+            assert!(
+                (actual[i] - expected[i]).abs() < 1e-5,
+                "component {i}: actual={} expected={}",
+                actual[i],
+                expected[i]
+            );
+        }
+    }
+
+    #[test]
+    fn headless_vulkan_renders_depth_ordered_triangles_inspection_camera_and_reclaims_reloads() {
+        let Some(mut renderer) = open_test_renderer(64, 64) else {
+            return;
+        };
+        eprintln!("running headless Vulkan test on {}", renderer.device_name());
+
+        let mut store = ResourceStore::new();
+        let gen1 = SceneGeneration(1);
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Air,
+        };
+        let cam = InspectionCamera::new(
+            [0.0, 0.0, 5.0],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_3,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap()
+        .as_camera_sample(shot, 0);
+
+        let near_key = MeshKey {
+            asset: AssetKey(1),
+            part: MeshPart(0),
+        };
+        let far_key = MeshKey {
+            asset: AssetKey(2),
+            part: MeshPart(0),
+        };
+        store.upsert_mesh(
+            gen1,
+            make_triangle(
+                1,
+                0,
+                CoordinateSpace::Local,
+                [[-0.8, -0.8, 0.0], [0.8, -0.8, 0.0], [0.0, 0.8, 0.0]],
+            ),
+            GpuFenceToken(0),
+        );
+        store.upsert_mesh(
+            gen1,
+            make_triangle(
+                2,
+                0,
+                CoordinateSpace::World,
+                [[-5.0, -5.0, -5.0], [5.0, -5.0, -5.0], [0.0, 5.0, -5.0]],
+            ),
+            GpuFenceToken(0),
+        );
+        store.upsert_material(
+            gen1,
+            MaterialResource::new(
+                MaterialKey(1),
+                ResourceVersion(0),
+                [1.0, 0.0, 0.0, 1.0],
+                None,
+                AlphaMode::Opaque,
+                CullMode::None,
+                true,
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+        store.upsert_material(
+            gen1,
+            MaterialResource::new(
+                MaterialKey(2),
+                ResourceVersion(0),
+                [0.0, 1.0, 0.0, 1.0],
+                None,
+                AlphaMode::Opaque,
+                CullMode::None,
+                true,
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+
+        let mut builder = SceneSnapshotBuilder::new(gen1, shot, 0);
+        builder.set_eye_camera(Eye::Left, cam).unwrap();
+        builder.set_eye_camera(Eye::Right, cam).unwrap();
+        for eye in [Eye::Left, Eye::Right] {
+            builder
+                .push_draw(
+                    eye,
+                    SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(1),
+                            mesh: near_key,
+                        },
+                        material: Some(MaterialKey(1)),
+                        pass_kind: RenderPassKind::Opaque,
+                        pass_index: 0,
+                        transform: identity_3x4(0.0, 0.0, -2.0),
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    },
+                    Some(&store),
+                )
+                .unwrap();
+            builder
+                .push_draw(
+                    eye,
+                    SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(2),
+                            mesh: far_key,
+                        },
+                        material: Some(MaterialKey(2)),
+                        pass_kind: RenderPassKind::Opaque,
+                        pass_index: 0,
+                        transform: identity_3x4(0.0, 0.0, 0.0),
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    },
+                    Some(&store),
+                )
+                .unwrap();
+        }
+        let snapshot = builder.build().unwrap();
+        let clear_blue = [0.0, 0.0, 1.0, 1.0];
+
+        let left = renderer
+            .render_eye(&mut store, &snapshot, Eye::Left, clear_blue, None)
+            .unwrap();
+        let right = renderer
+            .render_eye(&mut store, &snapshot, Eye::Right, clear_blue, None)
+            .unwrap();
+        assert_eq!(left.draws_submitted, 2);
+        assert_eq!(left.rgba8, right.rgba8);
+        assert_eq!(left.pixel(0, 0), [0, 0, 255, 255]);
+        assert_eq!(left.pixel(32, 32), [255, 0, 0, 255]);
+        assert_eq!(left.pixel(40, 32), [0, 255, 0, 255]);
+
+        let panned = InspectionCamera::new(
+            [4.0, 0.0, 5.0],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_3,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap();
+        let inspected = renderer
+            .render_eye(&mut store, &snapshot, Eye::Left, clear_blue, Some(&panned))
+            .unwrap();
+        assert_eq!(inspected.pixel(32, 32), [0, 0, 255, 255]);
+
+        let gen2 = SceneGeneration(2);
+        let shot2 = Shot {
+            generation: 2,
+            battle: Battle::Land,
+        };
+        let retire_fence = renderer.last_fence();
+        store.retire_generation(gen1, retire_fence);
+        let gen2_key = MeshKey {
+            asset: AssetKey(3),
+            part: MeshPart(0),
+        };
+        store.upsert_mesh(
+            gen2,
+            make_triangle(
+                3,
+                0,
+                CoordinateSpace::World,
+                [[-1.0, -1.0, -2.0], [1.0, -1.0, -2.0], [0.0, 1.0, -2.0]],
+            ),
+            GpuFenceToken(0),
+        );
+        let mut b2 = SceneSnapshotBuilder::new(gen2, shot2, 0);
+        b2.set_eye_camera(
+            Eye::Left,
+            InspectionCamera::new(
+                [0.0, 0.0, 5.0],
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_PI_3,
+                1.0,
+                0.1,
+                100.0,
+            )
+            .unwrap()
+            .as_camera_sample(shot2, 0),
+        )
+        .unwrap();
+        b2.push_draw(
+            Eye::Left,
+            SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(3),
+                    mesh: gen2_key,
+                },
+                material: None,
+                pass_kind: RenderPassKind::Opaque,
+                pass_index: 0,
+                transform: identity_3x4(0.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: None,
+                previous_skin_palette: None,
+                environment: None,
+            },
+            Some(&store),
+        )
+        .unwrap();
+        let snap2 = b2.build().unwrap();
+        let frame2 = renderer
+            .render_eye(&mut store, &snap2, Eye::Left, clear_blue, None)
+            .unwrap();
+        assert_eq!(frame2.uploaded_meshes, 1);
+
+        let f2 = renderer.last_fence();
+        store.retire_generation(gen2, f2);
+        let destroyed = renderer.reclaim_retired(&mut store);
+        assert_eq!(destroyed, 1);
+        assert_eq!(renderer.uploaded_mesh_count(), 0);
+        assert_eq!(store.pending_retirement_count(), 0);
+    }
+
+    #[test]
+    fn headless_vulkan_renders_smooth_skinning_textures_and_depth_only_pass() {
+        let Some(mut renderer) = open_test_renderer(64, 64) else {
+            return;
+        };
+
+        let mut store = ResourceStore::new();
+        let gen = SceneGeneration(1);
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let cam = InspectionCamera::new(
+            [0.0, 0.0, 5.0],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_3,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap()
+        .as_camera_sample(shot, 0);
+
+        let skin_key = MeshKey {
+            asset: AssetKey(10),
+            part: MeshPart(0),
+        };
+        let skin_mesh = MeshGeometry::new(MeshGeometryDesc {
+            key: skin_key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::Local,
+            topology: Topology::Triangles,
+            positions: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: None,
+            uv0: Some(vec![[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]]),
+            colors: None,
+            skin_weights: Some(vec![
+                SkinWeights {
+                    joints: [0, 1, 0, 0],
+                    weights: [0.5, 0.5, 0.0, 0.0],
+                };
+                3
+            ]),
+            indices: vec![0, 1, 2],
+        })
+        .unwrap();
+        store.upsert_mesh(gen, skin_mesh, GpuFenceToken(0));
+
+        let tex_key = TextureKey(55);
+        store.upsert_texture(
+            gen,
+            TextureResource::new(
+                tex_key,
+                ResourceVersion(0),
+                2,
+                2,
+                TextureFormat::Rgba8Unorm,
+                vec![vec![
+                    255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255,
+                ]],
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+        let tex_mat = MaterialKey(10);
+        store.upsert_material(
+            gen,
+            MaterialResource::new(
+                tex_mat,
+                ResourceVersion(0),
+                [1.0, 1.0, 1.0, 1.0],
+                Some(tex_key),
+                AlphaMode::Mask { cutoff: 0.5 },
+                CullMode::None,
+                true,
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+
+        let mut b = SceneSnapshotBuilder::new(gen, shot, 0);
+        b.set_eye_camera(Eye::Left, cam).unwrap();
+        let range = b
+            .push_bone_palette(&[identity_3x4(-2.0, 0.0, 0.0), identity_3x4(2.0, 0.0, 0.0)])
+            .unwrap();
+        b.push_draw(
+            Eye::Left,
+            SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(1),
+                    mesh: skin_key,
+                },
+                material: Some(tex_mat),
+                pass_kind: RenderPassKind::Opaque,
+                pass_index: 0,
+                transform: identity_3x4(999.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: Some(range),
+                previous_skin_palette: None,
+                environment: None,
+            },
+            Some(&store),
+        )
+        .unwrap();
+        let snap = b.build().unwrap();
+        let frame = renderer
+            .render_eye(&mut store, &snap, Eye::Left, [0.0, 0.0, 0.0, 1.0], None)
+            .unwrap();
+        assert_eq!(frame.pixel(32, 32), [255, 0, 255, 255]);
+        assert_eq!(frame.uploaded_textures, 1);
+
+        let near_key = MeshKey {
+            asset: AssetKey(11),
+            part: MeshPart(0),
+        };
+        let far_key = MeshKey {
+            asset: AssetKey(12),
+            part: MeshPart(0),
+        };
+        store.upsert_mesh(
+            gen,
+            make_triangle(
+                11,
+                0,
+                CoordinateSpace::World,
+                [[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [0.0, 1.0, -1.0]],
+            ),
+            GpuFenceToken(0),
+        );
+        store.upsert_mesh(
+            gen,
+            make_triangle(
+                12,
+                0,
+                CoordinateSpace::World,
+                [[-4.0, -4.0, -4.0], [4.0, -4.0, -4.0], [0.0, 4.0, -4.0]],
+            ),
+            GpuFenceToken(0),
+        );
+        let mut b2 = SceneSnapshotBuilder::new(gen, shot, 1);
+        let mut cam1 = cam;
+        cam1.tick = 1;
+        b2.set_eye_camera(Eye::Left, cam1).unwrap();
+        b2.push_draw(
+            Eye::Left,
+            SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(2),
+                    mesh: near_key,
+                },
+                material: None,
+                pass_kind: RenderPassKind::DepthOnly,
+                pass_index: 0,
+                transform: identity_3x4(0.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: None,
+                previous_skin_palette: None,
+                environment: None,
+            },
+            Some(&store),
+        )
+        .unwrap();
+        b2.push_draw(
+            Eye::Left,
+            SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(3),
+                    mesh: far_key,
+                },
+                material: None,
+                pass_kind: RenderPassKind::Opaque,
+                pass_index: 1,
+                transform: identity_3x4(0.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: None,
+                previous_skin_palette: None,
+                environment: None,
+            },
+            Some(&store),
+        )
+        .unwrap();
+        let snap2 = b2.build().unwrap();
+        let frame2 = renderer
+            .render_eye(&mut store, &snap2, Eye::Left, [0.0, 0.0, 1.0, 1.0], None)
+            .unwrap();
+        assert_eq!(frame2.pixel(32, 32), [0, 0, 255, 255]);
+        assert_eq!(frame2.pixel(40, 32), [255, 255, 255, 255]);
+
+        // The game draws characters depth-only, then again in color at the same depth.
+        let mut b3 = SceneSnapshotBuilder::new(gen, shot, 2);
+        let mut cam2 = cam;
+        cam2.tick = 2;
+        b3.set_eye_camera(Eye::Left, cam2).unwrap();
+        for pass_kind in [RenderPassKind::DepthOnly, RenderPassKind::Opaque] {
+            let mut draw = snap2.eye_view(Eye::Left).unwrap().draws[0];
+            draw.pass_kind = pass_kind;
+            b3.push_draw(Eye::Left, draw, Some(&store)).unwrap();
+        }
+        let snap3 = b3.build().unwrap();
+        let frame3 = renderer
+            .render_eye(&mut store, &snap3, Eye::Left, [0.0, 0.0, 1.0, 1.0], None)
+            .unwrap();
+        assert_eq!(frame3.pixel(32, 32), [255, 255, 255, 255]);
+
+        let fence = renderer.last_fence();
+        store.retire_generation(gen, fence);
+        let destroyed = renderer.reclaim_retired(&mut store);
+        assert_eq!(destroyed, 4);
+        assert_eq!(renderer.uploaded_mesh_count(), 0);
+        assert_eq!(renderer.uploaded_texture_count(), 0);
+        assert_eq!(store.pending_retirement_count(), 0);
+    }
+
+    #[test]
+    fn headless_vulkan_supports_additive_blend_less_equal_depth_and_tev_combiners() {
+        let Some(mut renderer) = open_test_renderer(64, 64) else {
+            return;
+        };
+
+        let mut store = ResourceStore::new();
+        let gen = SceneGeneration(1);
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Air,
+        };
+        let cam = InspectionCamera::new(
+            [0.0, 0.0, 5.0],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_3,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap()
+        .as_camera_sample(shot, 0);
+
+        let quad_key = MeshKey {
+            asset: AssetKey(20),
+            part: MeshPart(0),
+        };
+        store.upsert_mesh(
+            gen,
+            make_triangle(
+                20,
+                0,
+                CoordinateSpace::World,
+                [[-3.0, -3.0, -2.0], [3.0, -3.0, -2.0], [0.0, 3.0, -2.0]],
+            ),
+            GpuFenceToken(0),
+        );
+
+        let red = MaterialKey(20);
+        store.upsert_material(
+            gen,
+            MaterialResource::new(
+                red,
+                ResourceVersion(0),
+                [1.0, 0.0, 0.0, 1.0],
+                None,
+                AlphaMode::Opaque,
+                CullMode::None,
+                true,
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+
+        // Second draw is coplanar (uses LessEqual), additive, and uses TEV Constant green.
+        let green_tev = MaterialKey(21);
+        let mut mat = MaterialResource::new(
+            green_tev,
+            ResourceVersion(0),
+            [0.0, 0.0, 0.0, 1.0],
+            None,
+            AlphaMode::Blend,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.blend = BlendState::ADDITIVE;
+        mat.depth_test = Some(CompareOp::LessEqual);
+        mat.depth_write = false;
+        let pass_prev = Stage {
+            color: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0, 0, 0, 255],
+            to_buffer: [false, false],
+        };
+        let mut stages = [pass_prev; 6];
+        stages[0] = Stage {
+            color: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Constant; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Constant; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0, 255, 0, 255],
+            to_buffer: [false, false],
+        };
+        mat.tev = Some(TevState {
+            stages,
+            buffer_color: [0, 0, 0, 255],
+        });
+        store.upsert_material(gen, mat, GpuFenceToken(0));
+
+        let mut b = SceneSnapshotBuilder::new(gen, shot, 0);
+        b.set_eye_camera(Eye::Left, cam).unwrap();
+        for (inst, mat_key, pass_kind) in [
+            (1, red, RenderPassKind::Opaque),
+            (2, green_tev, RenderPassKind::Translucent),
+        ] {
+            b.push_draw(
+                Eye::Left,
+                SceneInstanceDraw {
+                    key: InstanceMeshKey {
+                        instance: InstanceId(inst),
+                        mesh: quad_key,
+                    },
+                    material: Some(mat_key),
+                    pass_kind,
+                    pass_index: 0,
+                    transform: identity_3x4(0.0, 0.0, 0.0),
+                    motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                    world_bounds: None,
+                    skin_palette: None,
+                    previous_skin_palette: None,
+                    environment: None,
+                },
+                Some(&store),
+            )
+            .unwrap();
+        }
+        let snap = b.build().unwrap();
+        let frame = renderer
+            .render_eye(&mut store, &snap, Eye::Left, [0.0, 0.0, 0.0, 1.0], None)
+            .unwrap();
+        // Red (opaque) + Green (TEV constant + LessEqual + additive) = Yellow!
+        assert_eq!(frame.pixel(32, 32), [255, 255, 0, 255]);
+    }
+
+    #[test]
+    fn material_uses_tev_ignores_unused_operation_slots() {
+        let pass_with_unused_light = Stage {
+            color: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous, Source::LightPrimary, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous, Source::LightSecondary, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0, 0, 0, 255],
+            to_buffer: [false, false],
+        };
+        let mut stages = [pass_with_unused_light; 6];
+        stages[0] = Stage {
+            color: Combine {
+                operation: Operation::Interpolate,
+                sources: [Source::Constant, Source::Primary, Source::Texture0],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Modulate,
+                sources: [Source::Constant, Source::Texture0, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [8, 172, 3, 255],
+            to_buffer: [false, false],
+        };
+        let mut mat = MaterialResource::new(
+            MaterialKey(30),
+            ResourceVersion(0),
+            [1.0; 4],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.tev = Some(TevState {
+            stages,
+            buffer_color: [0, 0, 0, 255],
+        });
+        assert!(shader::material_uses_tev(&mat));
+
+        // Active LightPrimary in color slot 1 disables TEV fallback.
+        let mut lit_primary = mat.clone();
+        lit_primary.tev.as_mut().unwrap().stages[1].color = Combine {
+            operation: Operation::Modulate,
+            sources: [Source::Previous, Source::LightPrimary, Source::Constant],
+            operands: [0; 3],
+            scale: 1,
+        };
+        assert!(!shader::material_uses_tev(&lit_primary));
+
+        // Active LightSecondary in color slot 1 disables TEV fallback.
+        let mut lit_secondary = mat.clone();
+        lit_secondary.tev.as_mut().unwrap().stages[1].color = Combine {
+            operation: Operation::Modulate,
+            sources: [Source::Previous, Source::LightSecondary, Source::Constant],
+            operands: [0; 3],
+            scale: 1,
+        };
+        assert!(!shader::material_uses_tev(&lit_secondary));
+
+        // Dot3Rgba ignores the alpha combiner, so LightPrimary in alpha.sources[0] is unread.
+        let mut dot3_rgba = mat;
+        dot3_rgba.tev.as_mut().unwrap().stages[1] = Stage {
+            color: Combine {
+                operation: Operation::Dot3Rgba,
+                sources: [Source::Previous, Source::Texture0, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::LightPrimary, Source::Constant, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0, 0, 0, 255],
+            to_buffer: [false, false],
+        };
+        assert!(shader::material_uses_tev(&dot3_rgba));
+    }
+
+    #[test]
+    fn tev_active_unlit_renders_constant_tint() {
+        let Some(mut renderer) = open_test_renderer(64, 64) else {
+            return;
+        };
+
+        let mut store = ResourceStore::new();
+        let gen = SceneGeneration(1);
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let cam = InspectionCamera::new(
+            [0.0, 0.0, 5.0],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_3,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap()
+        .as_camera_sample(shot, 0);
+
+        let quad_key = MeshKey {
+            asset: AssetKey(31),
+            part: MeshPart(0),
+        };
+        let quad = MeshGeometry::new(MeshGeometryDesc {
+            key: quad_key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![
+                [-3.0, -3.0, -2.0],
+                [3.0, -3.0, -2.0],
+                [3.0, 3.0, -2.0],
+                [-3.0, 3.0, -2.0],
+            ],
+            normals: None,
+            uv0: Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2, 0, 2, 3],
+        })
+        .unwrap();
+        store.upsert_mesh(gen, quad, GpuFenceToken(0));
+
+        let tex_key = TextureKey(31);
+        store.upsert_texture(
+            gen,
+            TextureResource::new(
+                tex_key,
+                ResourceVersion(0),
+                1,
+                1,
+                TextureFormat::Rgba8Unorm,
+                vec![vec![255, 255, 255, 255]],
+            )
+            .unwrap(),
+            GpuFenceToken(0),
+        );
+
+        let pass_with_unused_light = Stage {
+            color: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous, Source::LightPrimary, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous, Source::LightPrimary, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0, 0, 0, 255],
+            to_buffer: [false, false],
+        };
+        let mut stages = [pass_with_unused_light; 6];
+        stages[0] = Stage {
+            color: Combine {
+                operation: Operation::Interpolate,
+                sources: [Source::Constant, Source::Primary, Source::Texture0],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Modulate,
+                sources: [Source::Constant, Source::Texture0, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [8, 172, 3, 255],
+            to_buffer: [false, false],
+        };
+
+        let mat_key = MaterialKey(31);
+        let mut mat = MaterialResource::new(
+            mat_key,
+            ResourceVersion(0),
+            [1.0, 1.0, 1.0, 1.0],
+            Some(tex_key),
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.texture_units[0] = Some(TextureUnitBinding {
+            texture: Some(tex_key),
+            texture_matrix: IDENTITY_TEXTURE_MATRIX,
+            wrap: [WrapMode::Clamp; 2],
+            uv_channel: 0,
+            mapping: Mapping::Uv,
+            filter: TextureFilter::default(),
+        });
+        mat.tev = Some(TevState {
+            stages,
+            buffer_color: [0, 0, 0, 255],
+        });
+        assert!(shader::material_uses_tev(&mat));
+        store.upsert_material(gen, mat, GpuFenceToken(0));
+
+        let mut b = SceneSnapshotBuilder::new(gen, shot, 0);
+        b.set_eye_camera(Eye::Left, cam).unwrap();
+        b.push_draw(
+            Eye::Left,
+            SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(1),
+                    mesh: quad_key,
+                },
+                material: Some(mat_key),
+                pass_kind: RenderPassKind::Opaque,
+                pass_index: 0,
+                transform: identity_3x4(0.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: None,
+                previous_skin_palette: None,
+                environment: None,
+            },
+            Some(&store),
+        )
+        .unwrap();
+        let snap = b.build().unwrap();
+        let frame = renderer
+            .render_eye(&mut store, &snap, Eye::Left, [0.0, 0.0, 0.0, 1.0], None)
+            .unwrap();
+        let px = frame.pixel(32, 32);
+        let expected = [8u8, 172, 3, 255];
+        for c in 0..4 {
+            assert!(
+                px[c].abs_diff(expected[c]) <= 2,
+                "channel {c}: got {px:?}, expected {expected:?}"
+            );
+        }
+        assert!(renderer.descriptor_set_count() > 0);
+
+        let fence = renderer.last_fence();
+        store.retire_generation(gen, fence);
+        let destroyed = renderer.reclaim_retired(&mut store);
+        assert_eq!(destroyed, 2);
+        assert_eq!(renderer.uploaded_mesh_count(), 0);
+        assert_eq!(renderer.uploaded_texture_count(), 0);
+        assert_eq!(renderer.descriptor_set_count(), 0);
+        assert_eq!(store.pending_retirement_count(), 0);
+    }
+
+    /// Draws one triangle over red with `edit` applied to an additive material, and gives the
+    /// middle pixel and how many draws were left out. Its texture is green on the left half and
+    /// blue on the right, read at `u`.
+    fn over_red(u: f32, edit: impl FnOnce(&mut MaterialResource)) -> Option<([u8; 4], usize)> {
+        let scene = Lit {
+            u,
+            ..Lit::default()
+        };
+        scene.draw(edit)
+    }
+
+    /// What is around the material of [`Lit::draw`]'s triangle, which the camera at z 5 looks at
+    /// along -z.
+    struct Lit {
+        u: f32,
+        /// how far u reaches to each side of that at the triangle's corners
+        spread: f32,
+        normal: Option<[f32; 3]>,
+        tangent: Option<[f32; 3]>,
+        color: Option<[f32; 4]>,
+        environment: DrawEnvironment,
+        texture: TextureResource,
+    }
+
+    impl Default for Lit {
+        fn default() -> Lit {
+            Lit {
+                u: 0.25,
+                spread: 0.0,
+                normal: None,
+                tangent: None,
+                color: None,
+                environment: DrawEnvironment::default(),
+                texture: picture(2, 1, vec![0, 255, 0, 255, 0, 0, 255, 255]),
+            }
+        }
+    }
+
+    fn picture(width: u32, height: u32, pixels: Vec<u8>) -> TextureResource {
+        let (key, version) = (TextureKey(1), ResourceVersion(0));
+        let format = TextureFormat::Rgba8Unorm;
+        TextureResource::new(key, version, width, height, format, vec![pixels]).unwrap()
+    }
+
+    impl Lit {
+        fn draw(self, edit: impl FnOnce(&mut MaterialResource)) -> Option<([u8; 4], usize)> {
+            let mut renderer = open_test_renderer(64, 64)?;
+            let mut store = ResourceStore::new();
+            let gen = SceneGeneration(1);
+            let shot = Shot {
+                generation: 1,
+                battle: Battle::Air,
+            };
+            let points = [[-3.0, -3.0, -2.0], [3.0, -3.0, -2.0], [0.0, 3.0, -2.0]];
+            let key = MeshKey {
+                asset: AssetKey(20),
+                part: MeshPart(0),
+            };
+            let version = ResourceVersion(0);
+            let mesh = MeshGeometry::new(MeshGeometryDesc {
+                key,
+                version,
+                coordinate_space: CoordinateSpace::World,
+                topology: Topology::Triangles,
+                positions: points.to_vec(),
+                normals: self.normal.map(|normal| vec![normal; 3]),
+                uv0: None,
+                colors: self.color.map(|color| vec![color; 3]),
+                skin_weights: None,
+                indices: vec![0, 1, 2],
+            });
+            let mesh = mesh.unwrap().with_uv_sets([
+                Some(
+                    [-1.0, 1.0, 0.0]
+                        .map(|side| [self.u + side * self.spread, 0.5])
+                        .to_vec(),
+                ),
+                None,
+                None,
+            ]);
+            let mesh = mesh
+                .unwrap()
+                .with_tangents(self.tangent.map(|tangent| vec![tangent; 3]));
+            store.upsert_mesh(gen, mesh.unwrap(), GpuFenceToken(0));
+            store.upsert_texture(gen, self.texture, GpuFenceToken(0));
+            let mut material = MaterialResource::new(
+                MaterialKey(1),
+                version,
+                [1.0; 4],
+                Some(TextureKey(1)),
+                AlphaMode::Blend,
+                CullMode::None,
+                true,
+            )
+            .unwrap();
+            material.blend = BlendState::ADDITIVE;
+            material.texture_units[0] = Some(TextureUnitBinding {
+                texture: Some(TextureKey(1)),
+                texture_matrix: IDENTITY_TEXTURE_MATRIX,
+                wrap: [WrapMode::Repeat; 2],
+                uv_channel: 0,
+                mapping: Mapping::Uv,
+                filter: TextureFilter::default(),
+            });
+            // the first stage takes the texture, the others pass it on
+            let take = |source| Combine {
+                operation: Operation::Replace,
+                sources: [source, Source::Constant, Source::Constant],
+                operands: [0; 3],
+                scale: 1,
+            };
+            let stage = |source| Stage {
+                color: take(source),
+                alpha: take(source),
+                constant: [0; 4],
+                to_buffer: [false; 2],
+            };
+            let mut stages = [stage(Source::Previous); 6];
+            stages[0] = stage(Source::Texture0);
+            material.tev = Some(TevState {
+                stages,
+                buffer_color: [0; 4],
+            });
+            edit(&mut material);
+            store.upsert_material(gen, material, GpuFenceToken(0));
+
+            let camera = InspectionCamera::new([0.0, 0.0, 5.0], 0.0, 0.0, 1.0, 1.0, 0.1, 100.0);
+            let camera = camera.unwrap().as_camera_sample(shot, 0);
+            let mut builder = SceneSnapshotBuilder::new(gen, shot, 0);
+            builder.set_eye_camera(Eye::Left, camera).unwrap();
+            let environment = builder.push_environment(self.environment).unwrap();
+            let draw = SceneInstanceDraw {
+                key: InstanceMeshKey {
+                    instance: InstanceId(1),
+                    mesh: key,
+                },
+                material: Some(MaterialKey(1)),
+                pass_kind: RenderPassKind::Translucent,
+                pass_index: 0,
+                transform: identity_3x4(0.0, 0.0, 0.0),
+                motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                world_bounds: None,
+                skin_palette: None,
+                previous_skin_palette: None,
+                environment: Some(environment),
+            };
+            builder.push_draw(Eye::Left, draw, Some(&store)).unwrap();
+            let snapshot = builder.build().unwrap();
+            let red = [1.0, 0.0, 0.0, 1.0];
+            let frame = renderer.render_eye(&mut store, &snapshot, Eye::Left, red, None);
+            let frame = frame.unwrap();
+            Some((frame.pixel(32, 32), frame.draws_skipped))
+        }
+    }
+
+    /// Draws on an 8 by 8 picture whose upper left corner is at (-1, -1).
+    struct Canvas {
+        renderer: UnlitRenderer,
+        store: ResourceStore,
+        paint: MaterialKey,
+    }
+
+    /// A square straight in front of the camera.
+    fn square(center: [f32; 2], size: f32, color: [f32; 3]) -> GroundQuad {
+        GroundQuad {
+            center: [center[0], center[1], 0.5],
+            normal: [0.0, 0.0, 1.0],
+            axis: [0.0, 1.0, 0.0],
+            size,
+            color: [color[0], color[1], color[2], 1.0],
+        }
+    }
+
+    const RED: [f32; 3] = [1.0, 0.0, 0.0];
+    const UPRIGHT: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+
+    impl Canvas {
+        fn new() -> Option<Canvas> {
+            let renderer = open_test_renderer(8, 8)?;
+            let paint = MaterialKey(9);
+            let mut paint_material = MaterialResource::new(
+                paint,
+                ResourceVersion(0),
+                [1.0; 4],
+                None,
+                AlphaMode::Opaque,
+                CullMode::None,
+                true,
+            )
+            .unwrap();
+            paint_material.depth_test = None;
+            let mut store = ResourceStore::new();
+            store.upsert_material(SceneGeneration(1), paint_material, GpuFenceToken(0));
+            Some(Canvas {
+                renderer,
+                store,
+                paint,
+            })
+        }
+
+        /// A black picture with what `fill` puts in it.
+        fn draw(
+            &mut self,
+            fill: impl FnOnce(&mut SceneSnapshotBuilder, &ResourceStore),
+        ) -> RenderedFrame {
+            self.draw_from(None, fill)
+        }
+
+        fn draw_from(
+            &mut self,
+            inspection: Option<InspectionCamera>,
+            fill: impl FnOnce(&mut SceneSnapshotBuilder, &ResourceStore),
+        ) -> RenderedFrame {
+            let shot = Shot {
+                generation: 1,
+                battle: Battle::Land,
+            };
+            let camera = CameraSample {
+                shot,
+                tick: 0,
+                view: identity_3x4(0.0, 0.0, 0.0),
+                projection: IDENTITY,
+            };
+            let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+            builder.set_eye_camera(Eye::Left, camera).unwrap();
+            fill(&mut builder, &self.store);
+            let snapshot = builder.build().unwrap();
+            let black = [0.0, 0.0, 0.0, 1.0];
+            let store = &mut self.store;
+            let frame =
+                self.renderer
+                    .render_eye(store, &snapshot, Eye::Left, black, inspection.as_ref());
+            frame.unwrap()
+        }
+
+        /// The picture with a red upper left quarter, after the passes.
+        fn filter(&mut self, sizes: &[[u32; 2]], passes: Vec<FilterPass>) -> RenderedFrame {
+            let paint = self.paint;
+            let filter = PictureFilter::new(sizes.to_vec(), passes).unwrap();
+            self.draw(|builder, _| {
+                let quarter = square([-0.5, -0.5], 0.5, RED);
+                let eye = Eye::Left;
+                builder
+                    .push_effect(eye, paint, None, Effect::Ground(vec![quarter]))
+                    .unwrap();
+                builder.set_filter(eye, filter).unwrap();
+            })
+        }
+    }
+
+    /// Replaces the target's color with what the first unit reads, changed by `edit`.
+    fn pass(target: Image, source: Image, edit: impl Fn(&mut MaterialResource)) -> FilterPass {
+        let material = kiu_engine::material::Material::decode(|register| match register {
+            0x080 => 1,
+            0x082 => 8 << 16 | 8,
+            0x0C0 => 0x0003_0003,
+            0x0C8 | 0x0D0 | 0x0D8 | 0x0F0 | 0x0F8 => 0x000F_000F,
+            0x100 => 0x100,
+            0x101 => 0x0101 << 16,
+            0x107 => 0xF00,
+            _ => 0,
+        });
+        let mut material = material.unwrap().filter().unwrap();
+        edit(&mut material);
+        FilterPass {
+            target,
+            sources: [Some(source), None, None],
+            corners: UPRIGHT.map(|corner| [corner, [0.0; 2], [0.0; 2]]),
+            material,
+        }
+    }
+
+    /// The colors in the middle of the quarters: upper left, upper right, lower left, lower right.
+    fn quarters(frame: &RenderedFrame) -> [[u8; 3]; 4] {
+        [[1, 1], [6, 1], [1, 6], [6, 6]].map(|[x, y]| {
+            let [r, g, b, _] = frame.pixel(x, y);
+            [r, g, b]
+        })
+    }
+
+    const BLACK_PIXEL: [u8; 3] = [0, 0, 0];
+    const RED_PIXEL: [u8; 3] = [255, 0, 0];
+    const BLUE_PIXEL: [u8; 3] = [0, 0, 255];
+
+    #[test]
+    fn a_shadow_is_drawn_at_its_place_among_the_draws() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let paint = canvas.paint;
+        let key = MeshKey {
+            asset: AssetKey(30),
+            part: MeshPart(0),
+        };
+        let corners = [[-1.0, -1.0, 0.5], [3.0, -1.0, 0.5], [-1.0, 3.0, 0.5]];
+        let mesh = make_triangle(30, 0, CoordinateSpace::World, corners);
+        let generation = SceneGeneration(1);
+        let mut blue = canvas.store.material(paint).unwrap().clone();
+        blue.key = MaterialKey(8);
+        blue.base_color = [0.0, 0.0, 1.0, 1.0];
+        canvas
+            .store
+            .upsert_material(generation, blue, GpuFenceToken(0));
+        canvas.store.upsert_mesh(generation, mesh, GpuFenceToken(0));
+        let cover = SceneInstanceDraw {
+            key: InstanceMeshKey {
+                instance: InstanceId(1),
+                mesh: key,
+            },
+            material: Some(MaterialKey(8)),
+            pass_kind: RenderPassKind::Opaque,
+            pass_index: 0,
+            transform: identity_3x4(0.0, 0.0, 0.0),
+            motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+            world_bounds: None,
+            skin_palette: None,
+            previous_skin_palette: None,
+            environment: None,
+        };
+        let frame = canvas.draw(|builder, store| {
+            let eye = Eye::Left;
+            let left = Effect::Ground(vec![square([-0.5, -0.5], 0.5, RED)]);
+            builder.push_effect(eye, paint, None, left).unwrap();
+            builder.push_draw(eye, cover, Some(store)).unwrap();
+            // two in one batch
+            let both = vec![
+                square([0.5, -0.5], 0.5, RED),
+                square([-0.5, 0.5], 0.5, [0.0, 1.0, 0.0]),
+            ];
+            builder
+                .push_effect(eye, paint, None, Effect::Ground(both))
+                .unwrap();
+            // without a material there is nothing to draw it with
+            let lost = vec![square([0.0, 0.0], 1.0, [1.0; 3])];
+            builder
+                .push_effect(eye, MaterialKey(77), None, Effect::Ground(lost))
+                .unwrap();
+        });
+        let want = [BLUE_PIXEL, RED_PIXEL, [0, 255, 0], BLUE_PIXEL];
+        assert_eq!(quarters(&frame), want);
+        assert_eq!((frame.draws_submitted, frame.draws_skipped), (3, 1));
+    }
+
+    #[test]
+    fn sprites_face_the_camera_they_are_drawn_with() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let paint = canvas.paint;
+        let sprite = |facing| Sprite {
+            center: [0.0; 3],
+            facing,
+            turn: 0.0,
+            corners: [[-1.0, -1.0], [1.0, 1.0]],
+            uvs: UPRIGHT,
+            color: [1.0, 0.0, 0.0, 1.0],
+        };
+        let flat = Facing::Plane([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        for (facing, seen) in [(Facing::Camera, true), (flat, false)] {
+            let effect = Effect::Sprites(vec![sprite(facing)]);
+            canvas.draw(|builder, _| {
+                builder
+                    .push_effect(Eye::Left, paint, None, effect.clone())
+                    .unwrap();
+            });
+            // from the side
+            let quarter = -std::f32::consts::FRAC_PI_2;
+            let side = InspectionCamera::new([5.0, 0.0, 0.0], quarter, 0.0, 0.5, 1.0, 0.1, 100.0);
+            let frame = canvas.draw_from(Some(side.unwrap()), |builder, _| {
+                builder.push_effect(Eye::Left, paint, None, effect).unwrap();
+            });
+            let want = if seen { RED_PIXEL } else { BLACK_PIXEL };
+            assert_eq!(quarters(&frame)[0], want, "{facing:?}");
+        }
+    }
+
+    #[test]
+    fn a_strips_corners_have_their_own_colors() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let paint = canvas.paint;
+        let point = |y: f32, color: [f32; 3]| StripPoint {
+            sides: [[-1.0, y, 0.5], [1.0, y, 0.5]],
+            uvs: [[0.0; 2]; 2],
+            color: [color[0], color[1], color[2], 1.0],
+        };
+        let strip = Strip {
+            points: vec![
+                point(-1.0, RED),
+                point(0.0, RED),
+                point(1.0, [0.0, 0.0, 1.0]),
+            ],
+            fade: [-3.0, -2.0],
+        };
+        let frame = canvas.draw(|builder, _| {
+            let effect = Effect::Strips(vec![strip]);
+            builder.push_effect(Eye::Left, paint, None, effect).unwrap();
+        });
+        assert_eq!(frame.pixel(1, 1), [255, 0, 0, 255]);
+        assert_eq!(frame.pixel(6, 3), [255, 0, 0, 255]);
+        let [red, _, blue, _] = frame.pixel(3, 7);
+        assert!(red < 60 && blue > 195, "{red} {blue}");
+    }
+
+    #[test]
+    fn a_flare_is_added_after_the_filter() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        // left half red, right half blue
+        let texture = picture(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        let (generation, fence) = (SceneGeneration(1), GpuFenceToken(0));
+        canvas.store.upsert_texture(generation, texture, fence);
+        // left and right change places, but not the flare's
+        let mut turn = pass(Image::Picture, Image::Picture, |_| {});
+        for corner in &mut turn.corners {
+            corner[0][0] = 1.0 - corner[0][0];
+        }
+        let added = pass(Image::Picture, Image::Picture, |m| {
+            m.blend = BlendState::ADDITIVE;
+            m.texture_units[0].as_mut().unwrap().filter.linear_magnify = false;
+        });
+        let sprite = |along, u: f32| FlareSprite {
+            along,
+            size: 0.5,
+            uvs: [[u, 0.0], [u, 0.0], [u, 1.0], [u, 1.0]],
+        };
+        let flare = LensFlare {
+            toward: [0.5, 0.5, -1.0],
+            sprites: vec![sprite(1.0, 0.25), sprite(-1.0, 0.75)],
+            texture: TextureKey(1),
+            material: added.material,
+        };
+        let front = InspectionCamera::new(
+            [0.0; 3],
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            0.1,
+            9.0,
+        );
+        let front = front.unwrap();
+        let behind = InspectionCamera {
+            yaw: std::f32::consts::PI,
+            ..front
+        };
+        for (camera, want) in [
+            // the sun is up and to the right
+            (front, [BLACK_PIXEL, RED_PIXEL, BLUE_PIXEL, BLACK_PIXEL]),
+            (behind, [BLACK_PIXEL; 4]),
+        ] {
+            let filter = PictureFilter::new(vec![], vec![turn.clone()]).unwrap();
+            let frame = canvas.draw_from(Some(camera), |builder, _| {
+                builder.set_filter(Eye::Left, filter).unwrap();
+                builder.set_flare(Eye::Left, flare.clone()).unwrap();
+            });
+            assert_eq!((quarters(&frame), frame.filter_passes), (want, 1));
+        }
+        // without a filter, and without its texture
+        let alone = canvas.draw_from(Some(front), |builder, _| {
+            builder.set_flare(Eye::Left, flare.clone()).unwrap();
+        });
+        assert_eq!(quarters(&alone)[1], RED_PIXEL);
+        let lost = LensFlare {
+            texture: TextureKey(99),
+            ..flare
+        };
+        let frame = canvas.draw_from(Some(front), |builder, _| {
+            builder.set_flare(Eye::Left, lost).unwrap();
+        });
+        assert_eq!(quarters(&frame), [BLACK_PIXEL; 4]);
+    }
+
+    impl Canvas {
+        /// One that shows its pictures in a window that nobody sees.
+        fn in_window(options: WindowOptions) -> Option<Canvas> {
+            let mut canvas = Canvas::new()?;
+            let opened = UnlitRenderer::open(8, 8, Some((window::Source::Headless, options)));
+            canvas.renderer = match opened {
+                Ok(renderer) => renderer,
+                // not every driver has such windows
+                Err(err) if !env_flag_enabled(std::env::var(REQUIRE_GPU_ENV).ok().as_deref()) => {
+                    eprintln!("skipping a test with a window: {err}");
+                    return None;
+                }
+                Err(err) => panic!("no window for a test: {err}"),
+            };
+            Some(canvas)
+        }
+
+        /// Shows a picture with one colored square on black.
+        fn show(&mut self, color: [f32; 3], place: Place) -> PresentedFrame {
+            let shot = Shot {
+                generation: 1,
+                battle: Battle::Land,
+            };
+            let camera = CameraSample {
+                shot,
+                tick: 0,
+                view: identity_3x4(0.0, 0.0, 0.0),
+                projection: IDENTITY,
+            };
+            let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+            builder.set_eye_camera(Eye::Left, camera).unwrap();
+            // the upper left quarter
+            let effect = Effect::Ground(vec![square([-0.5, -0.5], 0.5, color)]);
+            builder
+                .push_effect(Eye::Left, self.paint, None, effect)
+                .unwrap();
+            let snapshot = builder.build().unwrap();
+            let (store, black) = (&mut self.store, [0.0, 0.0, 0.0, 1.0]);
+            let mode = ProjectionMode::VulkanStandard;
+            self.renderer
+                .present_eye(store, &snapshot, Eye::Left, black, mode, None, place)
+                .unwrap()
+        }
+    }
+
+    const CHECKED: WindowOptions = WindowOptions {
+        size: [20, 12],
+        vsync: false,
+        check: true,
+    };
+
+    fn at(left: i32, top: i32, width: u32, height: u32) -> Place {
+        Place {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    /// Checks that a window is black but for a rectangle, from its upper left to its end.
+    fn has_rectangle(frame: &PresentedFrame, size: [u32; 2], area: [[u32; 2]; 2], color: [u8; 3]) {
+        let picture = frame.picture.as_ref().unwrap();
+        assert_eq!([picture.width, picture.height], size);
+        let [[left, top], [right, bottom]] = area;
+        for (i, pixel) in picture.rgba8.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i as u32 % size[0], i as u32 / size[0]);
+            let inside = (left..right).contains(&x) && (top..bottom).contains(&y);
+            let want = if inside { color } else { BLACK_PIXEL };
+            assert_eq!(pixel[..3], want, "at {x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_window_shows_the_picture_at_its_place() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        let red = [255, 0, 0];
+        let frame = canvas.show(RED, at(5, 2, 8, 8));
+        assert_eq!((frame.shown, frame.draws_submitted), (true, 1));
+        has_rectangle(&frame, [20, 12], [[5, 2], [9, 6]], red);
+        // partly outside
+        let frame = canvas.show(RED, at(-2, 10, 8, 8));
+        has_rectangle(&frame, [20, 12], [[0, 10], [2, 12]], red);
+        // and what was there is gone, in whichever image is next
+        for _ in 0..8 {
+            canvas.show(RED, at(0, 0, 80, 80));
+        }
+        let frame = canvas.show(RED, at(30, 0, 8, 8));
+        has_rectangle(&frame, [20, 12], [[0, 0], [0, 0]], red);
+    }
+
+    #[test]
+    fn a_window_shows_a_finished_picture_too() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        let [one, two] = [[10, 20, 30, 0], [200, 100, 50, 255]];
+        let renderer = &mut canvas.renderer;
+        let short = renderer.show_beside(Some((&one, [2, 1], at(0, 0, 2, 1))));
+        assert!(matches!(short, Err(RenderError::InvalidDimensions)));
+
+        // it lies over the renderer's picture, which has red at 0 0 to 4 4
+        let picture = [one, two].concat();
+        let place = at(3, 3, 2, 1);
+        (renderer.show_beside(Some((&picture, [2, 1], place)))).unwrap();
+        for _ in 0..5 {
+            let frame = canvas.show(RED, at(0, 0, 8, 8));
+            let shown = frame.picture.unwrap();
+            let pixel = |x: usize, y: usize| &shown.rgba8[(y * 20 + x) * 4..][..3];
+            assert_eq!([pixel(3, 3), pixel(4, 3)], [&one[..3], &two[..3]]);
+            assert_eq!([pixel(3, 2), pixel(2, 3)], [[255, 0, 0]; 2]);
+            assert_eq!([pixel(5, 3), pixel(4, 4)], [BLACK_PIXEL; 2]);
+        }
+
+        // the same size with other pixels elsewhere, then another size, then none
+        let turned = [two, one].concat();
+        let renderer = &mut canvas.renderer;
+        (renderer.show_beside(Some((&turned, [2, 1], at(10, 10, 2, 1))))).unwrap();
+        let shown = canvas.show(RED, at(30, 0, 8, 8)).picture.unwrap();
+        let first = (10 * 20 + 10) * 4;
+        assert_eq!(shown.rgba8[first..first + 3], two[..3]);
+        assert_eq!(shown.rgba8[first + 4..first + 7], one[..3]);
+        let renderer = &mut canvas.renderer;
+        (renderer.show_beside(Some((&two, [1, 1], at(8, 8, 4, 2))))).unwrap();
+        let frame = canvas.show(RED, at(30, 0, 8, 8));
+        has_rectangle(&frame, [20, 12], [[8, 8], [12, 10]], [200, 100, 50]);
+        canvas.renderer.show_beside(None).unwrap();
+        let frame = canvas.show(RED, at(30, 0, 8, 8));
+        has_rectangle(&frame, [20, 12], [[0, 0], [0, 0]], BLACK_PIXEL);
+    }
+
+    /// The pixels of an image that was left for shaders, which it stays.
+    fn read_for_shaders(renderer: &UnlitRenderer, image: vk::Image, buffer: vk::Buffer) {
+        let range = vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let layers = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let (device, pool) = (&renderer.device, renderer.command_pool);
+        let allocate = vk::CommandBufferAllocateInfo::default()
+            .command_pool(pool)
+            .command_buffer_count(1);
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        let barrier = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::GENERAL)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image)
+            .subresource_range(range);
+        let copy = vk::BufferImageCopy::default()
+            .image_subresource(layers)
+            .image_extent(vk::Extent3D {
+                width: 8,
+                height: 8,
+                depth: 1,
+            });
+        unsafe {
+            let commands = device.allocate_command_buffers(&allocate).unwrap();
+            device.begin_command_buffer(commands[0], &begin).unwrap();
+            device.cmd_pipeline_barrier(
+                commands[0],
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[barrier],
+            );
+            let layout = vk::ImageLayout::GENERAL;
+            device.cmd_copy_image_to_buffer(commands[0], image, layout, buffer, &[copy]);
+            device.end_command_buffer(commands[0]).unwrap();
+            let submit = vk::SubmitInfo::default().command_buffers(&commands);
+            (device.queue_submit(renderer.queue, &[submit], vk::Fence::null())).unwrap();
+            device.queue_wait_idle(renderer.queue).unwrap();
+            device.free_command_buffers(pool, &commands);
+        }
+    }
+
+    #[test]
+    fn a_borrowed_device_shows_both_pictures_and_outlives_the_renderer() {
+        let Some(owner) = open_test_renderer(8, 8) else {
+            return;
+        };
+        let family = unsafe {
+            let families = owner
+                .instance
+                .get_physical_device_queue_family_properties(owner.physical_device);
+            let graphics = |family: &vk::QueueFamilyProperties| {
+                family.queue_flags.contains(vk::QueueFlags::GRAPHICS)
+            };
+            families.iter().position(graphics).unwrap() as u32
+        };
+        let keep: Arc<dyn Any> = Arc::new(());
+        let borrow = || {
+            let host = HostDevice {
+                entry: owner._entry.clone(),
+                instance: owner.instance.clone(),
+                physical_device: owner.physical_device,
+                device: owner.device.clone(),
+                queue: owner.queue,
+                queue_family: family,
+            };
+            unsafe { UnlitRenderer::on_device(host, keep.clone(), 8, 8) }.unwrap()
+        };
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let camera = CameraSample {
+            shot,
+            tick: 0,
+            view: identity_3x4(0.0, 0.0, 0.0),
+            projection: IDENTITY,
+        };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        let empty = builder.build().unwrap();
+        let mut store = ResourceStore::default();
+        // a second one works as well once the first has gone
+        for _ in 0..2 {
+            let mut renderer = borrow();
+            assert_eq!(Arc::strong_count(&keep), 2);
+            let mut views = BTreeSet::new();
+            // drawn again, and at another size and back
+            for size in [[8, 8], [8, 8], [16, 12], [8, 8]] {
+                for (picture, color) in [
+                    (Sampled::Beside, [0.0, 0.0, 1.0, 1.0]),
+                    (Sampled::Own, [1.0, 0.0, 0.0, 1.0]),
+                ] {
+                    let mode = ProjectionMode::VulkanStandard;
+                    let view = renderer
+                        .draw_for_shaders(&mut store, &empty, Eye::Left, color, mode, picture, size)
+                        .unwrap();
+                    views.insert(view);
+                    if size != [8, 8] {
+                        continue;
+                    }
+                    let image = match picture {
+                        Sampled::Own => renderer.color_image,
+                        Sampled::Beside => renderer.second.as_ref().unwrap().targets.color_image,
+                    };
+                    read_for_shaders(&renderer, image, renderer.readback_buffer);
+                    let pixels = unsafe {
+                        let (memory, flags) =
+                            (renderer.readback_memory, vk::MemoryMapFlags::empty());
+                        let at = renderer.device.map_memory(memory, 0, 256, flags).unwrap();
+                        let pixels = std::slice::from_raw_parts(at.cast::<u8>(), 256).to_vec();
+                        renderer.device.unmap_memory(memory);
+                        pixels
+                    };
+                    let expected = color.map(|part| (part * 255.0) as u8);
+                    assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
+                }
+            }
+            assert!(views.len() >= 2);
+            let none = renderer.draw_for_shaders(
+                &mut store,
+                &empty,
+                Eye::Left,
+                [0.0; 4],
+                ProjectionMode::VulkanStandard,
+                Sampled::Own,
+                [0, 8],
+            );
+            assert!(matches!(none, Err(RenderError::InvalidDimensions)));
+            drop(renderer);
+            assert_eq!(Arc::strong_count(&keep), 1);
+            // and the device still works
+            unsafe { owner.device.queue_wait_idle(owner.queue) }.unwrap();
+        }
+    }
+
+    #[test]
+    fn a_window_shows_a_second_drawn_picture() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let camera = CameraSample {
+            shot,
+            tick: 0,
+            view: identity_3x4(0.0, 0.0, 0.0),
+            projection: IDENTITY,
+        };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        // blue in the left half of the bottom screen, mirrored by a filter
+        let mirror = pass(Image::Picture, Image::Picture, |_| {});
+        let filter = PictureFilter::new(vec![], vec![mirror]).unwrap();
+        builder.set_filter(Eye::Left, filter).unwrap();
+        let made = pass(Image::Picture, Image::Picture, |m| {
+            let stage = &mut m.tev.as_mut().unwrap().stages[0];
+            for part in [&mut stage.color.sources, &mut stage.alpha.sources] {
+                part[0] = Source::Primary;
+            }
+            m.texture_units[0] = None;
+        });
+        let batch = OverlayBatch {
+            texture: None,
+            material: made.material,
+            screen: BOTTOM,
+            clip: None,
+            writes: [true; 4],
+            quads: vec![ScreenQuad {
+                corners: [[0.0, 0.0], [160.0, 0.0], [0.0, 240.0], [160.0, 240.0]],
+                uvs: [[0.0; 2]; 4],
+                colors: [[0.0, 0.0, 1.0, 1.0]; 4],
+            }],
+        };
+        builder.push_overlay(Eye::Left, batch).unwrap();
+        let below = builder.build().unwrap();
+        let draw = |canvas: &mut Canvas, place| {
+            let (store, mode) = (&canvas.store, ProjectionMode::VulkanStandard);
+            let clear = [0.0, 1.0, 0.0, 1.0];
+            let renderer = &mut canvas.renderer;
+            (renderer.draw_beside(store, &below, Eye::Left, clear, mode, place)).unwrap();
+        };
+        // it has its own size, and the renderer's picture stays what it was
+        for place in [at(10, 2, 4, 6), at(10, 2, 4, 6), at(8, 6, 8, 4)] {
+            draw(&mut canvas, place);
+            assert_eq!(canvas.renderer.dimensions(), (8, 8));
+            for _ in 0..3 {
+                let shown = canvas.show(RED, at(0, 0, 8, 8)).picture.unwrap();
+                let pixel = |x: u32, y: u32| {
+                    let at = (y * 20 + x) as usize * 4;
+                    <[u8; 3]>::try_from(&shown.rgba8[at..at + 3]).unwrap()
+                };
+                assert_eq!([pixel(0, 0), pixel(3, 3)], [RED_PIXEL; 2]);
+                let (left, top) = (place.left as u32, place.top as u32);
+                let (right, last) = (left + place.width - 1, top + place.height - 1);
+                assert_eq!([pixel(left, top), pixel(left, last)], [BLUE_PIXEL; 2]);
+                assert_eq!([pixel(right, top), pixel(right, last)], [[0, 255, 0]; 2]);
+                assert_eq!(pixel(right + 1, last), BLACK_PIXEL);
+            }
+        }
+        // Reject the top before acquisition while a new secondary submission is
+        // outstanding. A retry must still composite the same secondary image.
+        draw(&mut canvas, at(8, 2, 8, 4));
+        let renderer = &mut canvas.renderer;
+        assert!(renderer.second_work.as_ref().unwrap().under_way);
+        let fence = renderer.last_fence();
+        let rejected = renderer.present_eye(
+            &mut canvas.store,
+            &below,
+            Eye::Right,
+            [0.0; 4],
+            ProjectionMode::VulkanStandard,
+            None,
+            at(0, 0, 8, 8),
+        );
+        assert!(matches!(rejected, Err(RenderError::MissingEye(Eye::Right))));
+        assert!(!renderer.under_way);
+        // Reclamation may finish the secondary submission before validation.
+        let completed = u64::from(!renderer.second_work.as_ref().unwrap().under_way);
+        assert_eq!(renderer.last_fence().0, fence.0 + completed);
+        let retry = canvas.show(RED, at(0, 0, 8, 8)).picture.unwrap();
+        for (x, y, expected) in [(1, 1, RED_PIXEL), (9, 3, BLUE_PIXEL), (14, 3, [0, 255, 0])] {
+            let offset = (y * 20 + x) * 4;
+            assert_eq!(&retry.rgba8[offset..offset + 3], &expected);
+        }
+
+        // Replace a pending draw directly, without presenting the top first.
+        draw(&mut canvas, at(8, 2, 8, 4));
+        let renderer = &mut canvas.renderer;
+        (renderer.show_beside(Some((&[200, 100, 50, 255], [1, 1], at(8, 8, 4, 2))))).unwrap();
+        assert!(!renderer.second_work.as_ref().unwrap().under_way);
+        let frame = canvas.show(RED, at(30, 0, 8, 8));
+        has_rectangle(&frame, [20, 12], [[8, 8], [12, 10]], [200, 100, 50]);
+        draw(&mut canvas, at(8, 2, 8, 4));
+        canvas.renderer.resize_window(24, 14);
+        canvas.renderer.resize(10, 10).unwrap();
+        draw(&mut canvas, at(0, 0, 0, 5));
+        let frame = canvas.show(RED, at(30, 0, 8, 8));
+        has_rectangle(&frame, [24, 14], [[0, 0], [0, 0]], BLACK_PIXEL);
+
+        // Exercise teardown without an intervening present or explicit finish.
+        draw(&mut canvas, at(10, 2, 4, 6));
+        assert!(canvas.renderer.second_work.as_ref().unwrap().under_way);
+        drop(canvas);
+    }
+
+    /// The picture beside is still under way when the renderer's own replaces what both read.
+    #[test]
+    fn a_window_keeps_two_pictures_apart_that_share_a_texture() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let camera = CameraSample {
+            shot,
+            tick: 0,
+            view: identity_3x4(0.0, 0.0, 0.0),
+            projection: IDENTITY,
+        };
+        let generation = SceneGeneration(1);
+        // the texture, all over the screen
+        let snapshot_of = |screen, [width, height]: [f32; 2]| {
+            let mut builder = SceneSnapshotBuilder::new(generation, shot, 0);
+            builder.set_eye_camera(Eye::Left, camera).unwrap();
+            let batch = OverlayBatch {
+                texture: Some(TextureKey(1)),
+                material: pass(Image::Picture, Image::Picture, |_| {}).material,
+                screen,
+                clip: None,
+                writes: [true; 4],
+                quads: vec![ScreenQuad {
+                    corners: [[0.0, 0.0], [width, 0.0], [0.0, height], [width, height]],
+                    uvs: [[0.5; 2]; 4],
+                    colors: [[1.0; 4]; 4],
+                }],
+            };
+            builder.push_overlay(Eye::Left, batch).unwrap();
+            builder.build().unwrap()
+        };
+        let above = snapshot_of(SCREEN, [400.0, 240.0]);
+        let below = snapshot_of(BOTTOM, [320.0, 240.0]);
+        let mode = ProjectionMode::VulkanStandard;
+        let mut sets = Vec::new();
+        for round in 0..40u8 {
+            // in every other round, the second finds what the first has uploaded
+            let is_replaced = round % 2 == 0;
+            let first = [round, 200, 0];
+            let colors = [first, if is_replaced { [0, round, 200] } else { first }];
+            for (screen, color) in colors.into_iter().enumerate() {
+                let [r, g, b] = color;
+                let fence = canvas.renderer.last_fence();
+                if screen == 0 || is_replaced {
+                    let texture = picture(1, 1, vec![r, g, b, 255]);
+                    canvas.store.upsert_texture(generation, texture, fence);
+                }
+                let (renderer, store) = (&mut canvas.renderer, &mut canvas.store);
+                if screen == 0 {
+                    let place = at(10, 2, 4, 6);
+                    (renderer.draw_beside(store, &below, Eye::Left, [0.0; 4], mode, place))
+                        .unwrap();
+                    continue;
+                }
+                let place = at(0, 0, 8, 8);
+                let shown = renderer
+                    .present_eye(store, &above, Eye::Left, [0.0; 4], mode, None, place)
+                    .unwrap();
+                let shown = shown.picture.unwrap();
+                let pixel = |x: usize, y: usize| &shown.rgba8[(y * 20 + x) * 4..][..3];
+                assert_eq!([pixel(0, 0), pixel(7, 7)], [&colors[1][..]; 2], "{round}");
+                assert_eq!([pixel(10, 2), pixel(13, 7)], [&colors[0][..]; 2], "{round}");
+                assert_eq!(pixel(14, 7), BLACK_PIXEL);
+            }
+            sets.push(canvas.renderer.descriptor_set_count());
+        }
+        // sets of replaced textures do not pile up
+        assert!(sets.iter().all(|&count| count == sets[0]), "{sets:?}");
+
+        // The picture beside is not waited for, unless what it reads is to go. A picture this small
+        // is done at once, so only the renderer can tell.
+        let place = at(10, 2, 4, 6);
+        let is_under_way = |renderer: &UnlitRenderer| {
+            let work = renderer.second_work.as_ref();
+            work.is_some_and(|work| work.under_way)
+        };
+        let (renderer, store) = (&mut canvas.renderer, &mut canvas.store);
+        for is_replaced in [false, true] {
+            (renderer.draw_beside(store, &below, Eye::Left, [0.0; 4], mode, place)).unwrap();
+            assert!(is_under_way(renderer));
+            if is_replaced {
+                let texture = picture(1, 1, vec![9, 9, 9, 255]);
+                // not retired yet, so that drawing replaces it
+                store.upsert_texture(generation, texture, GpuFenceToken(u64::MAX));
+            }
+            let goes = Goes::Nowhere;
+            (renderer.draw_eye(store, &above, Eye::Left, [0.0; 4], mode, None, goes)).unwrap();
+            assert_eq!(is_under_way(renderer), !is_replaced);
+        }
+        (renderer.draw_beside(store, &below, Eye::Left, [0.0; 4], mode, place)).unwrap();
+        store.retire_generation(generation, renderer.last_fence());
+        assert!(renderer.reclaim_retired(store) > 0);
+        assert!(!is_under_way(renderer));
+        assert_eq!(renderer.uploaded_texture_count(), 0);
+        assert_eq!(renderer.descriptor_set_count(), 0);
+    }
+
+    #[test]
+    fn a_window_keeps_the_order_of_the_colors() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        let frame = canvas.show([1.0, 0.6, 0.2], at(0, 0, 8, 8));
+        has_rectangle(&frame, [20, 12], [[0, 0], [4, 4]], [255, 153, 51]);
+    }
+
+    #[test]
+    fn a_window_can_change_its_size_and_have_none() {
+        let Some(mut canvas) = Canvas::in_window(CHECKED) else {
+            return;
+        };
+        assert_eq!(canvas.renderer.window_size(), Some([0, 0]));
+        for round in 0..3 {
+            canvas.renderer.resize_window(20, 12);
+            let blue = canvas.show([0.0, 0.0, 1.0], at(0, 0, 8, 8));
+            has_rectangle(&blue, [20, 12], [[0, 0], [4, 4]], BLUE_PIXEL);
+            canvas.renderer.resize_window(0, 0);
+            let hidden = canvas.show(RED, at(0, 0, 8, 8));
+            assert_eq!((hidden.shown, hidden.draws_submitted), (false, 0));
+            assert_eq!(hidden.picture, None);
+            assert_eq!(canvas.renderer.window_size(), Some([0, 0]));
+            canvas.renderer.resize_window(33, 9);
+            // the picture has another size too
+            let width = 16 + 2 * round;
+            canvas.renderer.resize(width, 16).unwrap();
+            let frame = canvas.show(RED, at(1, 1, width, 16));
+            has_rectangle(&frame, [33, 9], [[1, 1], [1 + width / 2, 9]], RED_PIXEL);
+            canvas.renderer.resize(8, 8).unwrap();
+        }
+    }
+
+    #[test]
+    fn what_a_shown_frame_uses_is_kept_until_it_is_done() {
+        let options = WindowOptions {
+            check: false,
+            ..CHECKED
+        };
+        let Some(mut canvas) = Canvas::in_window(options) else {
+            return;
+        };
+        let place = at(0, 0, 8, 8);
+        let frame = canvas.show(RED, place);
+        assert_eq!((frame.shown, frame.picture), (true, None));
+        // not waited for
+        assert_eq!(canvas.renderer.last_fence(), GpuFenceToken(0));
+        let last = canvas.renderer.last_fence();
+        canvas.store.retire_generation(SceneGeneration(1), last);
+        canvas.renderer.reclaim_retired(&mut canvas.store);
+        assert_eq!(canvas.renderer.last_fence(), GpuFenceToken(1));
+        canvas.renderer.finish().unwrap();
+        assert_eq!(canvas.renderer.last_fence(), GpuFenceToken(1));
+        assert_eq!(canvas.store.material_count(), 0);
+    }
+
+    #[test]
+    fn a_picture_can_be_read_back_between_shown_ones() {
+        let options = WindowOptions {
+            check: false,
+            ..CHECKED
+        };
+        let Some(mut canvas) = Canvas::in_window(options) else {
+            return;
+        };
+        for _ in 0..3 {
+            canvas.show(RED, at(0, 0, 8, 8));
+            let frame = canvas.filter(&[], vec![pass(Image::Picture, Image::Picture, |_| {})]);
+            let want = [RED_PIXEL, BLACK_PIXEL, BLACK_PIXEL, BLACK_PIXEL];
+            assert_eq!(quarters(&frame), want);
+        }
+        assert_eq!(canvas.renderer.last_fence(), GpuFenceToken(6));
+    }
+
+    #[test]
+    fn a_renderer_without_a_window_shows_nothing() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        assert_eq!(canvas.renderer.window_size(), None);
+        canvas.renderer.resize_window(5, 5);
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let camera = CameraSample {
+            shot,
+            tick: 0,
+            view: identity_3x4(0.0, 0.0, 0.0),
+            projection: IDENTITY,
+        };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        let snapshot = builder.build().unwrap();
+        let mode = ProjectionMode::VulkanStandard;
+        let (store, place) = (&mut canvas.store, at(0, 0, 8, 8));
+        let shown =
+            canvas
+                .renderer
+                .present_eye(store, &snapshot, Eye::Left, [0.0; 4], mode, None, place);
+        assert!(matches!(shown, Err(RenderError::NoWindow)));
+    }
+
+    #[test]
+    fn overlays_are_drawn_last_in_the_games_pixels() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let white = picture(1, 1, vec![255; 4]);
+        let (generation, fence) = (SceneGeneration(1), GpuFenceToken(0));
+        canvas.store.upsert_texture(generation, white, fence);
+        let batch = |texture: Option<u64>, corners, color: [f32; 4]| {
+            // the texture, or white, times the corners' color
+            let made = pass(Image::Picture, Image::Picture, |m| {
+                m.blend = BlendState::ALPHA_BLEND;
+                let stage = &mut m.tev.as_mut().unwrap().stages[0];
+                for part in [&mut stage.color.sources, &mut stage.alpha.sources] {
+                    part[0] = Source::Primary;
+                }
+                if texture.is_none() {
+                    m.texture_units[0] = None;
+                }
+            });
+            OverlayBatch {
+                texture: texture.map(TextureKey),
+                material: made.material,
+                screen: SCREEN,
+                clip: None,
+                writes: [true; 4],
+                quads: vec![ScreenQuad {
+                    corners,
+                    uvs: [[0.5; 2]; 4],
+                    colors: [color; 4],
+                }],
+            }
+        };
+        let whole = [[0.0, 0.0], [400.0, 0.0], [0.0, 240.0], [400.0, 240.0]];
+        let right = [[200.0, 0.0], [400.0, 0.0], [200.0, 120.0], [400.0, 120.0]];
+        let mirror = pass(Image::Picture, Image::Picture, |_| {});
+        let filter = PictureFilter::new(vec![], vec![mirror]).unwrap();
+        let frame = canvas.draw(|builder, _| {
+            builder.set_filter(Eye::Left, filter).unwrap();
+            for batch in [
+                batch(None, whole, [0.0, 0.0, 1.0, 1.0]),
+                batch(Some(1), right, [1.0, 0.0, 0.0, 1.0]),
+                // see-through
+                batch(Some(1), whole, [0.0, 1.0, 0.0, 0.0]),
+                // its texture is lost
+                batch(Some(99), whole, [0.0, 1.0, 0.0, 1.0]),
+            ] {
+                builder.push_overlay(Eye::Left, batch).unwrap();
+            }
+        });
+        let want = [BLUE_PIXEL, RED_PIXEL, BLUE_PIXEL, BLUE_PIXEL];
+        assert_eq!((quarters(&frame), frame.filter_passes), (want, 1));
+        // and without anything else
+        let frame = canvas.draw(|builder, _| {
+            let red = batch(None, right, [1.0, 0.0, 0.0, 1.0]);
+            builder.push_overlay(Eye::Left, red).unwrap();
+        });
+        assert_eq!(quarters(&frame)[..2], [BLACK_PIXEL, RED_PIXEL]);
+
+        // on the bottom screen, whose right half begins at 160
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let half = [[160.0, 0.0], [320.0, 0.0], [160.0, 240.0], [320.0, 240.0]];
+        let below = OverlayBatch {
+            screen: BOTTOM,
+            ..batch(None, half, red)
+        };
+        // clipped to its lower part, and without red
+        let frame = canvas.draw(|builder, _| {
+            let clipped = OverlayBatch {
+                clip: Some([0.0, 120.0, 320.0, 240.0]),
+                ..below.clone()
+            };
+            builder.push_overlay(Eye::Left, clipped).unwrap();
+        });
+        let want = [BLACK_PIXEL, BLACK_PIXEL, BLACK_PIXEL, RED_PIXEL];
+        assert_eq!(quarters(&frame), want);
+        let frame = canvas.draw(|builder, _| {
+            let white = OverlayBatch {
+                writes: [false, true, true, true],
+                ..batch(None, whole, [1.0; 4])
+            };
+            builder.push_overlay(Eye::Left, white).unwrap();
+            // the one after a clipped one is whole again
+            let none = OverlayBatch {
+                clip: Some([0.0; 4]),
+                ..below.clone()
+            };
+            builder.push_overlay(Eye::Left, none).unwrap();
+            builder.push_overlay(Eye::Left, below).unwrap();
+        });
+        let cyan = [0, 255, 255];
+        assert_eq!(quarters(&frame), [cyan, RED_PIXEL, cyan, RED_PIXEL]);
+    }
+
+    #[test]
+    fn a_depth_only_pass_writes_depth_if_its_material_does() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let generation = SceneGeneration(1);
+        let mesh = |asset, z| {
+            let corners = [[-1.0, -1.0, z], [3.0, -1.0, z], [-1.0, 3.0, z]];
+            make_triangle(asset, 0, CoordinateSpace::World, corners)
+        };
+        let fence = GpuFenceToken(0);
+        canvas.store.upsert_mesh(generation, mesh(30, 0.25), fence);
+        canvas.store.upsert_mesh(generation, mesh(31, 0.5), fence);
+        let mut red = canvas.store.material(canvas.paint).unwrap().clone();
+        red.key = MaterialKey(8);
+        red.base_color = [1.0, 0.0, 0.0, 1.0];
+        red.depth_test = Some(CompareOp::LessEqual);
+        canvas.store.upsert_material(generation, red.clone(), fence);
+        for writes in [true, false] {
+            let veil = MaterialResource {
+                key: MaterialKey(7),
+                depth_write: writes,
+                ..red.clone()
+            };
+            canvas.store.upsert_material(generation, veil, fence);
+            let frame = canvas.draw(|builder, store| {
+                let passes = [
+                    (30, 7, RenderPassKind::DepthOnly),
+                    (31, 8, RenderPassKind::Opaque),
+                ];
+                for (asset, material, pass_kind) in passes {
+                    let mesh = MeshKey {
+                        asset: AssetKey(asset),
+                        part: MeshPart(0),
+                    };
+                    let draw = SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(1),
+                            mesh,
+                        },
+                        material: Some(MaterialKey(material)),
+                        pass_kind,
+                        pass_index: 0,
+                        transform: identity_3x4(0.0, 0.0, 0.0),
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    };
+                    builder.push_draw(Eye::Left, draw, Some(store)).unwrap();
+                }
+            });
+            // the near one hides the far one only if it wrote its depth
+            let want = if writes { BLACK_PIXEL } else { RED_PIXEL };
+            assert_eq!(quarters(&frame), [want; 4]);
+        }
+    }
+
+    #[test]
+    fn a_shadows_texture_is_mirrored_from_its_middle() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let generation = SceneGeneration(1);
+        let texture = picture(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        canvas
+            .store
+            .upsert_texture(generation, texture, GpuFenceToken(0));
+        let material = pass(Image::Picture, Image::Picture, |m| {
+            m.key = MaterialKey(10);
+            let unit = m.texture_units[0].as_mut().unwrap();
+            unit.texture = Some(TextureKey(1));
+            unit.wrap = [WrapMode::Mirror; 2];
+        });
+        canvas
+            .store
+            .upsert_material(generation, material.material, GpuFenceToken(0));
+        let frame = canvas.draw(|builder, _| {
+            let whole = vec![square([0.0, 0.0], 1.0, [1.0; 3])];
+            let key = MaterialKey(10);
+            builder
+                .push_effect(Eye::Left, key, None, Effect::Ground(whole))
+                .unwrap();
+        });
+        let row = [0, 3, 4, 7].map(|x| frame.pixel(x, 4));
+        assert_eq!(row[0], [255, 0, 0, 255]);
+        assert_eq!(row[1], [0, 0, 255, 255]);
+        assert_eq!((row[2], row[3]), (row[1], row[0]));
+    }
+
+    #[test]
+    fn a_filter_goes_through_small_pictures() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        // descriptors are kept while there is a texture, so one is read that adds nothing
+        let texture = picture(1, 1, vec![0; 4]);
+        let fence = GpuFenceToken(0);
+        canvas
+            .store
+            .upsert_texture(SceneGeneration(1), texture, fence);
+        let nothing = pass(Image::Picture, Image::Texture(TextureKey(1)), |m| {
+            m.blend = BlendState::ADDITIVE;
+        });
+        let small = pass(Image::Work(0), Image::Picture, |_| {});
+        let mut back = pass(Image::Picture, Image::Work(0), |_| {});
+        // left and right change places
+        for corner in &mut back.corners {
+            corner[0][0] = 1.0 - corner[0][0];
+        }
+        let passes = vec![small, back.clone(), nothing.clone()];
+        let turned = [BLACK_PIXEL, RED_PIXEL, BLACK_PIXEL, BLACK_PIXEL];
+        let frame = canvas.filter(&[[4, 2]], passes.clone());
+        assert_eq!(quarters(&frame), turned);
+        assert_eq!(frame.filter_passes, 3);
+        let sets = canvas.renderer.descriptor_set_count();
+        // with work images of another size, and more of them
+        let small = pass(Image::Work(1), Image::Picture, |_| {});
+        let half = pass(Image::Work(0), Image::Work(1), |_| {});
+        let frame = canvas.filter(&[[2, 4], [8, 4]], vec![small, half, back, nothing]);
+        assert_eq!(quarters(&frame), turned);
+        let frame = canvas.filter(&[[4, 2]], passes);
+        assert_eq!(quarters(&frame), turned);
+        // none is left for images that are gone
+        assert_ne!(sets, 0);
+        assert_eq!(canvas.renderer.descriptor_set_count(), sets);
+    }
+
+    #[test]
+    fn a_pass_reads_the_picture_as_it_was() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        // one minus the color
+        let invert = || {
+            pass(Image::Picture, Image::Picture, |m| {
+                m.tev.as_mut().unwrap().stages[0].color.operands[0] = 1;
+            })
+        };
+        let frame = canvas.filter(&[], vec![invert()]);
+        let white = [255; 3];
+        assert_eq!(quarters(&frame), [[0, 255, 255], white, white, white]);
+        let frame = canvas.filter(&[], vec![invert(), invert()]);
+        let first = [RED_PIXEL, BLACK_PIXEL, BLACK_PIXEL, BLACK_PIXEL];
+        assert_eq!(quarters(&frame), first);
+        // and without a filter it is left alone
+        let frame = canvas.filter(&[], vec![]);
+        assert_eq!((quarters(&frame), frame.filter_passes), (first, 0));
+    }
+
+    #[test]
+    fn a_small_picture_begins_black() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let add = |m: &mut MaterialResource| m.blend = BlendState::ADDITIVE;
+        let passes = vec![
+            pass(Image::Work(0), Image::Picture, |m| {
+                add(m);
+                // half the color
+                let stage = &mut m.tev.as_mut().unwrap().stages[0];
+                stage.color.operation = Operation::Modulate;
+                stage.color.sources[1] = Source::Constant;
+                stage.constant = [128; 4];
+            }),
+            pass(Image::Picture, Image::Work(0), |_| {}),
+        ];
+        for _ in 0..3 {
+            let frame = canvas.filter(&[[8, 8]], passes.clone());
+            assert_eq!(quarters(&frame)[0], [128, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_filter_uses_the_new_render_target_after_resize() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let passes = || vec![pass(Image::Picture, Image::Picture, |_| {})];
+        let initial = canvas.filter(&[], passes());
+        assert_eq!(initial.filter_passes, 1);
+        canvas.renderer.resize(16, 12).unwrap();
+        let resized = canvas.filter(&[], passes());
+        assert_eq!(
+            (resized.width, resized.height, resized.filter_passes),
+            (16, 12, 1)
+        );
+        canvas.renderer.resize(8, 8).unwrap();
+        assert_eq!(canvas.filter(&[], passes()).rgba8, initial.rgba8);
+    }
+
+    #[test]
+    fn a_filter_adds_a_texture() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let glow = || {
+            let mut glow = pass(Image::Picture, Image::Picture, |m| {
+                m.blend = BlendState::ADDITIVE;
+                m.texture_units[1] = m.texture_units[0].map(|unit| TextureUnitBinding {
+                    uv_channel: 1,
+                    ..unit
+                });
+                m.tev.as_mut().unwrap().stages[0].color.sources[0] = Source::Texture1;
+            });
+            glow.sources[1] = Some(Image::Texture(TextureKey(1)));
+            // the right half of the texture, which is blue
+            glow.corners = UPRIGHT.map(|corner| [corner, [0.75, 0.5], [0.0; 2]]);
+            glow
+        };
+        // left out while the texture is not there
+        let frame = canvas.filter(&[], vec![glow()]);
+        assert_eq!(quarters(&frame)[0], RED_PIXEL);
+        assert_eq!(frame.filter_passes, 0);
+        let texture = picture(2, 1, vec![0, 255, 0, 255, 0, 0, 255, 255]);
+        let generation = SceneGeneration(1);
+        canvas
+            .store
+            .upsert_texture(generation, texture, GpuFenceToken(0));
+        let frame = canvas.filter(&[], vec![glow()]);
+        assert_eq!(quarters(&frame)[..2], [[255, 0, 255], BLUE_PIXEL]);
+        assert_eq!(frame.filter_passes, 1);
+    }
+
+    /// Opaque, and shows `source` as it is.
+    fn shows(m: &mut MaterialResource, source: Source) {
+        m.blend = BlendState::OPAQUE;
+        m.tev.as_mut().unwrap().stages[0].color.sources[0] = source;
+    }
+
+    /// `want` within a rounding step, unless there is no Vulkan here.
+    fn check(what: &str, got: Option<([u8; 4], usize)>, want: [u8; 3]) {
+        let Some((pixel, _)) = got else { return };
+        let near = pixel.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(near, "{what}: {pixel:?}, not {want:?}");
+    }
+
+    const OUT: [f32; 3] = [0.0, 0.0, 1.0];
+    const AWAY: [f32; 3] = [0.0, 0.0, -1.0];
+
+    /// 0.8 of it falls on what faces the camera
+    fn light() -> Light {
+        Light {
+            direction: [0.0, 0.6, 0.8],
+            diffuse: [1.0, 0.5, 0.0],
+            ambient: [0.1; 3],
+            specular: [[0.0; 3]; 2],
+            lookups: [None, None],
+            geometric: [false; 2],
+            two_sided: false,
+            clamp_highlights: false,
+            normal_map: None,
+        }
+    }
+
+    fn lit(normal: [f32; 3], light: Light) -> Lit {
+        Lit {
+            normal: Some(normal),
+            environment: DrawEnvironment {
+                light: Some(light),
+                ..DrawEnvironment::default()
+            },
+            ..Lit::default()
+        }
+    }
+
+    #[test]
+    fn light_depends_on_the_angle() {
+        let show = |normal, light| lit(normal, light).draw(|m| shows(m, Source::LightPrimary));
+        check("lit", show(OUT, light()), [230, 128, 26]);
+        check("behind", show(AWAY, light()), [26, 26, 26]);
+        let two_sided = Light {
+            two_sided: true,
+            ..light()
+        };
+        check("both sides", show(AWAY, two_sided), [230, 128, 26]);
+    }
+
+    #[test]
+    fn a_light_stays_in_the_world_as_the_camera_turns() {
+        let environment = lit(OUT, light()).environment;
+        // looks along the world's x axis
+        let context = shader::DrawContext {
+            environment: Some(&environment),
+            view: [0., 0., -1., 5., 0., 1., 0., 6., 1., 0., 0., 7.],
+            ..shader::DrawContext::default()
+        };
+        let material = MaterialResource::new(
+            MaterialKey(1),
+            ResourceVersion(0),
+            [1.0; 4],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        );
+        let packed = shader::pack_gpu_material_le(Some(&material.unwrap()), &context);
+        let at = |i: usize| f32::from_le_bytes(packed[i..i + 4].try_into().unwrap());
+        assert_eq!([at(512), at(516), at(520), at(524)], [-0.8, 0.6, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn highlights_come_from_tables() {
+        // each entry is its own place, from 0 to 1
+        let ramp = std::array::from_fn(|i| [i as f32 / 256.0, 1.0 / 256.0]);
+        let ramp = Arc::new(Table(Box::new(ramp)));
+        let shine = |input, positive, scale| Light {
+            specular: [[1.0, 0.5, 0.0], [0.0; 3]],
+            lookups: [
+                Some(Lookup {
+                    table: ramp.clone(),
+                    input,
+                    positive,
+                    scale,
+                }),
+                None,
+            ],
+            ..light()
+        };
+        let show = |normal, light| lit(normal, light).draw(|m| shows(m, Source::LightSecondary));
+        let by_light = |positive| shine(Input::LightNormal, positive, 1.0);
+        check("light and normal", show(OUT, by_light(true)), [204, 102, 0]);
+        check("nothing behind", show(AWAY, by_light(true)), [0, 0, 0]);
+        check("signed", show(OUT, by_light(false)), [102, 51, 0]);
+        check("signed, behind", show(AWAY, by_light(false)), [153, 76, 0]);
+        let scaled = shine(Input::LightNormal, true, 0.25);
+        check("scaled", show(OUT, scaled), [51, 26, 0]);
+        // half way between the light and the camera, 0.9487 of both
+        let half = |input| shine(input, true, 1.0);
+        check("half", show(OUT, half(Input::NormalHalf)), [242, 121, 0]);
+        check(
+            "view",
+            show([0.6, 0.0, 0.8], half(Input::ViewHalf)),
+            [242, 121, 0],
+        );
+        let tilted = show([0.6, 0.0, 0.8], half(Input::NormalView));
+        check("normal and view", tilted, [204, 102, 0]);
+
+        // without a table all of the color is added
+        let plain = Light {
+            specular: [[0.0, 0.0, 0.5], [0.0, 0.5, 0.0]],
+            ..light()
+        };
+        check("plain", show(OUT, plain.clone()), [0, 128, 128]);
+        check("plain, behind", show(AWAY, plain.clone()), [0, 128, 128]);
+        let clamped = Light {
+            clamp_highlights: true,
+            ..plain.clone()
+        };
+        check("clamped", show(OUT, clamped.clone()), [0, 128, 128]);
+        check("clamped, behind", show(AWAY, clamped), [0, 0, 0]);
+        // 0.8 / |(0, 0.6, 1.8)|^2
+        let geometric = Light {
+            geometric: [true, false],
+            ..plain
+        };
+        check("geometric", show(OUT, geometric), [0, 128, 28]);
+    }
+
+    #[test]
+    fn a_draw_reads_its_own_second_table() {
+        let flat = |value| Arc::new(Table(Box::new([[value, 0.0]; 256])));
+        let lookup = |table| {
+            Some(Lookup {
+                table,
+                input: Input::NormalView,
+                positive: true,
+                scale: 1.0,
+            })
+        };
+        let two = Light {
+            specular: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            lookups: [lookup(flat(0.2)), lookup(flat(0.6))],
+            ..light()
+        };
+        let made = lit(OUT, two).draw(|m| shows(m, Source::LightSecondary));
+        check("two tables", made, [51, 153, 0]);
+    }
+
+    #[test]
+    fn a_normal_map_turns_the_normal() {
+        // 0.6 along the texture's x
+        let show = |blue, rebuild_z, tangent, direction| {
+            let light = Light {
+                direction,
+                diffuse: [1.0; 3],
+                ambient: [0.0; 3],
+                normal_map: Some(NormalMap { unit: 0, rebuild_z }),
+                ..light()
+            };
+            let scene = Lit {
+                tangent,
+                texture: picture(1, 1, vec![204, 128, blue, 255]),
+                ..lit(OUT, light)
+            };
+            scene.draw(|m| shows(m, Source::LightPrimary))
+        };
+        let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        check("along x", show(230, false, Some(x), x), [153; 3]);
+        check("along y", show(230, false, Some(y), y), [153; 3]);
+        check("out", show(230, false, Some(x), OUT), [205; 3]);
+        check("rebuilt", show(0, true, Some(x), OUT), [204; 3]);
+        check("not rebuilt", show(0, false, Some(x), OUT), [0; 3]);
+        // the game's frame without tangents is half a turn around
+        check(
+            "no tangents",
+            show(230, false, None, [-1.0, 0.0, 0.0]),
+            [153; 3],
+        );
+    }
+
+    #[test]
+    fn vertex_color_follows_the_games_shader() {
+        let hemisphere = Hemisphere {
+            ground: [0.2, 0.0, 0.0],
+            sky: [0.0, 0.8, 0.0],
+            up: OUT,
+            bias: 0.5,
+        };
+        let show = |normal, color, rule: VertexColor| {
+            let scene = Lit {
+                normal: Some(normal),
+                color,
+                environment: DrawEnvironment {
+                    hemisphere: Some(hemisphere),
+                    ..DrawEnvironment::default()
+                },
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Primary);
+                m.base_color = [0.5, 0.5, 0.5, 0.5];
+                m.vertex_color = Some(rule);
+            })
+        };
+        let rule = VertexColor {
+            mesh_share: 0.5,
+            hemisphere: false,
+            shaded: false,
+        };
+        let sky = VertexColor {
+            hemisphere: true,
+            ..rule
+        };
+        let mesh = Some([0.0, 0.0, 1.0, 0.5]);
+        check("only the material", show(OUT, None, rule), [128; 3]);
+        check("only the mesh", show(OUT, mesh, rule), [0, 0, 128]);
+        check("sky", show(OUT, None, sky), [0, 102, 0]);
+        check("ground", show(AWAY, None, sky), [26, 0, 0]);
+        check("between", show([1.0, 0.0, 0.0], None, sky), [13, 51, 0]);
+        check("both", show(OUT, mesh, sky), [0, 102, 128]);
+        let shaded = VertexColor {
+            shaded: true,
+            ..sky
+        };
+        // the alphas, 0.5 and 0.5, darken the sky
+        check("shaded", show(OUT, mesh, shaded), [0, 26, 128]);
+    }
+
+    #[test]
+    fn reflections_come_from_a_cube() {
+        let faces = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [255, 255, 0],
+            [0, 255, 255],
+            [255, 0, 255],
+        ];
+        let show = |normal, faces: [Vec<Vec<u8>>; 6]| {
+            let (key, version) = (TextureKey(1), ResourceVersion(0));
+            let cube = TextureResource::cube(key, version, 2, TextureFormat::Rgba8Unorm, faces);
+            let scene = Lit {
+                normal: Some(normal),
+                texture: cube.unwrap(),
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().mapping = Mapping::Cube;
+            })
+        };
+        // the camera is toward +z, so these mirror it to each side
+        for (normal, face) in [
+            ([1.0, 0.0, 1.0], 0),
+            ([-1.0, 0.0, 1.0], 1),
+            ([0.0, 1.0, 1.0], 2),
+            ([0.0, -1.0, 1.0], 3),
+            (OUT, 4),
+            ([1.0, 0.0, 0.0], 5),
+        ] {
+            let plain = faces.map(|[r, g, b]| vec![[r, g, b, 255].repeat(4)]);
+            check("a face", show(normal, plain), faces[face]);
+        }
+        // the first row is up, and these mirror to the middle of a row
+        let split = [[255, 0, 0, 255].repeat(2), [0, 0, 255, 255].repeat(2)].concat();
+        let split = || std::array::from_fn(|_| vec![split.clone()]);
+        let reads = |normal| show(normal, split()).map(|([r, _, b, _], _)| (r > 200, b > 200));
+        let (up, down) = (reads([0.0, 0.236, 1.0]), reads([0.0, -0.236, 1.0]));
+        assert!(up.is_none_or(|up| up == (true, false)));
+        assert!(down.is_none_or(|down| down == (false, true)));
+    }
+
+    #[test]
+    fn a_unit_gets_no_texture_of_another_kind() {
+        // a cube for a flat unit and a flat one for a cube leave added draws out
+        for mapping in [Mapping::Uv, Mapping::Cube] {
+            let texture = match mapping {
+                Mapping::Cube => picture(1, 1, vec![255; 4]),
+                _ => {
+                    let faces = std::array::from_fn(|_| vec![vec![255; 4]]);
+                    let (key, version) = (TextureKey(1), ResourceVersion(0));
+                    let format = TextureFormat::Rgba8Unorm;
+                    TextureResource::cube(key, version, 1, format, faces).unwrap()
+                }
+            };
+            let scene = Lit {
+                normal: Some(OUT),
+                texture,
+                ..Lit::default()
+            };
+            let made = scene.draw(|m| m.texture_units[0].as_mut().unwrap().mapping = mapping);
+            assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 1)));
+        }
+    }
+
+    #[test]
+    fn a_sphere_map_is_read_by_the_normal() {
+        for (normal, want) in [
+            ([0.5, 0.0, 0.866_025_4], [0, 0, 255]),
+            ([-0.5, 0.0, 0.866_025_4], [0, 255, 0]),
+        ] {
+            let scene = Lit {
+                normal: Some(normal),
+                ..Lit::default()
+            };
+            let made = scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().mapping = Mapping::Sphere;
+            });
+            check("sphere", made, want);
+        }
+    }
+
+    #[test]
+    fn a_projected_texture_is_read_by_the_place_in_the_world() {
+        // 0.3 z + 1.35 is 0.75 at the triangle, over 3
+        let projector = [0., 0., 0.3, 1.35, 0., 0., 0., 1.5, 0., 0., 0., 3.];
+        let show = |projector| {
+            let scene = Lit {
+                environment: DrawEnvironment {
+                    projector,
+                    ..DrawEnvironment::default()
+                },
+                ..Lit::default()
+            };
+            scene.draw(|m| m.texture_units[0].as_mut().unwrap().mapping = Mapping::Projected)
+        };
+        check("projected", show(Some(projector)), [255, 255, 0]);
+        // nothing says where from
+        let made = show(None);
+        assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 1)));
+    }
+
+    /// red, green, blue and white from 8 texels to 1
+    fn levels() -> Vec<Vec<u8>> {
+        [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255; 4],
+        ]
+        .iter()
+        .zip([64, 16, 4, 1])
+        .map(|(color, texels)| color.repeat(texels))
+        .collect()
+    }
+
+    #[test]
+    fn far_textures_use_smaller_levels() {
+        let show = |spread, filter: TextureFilter| {
+            let (key, version) = (TextureKey(1), ResourceVersion(0));
+            let format = TextureFormat::Rgba8Unorm;
+            let texture = TextureResource::new(key, version, 8, 8, format, levels());
+            let scene = Lit {
+                spread,
+                texture: texture.unwrap(),
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().filter = filter;
+            })
+        };
+        let all = TextureFilter {
+            levels: [0, 3],
+            ..TextureFilter::default()
+        };
+        let (red, green, blue) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+        check("near", show(0.0, all), red);
+        // 2.3 texels to a pixel, which is level 1.2
+        let far = 7.2;
+        check("far", show(far, all), green);
+        check("off", show(far, TextureFilter::default()), red);
+        let biased = |bias| TextureFilter { bias, ..all };
+        check("biased", show(far, biased(256)), blue);
+        check("biased nearer", show(far, biased(-256)), red);
+        let up_to = |levels, bias| TextureFilter {
+            levels,
+            bias,
+            ..all
+        };
+        check("last level", show(far, up_to([0, 1], 512)), green);
+        check("first level", show(0.0, up_to([2, 3], 0)), blue);
+        let blended = TextureFilter {
+            linear_mipmaps: true,
+            ..all
+        };
+        if let Some(([r, g, b, _], _)) = show(far, blended) {
+            assert!(r == 0 && g > 180 && (20..75).contains(&b), "{r} {g} {b}");
+        }
+    }
+
+    #[test]
+    fn texels_blend_only_when_asked() {
+        // a little past the middle of the first of two texels
+        let show = |linear_magnify| {
+            let scene = Lit {
+                u: 0.4,
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().filter.linear_magnify = linear_magnify;
+            })
+        };
+        check("nearest", show(false), [0, 255, 0]);
+        check("linear", show(true), [0, 179, 76]);
+        // the same for a level that is smaller than the screen's
+        let (key, version) = (TextureKey(1), ResourceVersion(0));
+        let stripes = |texels: usize| {
+            [[0, 255, 0, 255], [0, 0, 255, 255]]
+                .concat()
+                .repeat(texels / 2)
+        };
+        let far = |linear_minify| {
+            let format = TextureFormat::Rgba8Unorm;
+            let images = vec![stripes(64), stripes(16), stripes(4), vec![0; 4]];
+            let texture = TextureResource::new(key, version, 8, 8, format, images);
+            let scene = Lit {
+                spread: 7.2,
+                texture: texture.unwrap(),
+                ..Lit::default()
+            };
+            scene.draw(|m| {
+                shows(m, Source::Texture0);
+                m.texture_units[0].as_mut().unwrap().filter = TextureFilter {
+                    linear_minify,
+                    levels: [0, 3],
+                    ..TextureFilter::default()
+                };
+            })
+        };
+        if let (Some((sharp, _)), Some((soft, _))) = (far(false), far(true)) {
+            assert!(sharp[1] == 0 || sharp[1] == 255, "{sharp:?}");
+            assert!(soft[1] > 0 && soft[1] < 255, "{soft:?}");
+        }
+    }
+
+    #[test]
+    fn a_cube_has_levels_too() {
+        let (key, version) = (TextureKey(1), ResourceVersion(0));
+        let format = TextureFormat::Rgba8Unorm;
+        let mut faces: [Vec<Vec<u8>>; 6] = std::array::from_fn(|_| levels());
+        // only this face's third level
+        faces[4][2] = [9, 99, 199, 255].repeat(4);
+        let cube = TextureResource::cube(key, version, 8, format, faces);
+        let scene = Lit {
+            normal: Some(OUT),
+            texture: cube.unwrap(),
+            ..Lit::default()
+        };
+        let made = scene.draw(|m| {
+            shows(m, Source::Texture0);
+            let unit = m.texture_units[0].as_mut().unwrap();
+            unit.mapping = Mapping::Cube;
+            unit.filter.levels = [2, 2];
+        });
+        check("cube level", made, [9, 99, 199]);
+    }
+
+    #[test]
+    fn fog_covers_by_distance() {
+        // a share of the entry's place, which the steps continue
+        let ramp = std::array::from_fn(|i| [i as f32 / 128.0, 1.0 / 128.0]);
+        let ramp = Arc::new(Table(Box::new(ramp)));
+        // The triangle is 7 away. This makes that (35 - 7 * 4) / 28 = 0.25.
+        let fog = Fog {
+            color: [0.0, 0.0, 1.0],
+            table: ramp,
+            flipped: false,
+            depth: [[4.0, 35.0], [0.0, 28.0]],
+        };
+        let show = |fog: Fog, light| {
+            let scene = Lit {
+                normal: Some(OUT),
+                environment: DrawEnvironment {
+                    fog: Some(fog),
+                    light,
+                    ..DrawEnvironment::default()
+                },
+                ..Lit::default()
+            };
+            // green
+            scene.draw(|m| shows(m, Source::Texture0))
+        };
+        check("a quarter left", show(fog.clone(), None), [0, 64, 191]);
+        let flipped = Fog {
+            flipped: true,
+            ..fog.clone()
+        };
+        check("from the far end", show(flipped, None), [0, 191, 64]);
+        let place = |above| Fog {
+            depth: [[0.0, above], [-1.0, 0.0]],
+            ..fog.clone()
+        };
+        check(
+            "divided by the distance",
+            show(place(3.5), None),
+            [0, 128, 128],
+        );
+        // 0.2 * 128 is 25.6, between two entries
+        let flat = std::array::from_fn(|i| if i == 25 { [0.5, 0.5] } else { [0.0; 2] });
+        let step = Fog {
+            table: Arc::new(Table(Box::new(flat))),
+            ..place(1.4)
+        };
+        check("between entries", show(step, None), [0, 204, 51]);
+        check("nearer than all", show(place(-1.0), None), [0, 0, 255]);
+        check("farther than all", show(place(9.0), None), [0, 255, 0]);
+        // the light's table is first in the buffer
+        let lookup = Lookup {
+            table: Arc::new(Table(Box::new([[0.0; 2]; 256]))),
+            input: Input::NormalView,
+            positive: true,
+            scale: 1.0,
+        };
+        let light = Light {
+            lookups: [Some(lookup), None],
+            ..light()
+        };
+        check("with a light", show(fog, Some(light)), [0, 64, 191]);
+    }
+
+    #[test]
+    fn a_sum_is_clamped_before_it_is_multiplied() {
+        let made = over_red(0.25, |m| {
+            m.blend = BlendState::OPAQUE;
+            m.base_color = [0.5, 0.5, 0.5, 1.0];
+            m.tev.as_mut().unwrap().stages[0].color = Combine {
+                operation: Operation::AddMultiply,
+                sources: [Source::Texture0, Source::Texture0, Source::Primary],
+                operands: [0; 3],
+                scale: 1,
+            };
+        });
+        check("(1 + 1) / 2", made, [0, 128, 0]);
+    }
+
+    #[test]
+    fn a_texture_wraps_as_its_material_says() {
+        let (yellow, magenta) = ([255, 255, 0, 255], [255, 0, 255, 255]);
+        for (u, wrap, want) in [
+            (1.25, WrapMode::Repeat, yellow),
+            (1.25, WrapMode::Mirror, magenta),
+            (1.25, WrapMode::Clamp, magenta),
+            (2.25, WrapMode::Repeat, yellow),
+            (2.25, WrapMode::Mirror, yellow),
+            (2.25, WrapMode::Clamp, magenta),
+            // the border has no color of its own yet
+            (1.25, WrapMode::Border, [255, 0, 0, 255]),
+        ] {
+            let Some(got) = over_red(u, |m| {
+                m.texture_units[0].as_mut().unwrap().wrap = [wrap, WrapMode::Repeat];
+            }) else {
+                return;
+            };
+            assert_eq!(got, (want, 0), "{wrap:?} at {u}");
+        }
+    }
+
+    #[test]
+    fn combiners_start_from_vertex_color_times_diffuse() {
+        let made = over_red(0.25, |m| {
+            m.base_color = [0.0, 0.0, 1.0, 1.0];
+            let first = &mut m.tev.as_mut().unwrap().stages[0];
+            first.color.sources[0] = Source::Primary;
+            first.alpha.sources[0] = Source::Primary;
+        });
+        assert!(made.is_none_or(|made| made == ([255, 0, 255, 255], 0)));
+    }
+
+    #[test]
+    fn an_added_texture_that_cannot_be_sampled_adds_nothing() {
+        let unread = |m: &mut MaterialResource| m.texture_units[0].as_mut().unwrap().texture = None;
+        let made = over_red(0.25, unread);
+        assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 1)));
+        // an opaque one still covers what is behind it
+        let made = over_red(0.25, |m| {
+            unread(m);
+            m.blend = BlendState::OPAQUE;
+        });
+        assert!(made.is_none_or(|made| made == ([255; 4], 0)));
+        // so does a lit one, whose color falls back
+        let made = over_red(0.25, |m| {
+            unread(m);
+            m.base_color = [0.0, 1.0, 0.0, 1.0];
+            m.tev.as_mut().unwrap().stages[5].color.sources[0] = Source::LightPrimary;
+        });
+        assert!(made.is_none_or(|made| made == ([255, 255, 0, 255], 0)));
+        // nor does it matter to a stage that only names it
+        let made = over_red(0.25, |m| {
+            unread(m);
+            for stage in &mut m.tev.as_mut().unwrap().stages {
+                stage.color.sources = [Source::Constant, Source::Texture0, Source::Texture0];
+                stage.alpha.sources = [Source::Constant, Source::Texture0, Source::Texture0];
+                stage.constant = [0, 255, 0, 255];
+            }
+        });
+        assert!(made.is_none_or(|made| made == ([255, 255, 0, 255], 0)));
+    }
+
+    #[test]
+    fn a_lit_material_keeps_its_own_alpha() {
+        let clear = |m: &mut MaterialResource, source| {
+            let last = &mut m.tev.as_mut().unwrap().stages[5];
+            last.color.sources[0] = source;
+            last.alpha.sources[0] = Source::Constant;
+        };
+        // its color falls back to the picture, but its alpha is 0
+        let made = over_red(0.25, |m| clear(m, Source::LightPrimary));
+        assert!(made.is_none_or(|made| made == ([255, 0, 0, 255], 0)));
+        // lighting in an argument that the operation does not read is not lighting
+        let mut channels = [false; 2];
+        let ran = over_red(0.25, |m| {
+            m.tev.as_mut().unwrap().stages[5].color.sources[1] = Source::LightPrimary;
+            channels = shader::tev_channels(m, false);
+        });
+        assert!(ran.is_none() || channels == [true; 2]);
+    }
+    #[test]
+    fn synthetic_scene_lifecycle_render_resize_replace_fallback_and_reload() {
+        let Some(mut renderer) = open_test_renderer(64, 64) else {
+            return;
+        };
+
+        let bg_key = MeshKey {
+            asset: AssetKey(100),
+            part: MeshPart(0),
+        };
+        let fg_key = MeshKey {
+            asset: AssetKey(101),
+            part: MeshPart(0),
+        };
+        let accent_key = MeshKey {
+            asset: AssetKey(102),
+            part: MeshPart(0),
+        };
+        let tex_key = TextureKey(100);
+        let bg_mat_key = MaterialKey(100);
+        let fg_mat_key = MaterialKey(101);
+        let accent_mat_key = MaterialKey(102);
+
+        let make_quad = |key: MeshKey, x0: f32, x1: f32, y0: f32, y1: f32, z: f32| {
+            MeshGeometry::new(MeshGeometryDesc {
+                key,
+                version: ResourceVersion(0),
+                coordinate_space: CoordinateSpace::World,
+                topology: Topology::Triangles,
+                positions: vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]],
+                normals: None,
+                uv0: Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+                colors: None,
+                skin_weights: None,
+                indices: vec![0, 1, 2, 0, 2, 3],
+            })
+            .unwrap()
+        };
+
+        let populate_baseline =
+            |store: &mut ResourceStore, gen: SceneGeneration, fence: GpuFenceToken| {
+                store.upsert_mesh(gen, make_quad(bg_key, -14.0, 14.0, -8.0, 8.0, -4.0), fence);
+                store.upsert_mesh(
+                    gen,
+                    make_triangle(
+                        101,
+                        0,
+                        CoordinateSpace::Local,
+                        [[-1.2, -1.2, 0.0], [1.2, -1.2, 0.0], [0.0, 1.2, 0.0]],
+                    ),
+                    fence,
+                );
+                store.upsert_mesh(
+                    gen,
+                    make_quad(accent_key, 0.2, 14.0, -8.0, 8.0, -3.0),
+                    fence,
+                );
+                // 2x2 synthetic texture: blue/orange rows.
+                let tex = TextureResource::new(
+                    tex_key,
+                    ResourceVersion(0),
+                    2,
+                    2,
+                    TextureFormat::Rgba8Unorm,
+                    vec![vec![
+                        0, 64, 255, 255, 0, 64, 255, 255, 0, 64, 255, 255, 0, 64, 255, 255,
+                    ]],
+                )
+                .unwrap();
+                store.upsert_texture(gen, tex, fence);
+
+                let mut bg_mat = MaterialResource::new(
+                    bg_mat_key,
+                    ResourceVersion(0),
+                    [1.0, 1.0, 1.0, 1.0],
+                    Some(tex_key),
+                    AlphaMode::Opaque,
+                    CullMode::None,
+                    true,
+                )
+                .unwrap();
+                bg_mat.wrap = [WrapMode::Clamp; 2];
+                store.upsert_material(gen, bg_mat, fence);
+
+                let fg_mat = MaterialResource::new(
+                    fg_mat_key,
+                    ResourceVersion(0),
+                    [0.0, 1.0, 1.0, 1.0],
+                    None,
+                    AlphaMode::Opaque,
+                    CullMode::None,
+                    true,
+                )
+                .unwrap();
+                store.upsert_material(gen, fg_mat, fence);
+
+                let accent_mat = MaterialResource::new(
+                    accent_mat_key,
+                    ResourceVersion(0),
+                    [1.0, 0.0, 1.0, 0.5],
+                    None,
+                    AlphaMode::Blend,
+                    CullMode::None,
+                    true,
+                )
+                .unwrap();
+                store.upsert_material(gen, accent_mat, fence);
+            };
+
+        let build_snapshot = |tracker: &mut SceneTracker,
+                              store: &ResourceStore,
+                              tick: u64,
+                              aspect: f32|
+         -> SceneSnapshot {
+            tracker.begin_tick(tick);
+            let gen = tracker.scene_generation();
+            let shot = tracker.shot();
+            let cam = InspectionCamera::new(
+                [0.0, 0.0, 5.0],
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_PI_3,
+                aspect,
+                0.1,
+                100.0,
+            )
+            .unwrap()
+            .as_camera_sample(shot, tick);
+            let mut builder = SceneSnapshotBuilder::new(gen, shot, tick);
+            builder.set_eye_camera(Eye::Left, cam).unwrap();
+
+            for (slot_id, mesh_key, mat_key, pass_kind, transform) in [
+                (
+                    1u64,
+                    bg_key,
+                    bg_mat_key,
+                    RenderPassKind::Opaque,
+                    identity_3x4(0.0, 0.0, 0.0),
+                ),
+                (
+                    2u64,
+                    fg_key,
+                    fg_mat_key,
+                    RenderPassKind::Opaque,
+                    identity_3x4(0.0, 0.0, -2.0),
+                ),
+                (
+                    3u64,
+                    accent_key,
+                    accent_mat_key,
+                    RenderPassKind::Translucent,
+                    identity_3x4(0.0, 0.0, 0.0),
+                ),
+            ] {
+                let SubmissionResolution::Resolved { key, motion, .. } =
+                    tracker.submit(DrawSubmission {
+                        eye: Eye::Left,
+                        asset: mesh_key.asset,
+                        part: mesh_key.part,
+                        transform,
+                        match_evidence: MatchEvidence::Identified {
+                            slot: ObjectSlot(slot_id),
+                            lifetime: LifetimeProof::Unverified,
+                        },
+                    })
+                else {
+                    panic!("expected resolved synthetic draw");
+                };
+                builder
+                    .push_draw(
+                        Eye::Left,
+                        SceneInstanceDraw {
+                            key,
+                            material: Some(mat_key),
+                            pass_kind,
+                            pass_index: 0,
+                            transform,
+                            motion,
+                            world_bounds: None,
+                            skin_palette: None,
+                            previous_skin_palette: None,
+                            environment: None,
+                        },
+                        Some(store),
+                    )
+                    .unwrap();
+            }
+            builder.build().unwrap()
+        };
+
+        let mut store = ResourceStore::new();
+        let mut tracker = SceneTracker::new(Battle::Air);
+        let gen1 = tracker.scene_generation();
+        populate_baseline(&mut store, gen1, GpuFenceToken(0));
+
+        // 1. Initial render at 64x64 with pixel and checksum verification.
+        let snap0 = build_snapshot(&mut tracker, &store, 0, 1.0);
+        let clear = [0.0, 0.0, 0.0, 1.0];
+        let frame0 = renderer
+            .render_eye(&mut store, &snap0, Eye::Left, clear, None)
+            .unwrap();
+        assert_eq!((frame0.width, frame0.height), (64, 64));
+        assert_eq!(frame0.draws_submitted, 3);
+        assert_eq!(frame0.pixel(8, 32), [0, 64, 255, 255]); // textured background
+        assert_eq!(frame0.pixel(32, 32), [0, 255, 255, 255]); // near cyan triangle
+        let blended = frame0.pixel(56, 32); // 50% magenta over [0, 64, 255]
+        assert!(
+            blended[0].abs_diff(128) <= 2
+                && blended[1].abs_diff(32) <= 2
+                && blended[2].abs_diff(255) <= 2,
+            "unexpected blended pixel: {blended:?}"
+        );
+        assert_eq!(renderer.uploaded_mesh_count(), 3);
+        assert_eq!(renderer.uploaded_texture_count(), 1);
+        let baseline_checksum = fnv1a_64(&frame0.rgba8);
+
+        // 2. Resize validation (invalid dimensions rejected, valid resize renders and restores).
+        assert!(matches!(
+            renderer.resize(0, 48),
+            Err(RenderError::InvalidDimensions)
+        ));
+        assert_eq!(renderer.dimensions(), (64, 64));
+        renderer.resize(96, 48).unwrap();
+        assert_eq!(renderer.dimensions(), (96, 48));
+
+        let snap1 = build_snapshot(&mut tracker, &store, 1, 96.0 / 48.0);
+        let resized = renderer
+            .render_eye(&mut store, &snap1, Eye::Left, clear, None)
+            .unwrap();
+        assert_eq!((resized.width, resized.height), (96, 48));
+        assert_eq!(resized.rgba8.len(), 96 * 48 * 4);
+        assert_eq!(resized.pixel(48, 24), [0, 255, 255, 255]);
+        assert_eq!(resized.pixel(12, 24), [0, 64, 255, 255]);
+        assert_eq!(renderer.uploaded_mesh_count(), 3);
+        assert_eq!(renderer.uploaded_texture_count(), 1);
+
+        renderer.resize(64, 64).unwrap();
+        let restored = renderer
+            .render_eye(&mut store, &snap0, Eye::Left, clear, None)
+            .unwrap();
+        assert_eq!(fnv1a_64(&restored.rgba8), baseline_checksum);
+
+        // 3. In-place resource replacement (mesh, texture, and material version bumps).
+        let replace_fence = renderer.last_fence();
+        store.upsert_mesh(
+            gen1,
+            make_triangle(
+                101,
+                0,
+                CoordinateSpace::Local,
+                [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+            ),
+            replace_fence,
+        );
+        store.upsert_texture(
+            gen1,
+            TextureResource::new(
+                tex_key,
+                ResourceVersion(0),
+                2,
+                2,
+                TextureFormat::Rgba8Unorm,
+                vec![vec![
+                    255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255,
+                ]],
+            )
+            .unwrap(),
+            replace_fence,
+        );
+        store.upsert_material(
+            gen1,
+            MaterialResource::new(
+                fg_mat_key,
+                ResourceVersion(0),
+                [0.0, 1.0, 0.0, 1.0],
+                None,
+                AlphaMode::Opaque,
+                CullMode::None,
+                true,
+            )
+            .unwrap(),
+            replace_fence,
+        );
+
+        let snap2 = build_snapshot(&mut tracker, &store, 2, 1.0);
+        let replaced = renderer
+            .render_eye(&mut store, &snap2, Eye::Left, clear, None)
+            .unwrap();
+        assert_eq!(replaced.pixel(8, 32), [255, 255, 0, 255]);
+        assert_eq!(replaced.pixel(32, 32), [0, 255, 0, 255]);
+        let replaced_checksum = fnv1a_64(&replaced.rgba8);
+        assert_ne!(replaced_checksum, baseline_checksum);
+        assert_eq!(renderer.uploaded_mesh_count(), 3);
+        assert_eq!(renderer.uploaded_texture_count(), 1);
+        assert_eq!(store.pending_retirement_count(), 0);
+
+        // 4. Missing-resource fallback and clean recovery on the next valid frame.
+        let missing_mesh = MeshKey {
+            asset: AssetKey(999),
+            part: MeshPart(0),
+        };
+        let mut missing_builder = SceneSnapshotBuilder::new(gen1, tracker.shot(), 3);
+        let mut missing_cam = snap2.eye_view(Eye::Left).unwrap().camera;
+        missing_cam.tick = 3;
+        missing_builder
+            .set_eye_camera(Eye::Left, missing_cam)
+            .unwrap();
+        missing_builder
+            .push_draw(
+                Eye::Left,
+                SceneInstanceDraw {
+                    key: InstanceMeshKey {
+                        instance: InstanceId(999),
+                        mesh: missing_mesh,
+                    },
+                    material: None,
+                    pass_kind: RenderPassKind::Opaque,
+                    pass_index: 0,
+                    transform: identity_3x4(0.0, 0.0, 0.0),
+                    motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                    world_bounds: None,
+                    skin_palette: None,
+                    previous_skin_palette: None,
+                    environment: None,
+                },
+                None,
+            )
+            .unwrap();
+        let missing_snap = missing_builder.build().unwrap();
+        match renderer.render_eye(&mut store, &missing_snap, Eye::Left, clear, None) {
+            Err(RenderError::MissingResources(missing)) => {
+                assert_eq!(missing.meshes, vec![missing_mesh]);
+            }
+            other => panic!("expected MissingResources error, got {other:?}"),
+        }
+
+        let recovered = renderer
+            .render_eye(&mut store, &snap2, Eye::Left, clear, None)
+            .unwrap();
+        assert_eq!(fnv1a_64(&recovered.rgba8), replaced_checksum);
+        assert_eq!(recovered.rgba8, replaced.rgba8);
+
+        // 5. Teardown followed by two full reloads verifying zero handle growth.
+        store.retire_generation(gen1, renderer.last_fence());
+        let reclaimed = renderer.reclaim_retired(&mut store);
+        assert_eq!(reclaimed, 4); // 3 meshes + 1 texture
+        assert_eq!(renderer.uploaded_mesh_count(), 0);
+        assert_eq!(renderer.uploaded_texture_count(), 0);
+        assert_eq!(renderer.descriptor_set_count(), 0);
+        assert_eq!(store.pending_retirement_count(), 0);
+        assert_eq!(store.mesh_count(), 0);
+        assert_eq!(store.material_count(), 0);
+        assert_eq!(store.texture_count(), 0);
+
+        let base_pipelines = renderer.pipeline_count();
+        let base_samplers = renderer.sampler_count();
+        for cycle in 1..=2u64 {
+            let next_battle = if cycle % 2 == 1 {
+                Battle::Land
+            } else {
+                Battle::Air
+            };
+            tracker.battle_transition(next_battle);
+            let reload_gen = tracker.scene_generation();
+            populate_baseline(&mut store, reload_gen, renderer.last_fence());
+            let reload_snap = build_snapshot(&mut tracker, &store, cycle * 10, 1.0);
+            let reloaded = renderer
+                .render_eye(&mut store, &reload_snap, Eye::Left, clear, None)
+                .unwrap();
+            assert_eq!(fnv1a_64(&reloaded.rgba8), baseline_checksum);
+            assert_eq!(renderer.uploaded_mesh_count(), 3);
+            assert_eq!(renderer.uploaded_texture_count(), 1);
+
+            store.retire_generation(reload_gen, renderer.last_fence());
+            let cycle_reclaimed = renderer.reclaim_retired(&mut store);
+            assert_eq!(cycle_reclaimed, 4);
+            assert_eq!(renderer.uploaded_mesh_count(), 0);
+            assert_eq!(renderer.uploaded_texture_count(), 0);
+            assert_eq!(renderer.descriptor_set_count(), 0);
+            assert_eq!(store.pending_retirement_count(), 0);
+            assert_eq!(renderer.pipeline_count(), base_pipelines);
+            assert_eq!(renderer.sampler_count(), base_samplers);
+        }
+    }
+}

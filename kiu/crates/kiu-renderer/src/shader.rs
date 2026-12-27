@@ -1,0 +1,975 @@
+//! GLSL 450 shaders compiled to SPIR-V via `naga` with skeletal skinning,
+//! 3 texture units, PICA200 6-stage TEV combiners, alpha testing, and `f64`
+//! view-model composition.
+
+use kiu_engine::geometry::{CompareOp, MaterialResource, MeshGeometry};
+use kiu_engine::lighting::{DrawEnvironment, Input};
+use kiu_engine::material::{Operation, Source};
+use naga::back::spv;
+use naga::front::glsl;
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+/// Interleaved byte stride of [`pack_skinned_vertices_le`].
+///
+/// Layout per vertex (little-endian):
+/// - `offset 0`:  `location 0` position `vec3<f32>` (12 bytes)
+/// - `offset 12`: `location 1` uv0 `vec2<f32>` (8 bytes)
+/// - `offset 20`: `location 2` uv1 `vec2<f32>` (8 bytes)
+/// - `offset 28`: `location 3` uv2 `vec2<f32>` (8 bytes)
+/// - `offset 36`: `location 4` color `vec4<f32>` (16 bytes)
+/// - `offset 52`: `location 5` joints `uvec4<u32>` (16 bytes)
+/// - `offset 68`: `location 6` weights `vec4<f32>` (16 bytes)
+/// - `offset 84`: `location 7` normal `vec3<f32>` (12 bytes)
+/// - `offset 96`: `location 8` tangent `vec3<f32>` (12 bytes)
+pub const SKINNED_VERTEX_STRIDE: u32 = 108;
+
+/// Push-constant payload size in bytes (`mat4 proj` + `uvec4 meta`).
+pub const DRAW_PUSH_CONSTANT_BYTES: u32 = 80;
+
+/// Packed std430 size of one `GpuMaterial` entry (`43 * 16 = 688` bytes).
+pub const GPU_MATERIAL_BYTES: usize = 688;
+
+/// Bytes of one lighting table in `set 0, binding 9`. Fog's have half as many.
+pub const GPU_TABLE_BYTES: usize = 256 * 8;
+
+/// The record both shaders read for each draw.
+macro_rules! gpu_material {
+    () => {
+        r#"
+struct TevStage {
+    vec4 constant_color;
+    uvec4 cfg; // x=color_packed, y=color_scale_buf, z=alpha_packed, w=alpha_scale_buf
+};
+
+struct GpuMaterial {
+    vec4 base_color;
+    vec4 buffer_color;
+    vec4 tex_matrices[6];
+    uvec4 flags; // x=use_tev (1=color, 2=alpha), y=alpha_op(0..7,8=off), z=alpha_ref_bits, w=fallback picture unit + 1
+    TevStage stages[6];
+    uvec4 vertex; // x=game's vertex color, y=mesh has colors, z=hemisphere light, w=times the vertex alpha
+    vec4 ground; // w=share of the mesh's color
+    vec4 sky;
+    vec4 up; // in view space, w=bias
+    vec4 to_world[3]; // rows from view space
+    vec4 projector[3]; // rows from view space
+    uvec4 mapping; // per unit 0=uv, 1=cube, 2=sphere, 3=projected
+    vec4 light_direction; // toward it in view space, w=1 if there is a light
+    vec4 light_diffuse; // w=two sided
+    vec4 light_ambient; // w=no highlights where it does not reach
+    vec4 light_specular[2]; // w=geometric factor
+    uvec4 lookups[2]; // x=on, y=input, z=positive, w=first table entry
+    vec4 lookup_scales; // xy, z=normal map unit + 1, w=rebuild its z
+    uvec4 fog; // x=on, y=first table entry, z=table starts at depth 1
+    vec4 fog_color;
+    vec4 fog_depth; // xy and zw times (view z, 1), divided
+};
+"#
+    };
+}
+
+/// Skinned vertex shader reading per-draw bone matrices from `set 0, binding 0`.
+/// It makes the color and reflection coordinates as the game's own vertex shader does.
+pub const SCENE_VERTEX_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec2 in_uv0;
+layout(location = 2) in vec2 in_uv1;
+layout(location = 3) in vec2 in_uv2;
+layout(location = 4) in vec4 in_color;
+layout(location = 5) in uvec4 in_joints;
+layout(location = 6) in vec4 in_weights;
+layout(location = 7) in vec3 in_normal;
+layout(location = 8) in vec3 in_tangent;
+
+layout(set = 0, binding = 0) readonly buffer Bones {
+    mat4 mats[];
+} bones;
+
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta; // x = bone_offset, y = material_index
+} pc;
+
+layout(location = 0) out vec2 v_uv0;
+layout(location = 1) out vec2 v_uv1;
+layout(location = 2) out vec2 v_uv2;
+layout(location = 3) out vec4 v_color;
+layout(location = 4) out vec3 v_normal;
+layout(location = 5) out vec3 v_tangent;
+layout(location = 6) out vec3 v_view;
+layout(location = 7) out vec3 v_reflection;
+layout(location = 8) out vec3 v_projected;
+
+vec3 unit_or_zero(vec3 v) {
+    float size = dot(v, v);
+    return size > 0.0 ? v / sqrt(size) : vec3(0.0);
+}
+
+void main() {
+    GpuMaterial m = materials.mats[pc.meta.y];
+    vec4 local = vec4(in_pos, 1.0);
+    vec3 view_pos = vec3(0.0);
+    vec3 normal = vec3(0.0);
+    vec3 tangent = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        float w = in_weights[i];
+        if (w != 0.0) {
+            mat4 bone = bones.mats[pc.meta.x + in_joints[i]];
+            view_pos += w * (bone * local).xyz;
+            normal += w * (bone * vec4(in_normal, 0.0)).xyz;
+            tangent += w * (bone * vec4(in_tangent, 0.0)).xyz;
+        }
+    }
+    normal = unit_or_zero(normal);
+    tangent = unit_or_zero(tangent);
+    gl_Position = pc.proj * vec4(view_pos, 1.0);
+    v_uv0 = in_uv0;
+    v_uv1 = in_uv1;
+    v_uv2 = in_uv2;
+    v_normal = normal;
+    v_tangent = tangent;
+    v_view = -view_pos;
+
+    vec4 color = m.base_color;
+    if (m.vertex.x == 0u) {
+        color *= in_color;
+    } else if (m.vertex.y != 0u || m.vertex.z != 0u) {
+        color.rgb = vec3(0.0);
+        if (m.vertex.y != 0u) {
+            color.a *= in_color.a;
+            color.rgb = m.ground.w * in_color.rgb;
+        }
+        if (m.vertex.z != 0u) {
+            float share = dot(m.up.xyz, normal) * m.up.w + m.up.w;
+            vec3 light = m.ground.rgb + (m.sky.rgb - m.ground.rgb) * share;
+            if (m.vertex.w != 0u) light *= color.a;
+            color.rgb += light * m.base_color.rgb;
+        }
+        color = max(color, vec4(0.0));
+    }
+    v_color = color;
+
+    vec3 viewer = unit_or_zero(-view_pos);
+    vec3 mirrored = 2.0 * dot(viewer, normal) * normal - viewer;
+    v_reflection = vec3(dot(m.to_world[0].xyz, mirrored), dot(m.to_world[1].xyz, mirrored), dot(m.to_world[2].xyz, mirrored));
+    vec4 place = vec4(view_pos, 1.0);
+    v_projected = vec3(dot(m.projector[0], place), dot(m.projector[1], place), dot(m.projector[2], place));
+}
+"#
+);
+
+/// Fragment shader evaluating the PICA200's lighting and six combiner stages, or simple unlit albedo.
+pub const SCENE_FRAGMENT_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(set = 0, binding = 2) uniform texture2D tex0;
+layout(set = 0, binding = 3) uniform texture2D tex1;
+layout(set = 0, binding = 4) uniform texture2D tex2;
+layout(set = 0, binding = 5) uniform sampler samp0;
+layout(set = 0, binding = 6) uniform sampler samp1;
+layout(set = 0, binding = 7) uniform sampler samp2;
+layout(set = 0, binding = 8) uniform textureCube cube0;
+layout(set = 0, binding = 9) readonly buffer Tables {
+    vec2 entries[];
+} tables;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta;
+} pc;
+
+layout(location = 0) in vec2 v_uv0;
+layout(location = 1) in vec2 v_uv1;
+layout(location = 2) in vec2 v_uv2;
+layout(location = 3) in vec4 v_color;
+layout(location = 4) in vec3 v_normal;
+layout(location = 5) in vec3 v_tangent;
+layout(location = 6) in vec3 v_view;
+layout(location = 7) in vec3 v_reflection;
+layout(location = 8) in vec3 v_projected;
+layout(location = 0) out vec4 out_color;
+
+vec2 pick_uv(uint channel) {
+    if (channel == 1u) return v_uv1;
+    if (channel == 2u) return v_uv2;
+    return v_uv0;
+}
+
+vec2 apply_uv(uint mapping, vec4 row0, vec4 row1) {
+    if (mapping == 3u) return v_projected.xy / v_projected.z;
+    vec2 uv = pick_uv(uint(row1.w + 0.5));
+    if (mapping == 2u) uv = v_normal.xy * 0.5 + vec2(0.5);
+    vec3 uv_h = vec3(uv, 1.0);
+    return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
+}
+
+float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
+    float place;
+    float entry;
+    uint at;
+    if (lookup.z != 0u) {
+        place = (two_sided ? abs(cosine) : max(cosine, 0.0)) * 256.0;
+        entry = clamp(floor(place), 0.0, 255.0);
+        at = uint(entry);
+    } else {
+        place = cosine * 128.0;
+        entry = clamp(floor(place), -128.0, 127.0);
+        // the negative half comes last
+        at = uint(entry < 0.0 ? entry + 256.0 : entry);
+    }
+    vec2 found = tables.entries[lookup.w + at];
+    return scale * (found.x + found.y * (place - entry));
+}
+
+float table_cosine(uint which, vec3 normal, vec3 viewer, vec3 toward, vec3 halfway) {
+    if (which == 0u) return dot(normal, halfway);
+    if (which == 1u) return dot(viewer, halfway);
+    if (which == 2u) return dot(normal, viewer);
+    return dot(toward, normal);
+}
+
+/// The surface's normal, turned by the normal map if there is one.
+vec3 surface_normal(GpuMaterial m, vec4 t0, vec4 t1, vec4 t2) {
+    if (dot(v_normal, v_normal) < 1e-12) return vec3(0.0, 0.0, 1.0);
+    vec3 n = normalize(v_normal);
+    uint unit = uint(m.lookup_scales.z + 0.5);
+    if (unit == 0u) return n;
+    vec3 texel = t0.rgb;
+    if (unit == 2u) texel = t1.rgb;
+    if (unit == 3u) texel = t2.rgb;
+    vec3 bump = texel * 2.0 - vec3(1.0);
+    if (m.lookup_scales.w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
+    vec3 t;
+    vec3 b;
+    if (dot(v_tangent, v_tangent) > 1e-12) {
+        b = normalize(cross(n, v_tangent));
+        t = cross(b, n);
+    } else {
+        // half a turn between the view's axis and the normal, as the game does without tangents
+        vec3 axis = normalize(n + vec3(0.0, 0.0, 1.0));
+        t = 2.0 * axis.x * axis - vec3(1.0, 0.0, 0.0);
+        b = 2.0 * axis.y * axis - vec3(0.0, 1.0, 0.0);
+    }
+    return bump.x * t + bump.y * b + bump.z * n;
+}
+
+vec4 tev_source(
+    uint code,
+    vec4 primary,
+    vec4 light_primary,
+    vec4 light_secondary,
+    vec4 t0,
+    vec4 t1,
+    vec4 t2,
+    vec4 buf,
+    vec4 constant,
+    vec4 prev
+) {
+    if (code == 0u) return primary;
+    if (code == 1u) return light_primary;
+    if (code == 2u) return light_secondary;
+    if (code == 3u) return t0;
+    if (code == 4u) return t1;
+    if (code == 5u) return t2;
+    if (code == 6u) return vec4(1.0);
+    if (code == 7u) return buf;
+    if (code == 8u) return constant;
+    return prev;
+}
+
+vec3 rgb_operand(vec4 src, uint op) {
+    if (op == 1u) return vec3(1.0) - src.rgb;
+    if (op == 2u) return vec3(src.a);
+    if (op == 3u) return vec3(1.0 - src.a);
+    if (op == 4u) return vec3(src.r);
+    if (op == 5u) return vec3(1.0 - src.r);
+    if (op == 8u) return vec3(src.g);
+    if (op == 9u) return vec3(1.0 - src.g);
+    if (op == 12u) return vec3(src.b);
+    if (op == 13u) return vec3(1.0 - src.b);
+    return src.rgb;
+}
+
+float alpha_operand(vec4 src, uint op) {
+    if (op == 1u) return 1.0 - src.a;
+    if (op == 2u) return src.r;
+    if (op == 3u) return 1.0 - src.r;
+    if (op == 4u) return src.g;
+    if (op == 5u) return 1.0 - src.g;
+    if (op == 6u) return src.b;
+    if (op == 7u) return 1.0 - src.b;
+    return src.a;
+}
+
+vec3 combine_rgb(uint op, vec3 a, vec3 b, vec3 c) {
+    if (op == 0u) return a;
+    if (op == 1u) return a * b;
+    if (op == 2u) return a + b;
+    if (op == 3u) return a + b - vec3(0.5);
+    if (op == 4u) return a * c + b * (vec3(1.0) - c);
+    if (op == 5u) return a - b;
+    if (op == 6u) return vec3(4.0 * dot(a - vec3(0.5), b - vec3(0.5)));
+    if (op == 8u) return a * b + c;
+    // the sum is clamped before it is multiplied
+    if (op == 9u) return min(a + b, vec3(1.0)) * c;
+    return a;
+}
+
+float combine_alpha(uint op, float a, float b, float c) {
+    if (op == 0u) return a;
+    if (op == 1u) return a * b;
+    if (op == 2u) return a + b;
+    if (op == 3u) return a + b - 0.5;
+    if (op == 4u) return a * c + b * (1.0 - c);
+    if (op == 5u) return a - b;
+    if (op == 8u) return a * b + c;
+    if (op == 9u) return min(a + b, 1.0) * c;
+    return a;
+}
+
+bool alpha_passes(uint op, float a, float ref_val) {
+    if (op == 0u) return false;
+    if (op == 1u || op >= 8u) return true;
+    if (op == 2u) return abs(a - ref_val) < (0.5 / 255.0);
+    if (op == 3u) return abs(a - ref_val) >= (0.5 / 255.0);
+    if (op == 4u) return a < ref_val;
+    if (op == 5u) return a <= ref_val;
+    if (op == 6u) return a > ref_val;
+    return a >= ref_val;
+}
+
+void main() {
+    GpuMaterial m = materials.mats[pc.meta.y];
+    vec4 t0 = vec4(1.0);
+    vec4 t1 = vec4(1.0);
+    vec4 t2 = vec4(1.0);
+    if (m.tex_matrices[0].w > 0.5) {
+        if (m.mapping.x == 1u) {
+            t0 = texture(samplerCube(cube0, samp0), v_reflection);
+        } else {
+            t0 = texture(sampler2D(tex0, samp0), apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]));
+        }
+    }
+    if (m.tex_matrices[2].w > 0.5) {
+        t1 = texture(sampler2D(tex1, samp1), apply_uv(m.mapping.y, m.tex_matrices[2], m.tex_matrices[3]));
+    }
+    if (m.tex_matrices[4].w > 0.5) {
+        t2 = texture(sampler2D(tex2, samp2), apply_uv(m.mapping.z, m.tex_matrices[4], m.tex_matrices[5]));
+    }
+
+    // what the game's vertex shader hands to the combiners
+    vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
+    vec4 result = primary;
+    if (m.flags.w == 1u) result *= t0;
+    if (m.flags.w == 2u) result *= t1;
+    if (m.flags.w == 3u) result *= t2;
+    if (m.flags.x != 0u) {
+        vec4 light_primary = vec4(0.0, 0.0, 0.0, 1.0);
+        vec4 light_secondary = vec4(0.0, 0.0, 0.0, 1.0);
+        if (m.light_direction.w > 0.5) {
+            bool two_sided = m.light_diffuse.w > 0.5;
+            vec3 normal = surface_normal(m, t0, t1, t2);
+            vec3 viewer = normalize(v_view);
+            vec3 toward = m.light_direction.xyz;
+            vec3 halfway = viewer + toward;
+            float half_size = dot(halfway, halfway);
+            halfway = half_size > 0.0 ? halfway / sqrt(half_size) : vec3(0.0);
+            float facing = dot(toward, normal);
+            facing = two_sided ? abs(facing) : max(facing, 0.0);
+            light_primary.rgb = clamp(m.light_diffuse.rgb * facing + m.light_ambient.rgb, vec3(0.0), vec3(1.0));
+            vec3 shine = vec3(0.0);
+            for (int i = 0; i < 2; ++i) {
+                float amount = 1.0;
+                if (m.lookups[i].x != 0u) {
+                    float cosine = table_cosine(m.lookups[i].y, normal, viewer, toward, halfway);
+                    amount = look_up(m.lookups[i], m.lookup_scales[i], cosine, two_sided);
+                }
+                if (m.light_specular[i].w > 0.5) {
+                    amount *= half_size > 0.0 ? min(facing / half_size, 1.0) : 0.0;
+                }
+                shine += amount * m.light_specular[i].rgb;
+            }
+            if (m.light_ambient.w > 0.5 && facing == 0.0) shine = vec3(0.0);
+            light_secondary.rgb = clamp(shine, vec3(0.0), vec3(1.0));
+        }
+        vec4 prev = primary;
+        vec4 buf = vec4(0.0);
+        vec4 next_buf = m.buffer_color;
+
+        for (int i = 0; i < 6; ++i) {
+            TevStage st = m.stages[i];
+            uint cp = st.cfg.x;
+            uint csb = st.cfg.y;
+            uint ap = st.cfg.z;
+            uint asb = st.cfg.w;
+
+            uint cop = cp & 0xFu;
+            vec3 ca = rgb_operand(tev_source((cp >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 16) & 0xFu);
+            vec3 cb = rgb_operand(tev_source((cp >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 20) & 0xFu);
+            vec3 cc = rgb_operand(tev_source((cp >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 24) & 0xFu);
+
+            uint aop = ap & 0xFu;
+            float aa = alpha_operand(tev_source((ap >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 16) & 0xFu);
+            float ab = alpha_operand(tev_source((ap >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 20) & 0xFu);
+            float ac = alpha_operand(tev_source((ap >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 24) & 0xFu);
+
+            float cscale = float(csb & 0xFu);
+            float ascale = float(asb & 0xFu);
+            vec3 out_rgb;
+            float out_a;
+            if (cop == 7u) {
+                float d = 4.0 * dot(ca - vec3(0.5), cb - vec3(0.5));
+                out_rgb = vec3(d);
+                out_a = d;
+            } else {
+                out_rgb = combine_rgb(cop, ca, cb, cc);
+                out_a = combine_alpha(aop, aa, ab, ac);
+            }
+            prev = vec4(clamp(out_rgb * cscale, 0.0, 1.0), clamp(out_a * ascale, 0.0, 1.0));
+            buf = next_buf;
+            if (i < 4) {
+                if ((csb & 0x100u) != 0u) next_buf.rgb = prev.rgb;
+                if ((asb & 0x100u) != 0u) next_buf.a = prev.a;
+            }
+        }
+        if ((m.flags.x & 1u) != 0u) result.rgb = prev.rgb;
+        if ((m.flags.x & 2u) != 0u) result.a = prev.a;
+    }
+
+    if (!alpha_passes(m.flags.y, result.a, uintBitsToFloat(m.flags.z))) {
+        discard;
+    }
+    if (m.fog.x != 0u) {
+        vec2 z = vec2(-v_view.z, 1.0);
+        float depth = clamp(dot(m.fog_depth.xy, z) / dot(m.fog_depth.zw, z), 0.0, 1.0);
+        float place = (m.fog.z != 0u ? 1.0 - depth : depth) * 128.0;
+        float entry = min(floor(place), 127.0);
+        vec2 found = tables.entries[m.fog.y + uint(entry)];
+        float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
+        result.rgb = mix(m.fog_color.rgb, result.rgb, share);
+    }
+    out_color = result;
+}
+"#
+);
+
+/// Compiles GLSL 450 source for `stage` into validated SPIR-V 1.0 words.
+pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<Vec<u32>, String> {
+    let run = || -> Result<Vec<u32>, String> {
+        let module = glsl::Frontend::default()
+            .parse(&glsl::Options::from(stage), source)
+            .map_err(|errors| errors.emit_to_string_with_path(source, "unlit shader"))?;
+        let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+            .validate(&module)
+            .map_err(|error| error.emit_to_string_with_path(source, "unlit shader"))?;
+        let options = spv::Options {
+            lang_version: (1, 0),
+            flags: spv::WriterFlags::empty(),
+            force_loop_bounding: false,
+            ..spv::Options::default()
+        };
+        let pipeline = spv::PipelineOptions {
+            shader_stage: stage,
+            entry_point: "main".into(),
+        };
+        spv::write_vec(&module, &info, &options, Some(&pipeline)).map_err(|error| error.to_string())
+    };
+    std::panic::catch_unwind(run).unwrap_or_else(|_| Err("naga panicked".to_owned()))
+}
+
+fn expand_3x4_f64(m: &[f32; 12]) -> [f64; 16] {
+    [
+        f64::from(m[0]),
+        f64::from(m[1]),
+        f64::from(m[2]),
+        f64::from(m[3]),
+        f64::from(m[4]),
+        f64::from(m[5]),
+        f64::from(m[6]),
+        f64::from(m[7]),
+        f64::from(m[8]),
+        f64::from(m[9]),
+        f64::from(m[10]),
+        f64::from(m[11]),
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+}
+
+fn mul_row_major_4x4_f64(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
+    let mut out = [0.0f64; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r * 4 + c] = a[r * 4] * b[c]
+                + a[r * 4 + 1] * b[4 + c]
+                + a[r * 4 + 2] * b[8 + c]
+                + a[r * 4 + 3] * b[12 + c];
+        }
+    }
+    out
+}
+
+/// Transposes a 4x4 matrix between row-major and column-major layout.
+pub fn transpose_4x4(m: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0f32; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[c * 4 + r] = m[r * 4 + c];
+        }
+    }
+    out
+}
+
+/// Composes `view * model` (or `view` when `model` is `None`) in `f64` to
+/// cancel large world coordinates before narrowing to `f32`, then transposes
+/// to column-major order for GLSL `mat4`.
+pub fn compose_view_model_f64_col_major(view: &[f32; 12], model: Option<&[f32; 12]>) -> [f32; 16] {
+    let v = expand_3x4_f64(view);
+    let vm = match model {
+        Some(m) => mul_row_major_4x4_f64(&v, &expand_3x4_f64(m)),
+        None => v,
+    };
+    let mut out = [0.0f32; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[c * 4 + r] = vm[r * 4 + c] as f32;
+        }
+    }
+    out
+}
+
+/// Converts a row-major PICA200 pivoted LCD projection (`z/w in [-1, 0]`, rotated 90°)
+/// into a row-major upright Vulkan projection (`x/w, y/w in [-1, 1]`, `z/w in [0, 1]`).
+pub fn pica_projection_to_vulkan_upright(proj: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0f32; 16];
+    for c in 0..4 {
+        out[c] = -proj[4 + c];
+        out[4 + c] = -proj[c];
+        out[8 + c] = -proj[8 + c];
+        out[12 + c] = proj[12 + c];
+    }
+    out
+}
+
+/// Composes `projection * view * model` (or `projection * view` when `model` is `None`)
+/// in `f64`, then transposes into column-major order for GLSL `mat4`.
+pub fn compose_mvp_col_major(
+    projection: &[f32; 16],
+    view: &[f32; 12],
+    model: Option<&[f32; 12]>,
+) -> [f32; 16] {
+    let p: [f64; 16] = std::array::from_fn(|i| f64::from(projection[i]));
+    let v = expand_3x4_f64(view);
+    let pv = mul_row_major_4x4_f64(&p, &v);
+    let pvm = match model {
+        Some(m) => mul_row_major_4x4_f64(&pv, &expand_3x4_f64(m)),
+        None => pv,
+    };
+    let mut out = [0.0f32; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[c * 4 + r] = pvm[r * 4 + c] as f32;
+        }
+    }
+    out
+}
+
+/// Packs one vertex as [`pack_skinned_vertices_le`] does, without a normal, on bone 0.
+pub fn pack_vertex_le(out: &mut Vec<u8>, position: [f32; 3], uvs: [[f32; 2]; 3], color: [f32; 4]) {
+    let start = out.len();
+    let numbers = position.iter().chain(uvs.as_flattened()).chain(&color);
+    out.extend(numbers.flat_map(|v| v.to_le_bytes()));
+    out.extend([0; 16]);
+    out.extend(1.0f32.to_le_bytes());
+    out.resize(start + SKINNED_VERTEX_STRIDE as usize, 0);
+}
+
+/// Packs a [`MeshGeometry`] into little-endian bytes matching [`SKINNED_VERTEX_STRIDE`].
+pub fn pack_skinned_vertices_le(mesh: &MeshGeometry) -> Vec<u8> {
+    let count = mesh.positions().len();
+    let mut out = Vec::with_capacity(count * SKINNED_VERTEX_STRIDE as usize);
+    let positions = mesh.positions();
+    let uv0 = mesh.uv_set(0);
+    let uv1 = mesh.uv_set(1).or(uv0);
+    let uv2 = mesh.uv_set(2).or(uv0);
+    let colors = mesh.colors();
+    let skins = mesh.skin_weights();
+    for i in 0..count {
+        for &v in &positions[i] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for uvs in [uv0, uv1, uv2] {
+            let uv = uvs.map_or([0.0, 0.0], |u| u[i]);
+            for v in uv {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let color = colors.map_or([1.0, 1.0, 1.0, 1.0], |c| c[i]);
+        for v in color {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let (joints, weights) = skins.map_or(([0u16; 4], [1.0f32, 0.0, 0.0, 0.0]), |s| {
+            (s[i].joints, s[i].weights)
+        });
+        for j in joints {
+            out.extend_from_slice(&u32::from(j).to_le_bytes());
+        }
+        for w in weights {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        for direction in [mesh.normals(), mesh.tangents()] {
+            for v in direction.map_or([0.0; 3], |all| all[i]) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+/// Packs the 80-byte push-constant block for one draw call.
+pub fn pack_draw_push_constants_le(
+    proj_col_major: &[f32; 16],
+    bone_offset: u32,
+    material_index: u32,
+) -> [u8; 80] {
+    let mut out = [0u8; 80];
+    for (i, &v) in proj_col_major.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    out[64..68].copy_from_slice(&bone_offset.to_le_bytes());
+    out[68..72].copy_from_slice(&material_index.to_le_bytes());
+    out
+}
+
+fn encode_source(s: Source) -> u32 {
+    match s {
+        Source::Primary => 0,
+        Source::LightPrimary => 1,
+        Source::LightSecondary => 2,
+        Source::Texture0 => 3,
+        Source::Texture1 => 4,
+        Source::Texture2 => 5,
+        Source::Texture3 => 6,
+        Source::Buffer => 7,
+        Source::Constant => 8,
+        Source::Previous => 9,
+    }
+}
+
+fn encode_operation(op: Operation) -> u32 {
+    match op {
+        Operation::Replace => 0,
+        Operation::Modulate => 1,
+        Operation::Add => 2,
+        Operation::AddSigned => 3,
+        Operation::Interpolate => 4,
+        Operation::Subtract => 5,
+        Operation::Dot3Rgb => 6,
+        Operation::Dot3Rgba => 7,
+        Operation::MultiplyAdd => 8,
+        Operation::AddMultiply => 9,
+    }
+}
+
+fn encode_compare(cmp: Option<CompareOp>) -> u32 {
+    match cmp {
+        Some(CompareOp::Never) => 0,
+        Some(CompareOp::Always) => 1,
+        Some(CompareOp::Equal) => 2,
+        Some(CompareOp::NotEqual) => 3,
+        Some(CompareOp::Less) => 4,
+        Some(CompareOp::LessEqual) => 5,
+        Some(CompareOp::Greater) => 6,
+        Some(CompareOp::GreaterEqual) => 7,
+        None => 8,
+    }
+}
+
+/// Which of a material's color and alpha its combiners can make. A draw that
+/// is not `lit` has no light for those that read it.
+pub fn tev_channels(m: &MaterialResource, lit: bool) -> [bool; 2] {
+    let Some(tev) = &m.tev else {
+        return [false; 2];
+    };
+    if lit {
+        return [true; 2];
+    }
+    let light = |s| matches!(s, Source::LightPrimary | Source::LightSecondary);
+    let earlier = |s| matches!(s, Source::Previous | Source::Buffer);
+    let alpha = tev.stages.iter().all(|stage| {
+        // an operand past the second takes a color, which an earlier stage may have lit
+        let mut used = stage.alpha.used();
+        used.all(|(s, operand)| !light(s) && !(earlier(s) && operand >= 2))
+            && stage.color.operation != Operation::Dot3Rgba
+    });
+    let mut stages = tev.stages.iter();
+    let unlit = stages.all(|s| {
+        // this one makes the alpha too
+        let alpha = s
+            .alpha
+            .used()
+            .filter(|_| s.color.operation != Operation::Dot3Rgba);
+        !s.color.used().chain(alpha).any(|(s, _)| light(s))
+    });
+    [unlit, unlit || alpha]
+}
+
+/// Returns `true` when `m`'s combiners read no light, so they work on a draw without one.
+pub fn material_uses_tev(m: &MaterialResource) -> bool {
+    tev_channels(m, false)[0]
+}
+
+/// Whether the combiners' color needs a texture that is on but cannot be sampled.
+/// One that only their alpha needs counts as opaque.
+pub fn lacks_texture(m: &MaterialResource, has_tex: [bool; 3], lit: bool) -> bool {
+    let (Some(tev), [true, _]) = (&m.tev, tev_channels(m, lit)) else {
+        return false;
+    };
+    let mut used = tev.stages.iter().flat_map(|stage| stage.color.used());
+    used.any(|(source, _)| match source {
+        Source::Texture0 => m.texture_units[0].is_some() && !has_tex[0],
+        Source::Texture1 => m.texture_units[1].is_some() && !has_tex[1],
+        Source::Texture2 => m.texture_units[2].is_some() && !has_tex[2],
+        _ => false,
+    })
+}
+
+/// What a draw's record needs besides its material.
+#[derive(Clone, Copy, Default)]
+pub struct DrawContext<'a> {
+    /// which units have a texture on the GPU
+    pub has_tex: [bool; 3],
+    pub environment: Option<&'a DrawEnvironment>,
+    /// row-major, from the world
+    pub view: [f32; 12],
+    pub mesh_has_colors: bool,
+    /// where each of the light's tables starts among the frame's entries
+    pub tables: [u32; 2],
+    /// the same for the fog's
+    pub fog_table: u32,
+}
+
+/// The matrix that undoes a view, which only turns and moves.
+fn inverse_view_f64(view: &[f32; 12]) -> [f64; 16] {
+    let v = view.map(f64::from);
+    let mut out = [0.0; 16];
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r * 4 + c] = v[c * 4 + r];
+        }
+        out[r * 4 + 3] = -(0..3).map(|k| v[k * 4 + r] * v[k * 4 + 3]).sum::<f64>();
+    }
+    out[15] = 1.0;
+    out
+}
+
+/// Packs one [`MaterialResource`] into the std430 `GpuMaterial` SSBO record of [`GPU_MATERIAL_BYTES`].
+pub fn pack_gpu_material_le(
+    mat: Option<&MaterialResource>,
+    draw: &DrawContext,
+) -> [u8; GPU_MATERIAL_BYTES] {
+    let has_tex = draw.has_tex;
+    let environment = draw.environment;
+    let light = environment.and_then(|e| e.light.as_ref());
+    let mut out = [0u8; GPU_MATERIAL_BYTES];
+    let write_f32 = |buf: &mut [u8], off: usize, v: f32| {
+        buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    let write_u32 = |buf: &mut [u8], off: usize, v: u32| {
+        buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    };
+
+    let Some(m) = mat else {
+        for i in 0..4 {
+            write_f32(&mut out, i * 4, 1.0);
+        }
+        write_u32(&mut out, 132, 8); // alpha_test disabled
+        return out;
+    };
+
+    for (i, &c) in m.base_color.iter().enumerate() {
+        write_f32(&mut out, i * 4, c);
+    }
+
+    let (alpha_op, alpha_ref) = match m.alpha_test {
+        Some((op, r)) => (encode_compare(Some(op)), r),
+        None => (8, 0.0),
+    };
+    let [tev_color, tev_alpha] = tev_channels(m, light.is_some());
+    let mut picture = u32::from(has_tex[0]);
+
+    if m.tev.is_some() {
+        // the picture an unlit draw falls back to is the first that can be sampled
+        let first = has_tex.iter().position(|&has| has);
+        picture = first.map_or(0, |unit| unit as u32 + 1);
+        for unit in 0..3 {
+            let base = 32 + unit * 32;
+            match m.texture_units[unit] {
+                Some(b) => {
+                    let tm = b.texture_matrix;
+                    write_f32(&mut out, base, tm[0]);
+                    write_f32(&mut out, base + 4, tm[1]);
+                    write_f32(&mut out, base + 8, tm[2]);
+                    write_f32(&mut out, base + 12, if has_tex[unit] { 1.0 } else { 0.0 });
+                    write_f32(&mut out, base + 16, tm[3]);
+                    write_f32(&mut out, base + 20, tm[4]);
+                    write_f32(&mut out, base + 24, tm[5]);
+                    write_f32(&mut out, base + 28, f32::from(b.uv_channel));
+                }
+                None => {
+                    write_f32(&mut out, base, 1.0);
+                    write_f32(&mut out, base + 20, 1.0);
+                }
+            }
+        }
+    } else {
+        let tm = m.texture_matrix;
+        write_f32(&mut out, 32, tm[0]);
+        write_f32(&mut out, 36, tm[1]);
+        write_f32(&mut out, 40, tm[2]);
+        write_f32(&mut out, 44, if has_tex[0] { 1.0 } else { 0.0 });
+        write_f32(&mut out, 48, tm[3]);
+        write_f32(&mut out, 52, tm[4]);
+        write_f32(&mut out, 56, tm[5]);
+        write_f32(&mut out, 60, 0.0);
+        // Ensure units 1/2 stay valid identity disabled matrices.
+        for unit in 1..3 {
+            let base = 32 + unit * 32;
+            write_f32(&mut out, base, 1.0);
+            write_f32(&mut out, base + 20, 1.0);
+        }
+    }
+
+    let channels = u32::from(tev_color) | u32::from(tev_alpha) << 1;
+    write_u32(&mut out, 128, channels);
+    write_u32(&mut out, 132, alpha_op);
+    write_u32(&mut out, 136, alpha_ref.to_bits());
+    write_u32(&mut out, 140, picture);
+
+    if let Some(tev) = m.tev {
+        for (i, &c) in tev.buffer_color.iter().enumerate() {
+            write_f32(&mut out, 16 + i * 4, f32::from(c) / 255.0);
+        }
+        for (idx, st) in tev.stages.iter().enumerate() {
+            let base = 144 + idx * 32;
+            for (i, &c) in st.constant.iter().enumerate() {
+                write_f32(&mut out, base + i * 4, f32::from(c) / 255.0);
+            }
+            let color_packed = encode_operation(st.color.operation)
+                | (encode_source(st.color.sources[0]) << 4)
+                | (encode_source(st.color.sources[1]) << 8)
+                | (encode_source(st.color.sources[2]) << 12)
+                | (u32::from(st.color.operands[0]) << 16)
+                | (u32::from(st.color.operands[1]) << 20)
+                | (u32::from(st.color.operands[2]) << 24);
+            let color_scale_buf = u32::from(st.color.scale) | (u32::from(st.to_buffer[0]) << 8);
+            let alpha_packed = encode_operation(st.alpha.operation)
+                | (encode_source(st.alpha.sources[0]) << 4)
+                | (encode_source(st.alpha.sources[1]) << 8)
+                | (encode_source(st.alpha.sources[2]) << 12)
+                | (u32::from(st.alpha.operands[0]) << 16)
+                | (u32::from(st.alpha.operands[1]) << 20)
+                | (u32::from(st.alpha.operands[2]) << 24);
+            let alpha_scale_buf = u32::from(st.alpha.scale) | (u32::from(st.to_buffer[1]) << 8);
+            write_u32(&mut out, base + 16, color_packed);
+            write_u32(&mut out, base + 20, color_scale_buf);
+            write_u32(&mut out, base + 24, alpha_packed);
+            write_u32(&mut out, base + 28, alpha_scale_buf);
+        }
+    }
+
+    let mut row = |at: usize, xyz: [f32; 3], w: f32| {
+        for (i, v) in xyz.into_iter().chain([w]).enumerate() {
+            write_f32(&mut out, at + i * 4, v);
+        }
+    };
+    let v = &draw.view;
+    let to_view = |d: [f32; 3]| [0, 4, 8].map(|r| v[r] * d[0] + v[r + 1] * d[1] + v[r + 2] * d[2]);
+    let flag = |on: bool| f32::from(u8::from(on));
+    if let Some(h) = environment.and_then(|e| e.hemisphere) {
+        row(368, h.sky, 0.0);
+        row(384, to_view(h.up), h.bias);
+        row(352, h.ground, 0.0);
+    }
+    for i in 0..3 {
+        row(400 + i * 16, [v[i], v[4 + i], v[8 + i]], 0.0);
+    }
+    if let Some(projector) = environment.and_then(|e| e.projector) {
+        let from_view = mul_row_major_4x4_f64(&expand_3x4_f64(&projector), &inverse_view_f64(v));
+        for i in 0..3 {
+            let [x, y, z, w] = [0, 1, 2, 3].map(|c| from_view[i * 4 + c] as f32);
+            row(448 + i * 16, [x, y, z], w);
+        }
+    }
+    if let Some(light) = light {
+        row(512, to_view(light.direction), 1.0);
+        row(528, light.diffuse, flag(light.two_sided));
+        row(544, light.ambient, flag(light.clamp_highlights));
+        for i in 0..2 {
+            row(560 + i * 16, light.specular[i], flag(light.geometric[i]));
+        }
+        let scales = [0, 1].map(|i| light.lookups[i].as_ref().map_or(1.0, |l| l.scale));
+        let map = light.normal_map;
+        let unit = map.map_or(0.0, |map| f32::from(map.unit) + 1.0);
+        row(
+            624,
+            [scales[0], scales[1], unit],
+            flag(map.is_some_and(|map| map.rebuild_z)),
+        );
+        for (i, lookup) in light.lookups.iter().enumerate() {
+            let Some(lookup) = lookup else { continue };
+            let input = match lookup.input {
+                Input::NormalHalf => 0,
+                Input::ViewHalf => 1,
+                Input::NormalView => 2,
+                Input::LightNormal => 3,
+            };
+            let words = [1, input, u32::from(lookup.positive), draw.tables[i]];
+            for (k, word) in words.into_iter().enumerate() {
+                write_u32(&mut out, 592 + i * 16 + k * 4, word);
+            }
+        }
+    }
+    if let Some(fog) = environment.and_then(|e| e.fog.as_ref()) {
+        for (k, word) in [1, draw.fog_table, u32::from(fog.flipped)]
+            .into_iter()
+            .enumerate()
+        {
+            write_u32(&mut out, 640 + k * 4, word);
+        }
+        for (k, v) in fog.color.into_iter().enumerate() {
+            write_f32(&mut out, 656 + k * 4, v);
+        }
+        for (k, v) in fog.depth.as_flattened().iter().enumerate() {
+            write_f32(&mut out, 672 + k * 4, *v);
+        }
+    }
+    if let Some(color) = m.vertex_color {
+        let hemisphere = color.hemisphere && environment.is_some_and(|e| e.hemisphere.is_some());
+        let words = [true, draw.mesh_has_colors, hemisphere, color.shaded];
+        for (k, on) in words.into_iter().enumerate() {
+            write_u32(&mut out, 336 + k * 4, u32::from(on));
+        }
+        write_f32(&mut out, 364, color.mesh_share);
+    }
+    for (unit, binding) in m.texture_units.iter().enumerate() {
+        let mapping = binding.map_or(0, |binding| binding.mapping as u32);
+        write_u32(&mut out, 496 + unit * 4, mapping);
+    }
+
+    out
+}
