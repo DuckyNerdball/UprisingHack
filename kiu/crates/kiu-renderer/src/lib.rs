@@ -1452,6 +1452,7 @@ impl UnlitRenderer {
             }
         }
         struct PendingTextureUpload {
+            key: TextureKey,
             image: vk::Image,
             levels: u32,
             count: u32,
@@ -1528,6 +1529,7 @@ impl UnlitRenderer {
                             cube: count == 6,
                         };
                         pending_uploads.push(PendingTextureUpload {
+                            key: tex_key,
                             image,
                             levels,
                             count,
@@ -1536,6 +1538,7 @@ impl UnlitRenderer {
                         if let Some(old) = self.uploaded_textures.insert(tex_key, gpu_tex) {
                             if let Err(err) = self.finish_beside() {
                                 old.destroy(&self.device);
+                                replaced_textures.insert(tex_key);
                                 stage_err = Some(err);
                                 break;
                             }
@@ -1553,6 +1556,15 @@ impl UnlitRenderer {
                 self.device.unmap_memory(self.staging_memory);
             }
             if let Some(err) = stage_err {
+                for upload in pending_uploads {
+                    if let Some(gpu) = self.uploaded_textures.remove(&upload.key) {
+                        gpu.destroy(&self.device);
+                    }
+                }
+                if !replaced_textures.is_empty() {
+                    self.invalidate_descriptor_sets_for(&replaced_textures);
+                    self.replaced_textures.append(&mut replaced_textures);
+                }
                 return Err(err);
             }
         }

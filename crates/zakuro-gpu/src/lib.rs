@@ -1705,6 +1705,15 @@ mod tests {
         gpu.set_unseen_target(Some(UnseenTarget { address: COLOR_BUFFER, dimensions: 8 | (15 << 12) }));
         triangle(&mut gpu, &mut memory, &mut renderer);
         assert!(drawn(&memory), "the same buffer at another size is another screen's");
+
+        // extra unseen target works independently of the primary slot
+        memory.0[COLOR_BUFFER as usize..][..8 * 8 * 4].fill(0);
+        gpu.set_extra_unseen_target(Some(UnseenTarget { address: COLOR_BUFFER, dimensions: 8 | (7 << 12) }));
+        triangle(&mut gpu, &mut memory, &mut renderer);
+        assert!(!drawn(&memory), "the extra unseen target is also dropped");
+        gpu.set_extra_unseen_target(None);
+        triangle(&mut gpu, &mut memory, &mut renderer);
+        assert!(drawn(&memory), "clearing the extra unseen target restores drawing");
     }
 
     #[test]
