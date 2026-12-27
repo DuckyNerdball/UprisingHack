@@ -13,6 +13,7 @@
 //!                                 set refresh to <hz>, run <seconds> of simulation time (optionally
 //!                                 replaying a simulation-time input sequence), print frame-time and
 //!                                 input-latency stats, and write a JSON report to out/<json>
+//!   coverage <frames> [places]    what the interpreter still runs of a recompiled game, by why and by where
 //!   profile <frames>              sample host-step PCs (biased toward interpreted code)
 //!   hold <buttons...>             hold buttons (A B X Y L R START SELECT UP DOWN LEFT RIGHT ZL ZR), none releases
 //!   touch <x> <y> / untouch       touch the bottom screen at a pixel, or let go
@@ -166,6 +167,53 @@ use kiu_live::{owners, resources};
 /// the vtables of the three aim controller classes in the USA build.
 const AIM_VTABLES: [(u32, &str); 3] = [(0x00CEDA50, "aim (stub input)"), (0x00CF1B40, "aim (0x76E854)"), (0x00CF1B94, "aim (0x76EBF0)")];
 
+/// what the interpreter still ran of a recompiled game, by why and by where
+fn print_coverage(system: &System, coverage: &zakuro_core::coverage::Coverage, (interpreted, recompiled): (u64, u64), most: usize) {
+    use std::collections::BTreeMap;
+    use zakuro_core::coverage::Gap;
+    let Some(library) = &system.recompiled else {
+        println!("  coverage needs KIUTRACE_LIB");
+        return;
+    };
+    let handed: u64 = coverage.handed.values().sum();
+    println!("  {interpreted} interpreted, {recompiled} recompiled ({:.4}%), {handed} of those handed back", interpreted as f64 * 100.0 / (interpreted + recompiled).max(1) as f64);
+    let mut places: BTreeMap<(&str, u32), (u64, u64)> = BTreeMap::new();
+    for (start, count) in &coverage.stretches {
+        let (why, around) = if start.declined {
+            ("no budget for a block", start.at)
+        } else {
+            let (gap, around) = library.gap(start.at);
+            let why = match gap {
+                Gap::Unknown if system.cro.modules.iter().any(|m| (m.base..m.base + m.size).contains(&start.at)) => "module code",
+                Gap::Unknown => "not recompiled",
+                Gap::Inside => "inside a recompiled function",
+                Gap::Stopped => "function a hook stops in or a patch changed",
+            };
+            (why, around.unwrap_or(start.at))
+        };
+        let place = places.entry((why, around)).or_default();
+        place.0 += count.times;
+        place.1 += count.instructions;
+    }
+    let mut whys: BTreeMap<&str, Vec<(u32, u64, u64)>> = BTreeMap::new();
+    for ((why, at), (times, instructions)) in places {
+        whys.entry(why).or_default().push((at, times, instructions));
+    }
+    for (why, mut places) in whys {
+        let total = |i: fn(&(u32, u64, u64)) -> u64, p: &[_]| p.iter().map(i).sum::<u64>();
+        println!("  {why}: {} instructions in {} stretches at {} places", total(|p| p.2, &places), total(|p| p.1, &places), places.len());
+        places.sort_by_key(|&(at, _, instructions)| (std::cmp::Reverse(instructions), at));
+        for (at, times, instructions) in places.into_iter().take(most) {
+            println!("    0x{at:08X} {times:8} times {instructions:9} instructions");
+        }
+    }
+    let mut handed: Vec<_> = coverage.handed.iter().collect();
+    handed.sort_by_key(|&(at, count)| (std::cmp::Reverse(*count), *at));
+    for (at, count) in handed.into_iter().take(most) {
+        println!("  handed back at 0x{at:08X}: {count}");
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stdout)
@@ -228,6 +276,18 @@ fn main() {
         let float = |i: usize| -> f32 { words.get(i).and_then(|w| w.parse().ok()).unwrap_or(0.0) };
         println!("[{frame}] {line}");
         match words[0] {
+            "coverage" => {
+                system.coverage = Some(Box::default());
+                let before = (system.interpreted_instructions, system.recompiled_instructions);
+                for _ in 0..num(1) {
+                    if !run_frame(&mut system, input, &mut frame) {
+                        return;
+                    }
+                }
+                let counts = (system.interpreted_instructions - before.0, system.recompiled_instructions - before.1);
+                let coverage = system.coverage.take().expect("coverage was on");
+                print_coverage(&system, &coverage, counts, words.get(2).and_then(|w| w.parse().ok()).unwrap_or(15));
+            }
             "run" | "bench" | "profile" | "timed" => {
                 if words[0] == "profile" {
                     system.enable_profiler();
@@ -467,7 +527,7 @@ fn main() {
                 // run in the interpreter instead of mixing patched data with unpatched code.
                 if let Some(library) = system.recompiled.as_mut() {
                     if library.checks_itself() {
-                        let stale = library.check(&mut system.memory);
+                        let stale = library.check(&mut system.memory, system.build);
                         if stale > 0 {
                             println!("  recompiled code check: {stale} patched functions run in the interpreter");
                         }
@@ -497,7 +557,7 @@ fn main() {
             }
             "checkcode" => {
                 if let Some(library) = &mut system.recompiled {
-                    let stale = library.check(&mut system.memory);
+                    let stale = library.check(&mut system.memory, system.build);
                     println!("  {stale} functions differ from the recompiled code");
                 }
             }

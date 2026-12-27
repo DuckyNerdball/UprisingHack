@@ -3,6 +3,7 @@
 pub mod aim_mouse;
 pub mod camera;
 pub mod cheats;
+pub mod coverage;
 pub mod enhancements;
 pub mod cro;
 pub mod download_play;
@@ -375,6 +376,8 @@ pub struct System {
     pub hints: Option<hints::Hints>,
     /// instrs the interpreter ran for lack of recompiled code vs ones recompiled code ran, to see how much the lib covers
     pub interpreted_instructions: u64,
+    /// what's behind them, counted while a tool has one here
+    pub coverage: Option<Box<coverage::Coverage>>,
     pub recompiled_instructions: u64,
 }
 
@@ -489,6 +492,7 @@ impl System {
             recompiled: None,
             hints: None,
             interpreted_instructions: 0,
+            coverage: None,
             recompiled_instructions: 0,
         }
     }
@@ -781,6 +785,10 @@ impl System {
                         hints.interpreted(pc, thumb);
                     }
                 }
+                if let (Some(coverage), Some(library)) = (&mut self.coverage, &self.recompiled) {
+                    let at = pc | thumb as u32;
+                    coverage.interpreted(at, library.has_code(at));
+                }
                 self.sync_gpu_for_cpu();
                 let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
                 let exit = self.cpu.step(&mut self.memory);
@@ -859,6 +867,9 @@ impl System {
         self.memory.clear_gpu_sync();
         self.recompiled = Some(library);
         self.recompiled_instructions += ran;
+        if let Some(coverage) = self.coverage.as_mut().filter(|_| ran > 0) {
+            coverage.library_ran();
+        }
         if event.is_some_and(|tick| self.cpu.cycles >= tick) {
             self.kernel.reschedule_pending = true;
         }

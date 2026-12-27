@@ -323,13 +323,21 @@ pub(crate) fn apply_usa(system: &mut System, pc: u32) {
     }
 }
 
+/// the words of the 60 FPS patch in a build's code, where they are, the game's and the patch's
+pub(crate) fn sixty_fps_code(build: region::Build) -> impl Iterator<Item = (u32, u32, u32)> {
+    SIXTY_FPS.into_iter().filter(|&(at, _, _)| at != STEP_FRAMES).map(move |(at, original, patched)| (build.game(at), original, patched))
+}
+
 /// runs the 5 patched instructions of the 60 FPS patch natively inside recompiled code
-/// when `variable_step` wrote the patch (so those functions stay recompiled).
+/// where the game's memory holds them (so those functions stay recompiled, see `Library::check`),
+/// whoever wrote them: the variable step, a saved state or the 60 FPS Mod.
 pub(crate) fn apply_sixty_fps(system: &mut System, address: u32) {
-    if !system.variable_step.as_ref().is_some_and(|state| state.wrote_sixty_fps) {
+    let at = region::usa(system, address);
+    let Some(&(_, _, patched)) = SIXTY_FPS.iter().find(|&&(site, _, _)| site == at && site != STEP_FRAMES) else { return };
+    if read_fixed(system, at) != patched {
         return;
     }
-    match region::usa(system, address) {
+    match at {
         // mov r0, #60
         0x0048_A7E4 => system.cpu.regs[0] = 60,
         // mov r0, #1
@@ -659,6 +667,20 @@ mod tests {
         assert_eq!(system.cpu.regs[15], UPDATES - 4);
         apply_sixty_fps(&mut system, UPDATES - 4);
         assert_eq!(system.cpu.regs[15], UPDATES);
+    }
+
+    #[test]
+    fn hooks_do_what_the_patch_does_only_where_memory_has_it() {
+        // not turned on here: a saved state or the 60 FPS Mod brought the words
+        let mut system = game(|&(_, _, patched)| patched);
+        let mut plain = game(|&(_, original, _)| original);
+        for (at, _, _) in sixty_fps_code(region::Build::default()) {
+            for (system, moved) in [(&mut system, 4), (&mut plain, 0)] {
+                system.cpu.regs[15] = at;
+                apply_sixty_fps(system, at);
+                assert_eq!(system.cpu.regs[15], at + moved, "0x{at:08X}");
+            }
+        }
     }
 
     #[test]

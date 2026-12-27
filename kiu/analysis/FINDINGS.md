@@ -417,7 +417,9 @@ docs/research/uncapped-frame-rate.md "Variable step prototype").
   `0x00DBC64C` (a global update count) and one integer a battle actor (around 0x141E8000–0x14247xxx) going up by one
   per update. They need checking for whether anything times by them.
 - The 60 FPS patch's words are written by the variable step itself (`write_sixty_fps`) when the game holds the
-  originals, and the functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) go to the
+  originals. The functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) stay recompiled: a
+  native hook at each of the five instructions does what the patched word does, wherever memory holds it, and
+  `Library::check` reads those words as the game's own. A library without the hooks leaves them to the
   interpreter. Their share of guest instructions (kiutrace `profile`, interpreter only, 1 December slots): 0.03% in
   the slot 1 air battle, 0.10% in the slot 4 Land Battle, where the character controller `0x00579F80` is 0.07%.
 - Acceptance (kiutrace, the user's slot 1 of 28 November): `variable 1` then `audio 300` is bit-identical to `audio 300`

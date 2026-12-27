@@ -54,6 +54,8 @@ pub struct Library {
     /// the executable's functions the host asked the interpreter to run,
     /// which stay so whenever the code is checked again.
     interpreted: Vec<u32>,
+    /// the game's build, as last checked
+    build: crate::aim_mouse::region::Build,
 }
 
 /// a Library::found slot, an addr and the code found for it
@@ -78,6 +80,16 @@ pub enum Stop {
     Left,
     /// after an in place svc the code had no budget for the next block, the interpreter takes it like it would in the step after the svc
     Declined,
+}
+
+/// puts the game's own words (at an addr, the game's, a patch's) back in bytes read from address on, where they hold the patch's
+fn as_recompiled(address: u32, bytes: &mut [u8], words: &[(u32, u32, u32)]) {
+    for &(at, original, patched) in words {
+        let word = at.checked_sub(address).and_then(|from| bytes.get_mut(from as usize..from as usize + 4));
+        if let Some(word) = word.filter(|word| **word == patched.to_le_bytes()) {
+            word.copy_from_slice(&original.to_le_bytes());
+        }
+    }
 }
 
 /// what the callbacks reach thru the context
@@ -260,6 +272,9 @@ unsafe extern "C" fn interpret(ctx: *mut Context, address: u32, _opcode: u32) {
         machine.caught_up(ctx);
         machine.take_back(ctx);
         let system = &mut *machine.system;
+        if let Some(coverage) = &mut system.coverage {
+            *coverage.handed.entry(address | ctx.thumb as u32).or_default() += 1;
+        }
         load(ctx, &mut system.cpu);
         system.cpu.regs[15] = address;
         let exit = system.cpu.step(&mut system.memory);
@@ -507,6 +522,7 @@ impl Library {
             release_at: Cell::new(recomp_abi::NO_TICKS),
             found: Library::nothing_found(),
             interpreted: Vec::new(),
+            build: Default::default(),
         }
     }
 
@@ -562,6 +578,24 @@ impl Library {
         self.code.has_hook(address)
     }
 
+    /// why there's no code at an addr of the executable, and where the func around it starts
+    pub fn gap(&self, address: u32) -> (crate::coverage::Gap, Option<u32>) {
+        use crate::coverage::Gap;
+        let Some(origins) = self.code.origins(0) else { return (Gap::Unknown, None) };
+        let pieces = origins.pieces();
+        let around = origins.functions().iter().find_map(|function| {
+            let runs = &origins.runs()[function.first as usize..(function.first + function.count) as usize];
+            let mut pieces = runs.iter().flat_map(|run| &pieces[run.first as usize..run.end as usize]);
+            pieces.any(|piece| (piece.start..piece.end).contains(&(address & !1))).then_some(function.start)
+        });
+        match around {
+            None => (Gap::Unknown, None),
+            // a func w/ no code at its own start is stopped in
+            Some(start) if self.has_code(start) => (Gap::Inside, around),
+            Some(_) => (Gap::Stopped, around),
+        }
+    }
+
     /// how many native hook sites are compiled into this library
     pub fn hook_count(&self) -> usize {
         self.code.hook_count()
@@ -569,8 +603,14 @@ impl Library {
 
     /// marks the exe's funcs whose code in memory isn't what they were recompiled from (a mod or another game version does that)
     /// so the interpreter runs them, returns how many
-    pub fn check(&mut self, memory: &mut Memory) -> usize {
-        let stale = self.code.check(0, 0, |address, bytes| memory.read_bytes(address, bytes));
+    /// the 60 FPS patch's instrs don't count where the code has a hook that does what they do
+    pub fn check(&mut self, memory: &mut Memory, build: crate::aim_mouse::region::Build) -> usize {
+        self.build = build;
+        let hooked: Vec<_> = crate::aim_mouse::variable_step::sixty_fps_code(build).filter(|&(at, _, _)| self.code.has_hook(at)).collect();
+        let stale = self.code.check(0, 0, |address, bytes| {
+            memory.read_bytes(address, bytes);
+            as_recompiled(address, bytes, &hooked);
+        });
         for &address in &self.interpreted {
             self.code.interpret_at(0, address);
         }
@@ -597,7 +637,7 @@ impl Library {
                 self.interpreted.remove(at);
             }
         }
-        self.check(memory);
+        self.check(memory, self.build);
     }
 
     /// tells the code of the module called name where the title loaded it,
@@ -1266,6 +1306,16 @@ mod tests {
     use super::*;
 
     /// a lib that won't open has nothing to run, recompiling fixes it
+    #[test]
+    fn only_a_patchs_own_word_reads_as_the_games() {
+        let words = [(0x104, 0xAAAA_AAAA, 0xBBBB_BBBB), (0x10C, 0xCCCC_CCCC, 0xDDDD_DDDD), (0x200, 1, 2), (0x50, 1, 2)];
+        let memory = |words: [u32; 4]| words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<u8>>();
+        // the second holds something else, and the rest is outside
+        let mut bytes = memory([0xBBBB_BBBB, 0xBBBB_BBBB, 2, 0x1234]);
+        as_recompiled(0x100, &mut bytes, &words);
+        assert_eq!(bytes, memory([0xBBBB_BBBB, 0xAAAA_AAAA, 2, 0x1234]));
+    }
+
     #[test]
     fn a_library_that_cant_be_opened_is_outdated() {
         assert!(outdated(Path::new("/nowhere/at/all.so")));

@@ -603,3 +603,28 @@ added about 14 ms at both 1× and 6×.
   9.29 vs 7.47 ms). Captures are identical on File Select, Solo Hub (heart
   count), Arms Altar, Gear, Idol Toss, Chapter Select, the chapter intro and
   the Fiend's Cauldron.
+
+## What is still interpreted (27 December)
+
+`coverage <frames>` in kiutrace says why each interpreted instruction was. Over 90 frames of the Chapter 1 states
+(slots 2, 3 and 6 to 9), 36k to 99k were interpreted, 0.05 to 0.15%. None was code 3dsrecomp missed, in the
+executable or a module.
+
+- **The 60 FPS patch's functions**, 16k to 57k. kiutrace checks the library after `load`, and the check took the
+  patched words for changed code. So did the port after a cheat that changes code, or when a recompile was swapped
+  in during play. The check now knows the words the native hooks stand for, so these are recompiled.
+- **Block tails**, 19k to 42k. Recompiled code runs whole blocks. When an event is due before a block's end, the
+  interpreter runs up to it, about 20 times a frame. A thread that then resumes inside a block goes on in the
+  interpreter to the next block. These keep events on their exact cycle and stay.
+
+| Slot | Before | After |
+| --- | ---: | ---: |
+| 2 | 52,904 (0.096%) | 37,132 (0.067%) |
+| 3 | 35,628 (0.045%) | 19,976 (0.025%) |
+| 6 | 83,996 (0.091%) | 30,502 (0.033%) |
+| 7 | 90,086 (0.146%) | 39,662 (0.065%) |
+| 8 | 99,165 (0.107%) | 42,177 (0.045%) |
+| 9 | 95,004 (0.131%) | 39,668 (0.055%) |
+
+Pictures and the heaps are the same before and after. In static memory only stored system ticks differ, by under
+half a microsecond.

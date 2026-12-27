@@ -158,6 +158,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         app_bytes / (1024 * 1024)
     );
 
+    let build = crate::aim_mouse::region::Build::of(title.program_id()).unwrap_or_default();
     if let Some(linked) = &system.config.linked {
         if linked.program_id() != title.program_id() {
             log::warn!(
@@ -174,7 +175,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
                 ),
                 Ok(mut library) => {
                     log::info!("running the recompiled code linked in, {}", library.describe());
-                    let stale = library.check(&mut system.memory);
+                    let stale = library.check(&mut system.memory, build);
                     if stale > 0 {
                         log::warn!(
                             "{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter"
@@ -200,7 +201,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
                 if library.outdated() {
                     log::warn!("an older 3dsrecomp made {}, recompiling the game again brings the newest improvements", path.display());
                 }
-                let stale = library.check(&mut system.memory);
+                let stale = library.check(&mut system.memory, build);
                 if stale > 0 {
                     log::warn!(
                         "{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter"
@@ -252,7 +253,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
     }
 
     // the hooks' addresses are the USA cartridge's, another build's code goes by its own
-    system.build = crate::aim_mouse::region::Build::of(title.program_id()).unwrap_or_default();
+    system.build = build;
     system.title = Some(title);
     Ok(system)
 }
@@ -281,7 +282,7 @@ pub fn swap_recompiled(system: &mut System, path: &std::path::Path) -> Result<()
         }
     }
     log::info!("running recompiled code from {} from here on, {}", path.display(), library.describe());
-    let stale = library.check(&mut system.memory);
+    let stale = library.check(&mut system.memory, system.build);
     if stale > 0 {
         log::warn!("{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter");
     }
