@@ -138,6 +138,7 @@ A Screen is migrated only when all five stages run through the pipeline. Partial
 - Registry test in `zakuro-core`: unique ids, every field present, every migrated Screen has a row, no routing gaps.
 - One `kiutrace` scenario per Screen: save state, hover point, click, expected Outline and activation, Pointer Reset, and the fallback flag.
 - Screenshots before and after a cutover at 5:3, 16:9, 21:9 and a narrow window.
+- `kiu/scripts/menu_check.py` before and after any change to shared menu code: `capture` walks a fresh boot to every Scripted Menu it has a route for (`ROUTES`) and captures both screens, `compare` lists the pictures that differ between two builds. `--wide 1.7778` captures another width. Chapter Results has no route. It needs a dump and a save with everything unlocked, so it runs locally, not in CI.
 - No pop-in on entry: every adapted Screen has a model-name prefix in the entrance-detection list in `scene()` (`aim_mouse/menu_top.rs`), so the new layout draws from the first frame its graphics load, before the Screen's input update runs. Check by replaying the transition into the Screen with a `shot` every few frames: the original layout must never appear. On a new scene's first frame the bottom camera has no projection until the game's own bottom pass draws through it, so bottom parts wait one frame (`draw_part`); drawn earlier they would show unplaced.
 
 Existing save states are the baseline; a Screen without a scenario is unported.

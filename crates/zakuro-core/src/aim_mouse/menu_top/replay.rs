@@ -1514,7 +1514,7 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
                 } else if part.backdrop {
                     !own_part && top_layer(top_layers(index), &name, node).is_none()
                 } else if node_layer {
-                    labels.iter().any(|label| layer_draws(index, label, &name, node))
+                    any_layer_draws(index, &labels, &name, node)
                 } else { selected && (part.model != Some("MenCmnUpHeart0000") || node != "capbase") };
                 // A particle model has nothing to hide: it leaves the list.
                 if read_code(system, model) == super::PARTICLE_MODEL {
