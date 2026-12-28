@@ -936,11 +936,12 @@ impl ShadowPass {
             &[self.apply_set],
             &[],
         );
+        let normal_offset = 0.85 * (2048.0 / map.resolution as f32).sqrt().clamp(0.5, 1.5);
         let push = ShadowApplyPush {
             inv_proj,
             light_vp: *light_vp,
-            light_dir: [light_dir_view[0], light_dir_view[1], light_dir_view[2], 0.30],
-            params: [1.0 / map.resolution as f32, 0.0020, 0.85, 0.0],
+            light_dir: [light_dir_view[0], light_dir_view[1], light_dir_view[2], 0.48],
+            params: [1.0 / map.resolution as f32, 0.0020, normal_offset, 0.0],
         };
         let bytes = std::slice::from_raw_parts(
             (&push as *const ShadowApplyPush) as *const u8,

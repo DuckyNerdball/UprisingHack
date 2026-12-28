@@ -874,7 +874,7 @@ pub struct Settings {
     /// screen-space ambient occlusion strength for the native renderer (0.0 = off, up to 2.0)
     #[serde(default = "default_native_ao")]
     pub native_ao: f32,
-    /// directional shadow map resolution for the native renderer (0 = off, 1024, 2048)
+    /// directional shadow map resolution for the native renderer (0 = off, 1024, 2048, 4096, 8192)
     #[serde(default = "default_native_shadows")]
     pub native_shadows: u32,
     /// the console window beside the game, where the log scrolls (Windows)

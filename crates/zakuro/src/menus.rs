@@ -240,7 +240,7 @@ pub enum Action {
     DebugNativeAo(f32),
     /// samples of each pixel the native renderer smooths outlines with
     DebugNativeAntialiasing(u32),
-    /// directional shadow map resolution for the native renderer (0 = Off, 1024, 2048)
+    /// directional shadow map resolution for the native renderer (0 = Off, 1024, 2048, 4096, 8192)
     DebugNativeShadows(u32),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
@@ -1167,14 +1167,16 @@ impl Menus {
                 let shadow_label = |res: u32| match res {
                     0 => "Off",
                     1024 => "1024",
-                    _ => "2048",
+                    2048 => "2048",
+                    4096 => "4096",
+                    _ => "8192",
                 };
                 ui.horizontal(|ui| {
                     ui.label("Shadows");
                     egui::ComboBox::from_id_salt("debug native shadows")
                         .selected_text(shadow_label(shadows))
                         .show_ui(ui, |ui| {
-                            for res in [0u32, 1024, 2048] {
+                            for res in [0u32, 1024, 2048, 4096, 8192] {
                                 if ui.selectable_value(&mut shadows, res, shadow_label(res)).changed() {
                                     actions.push(Action::DebugNativeShadows(res));
                                 }

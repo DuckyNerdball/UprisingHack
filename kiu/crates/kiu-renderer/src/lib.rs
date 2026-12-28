@@ -164,6 +164,16 @@ impl RenderedFrame {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum TargetPass {
+    /// Main scene render pass (clears color + depth, may be MSAA).
+    Scene,
+    /// Post-opaque translucent pass (1x, loads resolved color + depth after AO/shadows).
+    Translucent,
+    /// Post-scene filter or overlay pass (1x, no depth buffer).
+    Filter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct PipelineKey {
     cull: CullMode,
     depth_test: Option<CompareOp>,
@@ -172,8 +182,132 @@ struct PipelineKey {
     /// red, green, blue and alpha
     color_write: [bool; 4],
     blend: BlendState,
-    /// draws in a filter's render pass, which has no depth buffer
-    filter: bool,
+    pass: TargetPass,
+}
+
+/// 1x render pass that resumes drawing translucent / depth-only scene items on top of the
+/// resolved opaque color and depth buffers after screen-space shadow and AO compositing.
+struct TranslucentPass {
+    render_pass: vk::RenderPass,
+    framebuffer: Option<(vk::Framebuffer, vk::ImageView, vk::ImageView)>,
+}
+
+impl TranslucentPass {
+    unsafe fn new(device: &ash::Device, depth_format: vk::Format) -> Result<Self, RenderError> {
+        let attachments = [
+            vk::AttachmentDescription::default()
+                .format(COLOR_FORMAT)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+            vk::AttachmentDescription::default()
+                .format(depth_format)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .stencil_load_op(vk::AttachmentLoadOp::LOAD)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+        ];
+        let color_ref = [vk::AttachmentReference {
+            attachment: 0,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        }];
+        let depth_ref = vk::AttachmentReference {
+            attachment: 1,
+            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        let subpasses = [vk::SubpassDescription::default()
+            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+            .color_attachments(&color_ref)
+            .depth_stencil_attachment(&depth_ref)];
+        let deps = [
+            vk::SubpassDependency::default()
+                .src_subpass(vk::SUBPASS_EXTERNAL)
+                .dst_subpass(0)
+                .src_stage_mask(
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                        | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                )
+                .dst_stage_mask(
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                )
+                .src_access_mask(
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::SHADER_READ,
+                )
+                .dst_access_mask(
+                    vk::AccessFlags::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                ),
+            vk::SubpassDependency::default()
+                .src_subpass(0)
+                .dst_subpass(vk::SUBPASS_EXTERNAL)
+                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .dst_stage_mask(
+                    vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                )
+                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::SHADER_READ),
+        ];
+        let render_pass = device.create_render_pass(
+            &vk::RenderPassCreateInfo::default()
+                .attachments(&attachments)
+                .subpasses(&subpasses)
+                .dependencies(&deps),
+            None,
+        )?;
+        Ok(Self {
+            render_pass,
+            framebuffer: None,
+        })
+    }
+
+    unsafe fn ensure_framebuffer(
+        &mut self,
+        device: &ash::Device,
+        color_view: vk::ImageView,
+        depth_view: vk::ImageView,
+        [width, height]: [u32; 2],
+    ) -> Result<vk::Framebuffer, RenderError> {
+        if let Some((fb, cv, dv)) = self.framebuffer {
+            if cv == color_view && dv == depth_view {
+                return Ok(fb);
+            }
+            device.destroy_framebuffer(fb, None);
+            self.framebuffer = None;
+        }
+        let views = [color_view, depth_view];
+        let fb = device.create_framebuffer(
+            &vk::FramebufferCreateInfo::default()
+                .render_pass(self.render_pass)
+                .attachments(&views)
+                .width(width)
+                .height(height)
+                .layers(1),
+            None,
+        )?;
+        self.framebuffer = Some((fb, color_view, depth_view));
+        Ok(fb)
+    }
+
+    unsafe fn drop_framebuffer(&mut self, device: &ash::Device) {
+        if let Some((fb, _, _)) = self.framebuffer.take() {
+            device.destroy_framebuffer(fb, None);
+        }
+    }
+
+    unsafe fn destroy(&mut self, device: &ash::Device) {
+        self.drop_framebuffer(device);
+        device.destroy_render_pass(self.render_pass, None);
+    }
 }
 
 /// The lighting and fog tables that a frame's draws read, one after another.
@@ -456,9 +590,10 @@ pub struct UnlitRenderer {
     /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
     ao_strength: f32,
     ao_pass: Option<ao::AoPass>,
-    /// directional shadow map resolution (0 = off, 1024, or 2048; default 0 for 3DS parity)
+    /// directional shadow map resolution (0 = off, 1024, 2048, 4096, or 8192; default 0 for 3DS parity)
     shadow_resolution: u32,
     shadow_pass: Option<shadow::ShadowPass>,
+    translucent_pass: Option<TranslucentPass>,
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
@@ -710,6 +845,7 @@ impl UnlitRenderer {
             ao_pass: None,
             shadow_resolution: 0,
             shadow_pass: None,
+            translucent_pass: None,
             bone_buffer: res.bone_buffer,
             bone_memory: res.bone_memory,
             bone_capacity_bytes: res.bone_capacity_bytes,
@@ -1223,13 +1359,27 @@ impl UnlitRenderer {
         self.ao_strength
     }
 
-    /// Sets directional shadow map resolution (`0` = off, `1024`, or `2048`).
+    /// Sets directional shadow map resolution (`0` = off, `1024`, `2048`, `4096`, or `8192`).
+    /// Clamped to the device's maximum 2D image dimension.
     /// Defaults to `0` so headless differential tests match 3DS PICA output.
     pub fn set_shadow_resolution(&mut self, resolution: u32) -> u32 {
-        self.shadow_resolution = match resolution {
+        let max_dim = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+                .limits
+                .max_image_dimension2_d
+        };
+        let requested = match resolution {
             0 => 0,
             1..=1024 => 1024,
-            _ => 2048,
+            1025..=2048 => 2048,
+            2049..=4096 => 4096,
+            _ => 8192,
+        };
+        self.shadow_resolution = if requested == 0 {
+            0
+        } else {
+            requested.min(max_dim)
         };
         self.shadow_resolution
     }
@@ -1254,6 +1404,9 @@ impl UnlitRenderer {
         }
         if let Some(shadow) = &mut self.shadow_pass {
             unsafe { shadow.drop_apply_targets(&self.device) };
+        }
+        if let Some(tp) = &mut self.translucent_pass {
+            unsafe { tp.drop_framebuffer(&self.device) };
         }
         let targets = unsafe {
             create_render_targets(
@@ -1827,11 +1980,16 @@ impl UnlitRenderer {
         let mut planned: Vec<Planned> = Vec::with_capacity(eye_view.draws.len());
         let mut quad_bytes = Vec::new();
         let mut items = Vec::with_capacity(eye_view.draws.len() + eye_view.effects.len());
+        let suppress_ground_shadows = self.shadow_resolution > 0 && !snapshot.is_menu;
         for place in 0..=eye_view.draws.len() {
             let effects = eye_view.effects.iter();
             items.extend(
                 effects
                     .filter(|effect| effect.after == place)
+                    .filter(|effect| {
+                        !(suppress_ground_shadows
+                            && matches!(effect.effect, kiu_engine::effect::Effect::Ground(_)))
+                    })
                     .map(Drawn::Effect),
             );
             // the words of a menu's layer come after its models
@@ -1886,7 +2044,7 @@ impl UnlitRenderer {
                             stencil: None,
                             color_write: batch.writes,
                             blend: material.blend,
-                            filter: false,
+                            pass: TargetPass::Scene,
                         },
                         descriptors: [
                             (texture.map(Reads::Texture), sampler),
@@ -2070,7 +2228,7 @@ impl UnlitRenderer {
                             stencil: m.stencil,
                             color_write: [!is_depth_only; 4],
                             blend,
-                            filter: false,
+                            pass: TargetPass::Scene,
                         },
                         m.blend_constant,
                     )
@@ -2089,7 +2247,7 @@ impl UnlitRenderer {
                             } else {
                                 BlendState::OPAQUE
                             },
-                            filter: false,
+                            pass: TargetPass::Scene,
                         },
                         [0.0; 4],
                     )
@@ -2190,7 +2348,7 @@ impl UnlitRenderer {
                     stencil: None,
                     color_write: limits.map_or([true; 4], |batch| batch.writes),
                     blend: material.blend,
-                    filter: true,
+                    pass: TargetPass::Filter,
                 },
                 descriptors: std::array::from_fn(|unit| {
                     let sampler = material.texture_units[unit]
@@ -2288,8 +2446,53 @@ impl UnlitRenderer {
             },
         ];
 
-        // Use a world-locked overhead sun direction transformed into camera view space
-        // so turning or pitching the camera never rotates or shifts the shadows.
+        // Use the game's brightest world-space directional light (clamped to a comfortable
+        // elevation while preserving its exact horizontal azimuth) so dynamic shadows align
+        // with the scene's own lighting and baked stage shadows, and stay world-locked as the
+        // camera turns.
+        let mut best_sun: Option<([f32; 3], f32)> = None;
+        for draw in &eye_view.draws {
+            let Some(env) = snapshot.environment(draw.environment) else {
+                continue;
+            };
+            let Some(light) = &env.light else {
+                continue;
+            };
+            for source in &light.sources {
+                if source.place.is_some() {
+                    continue;
+                }
+                let d = source.direction;
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if len < 1e-4 {
+                    continue;
+                }
+                let dir = [d[0] / len, d[1] / len, d[2] / len];
+                if dir[1] <= 0.1 {
+                    continue;
+                }
+                let lum = source.diffuse[0] * 0.299
+                    + source.diffuse[1] * 0.587
+                    + source.diffuse[2] * 0.114;
+                if best_sun.is_none_or(|(_, best)| lum > best) {
+                    best_sun = Some((dir, lum));
+                }
+            }
+        }
+        let world_sun = match best_sun {
+            Some((dir, _)) => {
+                let y = dir[1].clamp(0.55, 0.85);
+                let horiz = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt();
+                let target_horiz = (1.0 - y * y).sqrt();
+                if horiz > 1e-4 {
+                    let s = target_horiz / horiz;
+                    [dir[0] * s, y, dir[2] * s]
+                } else {
+                    [0.36, 0.78, 0.51]
+                }
+            }
+            None => [0.36, 0.78, 0.51],
+        };
         let rotate_world_to_view = |w: [f32; 3]| -> [f32; 3] {
             let v = &active_camera.view;
             let vx = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
@@ -2300,7 +2503,7 @@ impl UnlitRenderer {
         };
         let world_up_view = rotate_world_to_view([0.0, 1.0, 0.0]);
         let world_north_view = rotate_world_to_view([0.0, 0.0, -1.0]);
-        let sun_dir_view = rotate_world_to_view([0.20, 0.92, 0.34]);
+        let sun_dir_view = rotate_world_to_view(world_sun);
         let shadow_vp = if self.shadow_resolution > 0 && scene_draws > 0 && !snapshot.is_menu {
             shadow::build_light_vp(
                 sun_dir_view,
@@ -2314,17 +2517,22 @@ impl UnlitRenderer {
         } else {
             None
         };
-        let shadow_casters: Vec<shadow::ShadowCaster<'_>> = if let Some(light_vp) = &shadow_vp {
+        let shadow_caster_specs: Vec<(MeshKey, u32)> = if let Some(light_vp) = &shadow_vp {
             planned[..scene_draws]
                 .iter()
                 .filter_map(|plan| {
-                    if !plan.pipeline.depth_write {
+                    if !plan.pipeline.depth_write
+                        || plan.pipeline.blend.enabled
+                        || plan.pipeline.color_write != [true; 4]
+                    {
                         return None;
                     }
                     let Shape::Mesh(mesh_key) = plan.shape else {
                         return None;
                     };
-                    let gpu_mesh = self.uploaded_meshes.get(&mesh_key)?;
+                    if !self.uploaded_meshes.contains_key(&mesh_key) {
+                        return None;
+                    }
                     let cpu_mesh = store.mesh(mesh_key)?;
                     let bounds = cpu_mesh.bounds();
                     // Skip giant sky domes / enclosing backdrop meshes that would shadow the whole arena.
@@ -2342,16 +2550,13 @@ impl UnlitRenderer {
                             }
                         }
                     }
-                    Some(shadow::ShadowCaster {
-                        mesh: gpu_mesh,
-                        bone_offset: plan.bone_offset,
-                    })
+                    Some((mesh_key, plan.bone_offset))
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        let run_shadows = shadow_vp.is_some() && !shadow_casters.is_empty();
+        let run_shadows = shadow_vp.is_some() && !shadow_caster_specs.is_empty();
         if run_shadows {
             if self.shadow_pass.is_none() {
                 self.shadow_pass = Some(unsafe { shadow::ShadowPass::new(&self.device)? });
@@ -2395,6 +2600,46 @@ impl UnlitRenderer {
                 }
             }
         }
+
+        // Split opaque vs translucent/depth-only draws when screen-space shadows or AO are active
+        // so AO and shadows apply strictly to opaque geometry (never turning faded/transparent Pit
+        // or particles into depth-buffer silhouettes).
+        let opaque_end = if run_shadows || run_ao {
+            planned[..scene_draws]
+                .iter()
+                .position(|plan| {
+                    plan.pipeline.blend.enabled || plan.pipeline.color_write != [true; 4]
+                })
+                .unwrap_or(scene_draws)
+        } else {
+            scene_draws
+        };
+        let split_translucent = (run_shadows || run_ao) && opaque_end < scene_draws;
+        let translucent_fb = if split_translucent {
+            let d_fmt = depth_format(&self.instance, self.physical_device);
+            if self.translucent_pass.is_none() {
+                self.translucent_pass = Some(unsafe { TranslucentPass::new(&self.device, d_fmt)? });
+            }
+            let fb = if let Some(tp) = &mut self.translucent_pass {
+                unsafe {
+                    tp.ensure_framebuffer(
+                        &self.device,
+                        self.color_view,
+                        self.depth_view,
+                        [self.width, self.height],
+                    )?
+                }
+            } else {
+                vk::Framebuffer::null()
+            };
+            for plan in &mut planned[opaque_end..scene_draws] {
+                plan.pipeline.pass = TargetPass::Translucent;
+                self.get_or_create_pipeline(plan.pipeline)?;
+            }
+            Some(fb)
+        } else {
+            None
+        };
 
         let mut draws_submitted = 0usize;
         unsafe {
@@ -2471,6 +2716,15 @@ impl UnlitRenderer {
             }
             if run_shadows {
                 if let (Some(shadow), Some(light_vp)) = (&self.shadow_pass, &shadow_vp) {
+                    let shadow_casters: Vec<shadow::ShadowCaster<'_>> = shadow_caster_specs
+                        .iter()
+                        .filter_map(|&(mesh_key, bone_offset)| {
+                            Some(shadow::ShadowCaster {
+                                mesh: self.uploaded_meshes.get(&mesh_key)?,
+                                bone_offset,
+                            })
+                        })
+                        .collect();
                     shadow.record_depth_pass(
                         &self.device,
                         self.command_buffer,
@@ -2521,7 +2775,7 @@ impl UnlitRenderer {
 
             let (scene, filter) = planned.split_at(scene_draws);
             let mut bound = Bound::default();
-            for (number, plan) in scene.iter().enumerate() {
+            for (number, plan) in scene[..opaque_end].iter().enumerate() {
                 self.record(plan, number, &mut bound);
                 draws_submitted += 1;
             }
@@ -2551,6 +2805,52 @@ impl UnlitRenderer {
                         run_shadows,
                     );
                 }
+            }
+            if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
+                let tp_begin = vk::RenderPassBeginInfo::default()
+                    .render_pass(tp.render_pass)
+                    .framebuffer(fb)
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: vk::Extent2D {
+                            width: self.width,
+                            height: self.height,
+                        },
+                    });
+                self.device.cmd_begin_render_pass(
+                    self.command_buffer,
+                    &tp_begin,
+                    vk::SubpassContents::INLINE,
+                );
+                self.device.cmd_set_viewport(
+                    self.command_buffer,
+                    0,
+                    &[vk::Viewport {
+                        x: 0.0,
+                        y: 0.0,
+                        width: self.width as f32,
+                        height: self.height as f32,
+                        min_depth: 0.0,
+                        max_depth: 1.0,
+                    }],
+                );
+                self.device.cmd_set_scissor(
+                    self.command_buffer,
+                    0,
+                    &[vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: vk::Extent2D {
+                            width: self.width,
+                            height: self.height,
+                        },
+                    }],
+                );
+                bound = Bound::default();
+                for (i, plan) in scene[opaque_end..].iter().enumerate() {
+                    self.record(plan, opaque_end + i, &mut bound);
+                    draws_submitted += 1;
+                }
+                self.device.cmd_end_render_pass(self.command_buffer);
             }
             if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
                 images.begin(&self.device, self.command_buffer);
@@ -3125,9 +3425,16 @@ impl UnlitRenderer {
         if let Some(&pipe) = self.pipelines.get(&key) {
             return Ok(pipe);
         }
-        let (render_pass, samples) = match &self.filter_images {
-            Some(images) if key.filter => (images.render_pass, vk::SampleCountFlags::TYPE_1),
-            _ => (self.render_pass, self.samples),
+        let (render_pass, samples) = match key.pass {
+            TargetPass::Filter => match &self.filter_images {
+                Some(images) => (images.render_pass, vk::SampleCountFlags::TYPE_1),
+                None => (self.render_pass, self.samples),
+            },
+            TargetPass::Translucent => match &self.translucent_pass {
+                Some(tp) => (tp.render_pass, vk::SampleCountFlags::TYPE_1),
+                None => (self.render_pass, self.samples),
+            },
+            TargetPass::Scene => (self.render_pass, self.samples),
         };
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -3560,6 +3867,9 @@ impl Drop for UnlitRenderer {
             }
             if let Some(mut shadow) = self.shadow_pass.take() {
                 shadow.destroy(&self.device);
+            }
+            if let Some(mut tp) = self.translucent_pass.take() {
+                tp.destroy(&self.device);
             }
             self.device.destroy_buffer(self.quad_buffer, None);
             self.device.free_memory(self.quad_memory, None);
