@@ -208,6 +208,16 @@ impl<'a> FrameTables<'a> {
 type SamplerKey = ([WrapMode; 2], TextureFilter);
 type DescriptorKey = [(Option<Reads>, SamplerKey); 3];
 
+/// How a texture that an alpha test cuts is read with several samples a pixel. Leaves have texels that
+/// do not blend, which are blocks with nothing between to smooth, so theirs do. Only scenery has smaller
+/// sizes. What is made of blocks on purpose, as the shields of Chapter 14, has none and keeps them.
+fn filter_for_cut(mut filter: TextureFilter) -> TextureFilter {
+    if filter.levels[1] > filter.levels[0] {
+        (filter.linear_magnify, filter.linear_minify) = (true, true);
+    }
+    filter
+}
+
 /// What a texture unit reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Reads {
@@ -1978,7 +1988,7 @@ impl UnlitRenderer {
             }
 
             let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default()));
-            let desc_key: DescriptorKey = match mat {
+            let mut desc_key: DescriptorKey = match mat {
                 Some(m) if m.tev.is_some() => std::array::from_fn(|u| match m.texture_units[u] {
                     Some(b) => {
                         let key = b.texture.filter(|k| self.uploaded_textures.contains_key(k));
@@ -1995,6 +2005,12 @@ impl UnlitRenderer {
                 }
                 None => [unused; 3],
             };
+            if self.samples != vk::SampleCountFlags::TYPE_1
+                && mat.is_some_and(shader::has_visible_cut)
+            {
+                let filter = &mut desc_key[0].1 .1;
+                *filter = filter_for_cut(*filter);
+            }
             let has_tex = match mat {
                 Some(m) if m.tev.is_some() => has_unit(m),
                 _ => desc_key.map(|(t, _)| t.is_some()),
@@ -2025,6 +2041,7 @@ impl UnlitRenderer {
                 _ => true,
             };
             let context = shader::DrawContext {
+                samples: self.samples.as_raw(),
                 has_tex,
                 environment,
                 view,
@@ -7083,6 +7100,100 @@ mod tests {
             canvas.renderer.set_anti_aliasing(wanted).unwrap();
             assert_eq!(beside(&mut canvas.renderer), before);
         }
+    }
+
+    #[test]
+    fn anti_aliasing_smooths_what_an_alpha_test_cuts() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let generation = SceneGeneration(1);
+        let free = GpuFenceToken(0);
+        // white leaves in the left half of a texture that is clear on the right
+        let row = [[255; 4], [255; 4], [255, 255, 255, 0], [255, 255, 255, 0]].concat();
+        let leaves = picture(4, 1, row);
+        let texture = leaves.key();
+        canvas.store.upsert_texture(generation, leaves, free);
+        let key = MeshKey {
+            asset: AssetKey(30),
+            part: MeshPart(0),
+        };
+        let mesh = MeshGeometry::new(MeshGeometryDesc {
+            key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![[-1.0, -1.0, 0.5], [3.0, -1.0, 0.5], [-1.0, 3.0, 0.5]],
+            normals: None,
+            // the middle goes askew through the picture
+            uv0: Some(vec![[0.3, 0.5], [1.3, 0.5], [0.7, 0.5]]),
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2],
+        });
+        canvas.store.upsert_mesh(generation, mesh.unwrap(), free);
+        let mut material = MaterialResource::new(
+            MaterialKey(8),
+            ResourceVersion(0),
+            [1.0; 4],
+            Some(texture),
+            AlphaMode::Mask { cutoff: 0.5 },
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        material.wrap = [WrapMode::Clamp; 2];
+        canvas.store.upsert_material(generation, material, free);
+        let mut draw = |canvas: &mut Canvas| {
+            canvas.draw(|builder, store| {
+                let draw = SceneInstanceDraw {
+                    key: InstanceMeshKey {
+                        instance: InstanceId(1),
+                        mesh: key,
+                    },
+                    material: Some(MaterialKey(8)),
+                    pass_kind: RenderPassKind::Opaque,
+                    pass_index: 0,
+                    transform: identity_3x4(0.0, 0.0, 0.0),
+                    motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                    world_bounds: None,
+                    skin_palette: None,
+                    previous_skin_palette: None,
+                    environment: None,
+                };
+                builder.push_draw(Eye::Left, draw, Some(store)).unwrap();
+            })
+        };
+        let greens = |frame: &RenderedFrame| -> Vec<u8> {
+            frame.rgba8.chunks_exact(4).map(|p| p[1]).collect()
+        };
+        let plain = greens(&draw(&mut canvas));
+        let whole = |green: &u8| matches!(green, 0 | 255);
+        assert!(plain.iter().all(whole));
+        assert!(plain.contains(&0) && plain.contains(&255));
+        if canvas.renderer.set_anti_aliasing(4).unwrap() == 1 {
+            return;
+        }
+        let smooth = greens(&draw(&mut canvas));
+        assert!(!smooth.iter().all(whole));
+        // only at the cut, and what is well inside or outside stays
+        let changed = plain.iter().zip(&smooth).filter(|(a, b)| a != b).count();
+        assert!(changed < plain.len() / 3, "{changed} pixels changed");
+        assert!(smooth.contains(&0) && smooth.contains(&255));
+        canvas.renderer.set_anti_aliasing(1).unwrap();
+        assert_eq!(greens(&draw(&mut canvas)), plain);
+
+        let blocks = TextureFilter {
+            linear_magnify: false,
+            linear_minify: false,
+            ..TextureFilter::default()
+        };
+        assert_eq!(filter_for_cut(blocks), blocks);
+        let leaves = filter_for_cut(TextureFilter {
+            levels: [0, 4],
+            ..blocks
+        });
+        assert!(leaves.linear_magnify && leaves.linear_minify);
     }
 
     #[test]

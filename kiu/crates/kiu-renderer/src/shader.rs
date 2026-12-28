@@ -55,7 +55,7 @@ struct GpuMaterial {
     vec4 base_color;
     vec4 buffer_color;
     vec4 tex_matrices[6];
-    uvec4 flags; // x=use_tev (1=color, 2=alpha), y=alpha_op(0..7,8=off), z=alpha_ref_bits, w=fallback picture unit + 1
+    uvec4 flags; // x=use_tev (1=color, 2=alpha), y=alpha_op(0..7,8=off) and samples to smooth its cut with << 8, z=alpha_ref_bits, w=fallback picture unit + 1
     TevStage stages[6];
     uvec4 vertex; // x=game's vertex color, y=mesh has colors, z=hemisphere light, w=times the vertex alpha
     vec4 ground; // w=share of the mesh's color
@@ -235,6 +235,7 @@ layout(location = 6) in vec3 v_view;
 layout(location = 7) in vec3 v_reflection;
 layout(location = 8) in vec3 v_projected;
 layout(location = 0) out vec4 out_color;
+layout(location = 1) out uint out_samples; // becomes the sample mask
 
 vec2 pick_uv(uint channel) {
     if (channel == 1u) return v_uv1;
@@ -521,7 +522,23 @@ void main() {
     }
 
     result = whole_bytes(result);
-    if (!alpha_passes(m.flags.y, result.a, uintBitsToFloat(m.flags.z))) {
+    // how fast the alpha changes from this pixel to the next
+    float slope = length(vec2(dFdx(result.a), dFdy(result.a)));
+    float cut = uintBitsToFloat(m.flags.z);
+    uint samples = m.flags.y >> 8;
+    out_samples = 0xFFFFFFFFu;
+    if (samples > 1u && slope > 0.0) {
+        // The cut goes through the pixel, and the share inside of it is drawn. Next to alphas of
+        // 0 and 1 it moves, so that they stay all out and all in.
+        slope = min(slope, 1.0);
+        float place = clamp(cut, 0.5 * slope, 1.0 - 0.5 * slope);
+        float inside = clamp((result.a - place) / slope + 0.5, 0.0, 1.0);
+        uint covered = uint(floor(inside * float(samples) + 0.5));
+        if (covered == 0u) {
+            discard;
+        }
+        out_samples = (1u << covered) - 1u;
+    } else if (!alpha_passes(m.flags.y & 0xFu, result.a, cut)) {
         discard;
     }
     if (m.fog.x != 0u) {
@@ -539,12 +556,50 @@ void main() {
 "#
 );
 
+/// Makes the output `out_samples` the sample mask, which the parser has no name for.
+fn bind_sample_mask(module: &mut naga::Module) {
+    let mut found = None;
+    for (handle, ty) in module.types.iter() {
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            continue;
+        };
+        let named = |member: &naga::StructMember| {
+            member.binding.is_some() && member.name.as_deref() == Some("out_samples")
+        };
+        if let Some(at) = members.iter().position(named) {
+            found = Some((handle, ty.clone(), at));
+        }
+    }
+    if let Some((handle, mut ty, at)) = found {
+        if let naga::TypeInner::Struct { members, .. } = &mut ty.inner {
+            members[at].binding = Some(naga::Binding::BuiltIn(naga::BuiltIn::SampleMask));
+        }
+        module.types.replace(handle, ty);
+    }
+}
+
+/// Whether the edge that a material's alpha test cuts is one to see. A blended draw that only leaves
+/// out what is nearly clear has none.
+pub fn has_visible_cut(material: &MaterialResource) -> bool {
+    match material.alpha_test {
+        // these let everything or nothing pass
+        Some((CompareOp::GreaterEqual, cut)) if cut <= 0.0 => false,
+        Some((CompareOp::Greater, cut)) if cut >= 1.0 => false,
+        Some((CompareOp::Greater | CompareOp::GreaterEqual, cut)) => {
+            !material.blend.enabled || cut > 0.1
+        }
+        Some((CompareOp::NotEqual, cut)) => !material.blend.enabled && cut == 0.0,
+        _ => false,
+    }
+}
+
 /// Compiles GLSL 450 source for `stage` into validated SPIR-V 1.0 words.
 pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<Vec<u32>, String> {
     let run = || -> Result<Vec<u32>, String> {
-        let module = glsl::Frontend::default()
+        let mut module = glsl::Frontend::default()
             .parse(&glsl::Options::from(stage), source)
             .map_err(|errors| errors.emit_to_string_with_path(source, "unlit shader"))?;
+        bind_sample_mask(&mut module);
         let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
             .validate(&module)
             .map_err(|error| error.emit_to_string_with_path(source, "unlit shader"))?;
@@ -825,6 +880,8 @@ pub fn lacks_texture(m: &MaterialResource, has_tex: [bool; 3], known: bool) -> b
 /// What a draw's record needs besides its material.
 #[derive(Clone, Copy, Default)]
 pub struct DrawContext<'a> {
+    /// samples of each pixel, which smooth what an alpha test cuts if there are several
+    pub samples: u32,
     /// which units have a texture on the GPU
     pub has_tex: [bool; 3],
     pub environment: Option<&'a DrawEnvironment>,
@@ -932,7 +989,8 @@ pub fn pack_gpu_material_le(
 
     let channels = u32::from(tev_color) | u32::from(tev_alpha) << 1;
     write_u32(&mut out, 128, channels);
-    write_u32(&mut out, 132, alpha_op);
+    let smoothed = if has_visible_cut(m) { draw.samples } else { 0 };
+    write_u32(&mut out, 132, alpha_op | smoothed << 8);
     write_u32(&mut out, 136, alpha_ref.to_bits());
     write_u32(&mut out, 140, picture);
 

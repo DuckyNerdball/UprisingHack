@@ -12,7 +12,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
-- **Native renderer** in the Debug window (F7, with Developer tools on), off by default: shows the port's own unfinished renderer in battles of the USA version, and the usual picture wherever it can't draw one. Its **Antialiasing** setting smooths the outlines of models (4x by default).
+- **Native renderer** in the Debug window (F7, with Developer tools on), off by default: shows the port's own unfinished renderer in battles of the USA version, and the usual picture wherever it can't draw one. Its **Antialiasing** setting smooths the outlines of models, leaves and feathers (4x by default).
 - **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.
 - **Import** on the Mod List (picker or drag-and-drop for folders and ZIP archives): previews detected Mod roots, duplicate names, conflicts, and restart requirements, and reloads textures-only Mods immediately when the game is running.
 - **Voice language** on the Settings Window (Sound & interface): install and select an optional local voice pack overlay for USA and European games without replacing saves or text language, while preserving the Undub boot path.
