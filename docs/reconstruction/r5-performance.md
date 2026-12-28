@@ -43,6 +43,8 @@ Reject regressions and disable the candidate independently of the preview. If 60
 
 ## First 4× frontend samples — December 27
 
+**These runs shared the CPU with builds or tests.** Use the [quiet re-measurement](#quiet-re-measurement--december-27) for frame rates.
+
 The release executable ran six muted, top-only checkpoint samples on the RX 6600 with neutral replay input, High Refresh Mode and isolated settings. The loader confirmed 4× in all six runs. The table gives the median and lowest logged game FPS from seconds 4 through 14 after launch, using roughly half-second reporting intervals. These are single runs per condition. They do not establish frame-time percentiles, native coverage or sustained 60 FPS. Timed termination excludes shutdown testing.
 
 | Checkpoint | Preview off median / low | Preview on median / low |
@@ -54,6 +56,8 @@ The release executable ran six muted, top-only checkpoint samples on the RX 6600
 Prioritize replaying slot 3 across the slowdown at 12.98 seconds. The 34.8 FPS interval averaged 25.0 ms emulating and 3.7 ms showing. Split simulation, probe and GPU waits before attributing the slowdown. Repeat slot 8 to check the median cost of preview. Use the matched protocol above before accepting any optimization.
 
 ## Repeated 4× checks — Air and boss
+
+**Air 1 overlapped a build, which probably explains its slow intervals.** No build is known to have run during the others.
 
 On December 27, the same RX 6600 ran two more comparisons per checkpoint with the order reversed for the second pair. Each run used the release binary (SHA-256 prefix `2657825b7ee1`), top screen only, muted audio, isolated settings, neutral replay and High Refresh Mode. The logs confirmed 4× and the requested preview setting. Each process ran for about 20 seconds before timed shutdown.
 
@@ -97,7 +101,7 @@ The release trace tool loaded slots 3, 6, 8 and 3 in order with 90 refreshes eac
 
 Medians use refreshes 10–89 of the last visit to each slot. This is a correctness run with readback and a single timing pair. Other stages also varied, so these deltas are indicative. They are not frontend FPS estimates.
 
-The short frontend comparison used `32f5a4553a55` and `cc958a31d73c` with preview timing enabled and core host timing disabled. The measurements cover samples ending in seconds 4–16, with isolated 4× settings, neutral input and the top screen visible. Every measured request drew a fresh native picture.
+The short frontend comparison used `32f5a4553a55` and `cc958a31d73c` with preview timing enabled and core host timing disabled. It overlapped a test build throughout, so its absolute times and frame rates are too slow. The measurements cover samples ending in seconds 4–16, with isolated 4× settings, neutral input and the top screen visible. Every measured request drew a fresh native picture.
 
 | Checkpoint | Earlier → new list ms/frame | Earlier → new mean FPS |
 | --- | ---: | ---: |
@@ -129,9 +133,64 @@ The largest increases are interpretation and hook processing. CPU time in GPU co
 
 4× RX 6600 live frontend samples (muted, top-only, neutral replay, High Refresh Mode, seconds 4–13, `32 in-place, 0 fallback`):
 
+**The boss low of 51.7 FPS is not the renderer's.** A full test build started five seconds before that run ended. The other runs may have overlapped builds too. See the [quiet re-measurement](#quiet-re-measurement--december-27).
+
 | Checkpoint | Median FPS (min) | Emulating | `game` | `lists` | `fence` | `upload` median (max) | Top `[fresh/reused/fb]` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Boss (`skip=0`, dual-render) | 97.9 (89.5) | 9.00 ms | 7.65 ms | 0.62 ms | 0.529 ms | — | `939 / 0 / 0` |
 | Boss (`skip=1`, batched upload) | 143.9 (51.7) | 4.60 ms | 3.29 ms | 0.63 ms | 0.005 ms | 0.016 ms (0.036 ms) | `1260 / 12 / 0` |
 | Air (`skip=1`, batched upload) | 143.9 (143.8) | 3.30 ms | 2.17 ms | 0.63 ms | 0.005 ms | 0.013 ms (0.025 ms) | `1441 / 0 / 0` |
 | Land (`skip=1`, batched upload) | 144.0 (143.9) | 5.00 ms | 3.72 ms | 0.65 ms | 0.005 ms | 0.015 ms (0.030 ms) | `1444 / 0 / 0` |
+
+## Quiet re-measurement — December 27
+
+The same RX 6600 at 4×, muted, top screen only, neutral replay and High Refresh Mode at 144 Hz, in a headless compositor. Nothing was building. Whole-machine CPU use stayed at or below 9% in the measured seconds. Each condition ran twice for 10 seconds, the second round in reverse order, one at a time. The figures join both runs from 2 seconds after the first FPS line. The low is the slowest half-second, and emulation is the mean of the half-second means.
+
+"First version" is an early preview build with the cube map fix and none of the later speed work. All three used the same recompiled library.
+
+| Checkpoint | Build | Median FPS | Low | Emulation (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Air, slot 3 | first version | 140.1 | 129.3 | 6.32 |
+| | now | 144.0 | 143.9 | 2.92 |
+| | now, preview off | 144.0 | 143.9 | 2.20 |
+| Land, slot 6 | first version | 131.6 | 93.6 | 7.26 |
+| | now | 144.0 | 144.0 | 4.67 |
+| | now, preview off | 140.3 | 127.4 | 5.93 |
+| Boss, slot 8 | first version | 104.1 | 92.2 | 8.55 |
+| | now | 144.0 | 144.0 | 3.87 |
+| | now, preview off | 140.9 | 134.4 | 6.24 |
+
+- 144 is the limit set for these runs, so frame rates hide part of the gain. Compare the emulation times.
+- With the preview off, Land and the boss take longer than with it on. With it on, the emulator does not draw the top screen's 3D. Why that costs the CPU so much at 4× was not measured.
+
+### The slow boss frames
+
+Every CPU stage of the slow half-second took 2 to 3 times as long, not one of them. A run with the same input held 144 FPS through the same moment. About 110 quiet seconds from slot 8 never fell below 138 FPS after startup.
+
+Busy processes for 4 seconds bring the slowdown back, on a CPU with 12 threads:
+
+| Busy processes | Preview | Lowest half-second |
+| --- | --- | ---: |
+| 8 | on | 134 |
+| 12 | on | 75 |
+| 12 | off | 95 |
+
+The build itself was not run again beside the game, and this load did not reach 51.7 FPS. Record CPU use with every timed run, and discard runs that overlapped other work.
+
+## Main and this branch without a limit — December 27
+
+The same RX 6600 at 4×, muted, top screen only and neutral replay, in a headless compositor, with the frame rate setting on Uncapped and mailbox presentation. Main is `81ef8d6e`, with a recompiled library made before the preview's hooks. The branch build has its own library. Each run lasted 8 seconds and the first 2 are left out. The runs went one at a time in two rounds of opposite order, and nothing was building. Whole-machine CPU use averaged 4 to 9%.
+
+New pictures a second, median and slowest half-second:
+
+| Checkpoint | Main | Branch, preview off | Branch, preview on |
+| --- | ---: | ---: | ---: |
+| Air, slot 3 | 176 / 163 | 175 / 161 | 315 / 284 |
+| Land, slot 6 | 134 / 122 | 137 / 127 | 211 / 198 |
+| Boss, slot 8 | 138 / 136 | 140 / 137 | 228 / 201 |
+
+- **Repeated pictures are not counted.** Above about 300 FPS in Air, half of the frames with the preview on show the picture before again, so its logged rate reaches 674. The preview's own counters give the new ones. Land and the boss had no repeats.
+- Main has no such counter. One of its three Air runs logged 327 to 334 FPS for 1.5 seconds and 228 in the next half-second, about twice the rate of the other two runs at the same moments. Those 4 of 27 intervals are left out as likely repeats.
+- The GPU was 99% busy on main and with the preview off. With the preview on it was 95 to 99% busy, and 75% in Land. So the gain fits the emulator no longer drawing the top screen's 3D, though the GPU's time was not split up.
+- Both renderers draw the top screen at 1600 by 960 here. No request fell back to the emulator's picture in the counted runs.
+- With both screens shown, the emulator still draws the bottom one. That was not measured.
