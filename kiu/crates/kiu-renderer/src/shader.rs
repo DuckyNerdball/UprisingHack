@@ -113,7 +113,7 @@ layout(location = 1) out vec2 v_uv1;
 layout(location = 2) out vec2 v_uv2;
 layout(location = 3) out vec4 v_color;
 layout(location = 4) out vec3 v_normal;
-layout(location = 5) out vec3 v_tangent;
+layout(location = 5) out vec4 v_frame;
 layout(location = 6) out vec3 v_view;
 layout(location = 7) out vec3 v_reflection;
 layout(location = 8) out vec3 v_projected;
@@ -121,6 +121,30 @@ layout(location = 8) out vec3 v_projected;
 vec3 unit_or_zero(vec3 v) {
     float size = dot(v, v);
     return size > 0.0 ? v / sqrt(size) : vec3(0.0);
+}
+
+/// The turn from the view's axes to the surface's, as the game's shader has it. The console blends
+/// these between the corners and not the normals, which differs much where a surface faces away.
+vec4 surface_frame(vec3 normal, vec3 tangent) {
+    vec3 b = unit_or_zero(cross(normal, tangent));
+    if (dot(b, b) < 1e-12) {
+        // Without tangents, half a turn around the middle of the view's axis and the normal.
+        // Some meshes have normals of zero, which makes it the axis itself.
+        float s = sqrt(max(0.5 + 0.5 * normal.z, 0.0));
+        return s > 0.0 ? vec4(0.5 * normal.xy / s, s, 0.0) : vec4(1.0, 0.0, 0.0, 0.0);
+    }
+    vec3 t = cross(b, normal);
+    vec4 turn;
+    if (1.0 + t.x + b.y + normal.z > 1.0 / 256.0) {
+        turn = vec4(b.z - normal.y, normal.x - t.z, t.y - b.x, 1.0 + t.x + b.y + normal.z);
+    } else if (t.x > b.y && t.x > normal.z) {
+        turn = vec4(1.0 + t.x - b.y - normal.z, t.y + b.x, t.z + normal.x, b.z - normal.y);
+    } else if (b.y > normal.z) {
+        turn = vec4(t.y + b.x, 1.0 - t.x + b.y - normal.z, b.z + normal.y, normal.x - t.z);
+    } else {
+        turn = vec4(t.z + normal.x, b.z + normal.y, 1.0 - t.x - b.y + normal.z, t.y - b.x);
+    }
+    return normalize(turn);
 }
 
 void main() {
@@ -145,7 +169,7 @@ void main() {
     v_uv1 = in_uv1;
     v_uv2 = in_uv2;
     v_normal = normal;
-    v_tangent = tangent;
+    v_frame = surface_frame(normal, tangent);
     v_view = -view_pos;
 
     vec4 color = m.base_color;
@@ -206,7 +230,7 @@ layout(location = 1) in vec2 v_uv1;
 layout(location = 2) in vec2 v_uv2;
 layout(location = 3) in vec4 v_color;
 layout(location = 4) in vec3 v_normal;
-layout(location = 5) in vec3 v_tangent;
+layout(location = 5) in vec4 v_frame;
 layout(location = 6) in vec3 v_view;
 layout(location = 7) in vec3 v_reflection;
 layout(location = 8) in vec3 v_projected;
@@ -262,29 +286,29 @@ float table_cosine(uint which, vec3 normal, vec3 viewer, vec3 toward, vec3 halfw
     return 0.0;
 }
 
+vec3 turned(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
 /// The surface's normal, turned by the normal map if there is one.
 vec3 surface_normal(GpuMaterial m, vec4 t0, vec4 t1, vec4 t2) {
-    if (dot(v_normal, v_normal) < 1e-12) return vec3(0.0, 0.0, 1.0);
-    vec3 n = normalize(v_normal);
+    float size = dot(v_frame, v_frame);
+    vec4 q = size > 0.0 ? v_frame / sqrt(size) : vec4(0.0, 0.0, 0.0, 1.0);
     uint unit = uint(m.lookup_scales[1].z + 0.5);
-    if (unit == 0u) return n;
+    if (unit == 0u) return turned(q, vec3(0.0, 0.0, 1.0));
     vec3 texel = t0.rgb;
     if (unit == 2u) texel = t1.rgb;
     if (unit == 3u) texel = t2.rgb;
     vec3 bump = texel * 2.0 - vec3(1.0);
     if (m.lookup_scales[1].w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
-    vec3 t;
-    vec3 b;
-    if (dot(v_tangent, v_tangent) > 1e-12) {
-        b = normalize(cross(n, v_tangent));
-        t = cross(b, n);
-    } else {
-        // half a turn between the view's axis and the normal, as the game does without tangents
-        vec3 axis = normalize(n + vec3(0.0, 0.0, 1.0));
-        t = 2.0 * axis.x * axis - vec3(1.0, 0.0, 0.0);
-        b = 2.0 * axis.y * axis - vec3(0.0, 1.0, 0.0);
-    }
-    return bump.x * t + bump.y * b + bump.z * n;
+    return turned(q, bump);
+}
+
+/// Cuts a color down to what 8 bits hold, as the emulator does, where Vulkan would take the nearest.
+/// The game's bloom goes through several pictures, and with rounding each would add to it.
+vec4 whole_bytes(vec4 color) {
+    // a hair more, for bytes that came out just short of themselves
+    return floor(clamp(color, vec4(0.0), vec4(1.0)) * 255.0 + vec4(1.0 / 256.0)) / 255.0;
 }
 
 vec4 tev_source(
@@ -496,6 +520,7 @@ void main() {
         if ((m.flags.x & 2u) != 0u) result.a = prev.a;
     }
 
+    result = whole_bytes(result);
     if (!alpha_passes(m.flags.y, result.a, uintBitsToFloat(m.flags.z))) {
         discard;
     }
@@ -507,6 +532,7 @@ void main() {
         vec2 found = tables.entries[m.fog.y + uint(entry)];
         float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
         result.rgb = mix(m.fog_color.rgb, result.rgb, share);
+        result = whole_bytes(result);
     }
     out_color = result;
 }

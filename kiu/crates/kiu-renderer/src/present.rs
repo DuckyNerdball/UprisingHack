@@ -2026,7 +2026,7 @@ mod tests {
             &existing_bot,
         );
         assert_eq!(out1.primary_route, ActiveRoute::NativePreview);
-        assert_eq!(out1.primary.pixel(32, 32), [0, 255, 64, 255]);
+        assert_eq!(out1.primary.pixel(32, 32), [0, 255, 63, 255]);
         assert_eq!(
             out1.secondary.as_ref().unwrap().checksum,
             existing_bot.checksum
@@ -2050,7 +2050,7 @@ mod tests {
         );
         assert_eq!(out_wide.primary_route, ActiveRoute::NativePreview);
         assert_eq!((out_wide.primary.width, out_wide.primary.height), (96, 48));
-        assert_eq!(out_wide.primary.pixel(48, 24), [0, 255, 64, 255]);
+        assert_eq!(out_wide.primary.pixel(48, 24), [0, 255, 63, 255]);
 
         // Missing resource fallback -> Existing, secondary still intact.
         let out_miss = router.present_frame(
@@ -2856,7 +2856,7 @@ mod tests {
         );
         assert_eq!(both.primary_route, ActiveRoute::NativePreview);
         assert_eq!(both.secondary_route, Some(ActiveRoute::NativePreview));
-        assert_eq!(both.primary.pixel(32, 32), [0, 255, 64, 255]);
+        assert_eq!(both.primary.pixel(32, 32), [0, 255, 63, 255]);
         assert_eq!(
             both.secondary.as_ref().unwrap().pixel(32, 24),
             [255, 191, 0, 255]

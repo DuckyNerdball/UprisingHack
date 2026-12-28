@@ -234,16 +234,7 @@ impl Material {
                 texture: made.then(|| texture(&tex)).flatten(),
                 texture_matrix: tex_matrix,
                 wrap: tex.wrap.map(map_wrap),
-                filter: TextureFilter {
-                    linear_magnify: tex.linear_magnify,
-                    linear_minify: tex.linear_minify,
-                    linear_mipmaps: tex.linear_mipmaps,
-                    bias: (tex.bias * 256.0) as i16,
-                    levels: {
-                        let last = tex.levels() as u8 - 1;
-                        [tex.first_level.min(last), last]
-                    },
-                },
+                filter: filter(&tex),
                 uv_channel,
                 mapping,
                 cube: tex.kind == 1,
@@ -255,6 +246,29 @@ impl Material {
             buffer_color: self.buffer,
         });
         Ok(material)
+    }
+}
+
+/// The renderer makes the smaller sizes of a texture that has only one. They blend, so that a fine
+/// pattern far away averages out instead of flickering.
+fn filter(texture: &Texture) -> TextureFilter {
+    let last = texture.levels() as u8 - 1;
+    let filter = TextureFilter {
+        linear_magnify: texture.linear_magnify,
+        linear_minify: texture.linear_minify,
+        linear_mipmaps: texture.linear_mipmaps,
+        bias: (texture.bias * 256.0) as i16,
+        levels: [texture.first_level.min(last), last],
+    };
+    if last > 0 || texture.kind == 1 {
+        return filter;
+    }
+    let size = u32::from(texture.linear_minify) * (texture.width | texture.height);
+    TextureFilter {
+        linear_mipmaps: texture.linear_minify,
+        bias: 0,
+        levels: [0, size.checked_ilog2().unwrap_or(0) as u8],
+        ..filter
     }
 }
 
@@ -496,6 +510,22 @@ mod tests {
             levels: [1, 2],
         };
         assert_eq!(made.texture_units[0].unwrap().filter, want);
+    }
+
+    #[test]
+    fn a_texture_of_one_size_gets_smaller_ones() {
+        let made = |sampler| {
+            let state = [(0x082, 64 << 16 | 32), (0x083, sampler), (0x084, 0x1D80)];
+            let made = convert(&material(0b1, &state), &[]);
+            made.texture_units[0].unwrap().filter
+        };
+        let smooth = made(1 << 2);
+        assert!(smooth.linear_mipmaps);
+        assert_eq!((smooth.bias, smooth.levels), (0, [0, 6]));
+        // not where the game wants hard texels
+        assert_eq!(made(0).levels, [0, 0]);
+        // nor with a cube map
+        assert_eq!(made(1 << 28 | 1 << 2).levels, [0, 0]);
     }
 
     #[test]

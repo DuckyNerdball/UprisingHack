@@ -14,7 +14,7 @@ Compared with a local emulator build that leaves out only the HUD and reads cube
 | Pixels within 8, without particles, markers and trails | 93.9% | 94.2% |
 | Pixels within 8, without shadows and filter either | 8.5% | 8.3% |
 
-Our picture is 2 to 3 steps brighter. The emulator's software renderer cuts each result down to 8 bits where Vulkan rounds to the nearest, and the filter's passes add that up. With the same cut tried in our shader, both medians are 1, and 98.9% and 98.2% are within 8. Which of the two a 3DS does is not known, so the shader keeps Vulkan's rounding.
+Our picture is 2 to 3 steps brighter. The emulator's software renderer cuts each result down to 8 bits where Vulkan rounds to the nearest, and the filter's passes add that up. With the same cut in our shader, both medians are 1, and 98.9% and 98.2% are within 8. The shader cuts since 27 December 2026 (`whole_bytes`), after bloom in Chapter 19 came out 8 to 13 steps too bright without it. The tables here are from before that. Which of the two a 3DS does is not known.
 
 The other six captures were compared by eye and match, except for:
 

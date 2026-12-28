@@ -49,17 +49,20 @@ The registers were compared with 767 materials recorded in Chapter 1, slots 2 to
 | --- | ---: | ---: |
 | Samples drawn natively, of 440 | 361 | 435 |
 | Parts with all samples drawn, of 88 | 71 | 87 |
-| Drawn samples at least 90% matching | 261 | 343 |
-| Drawn samples under 80% matching | 37 | 12 |
-| Worst drawn sample | 2% | 64% |
+| Drawn samples at least 90% matching | 261 | 435 |
+| Drawn samples under 80% matching | 37 | 0 |
+| Worst drawn sample | 2% | 97% |
 
-The median went from 94% to 95%, and no part got worse. The five samples without a native picture are the last part of Chapter 25, where the emulator's screen is black after the warp too. The largest gains are Chapter 10's Land Battle, from 2-69% to 88-98%, and Chapter 24's, from 53-67% to 90-94%.
+The median went from 94% to 100%, and no part got worse. The five samples without a native picture are the last part of Chapter 25, where the emulator's screen is black after the warp too. The largest gains are Chapter 10's Land Battle, from 2-69% to 100%, and Chapter 24's, from 53-67% to 98-100%.
 
 This also found what the files cannot show, because the game sets it as it runs. These gaps are filled too:
 
 - **Two lights on one draw** (`1C2`), in Chapters 5, 9 and 14. They were refused, and now match on 93-99%.
 - **The stencil test**, for the cracks into another world in Chapter 21's Air Battle. It was ignored, which drew the other world over this one.
 - **Texture coordinates that the mesh lacks**, on a floor in Chapter 9's Land Battle, area 0. They were refused, and are zeros.
+- **Highlights between the corners** of a triangle, most visible in Chapters 17 and 24 (see [r4-lighting.md](r4-lighting.md)).
+- **Bloom**, too bright by up to 13 steps in Chapter 19. Every draw cuts its color down to 8 bits now, as the emulator does.
+- **Smaller sizes of textures that have one**, such as a floor in Chapter 19. The emulator makes them, and now we do.
 - **A picture over the screen without colors**, at the start of Chapter 6. It was refused.
 
 Nothing in the samples is refused any more. A refused draw would send the whole picture to the emulator while it is there.

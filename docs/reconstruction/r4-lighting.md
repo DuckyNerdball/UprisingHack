@@ -26,7 +26,8 @@ Every lit draw in Chapter 1 has one directional light. `kiu_engine::lighting::Li
 - **Reflected colors:** up to three more tables scale the second specular color's red, green and blue. Green and blue use red's without their own.
 - **Fresnel:** a table whose value replaces the alpha of the primary color, the secondary color or both.
 - **Point lights:** the direction goes from the pixel to the light's place. A table over the distance can weaken both colors.
-- **Normal maps:** in the frame of normal and tangent, with Z rebuilt if only X and Y are stored. Bump mode 2 changes only the tangent, which nothing used here reads. Without tangents the frame is half a turn around the axis between the view's Z and the normal.
+- **Normal maps:** in the frame of normal and tangent, with Z rebuilt if only X and Y are stored. Bump mode 2 changes only the tangent, which nothing used here reads. Without tangents the frame is half a turn around the axis between the view's Z and the normal. A mesh with normals of zero still has that frame, half a turn around Z itself (the rocks over Chapter 17's Land Battle).
+- **Between the corners:** the game's shader hands over each corner's frame as a quaternion, and the console blends those, not the normals. On large triangles that face away the highlights differ a lot, as on a boss in Chapter 24. The software rasterizer also turns a corner's quaternion to the side of the first one's. We do not, and nor do the emulator's GPU shaders.
 
 Chapter 1 has no reflected colors, Fresnel or point lights. They were added for later chapters, which [asset-census.md](asset-census.md) lists. A test compares all of the above with the emulator's lighting in 100 random cases over the five layouts, half with two lights, within 2 of 255.
 

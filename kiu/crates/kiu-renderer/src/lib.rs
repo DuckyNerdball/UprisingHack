@@ -9,6 +9,7 @@
 //! PICA-pivoted or standard Vulkan projections.
 
 mod filter;
+mod mips;
 pub mod present;
 pub mod shader;
 mod window;
@@ -1447,14 +1448,20 @@ impl UnlitRenderer {
                 .get(&tex_key)
                 .is_none_or(|gpu| gpu.version != tex.version());
             if needs_upload {
-                let bytes: usize = [tex.mip_levels()]
+                let smaller = match tex.mip_levels() {
+                    [image] if tex.cube_faces().is_empty() && tex.format().bytes_per_pixel() == 4 => {
+                        mips::smaller(tex.width(), tex.height(), image)
+                    }
+                    _ => Vec::new(),
+                };
+                let bytes: usize = [tex.mip_levels(), &smaller]
                     .into_iter()
                     .chain(tex.cube_faces().iter().map(Vec::as_slice))
                     .flat_map(|levels| levels.iter())
                     .map(Vec::len)
                     .sum();
                 staging_bytes = staging_bytes.next_multiple_of(4) + bytes;
-                to_upload.push((tex_key, tex));
+                to_upload.push((tex_key, tex, smaller));
             }
         }
         struct PendingTextureUpload {
@@ -1477,10 +1484,11 @@ impl UnlitRenderer {
             };
             let mut offset = 0usize;
             let mut stage_err = None;
-            for (tex_key, tex) in to_upload {
+            for (tex_key, tex, smaller) in to_upload {
                 offset = offset.next_multiple_of(4);
-                let faces = tex.cube_faces().iter().map(Vec::as_slice);
-                let layers: Vec<&[Vec<u8>]> = [tex.mip_levels()].into_iter().chain(faces).collect();
+                let faces = tex.cube_faces().iter().map(|face| face.iter().collect());
+                let first = tex.mip_levels().iter().chain(&smaller).collect();
+                let layers: Vec<Vec<&Vec<u8>>> = [first].into_iter().chain(faces).collect();
                 let count = layers.len() as u32;
                 let levels = layers[0].len() as u32;
                 let mut regions = Vec::with_capacity((count * levels) as usize);
@@ -4882,6 +4890,8 @@ mod tests {
         /// how far u reaches to each side of that at the triangle's corners
         spread: f32,
         normal: Option<[f32; 3]>,
+        /// the first corner's, if it is another
+        first_normal: Option<[f32; 3]>,
         tangent: Option<[f32; 3]>,
         color: Option<[f32; 4]>,
         environment: DrawEnvironment,
@@ -4894,6 +4904,7 @@ mod tests {
                 u: 0.25,
                 spread: 0.0,
                 normal: None,
+                first_normal: None,
                 tangent: None,
                 color: None,
                 environment: DrawEnvironment::default(),
@@ -4929,7 +4940,9 @@ mod tests {
                 coordinate_space: CoordinateSpace::World,
                 topology: Topology::Triangles,
                 positions: points.to_vec(),
-                normals: self.normal.map(|normal| vec![normal; 3]),
+                normals: self
+                    .normal
+                    .map(|normal| vec![self.first_normal.unwrap_or(normal), normal, normal]),
                 uv0: None,
                 colors: self.color.map(|color| vec![color; 3]),
                 skin_weights: None,
@@ -6341,10 +6354,13 @@ mod tests {
         m.tev.as_mut().unwrap().stages[0].color.sources[0] = source;
     }
 
-    /// `want` within a rounding step, unless there is no Vulkan here.
+    /// `want` within a step, or two below as colors are cut down, unless there is no Vulkan here.
     fn check(what: &str, got: Option<([u8; 4], usize)>, want: [u8; 3]) {
         let Some((pixel, _)) = got else { return };
-        let near = pixel.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1);
+        let near = pixel
+            .iter()
+            .zip(want)
+            .all(|(&a, b)| a <= b.saturating_add(1) && b <= a.saturating_add(2));
         assert!(near, "{what}: {pixel:?}, not {want:?}");
     }
 
@@ -6711,6 +6727,52 @@ mod tests {
             show(230, false, None, [-1.0, 0.0, 0.0]),
             [153; 3],
         );
+    }
+
+    #[test]
+    fn corners_blend_their_turns_and_not_their_normals() {
+        let light = shone([LightSource {
+            direction: [0.0, 0.0, -1.0],
+            diffuse: [1.0; 3],
+            ambient: [0.0; 3],
+            ..source()
+        }]);
+        let scene = Lit {
+            first_normal: Some(OUT),
+            ..lit([0.0, 0.8, -0.6], light)
+        };
+        let Some(([shade, ..], _)) = scene.draw(|m| shows(m, Source::LightPrimary)) else {
+            return;
+        };
+        // a quarter of the first corner's turn gives 0.135, a quarter of its normal 0.316
+        assert!((30..45).contains(&shade), "{shade}");
+    }
+
+    #[test]
+    fn a_mesh_without_normals_still_has_a_normal_map() {
+        let show = |direction| {
+            let light = Light {
+                normal_map: Some(NormalMap {
+                    unit: 0,
+                    rebuild_z: false,
+                }),
+                ..shone([LightSource {
+                    direction,
+                    diffuse: [1.0; 3],
+                    ambient: [0.0; 3],
+                    ..source()
+                }])
+            };
+            let scene = Lit {
+                texture: picture(1, 1, vec![204, 128, 230, 255]),
+                ..lit([0.0; 3], light)
+            };
+            scene.draw(|m| shows(m, Source::LightPrimary))
+        };
+        // half a turn around the view's axis
+        check("along x", show([1.0, 0.0, 0.0]), [0; 3]);
+        check("against x", show([-1.0, 0.0, 0.0]), [153; 3]);
+        check("out", show(OUT), [205; 3]);
     }
 
     #[test]
