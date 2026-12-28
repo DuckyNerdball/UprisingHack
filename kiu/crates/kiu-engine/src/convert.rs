@@ -5,8 +5,8 @@
 
 use crate::{
     geometry::{
-        AlphaMode, BlendFactor, BlendOp, BlendState, CompareOp, CoordinateSpace, CullMode,
-        GeometryError, MaterialKey, MaterialResource, MeshGeometry, MeshGeometryDesc,
+        AlphaMode, BlendFactor, BlendOp, BlendState, BorderColor, CompareOp, CoordinateSpace,
+        CullMode, GeometryError, MaterialKey, MaterialResource, MeshGeometry, MeshGeometryDesc,
         ResourceVersion, SkinWeights, TevState, TextureFilter, TextureKey, TextureUnitBinding,
         Topology, WrapMode, IDENTITY_TEXTURE_MATRIX,
     },
@@ -259,6 +259,10 @@ fn filter(texture: &Texture) -> TextureFilter {
         linear_mipmaps: texture.linear_mipmaps,
         bias: (texture.bias * 256.0) as i16,
         levels: [texture.first_level.min(last), last],
+        border: match texture.wrap.contains(&Wrap::Border) {
+            true => BorderColor::nearest(texture.border),
+            false => BorderColor::default(),
+        },
     };
     if last > 0 || texture.kind == 1 {
         return filter;
@@ -508,6 +512,7 @@ mod tests {
             bias: -640,
             // no smaller than a tile
             levels: [1, 2],
+            ..TextureFilter::default()
         };
         assert_eq!(made.texture_units[0].unwrap().filter, want);
     }

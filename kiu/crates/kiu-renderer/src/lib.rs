@@ -26,13 +26,13 @@ use ash::vk;
 use kiu_engine::effect::EffectBatch;
 use kiu_engine::filter::{FilterPass, Image};
 use kiu_engine::geometry::{
-    BlendFactor, BlendOp, BlendState, CompareOp, CoordinateSpace, CullMode, MaterialResource,
-    ResourceVersion, TextureFilter, TextureKey, WrapMode,
+    BlendFactor, BlendOp, BlendState, BorderColor, CompareOp, CoordinateSpace, CullMode,
+    MaterialResource, ResourceVersion, TextureFilter, TextureKey, WrapMode,
 };
 use kiu_engine::identity::{Eye, MeshKey};
 use kiu_engine::lighting::{MOST_SOURCES, TABLES};
 use kiu_engine::material::{Mapping, Stencil, StencilOperation};
-use kiu_engine::overlay::OverlayBatch;
+use kiu_engine::overlay::{share_in, OverlayBatch};
 use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
@@ -220,6 +220,7 @@ enum Reads {
 enum Drawn<'a> {
     Mesh(&'a SceneInstanceDraw),
     Effect(&'a EffectBatch),
+    Flat(&'a OverlayBatch),
 }
 
 /// What is known about a draw before its commands are recorded.
@@ -228,6 +229,10 @@ struct Planned {
     descriptors: DescriptorKey,
     blend_constant: [f32; 4],
     bone_offset: u32,
+    /// column-major
+    projection: [f32; 16],
+    /// left, top, width and height of the only part it draws in
+    clip: Option<[u32; 4]>,
     shape: Shape,
 }
 
@@ -1680,12 +1685,11 @@ impl UnlitRenderer {
             ),
             None => (eye_view.camera, projection_mode),
         };
-        let mut proj_row_major = match active_mode {
-            ProjectionMode::VulkanStandard => active_camera.projection,
-            ProjectionMode::PicaPivoted => {
-                shader::pica_projection_to_vulkan_upright(&active_camera.projection)
-            }
+        let to_vulkan = |projection: &[f32; 16]| match active_mode {
+            ProjectionMode::VulkanStandard => *projection,
+            ProjectionMode::PicaPivoted => shader::pica_projection_to_vulkan_upright(projection),
         };
+        let mut proj_row_major = to_vulkan(&active_camera.projection);
         if inspection_camera.is_some() {
             // InspectionCamera uses +Y up; Vulkan NDC uses +Y down. Flipping row 1
             // makes the output both upright and front-face winding consistent.
@@ -1709,6 +1713,12 @@ impl UnlitRenderer {
                     .filter(|effect| effect.after == place)
                     .map(Drawn::Effect),
             );
+            // the words of a menu's layer come after its models
+            let flat = eye_view.overlays.iter();
+            items.extend(
+                flat.filter(|batch| batch.after == Some(place))
+                    .map(Drawn::Flat),
+            );
             items.extend(eye_view.draws.get(place).map(Drawn::Mesh));
         }
 
@@ -1723,12 +1733,70 @@ impl UnlitRenderer {
                     batch.environment,
                     RenderPassKind::Translucent,
                 ),
+                Drawn::Flat(batch) => {
+                    let texture = batch.texture;
+                    let there = |key| self.uploaded_textures.get(&key).is_some_and(|t| !t.cube);
+                    if !texture.is_none_or(there) {
+                        continue;
+                    }
+                    let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+                    for quad in &batch.quads {
+                        let places = quad.places(batch.screen);
+                        for i in QUAD {
+                            let ([x, y], uvs) = (places[i], [quad.uvs[i]; 3]);
+                            let color = quad.colors[i];
+                            shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
+                        }
+                    }
+                    let context = shader::DrawContext {
+                        has_tex: [texture.is_some(), false, false],
+                        ..shader::DrawContext::default()
+                    };
+                    let material = &batch.material;
+                    let unused = ([WrapMode::Repeat; 2], TextureFilter::default());
+                    let packed = shader::pack_gpu_material_le(Some(material), &context);
+                    material_bytes.extend_from_slice(&packed);
+                    let sampler = material.texture_units[0].map_or(unused, |b| (b.wrap, b.filter));
+                    planned.push(Planned {
+                        pipeline: PipelineKey {
+                            cull: CullMode::None,
+                            depth_test: None,
+                            depth_write: false,
+                            stencil: None,
+                            color_write: batch.writes,
+                            blend: material.blend,
+                            filter: false,
+                        },
+                        descriptors: [
+                            (texture.map(Reads::Texture), sampler),
+                            (None, unused),
+                            (None, unused),
+                        ],
+                        blend_constant: material.blend_constant,
+                        bone_offset: frame_bones.len() as u32,
+                        projection: IDENTITY,
+                        clip: batch.clip_in([self.width, self.height]),
+                        shape: Shape::Vertices {
+                            first,
+                            count: (batch.quads.len() * QUAD.len()) as u32,
+                        },
+                    });
+                    frame_bones.push(IDENTITY);
+                    continue;
+                }
             };
             let mat = material.and_then(|k| store.material(k));
             if mat.is_none() && matches!(item, Drawn::Effect(_)) {
                 continue;
             }
             let environment = snapshot.environment(environment);
+            // an inspection camera looks at all of it
+            let own = environment.and_then(|e| e.camera.as_ref());
+            let own = own.filter(|_| inspection_camera.is_none());
+            let view = own.map_or(active_camera.view, |camera| camera.view);
+            let projection = own.map_or(proj_col_major, |camera| {
+                shader::transpose_4x4(&to_vulkan(&camera.projection))
+            });
             let has_unit = |m: &MaterialResource| {
                 std::array::from_fn(|number| {
                     m.texture_units[number].is_some_and(|unit| {
@@ -1750,10 +1818,11 @@ impl UnlitRenderer {
             }
             let bone_offset = frame_bones.len() as u32;
             let shape = match item {
+                Drawn::Flat(_) => continue,
                 Drawn::Mesh(draw) => Shape::Mesh(draw.key.mesh),
                 Drawn::Effect(batch) => {
                     let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
-                    for quad in batch.effect.quads(&active_camera.view) {
+                    for quad in batch.effect.quads(&view) {
                         for corner in QUAD.map(|i| quad[i]) {
                             let uvs = [corner.uv; 3];
                             let (place, color) = (corner.position, corner.color);
@@ -1769,7 +1838,7 @@ impl UnlitRenderer {
             };
             let skin_palette = match item {
                 Drawn::Mesh(draw) => draw.skin_palette,
-                Drawn::Effect(_) => None,
+                _ => None,
             };
             if let Some(range) = skin_palette {
                 let palette = snapshot
@@ -1777,7 +1846,7 @@ impl UnlitRenderer {
                     .ok_or(RenderError::InvalidBonePaletteRange)?;
                 for bone in palette {
                     frame_bones.push(shader::compose_view_model_f64_col_major(
-                        &active_camera.view,
+                        &view,
                         Some(bone),
                     ));
                 }
@@ -1792,12 +1861,9 @@ impl UnlitRenderer {
                             CoordinateSpace::World => None,
                         }
                     }
-                    Drawn::Effect(_) => None,
+                    _ => None,
                 };
-                frame_bones.push(shader::compose_view_model_f64_col_major(
-                    &active_camera.view,
-                    model,
-                ));
+                frame_bones.push(shader::compose_view_model_f64_col_major(&view, model));
             }
 
             let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default()));
@@ -1845,12 +1911,12 @@ impl UnlitRenderer {
                 Drawn::Mesh(draw) => store
                     .mesh(draw.key.mesh)
                     .is_some_and(|mesh| mesh.colors().is_some()),
-                Drawn::Effect(_) => true,
+                _ => true,
             };
             let context = shader::DrawContext {
                 has_tex,
                 environment,
-                view: active_camera.view,
+                view,
                 mesh_has_colors,
                 tables: places,
                 distance_tables,
@@ -1906,6 +1972,10 @@ impl UnlitRenderer {
                 descriptors: desc_key,
                 blend_constant: blend_const,
                 bone_offset,
+                projection,
+                clip: own
+                    .and_then(|camera| camera.clip)
+                    .map(|part| share_in(part, [self.width, self.height])),
                 shape,
             });
         }
@@ -1936,6 +2006,7 @@ impl UnlitRenderer {
         let flare_pass = flare.map(|flare| over(Some(flare.texture), &flare.material));
         let overlays = eye_view.overlays.iter();
         let overlays: Vec<_> = overlays
+            .filter(|batch| batch.after.is_none())
             .filter(|batch| batch.texture.is_none_or(is_there))
             .map(|batch| (batch, over(batch.texture, &batch.material)))
             .collect();
@@ -2006,6 +2077,8 @@ impl UnlitRenderer {
                 }),
                 blend_constant: material.blend_constant,
                 bone_offset: filter_bone,
+                projection: IDENTITY,
+                clip: limits.and_then(|batch| batch.clip_in([self.width, self.height])),
                 shape: Shape::Vertices {
                     first,
                     count: (quads.len() * QUAD.len()) as u32,
@@ -2100,7 +2173,7 @@ impl UnlitRenderer {
         let world_up_view = rotate_world_to_view([0.0, 1.0, 0.0]);
         let world_north_view = rotate_world_to_view([0.0, 0.0, -1.0]);
         let sun_dir_view = rotate_world_to_view([0.20, 0.92, 0.34]);
-        let shadow_vp = if self.shadow_resolution > 0 && scene_draws > 0 {
+        let shadow_vp = if self.shadow_resolution > 0 && scene_draws > 0 && !snapshot.is_menu {
             shadow::build_light_vp(
                 sun_dir_view,
                 world_up_view,
@@ -2174,7 +2247,7 @@ impl UnlitRenderer {
             }
         }
 
-        let run_ao = self.ao_strength > 0.0 && scene_draws > 0;
+        let run_ao = self.ao_strength > 0.0 && scene_draws > 0 && !snapshot.is_menu;
         if run_ao {
             if self.ao_pass.is_none() {
                 self.ao_pass = Some(unsafe { ao::AoPass::new(&self.device)? });
@@ -2321,7 +2394,7 @@ impl UnlitRenderer {
             let (scene, filter) = planned.split_at(scene_draws);
             let mut bound = Bound::default();
             for (number, plan) in scene.iter().enumerate() {
-                self.record(plan, number, &proj_col_major, &mut bound);
+                self.record(plan, number, &mut bound);
                 draws_submitted += 1;
             }
             self.device.cmd_end_render_pass(self.command_buffer);
@@ -2353,20 +2426,9 @@ impl UnlitRenderer {
             }
             if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
                 images.begin(&self.device, self.command_buffer);
-                for (i, ((pass, _, limits), plan)) in passes.iter().zip(filter).enumerate() {
+                for (i, ((pass, ..), plan)) in passes.iter().zip(filter).enumerate() {
                     images.begin_pass(&self.device, self.command_buffer, pass);
-                    let size = [self.width, self.height];
-                    if let Some([x, y, width, height]) = limits.and_then(|b| b.clip_in(size)) {
-                        let area = vk::Rect2D {
-                            offset: vk::Offset2D {
-                                x: x as i32,
-                                y: y as i32,
-                            },
-                            extent: vk::Extent2D { width, height },
-                        };
-                        self.device.cmd_set_scissor(self.command_buffer, 0, &[area]);
-                    }
-                    self.record(plan, scene_draws + i, &IDENTITY, &mut bound);
+                    self.record(plan, scene_draws + i, &mut bound);
                     self.device.cmd_end_render_pass(self.command_buffer);
                 }
                 images.end(&self.device, self.command_buffer);
@@ -2476,10 +2538,12 @@ impl UnlitRenderer {
         &self,
         plan: &Planned,
         number: usize,
-        proj_col_major: &[f32; 16],
         bound: &mut Bound,
     ) {
         let commands = self.command_buffer;
+        if let Some([x, y, width, height]) = plan.clip {
+            self.limit(x, y, width, height);
+        }
         let pipeline = self.pipelines[&plan.pipeline];
         if pipeline != bound.pipeline {
             self.device
@@ -2505,7 +2569,7 @@ impl UnlitRenderer {
             self.pipeline_layout,
             vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             0,
-            &shader::pack_draw_push_constants_le(proj_col_major, plan.bone_offset, number as u32),
+            &shader::pack_draw_push_constants_le(&plan.projection, plan.bone_offset, number as u32),
         );
         match &plan.shape {
             Shape::Mesh(key) => {
@@ -2528,6 +2592,21 @@ impl UnlitRenderer {
                 self.device.cmd_draw(commands, count, 1, first, 0);
             }
         }
+        if plan.clip.is_some() {
+            self.limit(0, 0, self.width, self.height);
+        }
+    }
+
+    /// Records that only this part is drawn in from here on.
+    unsafe fn limit(&self, x: u32, y: u32, width: u32, height: u32) {
+        let area = vk::Rect2D {
+            offset: vk::Offset2D {
+                x: x as i32,
+                y: y as i32,
+            },
+            extent: vk::Extent2D { width, height },
+        };
+        self.device.cmd_set_scissor(self.command_buffer, 0, &[area]);
     }
 
     fn ensure_quad_buffer(&mut self, required_bytes: usize) -> Result<(), RenderError> {
@@ -2749,6 +2828,11 @@ impl UnlitRenderer {
                     .mip_lod_bias((f32::from(filter.bias) / 256.0).clamp(-most_bias, most_bias))
                     .min_lod(f32::from(filter.levels[0]))
                     .max_lod(f32::from(filter.levels[1]))
+                    .border_color(match filter.border {
+                        BorderColor::Transparent => vk::BorderColor::FLOAT_TRANSPARENT_BLACK,
+                        BorderColor::Black => vk::BorderColor::FLOAT_OPAQUE_BLACK,
+                        BorderColor::White => vk::BorderColor::FLOAT_OPAQUE_WHITE,
+                    })
                     .address_mode_u(mode(wrap[0]))
                     .address_mode_v(mode(wrap[1]))
                     .address_mode_w(vk::SamplerAddressMode::REPEAT)
@@ -5903,6 +5987,7 @@ mod tests {
             m.texture_units[0] = None;
         });
         let batch = OverlayBatch {
+            after: None,
             texture: None,
             material: made.material,
             screen: BOTTOM,
@@ -6008,6 +6093,7 @@ mod tests {
             let mut builder = SceneSnapshotBuilder::new(generation, shot, 0);
             builder.set_eye_camera(Eye::Left, camera).unwrap();
             let batch = OverlayBatch {
+                after: None,
                 texture: Some(TextureKey(1)),
                 material: pass(Image::Picture, Image::Picture, |_| {}).material,
                 screen,
@@ -6213,6 +6299,7 @@ mod tests {
                 }
             });
             OverlayBatch {
+                after: None,
                 texture: texture.map(TextureKey),
                 material: made.material,
                 screen: SCREEN,
@@ -7470,7 +7557,7 @@ mod tests {
             (2.25, WrapMode::Repeat, yellow),
             (2.25, WrapMode::Mirror, yellow),
             (2.25, WrapMode::Clamp, magenta),
-            // the border has no color of its own yet
+            // the default border is transparent black
             (1.25, WrapMode::Border, [255, 0, 0, 255]),
         ] {
             let Some(got) = over_red(u, |m| {
@@ -7480,6 +7567,12 @@ mod tests {
             };
             assert_eq!(got, (want, 0), "{wrap:?} at {u}");
         }
+        let white = over_red(1.25, |m| {
+            let unit = m.texture_units[0].as_mut().unwrap();
+            unit.wrap = [WrapMode::Border, WrapMode::Repeat];
+            unit.filter.border = BorderColor::nearest([255; 4]);
+        });
+        check("a white border", white, [255; 3]);
     }
 
     #[test]

@@ -493,6 +493,8 @@ fn main() -> Result<(), Failure> {
         .map_err(|e| format!("{e:?}"))?;
 
     let effects = Laying {
+        camera: Default::default(),
+        whole: None,
         effects: &effects,
         tables: &tables,
         images: &images,

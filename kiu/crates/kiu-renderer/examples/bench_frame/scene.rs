@@ -228,6 +228,7 @@ fn rectangle([left, top]: [f32; 2], [width, height]: [f32; 2], color: [f32; 4]) 
 
 fn flat(quads: Vec<ScreenQuad>) -> OverlayBatch {
     OverlayBatch {
+        after: None,
         texture: None,
         material: screen_material(0x0, false, 0, ALPHA, false),
         screen: SCREEN,
@@ -239,6 +240,7 @@ fn flat(quads: Vec<ScreenQuad>) -> OverlayBatch {
 
 fn lettered(quads: Vec<ScreenQuad>) -> OverlayBatch {
     OverlayBatch {
+        after: None,
         texture: Some(TextureKey(20)),
         material: screen_material(0x30, true, 0, ALPHA, true),
         screen: SCREEN,

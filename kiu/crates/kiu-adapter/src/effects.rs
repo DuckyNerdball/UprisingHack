@@ -9,8 +9,9 @@ use kiu_engine::flare::{FlareSprite, LensFlare};
 use kiu_engine::geometry::{MaterialKey, TextureKey, TextureResource};
 use kiu_engine::ground::GroundQuad;
 use kiu_engine::identity::{Eye, SceneGeneration};
+use kiu_engine::lighting::DrawCamera;
 use kiu_engine::material::{Material, Texture};
-use kiu_engine::overlay::{OverlayBatch, ScreenQuad, SCREEN};
+use kiu_engine::overlay::{OverlayBatch, ScreenQuad, BOTTOM, SCREEN};
 use kiu_engine::scene::{GpuFenceToken, ResourceStore, SceneSnapshotBuilder};
 use kiu_engine::sprite::{Facing, Sprite, Strip, StripPoint};
 use serde::Deserialize;
@@ -134,6 +135,9 @@ pub struct OverlayEvent {
     /// The left, top, right and bottom of the only part it draws in. Older captures lack it.
     #[serde(default)]
     pub clip: Option<[f32; 4]>,
+    /// Whether these are the font's letters.
+    #[serde(default)]
+    pub letters: bool,
     pub state: Registers,
 }
 
@@ -169,13 +173,21 @@ impl OverlayEvent {
         if self.texture.is_none() && material.textures[0].is_some() {
             return Err("an overlay reads a lost texture".into());
         }
+        let mut made = material.filter().map_err(|e| format!("{e:?}"))?;
+        if self.letters {
+            // smaller sizes would only blur them
+            for unit in made.texture_units.iter_mut().flatten() {
+                (unit.filter.linear_mipmaps, unit.filter.levels) = (false, [0, 0]);
+            }
+        }
         Ok(OverlayBatch {
             texture: self.texture.map(|key| TextureKey(key.0)),
             writes: material.color_write,
-            material: material.filter().map_err(|e| format!("{e:?}"))?,
+            material: made,
             screen,
             clip: self.clip,
             quads: quads.collect(),
+            after: None,
         })
     }
 }
@@ -209,6 +221,8 @@ struct Passes {
 
 #[derive(Default)]
 pub struct Effects {
+    /// whether the pictures are the bottom screen's
+    pub below: bool,
     /// where each Eye's picture is, with the camera's place negated
     pictures: HashMap<u32, (View, [f32; 3])>,
     /// whose work images are where
@@ -346,7 +360,8 @@ impl Effects {
             return Ok(());
         };
         let drawn = event.frame;
-        let batch = event.batch(SCREEN)?;
+        let mut batch = event.batch(if self.below { BOTTOM } else { SCREEN })?;
+        batch.after = self.mesh_draws.get(view).copied();
         let (frame, batches) = self.overlays.entry(*view).or_default();
         if *frame != drawn {
             batches.clear();
@@ -479,6 +494,10 @@ pub struct Laying<'a, T: Fn(TextureKey) -> Option<TextureResource>> {
     pub texture: T,
     /// how many mesh draws the left and right Eye have so far
     pub draws: [Cell<usize>; 2],
+    /// what the last of them was drawn with if not the Eye's own camera, for the effects after it that do not tell
+    pub camera: Cell<Option<DrawCamera>>,
+    /// the Eye's own camera, if known
+    pub whole: Option<DrawCamera>,
 }
 
 impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
@@ -504,7 +523,8 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
                 continue;
             }
             // the others' keys are addresses
-            let key = MaterialKey(1 << 32 | (eye as u64) << 16 | number as u64);
+            let screen = u64::from(self.effects.below);
+            let key = MaterialKey(1 << 32 | screen << 17 | (eye as u64) << 16 | number as u64);
             let find = |texture: &_| self.images.find(texture);
             let made = laid.material.resource(key, [1.0; 4], &[], find);
             let made = made.map_err(|e| format!("{e:?}"))?;
@@ -514,7 +534,11 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
                     .for_each(|key| self.load(store, key));
             }
             keep_material(store, self.generation, made, self.fence);
-            let environment = laid.environment.read(self.tables, laid.offset)?;
+            let mut environment = laid.environment.read(self.tables, laid.offset)?;
+            environment.camera = match environment.camera {
+                None => self.camera.get(),
+                own => own.filter(|_| own != self.whole),
+            };
             let environment = builder.push_environment(environment);
             let environment = environment.map_err(|e| format!("{e:?}"))?;
             builder
@@ -538,7 +562,9 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
                 return Err(format!("{made} draws, not {counted:?}: effects are misplaced").into());
             }
             self.before_draw(builder, store, eye)?;
-            if let Some(filter) = self.effects.filter(self.images, self.tick, eye)? {
+            let filter = self.effects.filter(self.images, self.tick, eye)?;
+            let filtered = filter.is_some();
+            if let Some(filter) = filter {
                 filter.textures().for_each(|key| self.load(store, key));
                 builder
                     .set_filter(eye, filter)
@@ -550,8 +576,11 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
                     .texture
                     .into_iter()
                     .for_each(|key| self.load(store, key));
+                let mut batch = batch.clone();
+                // menus draw their words between the models
+                batch.after = batch.after.filter(|&after| !filtered && after < made);
                 builder
-                    .push_overlay(eye, batch.clone())
+                    .push_overlay(eye, batch)
                     .map_err(|e| format!("{e:?}"))?;
             }
             if let Some(flare) = self.effects.flare(self.images, self.tick, eye)? {

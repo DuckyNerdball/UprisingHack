@@ -580,6 +580,8 @@ fn build_tick_snapshot(
         .map_err(|e| format!("{e:?}"))?;
 
     let effects = Laying {
+        camera: Default::default(),
+        whole: None,
         effects: &capture.effects,
         tables: &capture.tables,
         images: &capture.images,

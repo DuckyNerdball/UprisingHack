@@ -48,6 +48,9 @@ const REUSED: u32 = 0x00168E8C;
 const KICK: u32 = 0x003D914C;
 const KICK_NEXT: u32 = 0x003D916C;
 
+/// no two lists of a frame are further apart, in the CPU's cycles
+const BETWEEN_LISTS: u64 = 500_000;
+
 /// where the game's next GPU command goes
 const COMMANDS: u32 = 0x00D4D19C;
 /// the bound command list object, its buffer at +4 and size at +8
@@ -230,6 +233,8 @@ pub struct Owners {
     list: u32,
     /// the CPU's cycles when the last observed frame ended
     stopped: Option<u64>,
+    /// the same when the game last gave the GPU a list
+    kicked_at: u64,
 }
 
 impl Owners {
@@ -422,6 +427,10 @@ impl Owners {
 
     pub fn end(&mut self, system: &System) {
         self.stopped = Some(system.cpu.cycles);
+        // if the refresh ends among the lists of a frame, a screen may get more
+        if system.cpu.cycles.saturating_sub(self.kicked_at) >= BETWEEN_LISTS {
+            self.resources.iter_mut().for_each(Resources::frame_done);
+        }
     }
 
     fn submit(&mut self, system: &System, frame: u64) {
@@ -660,6 +669,10 @@ impl Owners {
     /// Print every draw of a list the game gives the GPU, with its owner if the probe saw one record it.
     fn kick(&mut self, system: &System, frame: u64, start: u32, size: u32) {
         let _within = enter(Part::Lists);
+        if system.cpu.cycles.saturating_sub(self.kicked_at) >= BETWEEN_LISTS {
+            self.resources.iter_mut().for_each(Resources::frame_done);
+        }
+        self.kicked_at = system.cpu.cycles;
         self.list += 1;
         let list = self.list;
         let eye = self.requests.remove(&system.cpu.regs[4]).unwrap_or("");

@@ -145,6 +145,8 @@ pub struct Fog {
 /// What the scene gives a draw besides its mesh and material.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawEnvironment {
+    /// what it is drawn with if not the Eye's own camera, as where menus place their parts apart
+    pub camera: Option<DrawCamera>,
     pub light: Option<Light>,
     pub hemisphere: Option<Hemisphere>,
     /// Row-major 3x4 matrix from the world to a projected texture's coordinates, the third dividing the others.
@@ -152,6 +154,15 @@ pub struct DrawEnvironment {
     /// the same for the second texture unit
     pub second_projector: Option<[f32; 12]>,
     pub fog: Option<Fog>,
+}
+
+/// Row-major, as a [`CameraSample`](crate::CameraSample) has them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawCamera {
+    pub view: [f32; 12],
+    pub projection: [f32; 16],
+    /// the left, top, right and bottom of the only part of the picture it shows, as shares of it
+    pub clip: Option<[f32; 4]>,
 }
 
 impl DrawEnvironment {
@@ -183,6 +194,15 @@ impl DrawEnvironment {
                 .iter()
                 .flatten()
                 .flatten()
+                .all(|v| v.is_finite())
+            && (self.camera.iter())
+                .flat_map(|camera| {
+                    camera
+                        .view
+                        .iter()
+                        .chain(&camera.projection)
+                        .chain(camera.clip.iter().flatten())
+                })
                 .all(|v| v.is_finite())
             && self.fog.iter().all(|fog| {
                 let depth = fog.depth.as_flattened();

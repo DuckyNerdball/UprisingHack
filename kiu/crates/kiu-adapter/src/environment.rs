@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kiu_engine::geometry::{ResourceVersion, TextureFormat, TextureKey, TextureResource};
-use kiu_engine::lighting::{DrawEnvironment, Fog, FogTable, Hemisphere, Light, Table, to_world};
+use kiu_engine::lighting::{DrawCamera, DrawEnvironment, Fog, FogTable, Hemisphere, Light, Table, to_world};
 use kiu_engine::material::Texture;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
+use crate::feed::Camera;
 use crate::Failure;
 
 /// GPU registers by number, which a capture names in hexadecimal.
@@ -84,6 +85,10 @@ pub struct EnvironmentEvent {
     pub second_projector: Option<[[f32; 4]; 4]>,
     pub light: Option<LightEvent>,
     pub fog: Option<FogEvent>,
+    /// what an effect is drawn with, and the left, top, right and bottom of the only part of the picture it draws in,
+    /// as shares of it
+    #[serde(default)]
+    pub camera: Option<(Camera, Option<[f32; 4]>)>,
 }
 
 impl Tables {
@@ -186,6 +191,11 @@ impl EnvironmentEvent {
             matrix
         };
         Ok(DrawEnvironment {
+            camera: self.camera.map(|(camera, clip)| DrawCamera {
+                view: camera.world_view(offset),
+                projection: camera.projection(),
+                clip,
+            }),
             light,
             hemisphere,
             projector: self.projector.map(project),

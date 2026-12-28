@@ -954,6 +954,27 @@ pub struct TextureFilter {
     pub bias: i16,
     /// The first and last level it may use. With the same for both, it magnifies.
     pub levels: [u8; 2],
+    /// what is past an edge that wraps to the border
+    pub border: BorderColor,
+}
+
+/// The colors Vulkan's samplers have for a border. The game has any, of which these are the nearest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BorderColor {
+    #[default]
+    Transparent,
+    Black,
+    White,
+}
+
+impl BorderColor {
+    pub fn nearest([r, g, b, a]: [u8; 4]) -> BorderColor {
+        match (u32::from(r) + u32::from(g) + u32::from(b)) / 3 {
+            _ if a < 128 => BorderColor::Transparent,
+            0..128 => BorderColor::Black,
+            _ => BorderColor::White,
+        }
+    }
 }
 
 /// Linear, and only the first level.
@@ -965,6 +986,7 @@ impl Default for TextureFilter {
             linear_mipmaps: false,
             bias: 0,
             levels: [0, 0],
+            border: BorderColor::Transparent,
         }
     }
 }

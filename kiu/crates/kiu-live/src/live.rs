@@ -10,7 +10,7 @@ use kiu_engine::geometry::TextureKey;
 use kiu_engine::identity::Eye;
 use kiu_engine::material::{Stencil, Texture};
 use kiu_engine::mesh::Mesh;
-use kiu_engine::overlay::ScreenQuad;
+use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
 use kiu_engine::scene::{GpuFenceToken, SceneSnapshot};
 use kiu_engine::sprite::Facing;
 use kiu_engine::Battle;
@@ -22,7 +22,7 @@ use super::System;
 use super::kept::Kept;
 use super::owners::{self, Owners};
 use super::watch::{Part, enter};
-use super::resources::{Flat, GroundPoint, Resources, Texels};
+use super::resources::{Flat, GroundPoint, Resources, Texels, screen};
 use super::sprites::Shapes;
 
 /// What the owners probe knows of a mesh's draw.
@@ -96,6 +96,9 @@ impl StageObserver {
         StageChange::None
     }
 }
+
+/// the image of a texture unit that is on without one. No content hashes to it but by a miracle.
+const NOTHING: TextureKey = TextureKey(u64::MAX - 1);
 
 pub struct Live {
     pub feed: Feed,
@@ -183,7 +186,11 @@ impl Live {
 
     pub fn finish(&mut self) -> bool {
         let _within = enter(Part::Adapter);
+        if self.feed.is_below() {
+            return self.finish_below();
+        }
         let made = self.feed.finish(self.fence);
+        self.feed.is_menu = false;
         let finished = made.is_some();
         if let Some(made) = made {
             self.done = Some(made.map_err(|error| error.to_string()));
@@ -197,10 +204,15 @@ impl Live {
         self.done_below.take()
     }
 
-    /// The game draws all of the bottom screen in one list. Whether it was this one.
-    pub fn finish_bottom(&mut self) -> bool {
+    pub fn finish_bottom(&mut self) {
         let _within = enter(Part::Adapter);
-        let made = self.feed.finish_bottom(self.fence);
+        self.feed.turn();
+        self.finish_below();
+        self.feed.turn();
+    }
+
+    fn finish_below(&mut self) -> bool {
+        let made = self.feed.finish(self.fence);
         let finished = made.is_some();
         if let Some(made) = made {
             self.done_below = Some(made.map_err(|error| error.to_string()));
@@ -237,6 +249,12 @@ impl Live {
         if let Some(&key) = self.seen.get(&named) {
             return key;
         }
+        if texture.width == 0 || texture.height == 0 {
+            // the unit is on without a texture, which the emulator takes for a transparent one
+            self.seen.insert(named, Some(NOTHING.0));
+            self.feed.image(texture, NOTHING, || environment::texture(NOTHING, [1, 1], [1, 1], &[0; 4]));
+            return Some(NOTHING.0);
+        }
         let within = enter(Part::Textures);
         let texels = self.texels.get(&named, |texels| texels.is_same(system, texture), || Texels::read(system, texture));
         drop(within);
@@ -251,32 +269,34 @@ impl Live {
         key
     }
 
-    pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), recovered: Rc<Recovered>, environment: EnvironmentEvent, rows: &[[f32; 4]], registers: &[u32]) {
+    pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), recovered: Rc<Recovered>, environment: EnvironmentEvent, (camera, clip): (Camera, Option<[f32; 4]>), registers: &[u32]) {
+        let target = registers[0x11D] << 3;
         let eye = match owner.eye {
             "left" => Eye::Left,
-            "right" => Eye::Right,
-            _ => return self.fail("a mesh drawn for neither Eye"),
+            "right" => return,
+            // menus do not say which. They draw the left Eye's first, and the bottom screen has only one.
+            _ if ![SCREEN, BOTTOM].contains(&screen(registers)) => return self.fail("a mesh on neither screen"),
+            _ if self.feed.target().is_some_and(|known| known != target) => return,
+            _ => Eye::Left,
         };
-        if eye != Eye::Left {
-            return;
-        }
-        let target = registers[0x11D] << 3;
         if registers[0x229] & 3 == 2 {
             return self.unknown(target, || "a mesh with a geometry shader".into());
         }
         // the end of the last picture was not seen
-        if self.feed.tick().is_some_and(|tick| tick != owner.recorded) {
+        let known = self.feed.tick().filter(|_| self.feed.is_menu);
+        if known.is_none() && self.feed.tick().is_some_and(|tick| tick != owner.recorded) {
             self.finish();
+        }
+        if !self.feed.is_below() && self.feed.tick().is_none() {
+            self.feed.is_menu = owner.eye.is_empty();
         }
         let (Some(world), Some(offset), Ok(submesh)) = (owner.world, owner.offset, usize::try_from(owner.submesh)) else {
             return self.fail("a mesh without its place");
         };
-        let (Ok(projection), Ok(view)) = (rows[..4].try_into(), rows[4..].try_into()) else {
-            return self.fail("no camera");
-        };
         let _within = enter(Part::Adapter);
         self.feed.mesh(MeshDraw {
-            tick: owner.recorded,
+            // a menu may draw what it recorded before
+            tick: known.unwrap_or(owner.recorded),
             eye,
             target,
             model: owner.model,
@@ -291,7 +311,8 @@ impl Live {
             writes_color: registers[0x107] >> 8 & 0xF != 0,
             stencil: Stencil::decode(|register| registers[register]),
             environment,
-            camera: Camera { projection, view },
+            camera,
+            clip,
         });
     }
 
@@ -369,13 +390,13 @@ impl Live {
     }
 }
 
-fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, state }: Flat) -> OverlayEvent {
+fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, letters, state }: Flat) -> OverlayEvent {
     let quad = |q: ScreenQuad| ScreenQuadEvent { corners: q.corners, uvs: q.uvs, colors: q.colors };
     let (quads, error) = match quads {
         Ok(quads) => (Some(quads.into_iter().map(quad).collect()), None),
         Err(error) => (None, Some(error)),
     };
-    OverlayEvent { frame, target: hex(target), quads, error, texture: texture.map(Hex), clip, state }
+    OverlayEvent { frame, target: hex(target), quads, error, texture: texture.map(Hex), clip, letters, state }
 }
 
 /// Has the probe feed a live scene, if it does not yet.

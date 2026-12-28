@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use kiu_adapter::environment::{EnvironmentEvent, FogEvent, Hex, LightEvent, Registers};
-use kiu_adapter::feed::Recovered;
+use kiu_adapter::feed::{Camera, Recovered};
 use kiu_engine::geometry::VertexColor;
 use kiu_engine::lighting::{Fog, Light};
 use kiu_engine::material::{Coordinates, Mapping, Material, Texture};
@@ -34,6 +34,11 @@ const MOST_VERTICES: u32 = 0x1_0000;
 /// where the geometry shader that lays round shadows on the ground starts
 const GROUND_SHADER: u32 = 0x2C;
 const GEOMETRY: u32 = sprites::GEOMETRY;
+/// where the round shadows' shader has the view, and the last two rows of the projection
+const GROUND_MATRICES: ([u32; 3], [u32; 2]) = ([90, 91, 92], [88, 89]);
+/// the sizes of the pictures for the two screens, as the GPU has them
+const TOP_BUFFER: u32 = 0x1F_F100;
+const BOTTOM_BUFFER: u32 = 0x13_F0F0;
 
 /// a register's bits that a material sets
 #[derive(Clone, Copy, Default)]
@@ -86,6 +91,9 @@ pub struct Resources {
     fog_entry: u32,
     /// where scenes, and what was made of them, are drawn
     pictures: BTreeSet<u32>,
+    /// the bottom screen's picture has something, and the current list drew on it
+    below: bool,
+    draws_below: bool,
     /// where anything was ever drawn in video memory
     drawn: BTreeSet<u32>,
     /// the live feed's meshes by the address of their shapes
@@ -110,6 +118,8 @@ impl Default for Resources {
             fog_seen: [0; 2],
             fog_entry: 0,
             pictures: BTreeSet::new(),
+            below: false,
+            draws_below: false,
             drawn: BTreeSet::new(),
             meshes: Kept::default(),
             live: None,
@@ -179,16 +189,41 @@ impl Resources {
         Resources { folder, printed, live, ..Resources::default() }
     }
 
-    /// A command list ends. The bottom screen's comes last, so the pictures are finished then, or when one leaves them alone.
+    /// A command list ends. The bottom screen's come last, so the top's picture is finished then, or when one leaves it alone.
     pub fn list_done(&mut self, targets: &BTreeSet<u32>) {
         let Some(live) = &mut self.live else { return };
         live.list_done();
-        let is_last = live.finish_bottom();
-        if (is_last || !targets.is_empty() && targets.is_disjoint(&self.pictures)) && live.finish() {
+        let is_last = std::mem::take(&mut self.draws_below);
+        if !live.feed.is_menu && (is_last || !targets.is_empty() && targets.is_disjoint(&self.pictures)) && live.finish() {
             self.pictures.clear();
             self.meshes.picture_done();
         }
         self.drawn.extend(targets.iter().filter(|&target| target >> 24 == 0x18));
+    }
+
+    /// The game is done with a frame. A menu's lists may turn from one screen to the other and back until then.
+    pub fn frame_done(&mut self) {
+        self.finish_bottom();
+        if self.live.as_mut().is_some_and(|live| live.feed.is_menu && live.finish()) {
+            self.pictures.clear();
+            self.meshes.picture_done();
+        }
+    }
+
+    /// The game is done with the bottom screen's picture, if it began one. Menus draw it with several lists.
+    pub fn finish_bottom(&mut self) {
+        if std::mem::take(&mut self.below) {
+            self.live.iter_mut().for_each(|live| live.finish_bottom());
+        }
+    }
+
+    /// A draw is for this screen. The top's come first in each frame.
+    fn on(&mut self, is_bottom: bool) {
+        if is_bottom {
+            (self.below, self.draws_below) = (true, true);
+        } else if !self.draws_below && !self.live.as_ref().is_some_and(|live| live.feed.is_menu) {
+            self.finish_bottom();
+        }
     }
 
     /// Read a mesh and its material once their commands are written, which is when the game is done changing them.
@@ -386,20 +421,32 @@ impl Resources {
 
     /// Give the live feed a mesh about to be drawn.
     pub fn feed(&mut self, system: &System, owner: MeshOwner, resource: &Resource, registers: &[u32]) {
-        if viewport(registers) == BOTTOM {
-            return self.live.iter_mut().for_each(|live| live.feed.fail_bottom("a model"));
+        self.on(screen(registers) == BOTTOM);
+        if screen(registers) == BOTTOM {
+            self.turn();
+            self.feed_mesh(system, owner, resource, registers);
+            return self.turn();
         }
         self.pictures.insert(registers[0x11D] << 3);
+        self.feed_mesh(system, owner, resource, registers);
+    }
+
+    /// Has the live feed's scene be the other screen's.
+    fn turn(&mut self) {
+        self.live.iter_mut().for_each(|live| live.feed.turn());
+    }
+
+    fn feed_mesh(&mut self, system: &System, owner: MeshOwner, resource: &Resource, registers: &[u32]) {
         let environment = self.environment(registers, resource.projected, [90, 91, 92], [88, 89]).event();
-        let camera: Option<Vec<_>> = (86..=92).map(|number| self.uniform_at(number)).collect();
+        let camera = self.camera(registers, 86, 90);
         let Some(live) = &mut self.live else { return };
         let gathered = || Ok::<_, String>((resource.mesh.clone()?, resource.recovered.clone()?, environment?, camera.ok_or("the camera was not seen")?));
         match gathered() {
-            Ok((mesh, recovered, environment, rows)) => {
+            Ok((mesh, recovered, environment, camera)) => {
                 for texture in recovered.material.textures.iter().flatten() {
                     live.texture(system, texture);
                 }
-                live.mesh(owner, mesh, recovered, environment, &rows, registers);
+                live.mesh(owner, mesh, recovered, environment, camera, registers);
             }
             Err(error) => live.fail(error),
         }
@@ -408,14 +455,26 @@ impl Resources {
     /// Describe a draw without a mesh, if it has particles, other sprites, trails or round shadows, or changes a finished
     /// picture.
     pub fn unowned(&mut self, system: &System, frame: u64, list: u32, at: u32, registers: &[u32], indexed: bool) {
-        let target = registers[0x11D] << 3;
-        if viewport(registers) == BOTTOM {
-            return self.bottom(system, frame, registers, indexed);
+        self.on(screen(registers) == BOTTOM);
+        if screen(registers) != BOTTOM {
+            return self.unowned_on(system, frame, list, at, registers, indexed);
         }
+        self.turn();
+        if registers[0x229] & 3 == 2 {
+            self.unowned_on(system, frame, list, at, registers, indexed);
+        } else {
+            self.bottom(system, frame, registers, indexed);
+        }
+        self.turn();
+    }
+
+    /// The same once the live feed has turned to the draw's screen.
+    fn unowned_on(&mut self, system: &System, frame: u64, list: u32, at: u32, registers: &[u32], indexed: bool) {
+        let target = registers[0x11D] << 3;
         let shape = if registers[0x229] & 3 == 2 {
             let entry = registers[0x28A] & 0xFFFF;
             if entry == GROUND_SHADER {
-                Shape::Ground(ground(system, registers), self.environment(registers, [false; 2], [90, 91, 92], [88, 89]))
+                Shape::Ground(ground(system, registers), self.environment(registers, [false; 2], GROUND_MATRICES.0, GROUND_MATRICES.1))
             } else if let Some((view, depth)) = sprites::matrices(entry) {
                 let uniform = |number| self.uniform_at(number);
                 let shapes = self.inputs(system, registers, indexed);
@@ -426,7 +485,7 @@ impl Resources {
             }
         } else {
             let source = source(registers);
-            let size = viewport(registers);
+            let size = screen(registers);
             if !source.is_some_and(|source| self.pictures.contains(&source)) {
                 // over a picture, not in the scene and not on the other screen
                 let is_flat = registers[0x107] & 1 == 0 && size == SCREEN;
@@ -440,12 +499,18 @@ impl Resources {
                 }
                 return;
             }
+            let size = viewport(registers);
             let Some(corners) = corners(system, registers, size) else {
                 return self.unknown(target, || "a pass that is no quad over its picture".into());
             };
             self.pictures.insert(target);
             Shape::Filter { size, corners }
         };
+        // Only menus have several cameras in a picture. In battle some effects, as rails, have their own place in the view.
+        let is_menu = self.live.as_ref().is_some_and(|live| live.feed.is_menu);
+        let camera = (is_menu && registers[0x229] & 3 == 2).then(|| sprites::matrices(registers[0x28A] & 0xFFFF).unwrap_or(GROUND_MATRICES));
+        // the projection's last rows are those of the depth
+        let camera = camera.and_then(|(view, depth)| self.camera(registers, depth[0] - 2, view[0]));
         let (material, state) = decode(registers);
         for texture in material.iter().flat_map(|material| &material.textures).flatten() {
             if self.live.is_some() && !self.pictures.contains(&texture.address) {
@@ -454,8 +519,8 @@ impl Resources {
         }
         if let Some(live) = &mut self.live {
             return match shape {
-                Shape::Ground(points, environment) => live.ground(target, points, environment.event(), state),
-                Shape::Effect(shapes, environment) => live.effect(target, shapes, environment.event(), state),
+                Shape::Ground(points, environment) => live.ground(target, points, environment.seen_by(camera), state),
+                Shape::Effect(shapes, environment) => live.effect(target, shapes, environment.seen_by(camera), state),
                 Shape::Filter { size, corners } => live.filter(frame, target, size, corners, state),
             };
         }
@@ -488,19 +553,17 @@ impl Resources {
             return;
         }
         let first = registers[0x085] << 3;
-        let wrong = if registers[0x229] & 3 == 2 {
-            Some(format!("geometry shader {}", registers[0x28A] & 0xFFFF))
-        } else if registers[0x107] & 1 != 0 {
-            Some("a depth test".into())
+        let wrong = if registers[0x107] & 1 != 0 {
+            Some("a depth test")
         } else if registers[0x080] & 1 != 0 && self.pictures.contains(&first) {
-            Some("a draw that reads a picture".into())
+            Some("a draw that reads a picture")
         } else {
             None
         };
         let flat = self.flat(system, registers, indexed, BOTTOM);
         let Some(live) = &mut self.live else { return };
         match wrong {
-            Some(wrong) => live.feed.fail_bottom(wrong),
+            Some(wrong) => live.fail(wrong),
             None => live.bottom(frame, registers[0x11D] << 3, flat),
         }
     }
@@ -508,6 +571,8 @@ impl Resources {
     /// Read a flat draw on a screen of this size.
     fn flat(&mut self, system: &System, registers: &[u32], indexed: bool, screen: [f32; 2]) -> Flat {
         let units = registers[0x080] & 7;
+        let mut letters = false;
+        let mut area = screen;
         let quads = streams(registers).and_then(|streams| {
             let has = |register, kind| streams.iter().any(|stream| (stream.register, stream.kind) == (register, kind));
             let colored = has(1, 1);
@@ -519,18 +584,25 @@ impl Resources {
                 return Err(format!("texture units {units:03b}"));
             }
             let (inputs, rows) = (self.inputs(system, registers, indexed)?, [row(0)?, row(1)?]);
-            if overlay::has_letters(rows, screen) {
+            area = overlay::area(rows).unwrap_or(screen);
+            if overlay::has_letters(rows, area) {
+                letters = true;
                 return overlay::letters(&inputs, uniform);
             }
             if units == 1 && !has(uvs, 3) {
                 return Err("a texture without coordinates".into());
             }
-            overlay::decode(&inputs, screen, rows, colored, (units == 1).then_some(uvs as usize))
+            overlay::decode(&inputs, area, rows, colored, (units == 1).then_some(uvs as usize))
         });
         let (material, state) = decode(registers);
         let texture = material.and_then(|material| material.textures[0]);
         let texture = texture.and_then(|texture| self.describe_texture(system, &texture));
-        Flat { quads, texture, clip: overlay::clip(registers, screen), state }
+        let mut quads = quads;
+        let part = overlay::part(registers, screen);
+        if let (Ok(quads), true) = (&mut quads, part.is_some() || area != screen) {
+            overlay::move_to(quads, part.unwrap_or([0.0, 0.0, screen[0], screen[1]]), area);
+        }
+        Flat { quads, texture, clip: overlay::limits(registers, screen), letters, state }
     }
 
     /// Describe a draw over the finished picture. The game changes some of the textures in place, so the event has the image's
@@ -540,15 +612,31 @@ impl Resources {
         if let Some(live) = &mut self.live {
             return live.overlay(frame, registers[0x11D] << 3, flat);
         }
-        let Flat { quads: decoded, texture: key, clip, state } = flat;
+        let Flat { quads: decoded, texture: key, clip, letters, state } = flat;
         let clip = clip.map_or("null".into(), |clip| format!("{clip:?}"));
         let key = key.map_or("null".into(), |key| format!("\"{key:016X}\""));
         let quads = decoded.map_or_else(|error| format!("\"error\":\"{error}\""), |quads| format!("\"quads\":{}", overlay::json(&quads)));
         println!(
-            "resource {{\"event\":\"overlay\",{quads},\"texture\":{key},\"clip\":{clip},\"frame\":{frame},\"list\":{list},\"at\":\"{at:08X}\",\"target\":\"{:08X}\",\"state\":{}}}",
+            "resource {{\"event\":\"overlay\",{quads},\"texture\":{key},\"clip\":{clip},\"letters\":{letters},\"frame\":{frame},\"list\":{list},\"at\":\"{at:08X}\",\"target\":\"{:08X}\",\"state\":{}}}",
             registers[0x11D] << 3,
             state_json(&state)
         );
+    }
+
+    /// What a draw's vertex shader has as its camera, with the projection moved to the part of the screen that the viewport
+    /// covers, and the only part of the screen it draws in, in shares of it.
+    fn camera(&self, registers: &[u32], projection: u32, view: u32) -> Option<(Camera, Option<[f32; 4]>)> {
+        let row = |number| self.uniform_at(number);
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| row(projection + i));
+        let [x, y, z] = [0, 1, 2].map(|i| row(view + i));
+        let mut camera = Camera { projection: [a?, b?, c?, d?], view: [x?, y?, z?] };
+        let screen = screen(registers);
+        if let Some(part) = overlay::part(registers, screen) {
+            overlay::project_to(&mut camera.projection, part, screen);
+        }
+        let [width, height] = screen;
+        let clip = overlay::limits(registers, screen);
+        Some((camera, clip.map(|[left, top, right, bottom]| [left / width, top / height, right / width, bottom / height])))
     }
 
     /// As the draw's registers and uniforms have it. `view` and `depth` are where the shader has the view, and the last two
@@ -839,6 +927,8 @@ pub struct Flat {
     pub quads: Result<Vec<ScreenQuad>, String>,
     pub texture: Option<u64>,
     pub clip: Option<[f32; 4]>,
+    /// whether these are the font's letters
+    pub letters: bool,
     pub state: Registers,
 }
 
@@ -910,6 +1000,10 @@ impl Environment {
         )
     }
 
+    fn seen_by(self, camera: Option<(Camera, Option<[f32; 4]>)>) -> Result<EnvironmentEvent, String> {
+        Ok(EnvironmentEvent { camera, ..self.event()? })
+    }
+
     fn event(self) -> Result<EnvironmentEvent, String> {
         fn seen<const N: usize>(rows: [Option<Row>; N]) -> Result<[Row; N], String> {
             if rows.iter().any(Option::is_none) {
@@ -924,6 +1018,7 @@ impl Environment {
             projector: self.projectors[0].map(seen).transpose()?,
             second_projector: self.projectors[1].map(seen).transpose()?,
             light: self.light,
+            camera: None,
             fog: self.fog.map(|(state, table)| Ok::<_, String>(FogEvent { state, table, rows: seen(depth)? })).transpose()?,
         })
     }
@@ -987,8 +1082,6 @@ fn recover(system: &System, material: u32, expected: &BTreeMap<usize, Expected>)
     })
 }
 
-/// which input register one of the GPU's attributes goes to. For a mesh it is the usage's number.
-/// The size of the screen a draw is for. Both are on their side.
 /// The first texture a draw reads. It may add one of the game's to that.
 fn source(registers: &[u32]) -> Option<u32> {
     let units = [0x085, 0x095, 0x09D].into_iter().enumerate().filter(|(unit, _)| registers[0x080] >> unit & 1 != 0);
@@ -998,14 +1091,25 @@ fn source(registers: &[u32]) -> Option<u32> {
 /// Whether `Resources::unowned` has a live feed do without a draw and reads none of its textures: it is neither sprites,
 /// nor flat on a screen, nor a pass over a picture.
 fn is_left_out(registers: &[u32], is_picture: impl Fn(u32) -> bool) -> bool {
-    let size = viewport(registers);
+    let size = screen(registers);
     registers[0x229] & 3 != 2 && size != SCREEN && size != BOTTOM && !source(registers).is_some_and(is_picture)
 }
 
-fn viewport(registers: &[u32]) -> [f32; 2] {
+/// The size of the screen a draw is for, or of another picture. The port draws a menu's parts into parts of the screen.
+pub fn screen(registers: &[u32]) -> [f32; 2] {
+    match registers[0x11E] & 0x003F_F7FF {
+        TOP_BUFFER => SCREEN,
+        BOTTOM_BUFFER => BOTTOM,
+        _ => viewport(registers),
+    }
+}
+
+/// The size of the part of a picture a draw is for. Both are on their side.
+pub fn viewport(registers: &[u32]) -> [f32; 2] {
     [half_float(registers[0x43]), half_float(registers[0x41])]
 }
 
+/// Which input register one of the GPU's attributes goes to. For a mesh it is the usage's number.
 fn input_register(registers: &[u32], slot: u32) -> u32 {
     nibble(registers, 0x2BB, slot)
 }

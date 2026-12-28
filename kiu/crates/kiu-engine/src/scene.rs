@@ -432,6 +432,8 @@ pub struct SceneSnapshot {
     pub environments: Vec<DrawEnvironment>,
     pub required_meshes: BTreeSet<MeshKey>,
     pub required_materials: BTreeSet<MaterialKey>,
+    /// A menu's models are laid out as flat pictures are, so nothing may shade them that the game does not.
+    pub is_menu: bool,
 }
 
 impl SceneSnapshot {
@@ -513,6 +515,7 @@ pub struct SceneSnapshotBuilder {
     environments: Vec<DrawEnvironment>,
     required_meshes: BTreeSet<MeshKey>,
     required_materials: BTreeSet<MaterialKey>,
+    is_menu: bool,
 }
 
 impl SceneSnapshotBuilder {
@@ -527,7 +530,12 @@ impl SceneSnapshotBuilder {
             environments: Vec::new(),
             required_meshes: BTreeSet::new(),
             required_materials: BTreeSet::new(),
+            is_menu: false,
         }
+    }
+
+    pub fn set_menu(&mut self, is_menu: bool) {
+        self.is_menu = is_menu;
     }
 
     /// Appends a validated skeletal bone palette (1..=128 finite 3x4 matrices)
@@ -774,6 +782,7 @@ impl SceneSnapshotBuilder {
             environments: self.environments,
             required_meshes: self.required_meshes,
             required_materials: self.required_materials,
+            is_menu: self.is_menu,
         })
     }
 }
@@ -1027,6 +1036,7 @@ mod tests {
         flare.toward = [0.0, 0.0, -1.0];
         builder.set_flare(Eye::Left, flare).unwrap();
         let mut hud = OverlayBatch {
+            after: None,
             texture: Some(TextureKey(7)),
             material: made.filter().unwrap(),
             screen: crate::overlay::SCREEN,

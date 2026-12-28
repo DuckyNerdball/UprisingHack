@@ -128,15 +128,26 @@ Against the emulator with nothing left out:
 
 ## The bottom screen
 
-The game draws all of it in one command list, after the one with the HUD: 15 to 18 flat draws in battles, and no models. They are `OverlayBatch`es as above, in pixels of 320 by 240, and make a scene of their own.
+In battles the game draws all of it in one command list, after the one with the HUD: 15 to 18 flat draws, and no models. [Menus](#menus) have models there too. The flat draws are `OverlayBatch`es as above, in pixels of 320 by 240, and make a scene of their own.
 
 - **Clip.** The powers at the lower left are clipped to their box, as registers `066` and `067` have it: the first and last pixel, turned like the screen.
 - **Masks.** The battle results write a shape into the alpha channel only, then blend a picture by the alpha that is there.
 - **Fill.** One draw without texture or colors makes the screen black before the letters of a loading screen. The top half of loading screens begins with the same fill, for each Eye.
-- **Letters.** Loading screens use another shader for text, on both screens. Its vertices only have the letter's number and the corner's. The rest is in uniforms, read from the last component to the first: 0 and 1 are the projection, 32 and 33 move the text, 35 to 38 are the corners' colors, and 64 on has two for each of up to 16 letters. The first of the two has the left, top, right and bottom of its image, and the second its width, height, x and y. The height is negative.
-- **Refused.** Models, geometry shaders, a depth test, several texture units and draws that read a finished picture. None was seen in the states tried.
+- **Letters.** Loading screens use another shader for text, on both screens. Its vertices only have the letter's number and the corner's. The rest is in uniforms, read from the last component to the first: 0 and 1 are the projection, 32 and 33 move the text, and 6 on has one for each of up to 16 letters. That one names three places: where its four corners' colors start, counted from 32, and which numbers from 64 on have the edges of its image and its place. The edges are left, top, right and bottom, and the place is width, height, x and y. The height is negative. Letters use only the full size of their texture, since smaller ones blur them.
+- **Refused.** Flat draws with a depth test or several texture units, and draws that read a finished picture.
 
 The comparison is in [R5](r5-live.md#result).
+
+## Menus
+
+Menus draw models on both screens with the same code as battles, so their owners are known the same way.
+
+- **Eyes.** A menu's models do not say which Eye they are for. Those on the top screen count as the left one's.
+- **Order.** Words come between models, and some backdrops are flat and come before them. `OverlayBatch::after` says how many of the Eye's draws come first.
+- **End.** A menu has many lists a frame, and may go back to the top screen after the bottom one, as for a dialog. Lists of a frame are at most 54,000 cycles of the CPU apart, and frames 3 million or more. A gap of 500,000 ends a menu's pictures.
+- **Parts.** In its own layout the port draws each part of a menu with a viewport and a scissor of its own. `DrawCamera` has the projection moved to that part, and the only part of the picture that may change. The size of the picture tells which screen a draw is for, not the viewport's.
+- **Bottom words on top.** Words made for the bottom screen keep its projection when the port draws them on the top one, and are scaled from it.
+- **No texture.** A unit may be on without a texture. It reads as transparent.
 
 ## Using it
 

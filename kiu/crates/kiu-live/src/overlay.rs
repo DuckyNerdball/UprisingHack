@@ -1,7 +1,8 @@
 //! Turns what the game draws flat, such as the HUD over the finished picture and the bottom screen, into quads.
 //! docs/reconstruction/r4-effects.md has the layout.
-use kiu_engine::overlay::ScreenQuad;
+use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
 
+use crate::resources::viewport;
 use crate::sprites::Input;
 
 /// The first two rows of the projection to a screen of this size, which is on its side, with x up and y to the left.
@@ -16,9 +17,15 @@ fn is_close(rows: [[f32; 4]; 2], wanted: [[f32; 4]; 2]) -> bool {
 /// `inputs` are in drawing order. `rows` are the first two of the projection. A draw without colors is white.
 /// `uvs` is the input with the texture coordinates, if there is a texture.
 pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
-    if !is_close(rows, usual(screen)) {
+    // some backdrops of menus have their corners where the projection would put them
+    let is_projected = is_close(rows, [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]);
+    if !is_projected && !is_close(rows, usual(screen)) {
         return Err(format!("another projection {rows:?}"));
     }
+    let place = |[x, y, ..]: [f32; 4]| {
+        let [width, height] = screen;
+        if is_projected { [(1.0 - y) * width / 2.0, (1.0 - x) * height / 2.0] } else { [x, y] }
+    };
     let (quads, rest) = inputs.as_chunks::<6>();
     if !rest.is_empty() {
         return Err(format!("{} vertices", inputs.len()));
@@ -29,12 +36,57 @@ pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: 
         }
         let corners = [a, b, c, e];
         Ok(ScreenQuad {
-            corners: corners.map(|input| [input[0][0], input[0][1]]),
+            corners: corners.map(|input| place(input[0])),
             uvs: corners.map(|input| uvs.map_or([0.0; 2], |uvs| [input[uvs][0], input[uvs][1]])),
             colors: corners.map(|input| if colored { input[1].map(|v| v / 255.0) } else { [1.0; 4] }),
         })
     };
     quads.iter().map(quad).collect()
+}
+
+/// The left, top, right and bottom of the part of a screen that a draw's viewport covers, which may reach out of it.
+/// The port draws a menu's parts apart this way. None if it is all of the screen.
+pub fn part(registers: &[u32], [width, height]: [f32; 2]) -> Option<[f32; 4]> {
+    let signed = |value: u32| (((value & 0x3FF) << 22) as i32 >> 22) as f32;
+    let (up, left) = (signed(registers[0x068]), signed(registers[0x068] >> 16));
+    let [across, down] = viewport(registers);
+    let part = [width - left - across, height - up - down, width - left, height - up];
+    (part != [0.0, 0.0, width, height]).then_some(part)
+}
+
+/// The left, top, right and bottom of the only part of a screen that a draw can change: its viewport's, cut by its scissor.
+pub fn limits(registers: &[u32], screen: [f32; 2]) -> Option<[f32; 4]> {
+    let (part, clip) = (part(registers, screen), clip(registers, screen));
+    let inside = |part: [f32; 4]| [part[0].max(0.0), part[1].max(0.0), part[2].min(screen[0]), part[3].min(screen[1])];
+    let limits = match (part.map(inside), clip) {
+        (Some(a), Some(b)) => [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])],
+        (a, b) => a.or(b)?,
+    };
+    (limits != [0.0, 0.0, screen[0], screen[1]]).then_some(limits)
+}
+
+/// The size of the screen that a draw's quads or letters are laid out for. The port draws what is made for the bottom one
+/// into the top one too.
+pub fn area(rows: [[f32; 4]; 2]) -> Option<[f32; 2]> {
+    [SCREEN, BOTTOM].into_iter().find(|&screen| is_close(rows, usual(screen)) || has_letters(rows, screen))
+}
+
+/// Moves quads laid out for a screen of this size to that part of a screen.
+pub fn move_to(quads: &mut [ScreenQuad], [left, top, right, bottom]: [f32; 4], [width, height]: [f32; 2]) {
+    for [x, y] in quads.iter_mut().flat_map(|quad| &mut quad.corners) {
+        *x = left + *x / width * (right - left);
+        *y = top + *y / height * (bottom - top);
+    }
+}
+
+/// Moves what a projection shows to that part of its screen, which is on its side.
+pub fn project_to(projection: &mut [[f32; 4]; 4], [left, top, right, bottom]: [f32; 4], [width, height]: [f32; 2]) {
+    let [x, y, _, w] = projection;
+    for (row, from, to, size) in [(x, top, bottom, height), (y, left, right, width)] {
+        for (value, w) in row.iter_mut().zip(*w) {
+            *value = *value * (to - from) / size + w * (1.0 - (from + to) / size);
+        }
+    }
 }
 
 /// Four numbers from the last to the first, as the letters' shader reads them.
@@ -48,8 +100,8 @@ pub fn has_letters(rows: [[f32; 4]; 2], screen: [f32; 2]) -> bool {
 }
 
 /// The quads of a draw of up to 16 letters. Its vertices only have the letter's number and the corner's, and the uniforms the
-/// rest: the corners' colors from 35 on, and two for each letter from 64 on, with the edges of its image and with its size and
-/// place. 32 and 33 move them all.
+/// rest. From 6 on each letter has one with where its corners' colors are, counted from 32, and the edges of its image and its
+/// size and place, counted from 64. 32 and 33 move them all.
 pub fn letters(inputs: &[Input], uniform: impl Fn(u32) -> Option<[f32; 4]>) -> Result<Vec<ScreenQuad>, String> {
     // the numbers of a letter's corners, and where each corner is in sizes from the letter's place
     const ORDER: [usize; 6] = [1, 0, 3, 3, 0, 2];
@@ -60,10 +112,6 @@ pub fn letters(inputs: &[Input], uniform: impl Fn(u32) -> Option<[f32; 4]>) -> R
         return Err(format!("{} vertices of letters", inputs.len()));
     }
     let moves = [read(32)?, read(33)?];
-    let mut colors = [[0.0; 4]; 4];
-    for (number, color) in (35..).zip(&mut colors) {
-        *color = read(number)?;
-    }
     let one = |(number, vertices): (usize, &[Input; 6])| {
         let wanted = ORDER.map(|corner| {
             let [x, y] = CORNERS[corner];
@@ -72,9 +120,14 @@ pub fn letters(inputs: &[Input], uniform: impl Fn(u32) -> Option<[f32; 4]>) -> R
         if vertices.map(|input| input[0]) != wanted {
             return Err("letters with other corners".to_string());
         }
-        let first = 64 + number as u32 * 2;
-        let [left, top, right, bottom] = read(first)?;
-        let [width, height, x, y] = read(first + 1)?;
+        let at = 6 + number as u32;
+        let [color, edges, place, _] = uniform(at).ok_or(format!("uniform {at} was not seen"))?;
+        let mut colors = [[0.0; 4]; 4];
+        for (corner, made) in (32 + color as u32..).zip(&mut colors) {
+            *made = read(corner)?;
+        }
+        let [left, top, right, bottom] = read(64 + edges as u32)?;
+        let [width, height, x, y] = read(64 + place as u32)?;
         let places = CORNERS.map(|[across, up]| [x + across * width, y + up * height]);
         Ok(ScreenQuad {
             corners: places.map(|[x, y]| moves.map(|row| row[0] * x + row[1] * y + row[3])),
@@ -105,7 +158,6 @@ pub fn json(quads: &[ScreenQuad]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiu_engine::overlay::{BOTTOM, SCREEN};
 
     const ROWS: [[f32; 4]; 2] = [[0.0, -1.0 / 120.0, 0.0, 1.0], [-0.005, 0.0, 0.0, 1.0]];
 
@@ -136,6 +188,67 @@ mod tests {
         // the coordinates take the colors' place
         let picture = decode(&quad(0.0), SCREEN, ROWS, false, Some(1)).unwrap();
         assert_eq!((picture[0].uvs[0], picture[0].colors), ([255.0, 51.0], [[1.0; 4]; 4]));
+    }
+
+    #[test]
+    fn a_backdrop_may_be_projected_already() {
+        let rows = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]];
+        // the screen is on its side
+        let corners = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]| corner(x, y));
+        let [a, b, c, d] = corners;
+        let made = decode(&[a, b, c, b, d, c], BOTTOM, rows, false, None).unwrap();
+        assert_eq!(made[0].corners, [[0.0, 0.0], [320.0, 0.0], [0.0, 240.0], [320.0, 240.0]]);
+        assert!(made[0].covers(BOTTOM));
+    }
+
+    /// Registers with a viewport of this size and place on the screen's side.
+    fn placed([width, height]: [f32; 2], [up, left]: [i32; 2]) -> Vec<u32> {
+        let half = |value: f32| {
+            let bits = (value / 2.0).to_bits();
+            ((bits >> 23) - 64) << 16 | (bits & 0x7F_FFFF) >> 7
+        };
+        let mut registers = vec![0; 0x300];
+        (registers[0x043], registers[0x041]) = (half(width), half(height));
+        registers[0x068] = (left as u32 & 0x3FF) << 16 | up as u32 & 0x3FF;
+        registers
+    }
+
+    #[test]
+    fn the_projection_tells_which_screen_a_draw_is_laid_out_for() {
+        for screen in [SCREEN, BOTTOM] {
+            assert_eq!(area(usual(screen)), Some(screen));
+            assert_eq!(area(usual(screen).map(turned)), Some(screen));
+        }
+        assert_eq!(area([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]), None);
+    }
+
+    #[test]
+    fn a_viewport_is_a_part_of_the_screen() {
+        assert_eq!(part(&placed(SCREEN, [0, 0]), SCREEN), None);
+        let whole = placed([800.0, 480.0], [-120, -200]);
+        assert_eq!(part(&whole, SCREEN), Some([-200.0, -120.0, 600.0, 360.0]));
+        assert_eq!(limits(&whole, SCREEN), None);
+        let mut small = placed([168.0, 101.0], [0, 116]);
+        let place = part(&small, SCREEN).unwrap();
+        assert_eq!(place, [116.0, 139.0, 284.0, 240.0]);
+        assert_eq!(limits(&small, SCREEN), Some(place));
+        // a scissor that leaves 100 to 299 and 0 to 199
+        (small[0x065], small[0x066], small[0x067]) = (3, 100 << 16 | 40, 299 << 16 | 239);
+        assert_eq!(limits(&small, SCREEN), Some([116.0, 139.0, 284.0, 200.0]));
+
+        let mut quads = decode(&quad(0.0), SCREEN, ROWS, false, None).unwrap();
+        quads[0].corners[3] = [400.0, 240.0];
+        move_to(&mut quads, place, SCREEN);
+        assert_eq!((quads[0].corners[0], quads[0].corners[3]), ([116.0, 139.0], [284.0, 240.0]));
+
+        // where the middle and the upper left of what it showed go
+        let mut projection = std::array::from_fn(|i| std::array::from_fn(|k| f32::from(u8::from(i == k))));
+        project_to(&mut projection, place, SCREEN);
+        let pixel = |[x, y]: [f32; 2]| {
+            let [up, left] = [0, 1].map(|row: usize| projection[row][0] * x + projection[row][1] * y + projection[row][3]);
+            [(1.0 - left) * 200.0, (1.0 - up) * 120.0].map(f32::round)
+        };
+        assert_eq!((pixel([0.0, 0.0]), pixel([1.0, 1.0])), ([200.0, 190.0], [116.0, 139.0]));
     }
 
     #[test]
@@ -173,7 +286,10 @@ mod tests {
                 // 3 to the right
                 32 => [3.0, 0.0, 0.0, 1.0],
                 33 => [0.0, 0.0, 1.0, 0.0],
+                // each has colors of its own
+                6..=8 => [[3.0, 0.0, 1.0, 0.0], [7.0, 2.0, 3.0, 0.0], [3.0, 4.0, 5.0, 0.0]][number as usize - 6],
                 35..=38 => [1.0, 0.0, 0.5, (number - 35) as f32],
+                39..=42 => [1.0, 0.25, 0.0, 0.0],
                 66 => [0.5, 0.75, 0.625, 0.25],
                 67 => [16.0, 20.0, -15.0, 8.0],
                 64 | 65 => [0.0; 4],
@@ -184,7 +300,8 @@ mod tests {
         assert_eq!((quads.len(), quads[0].corners[0]), (2, [3.0, 0.0]));
         assert_eq!(quads[1].corners, [[23.0, 16.0], [31.0, 16.0], [23.0, 31.0], [31.0, 31.0]]);
         assert_eq!(quads[1].uvs, [[0.25, 0.625], [0.75, 0.625], [0.25, 0.5], [0.75, 0.5]]);
-        assert_eq!(quads[1].colors[2], [2.0, 0.5, 0.0, 1.0]);
+        assert_eq!(quads[0].colors[2], [2.0, 0.5, 0.0, 1.0]);
+        assert_eq!(quads[1].colors, [[0.0, 0.0, 0.25, 1.0]; 4]);
         assert!(letters(&numbered(3), uniform).unwrap_err().contains("uniform 68"));
         assert!(letters(&numbered(2)[1..], uniform).unwrap_err().contains("11 vertices"));
         assert!(letters(&numbered(17), uniform).is_err());

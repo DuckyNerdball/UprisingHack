@@ -72,6 +72,6 @@ Nothing in the samples is refused any more. A refused draw would send the whole 
 - What code changes or draws by itself: the edits above, the HUD, picture filters, fades, `EZBB` effects and which lights shine on what.
 - Whether a file is ever loaded. Some may be left over.
 - Most of each chapter. The samples are the first 20 seconds or so of a part, without fighting.
-- Menus, scenes and dolls. None of their pictures was compared.
+- Scenes and dolls. None of their pictures was compared. Those of 35 menus were, in [R5](r5-live.md#result).
 - A real 3DS. The emulator is the only reference.
 - Other versions of the game.

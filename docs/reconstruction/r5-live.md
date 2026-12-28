@@ -40,10 +40,10 @@ The game runs in a data folder of its own under `kiu/trace/`, so saves and setti
 - **`kiu-adapter`** turns typed events of the probe into scenes. The examples that read captures use it too, so both paths make the same scene.
 - **`kiu-engine` and `kiu-renderer`** see only owned data, without guest addresses.
 - **Recompiled code** calls the preview at its 32 observation sites. The runtime falls back to interpreting the containing functions only where an older library lacks a callback. Ordinary CPU fallback for changed or unsupported code remains enabled.
-- **A picture is done** when the list for the bottom screen ends, which is a game frame's last. It is then shown at once.
+- **A picture is done** when the list for the bottom screen ends, which is a game frame's last in battles. It is then shown at once. [A menu's](r4-effects.md#menus) is done when no list follows for a while.
 - **A top picture without meshes**, as on loading screens, begins with a fill of the whole screen that hides what was there. Flat draws without a scene and without such a fill are left alone: they may be over a picture that the feed does not know. The left Eye's comes first.
 - **What cannot be drawn** makes the adapter drop that picture and say why. The next one starts afresh.
-- **The bottom screen** is a scene of its own with nothing but flat draws ([layout](r4-effects.md#the-bottom-screen)). `UnlitRenderer::draw_beside` draws it to images of its own, as large as its place in the window. If something in it cannot be drawn, that screen alone shows the emulator's picture, with `show_beside`.
+- **The bottom screen** is a scene of its own, in battles with nothing but flat draws ([layout](r4-effects.md#the-bottom-screen)). `UnlitRenderer::draw_beside` draws it to images of its own, as large as its place in the window. If something in it cannot be drawn, that screen alone shows the emulator's picture, with `show_beside`.
 - **Sound, controllers and bindings** are the port's own code: `zakuro::audio`, `gamepad`, `gyro`, `input` and `bindings`, which `kiutrace` now depends on. For that they became public, and its stick aim a function that both call.
 - **What was not used for 240 pictures** is dropped, and its GPU memory given back after the last frame that used it.
 
@@ -61,6 +61,7 @@ The game runs in a data folder of its own under `kiu/trace/`, so saves and setti
 | From battle through loading into the landing, slot 4 and `transitiona`, 260 to 860 refreshes | Drawn natively, but for 2 pictures at the landing, which have a mesh with an index past its vertices |
 | The loading screen in the window, `native` view, 100 refreshes | 67 of 67 pictures of each screen |
 | Pictures of 9 states in battle before and after loading screens were added | 369 of 369 the same, byte for byte |
+| 35 menus on both screens, in the 3DS layout and in the port's own, against Zakuro's GPU renderer | All drawn natively. 97.9% to 100% of pixels are within 8 of 255. The rest are the edges of words |
 | The pause menu, slot 3 | Drawn natively. 99.7% of the bottom screen is within 8 of 255 of the software renderer's. Zakuro's GPU renderer lacks a shade that is blended by reverse subtraction on the Options bar, and gives 94.5% |
 | A controller made by a test | Moves, aims, attacks and confirms, and does nothing behind another window |
 | Against the emulator's screen during a power's beams, slot 6 | 89% to 95% of pixels within 8 of 255, as without beams |

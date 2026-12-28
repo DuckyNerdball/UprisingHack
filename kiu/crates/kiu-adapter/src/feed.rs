@@ -9,6 +9,8 @@ use std::rc::Rc;
 use kiu_engine::geometry::{
     AlphaMode, MaterialKey, MaterialResource, TextureKey, TextureResource, VertexColor,
 };
+use kiu_engine::lighting::DrawCamera;
+use serde::Deserialize;
 use kiu_engine::identity::{
     AssetKey, DrawSubmission, Eye, LifetimeProof, MatchEvidence, MeshKey, MeshPart, ObjectSlot,
     SceneGeneration, SceneTracker, SubmissionResolution,
@@ -59,7 +61,7 @@ impl Recovered {
 
 /// The rows of the vertex shader's numbers that have the projection and the view. The view expects places relative to the
 /// camera.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct Camera {
     pub projection: [[f32; 4]; 4],
     pub view: [[f32; 4]; 3],
@@ -77,7 +79,7 @@ impl Camera {
         view
     }
 
-    fn projection(&self) -> [f32; 16] {
+    pub fn projection(&self) -> [f32; 16] {
         std::array::from_fn(|i| self.projection[i / 4][i % 4])
     }
 }
@@ -106,7 +108,12 @@ pub struct MeshDraw {
     pub stencil: Option<Stencil>,
     pub environment: EnvironmentEvent,
     pub camera: Camera,
+    /// The left, top, right and bottom of the only part of the picture it draws in, as shares of it.
+    pub clip: Option<[f32; 4]>,
 }
+
+/// Between the keys of a material's variants in one picture, past the keys of the effects' own.
+const VARIANT: u64 = 1 << 33;
 
 /// Replaces the material only if it changed.
 pub fn keep_material(
@@ -124,24 +131,52 @@ pub fn keep_material(
     store.upsert_material(generation, material, fence);
 }
 
+/// What is being drawn on a screen.
+#[derive(Default)]
+struct Drawing {
+    effects: Effects,
+    draws: Vec<MeshDraw>,
+    /// what is flat and came before the first mesh
+    under: Vec<OverlayBatch>,
+    /// what is wrong with it
+    failure: Option<String>,
+}
+
+impl Drawing {
+    fn new(below: bool) -> Drawing {
+        let mut drawing = Drawing::default();
+        drawing.effects.below = below;
+        drawing
+    }
+}
+
+/// Flat things drawn on the top screen while no mesh was.
+struct Top {
+    target: u32,
+    /// whether they began with a fill, so that they make a picture by themselves
+    whole: bool,
+    made: Result<Vec<OverlayBatch>, String>,
+}
+
 pub struct Feed {
     eye: Eye,
     pub store: ResourceStore,
     tracker: SceneTracker,
     images: Images,
     tables: Tables,
-    effects: Effects,
     parts: HashMap<(u64, usize, Option<Usage>), MeshPart>,
-    draws: Vec<MeshDraw>,
-    /// what is wrong with the picture being drawn
-    failure: Option<String>,
-    /// the same for a picture without meshes, with its address
-    top: Option<(u32, Result<Vec<OverlayBatch>, String>)>,
-    /// what the bottom screen's picture being drawn has, or what is wrong with it
-    bottom: Option<Result<Vec<OverlayBatch>, String>>,
+    /// the picture being drawn, on the top screen unless it was turned
+    now: Drawing,
+    /// the other screen's
+    other: Drawing,
+    top: Option<Top>,
+    /// what the bottom screen has before its first mesh, if it gets any
+    bottom: Vec<OverlayBatch>,
     /// the pictures so far, and the one that last used each resource
     count: u64,
     used: HashMap<Used, u64>,
+    /// whether the top screen's picture is a menu's, whose models do not say for which Eye they are
+    pub is_menu: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -160,14 +195,14 @@ impl Feed {
             tracker: SceneTracker::new(Battle::Air),
             images: Images::default(),
             tables: Tables::default(),
-            effects: Effects::default(),
             parts: HashMap::new(),
-            draws: Vec::new(),
-            failure: None,
+            now: Drawing::new(false),
+            other: Drawing::new(true),
             top: None,
-            bottom: None,
+            bottom: Vec::new(),
             count: 0,
             used: HashMap::new(),
+            is_menu: false,
         }
     }
 
@@ -211,12 +246,12 @@ impl Feed {
         self.used.clear();
         self.parts.clear();
         self.tables = Tables::default();
-        self.effects = Effects::default();
         self.images = Images::default();
-        self.draws.clear();
-        self.failure = None;
+        self.now = Drawing::new(self.now.effects.below);
+        self.other = Drawing::new(self.other.effects.below);
         self.top = None;
-        self.bottom = None;
+        self.bottom.clear();
+        self.is_menu = false;
     }
 
     /// Identity for invalidating both cached views, even before a new frame arrives.
@@ -224,18 +259,43 @@ impl Feed {
         (self.tracker.scene_generation(), self.tracker.shot())
     }
 
+    /// Turns to the other screen, until this is called again.
+    pub fn turn(&mut self) {
+        std::mem::swap(&mut self.now, &mut self.other);
+    }
+
+    /// Does something on the bottom screen.
+    fn below<T>(&mut self, work: impl FnOnce(&mut Feed) -> T) -> T {
+        if self.is_below() {
+            return work(self);
+        }
+        self.turn();
+        let made = work(self);
+        self.turn();
+        made
+    }
+
+    pub fn is_below(&self) -> bool {
+        self.now.effects.below
+    }
+
+    /// Where the picture being drawn is, if it has a mesh.
+    pub fn target(&self) -> Option<u32> {
+        self.now.draws.first().map(|draw| draw.target)
+    }
+
     /// The tick of the picture being drawn.
     pub fn tick(&self) -> Option<u64> {
-        self.draws.first().map(|draw| draw.tick)
+        self.now.draws.first().map(|draw| draw.tick)
     }
 
     pub fn is_picture(&self, target: u32) -> bool {
-        self.tick().is_some() && self.effects.is_picture(target)
+        self.tick().is_some() && self.now.effects.is_picture(target)
     }
 
     /// Leaves out the picture being drawn. The first reason is kept.
     pub fn fail(&mut self, reason: impl ToString) {
-        self.failure.get_or_insert_with(|| reason.to_string());
+        self.now.failure.get_or_insert_with(|| reason.to_string());
     }
 
     fn note(&mut self, result: Result<(), Failure>) {
@@ -279,7 +339,7 @@ impl Feed {
         if draw.eye != self.eye {
             return;
         }
-        self.effects.mesh_draw(&OwnerEvent {
+        self.now.effects.mesh_draw(&OwnerEvent {
             target: Hex(u64::from(draw.target)),
             recorded: draw.tick,
             eye: draw.eye,
@@ -288,42 +348,61 @@ impl Feed {
         if self.tick().is_some_and(|tick| tick != draw.tick) {
             self.fail("draws of two ticks in one picture");
         }
-        // it is a scene, whatever came first
-        self.top = None;
-        self.draws.push(draw);
+        if self.now.draws.is_empty() {
+            // what came first is under it
+            let first = if self.is_below() {
+                Ok(std::mem::take(&mut self.bottom))
+            } else {
+                let top = self.top.take().filter(|top| top.target == draw.target);
+                top.map_or(Ok(Vec::new()), |top| top.made)
+            };
+            match first {
+                Ok(batches) => self.now.under = batches,
+                Err(reason) => self.fail(reason),
+            }
+        }
+        self.now.draws.push(draw);
     }
 
     pub fn ground(&mut self, event: GroundEvent) {
-        let result = self.effects.ground(event);
+        let result = self.now.effects.ground(event);
         self.note(result);
     }
 
     pub fn effect(&mut self, event: EffectEvent) {
-        let result = self.effects.effect(event);
+        let result = self.now.effects.effect(event);
         self.note(result);
     }
 
     pub fn filter_pass(&mut self, event: FilterEvent) {
-        let result = self.effects.filter_pass(event);
+        let result = self.now.effects.filter_pass(event);
         self.note(result);
     }
 
     pub fn overlay(&mut self, event: OverlayEvent) {
-        let result = self.effects.overlay(event);
+        let result = self.now.effects.overlay(event);
         self.note(result);
     }
 
     /// Something flat is drawn on the top screen while no mesh was. That makes a picture if it begins with a fill, as loading
-    /// screens do. The game draws the left Eye's first. Anything else may be over a picture that is not known here.
+    /// screens do. The game draws the left Eye's first. Anything else may be over a picture that is not known here, unless
+    /// a mesh comes later.
     pub fn top(&mut self, event: OverlayEvent) {
         let target = event.target.0 as u32;
-        if self.tick().is_some() || self.top.as_ref().is_some_and(|(known, _)| *known != target) {
+        let known = self.top.as_ref();
+        if self.tick().is_some() || known.is_some_and(|top| top.whole && top.target != target) {
             return;
         }
-        if event.hides_all(SCREEN) {
-            self.top = Some((target, Ok(Vec::new())));
+        let whole = event.hides_all(SCREEN);
+        if whole || known.is_none_or(|top| top.target != target) {
+            let made = Ok(Vec::new());
+            self.top = Some(Top {
+                target,
+                whole,
+                made,
+            });
         }
-        let Some((_, made)) = &mut self.top else {
+        let Some(Top { made, .. }) = &mut self.top else {
             return;
         };
         if let Ok(batches) = made {
@@ -336,29 +415,31 @@ impl Feed {
 
     /// Leaves out the picture without meshes, if this is about its address. The first reason is kept.
     pub fn fail_top(&mut self, target: u32, reason: impl FnOnce() -> String) {
+        if self.is_below() {
+            return self.fail(reason());
+        }
         match &mut self.top {
-            Some((known, made)) if *known == target && made.is_ok() => *made = Err(reason()),
+            Some(top) if top.target == target && top.made.is_ok() => top.made = Err(reason()),
             _ => {}
         }
     }
 
-    /// Something is drawn on the bottom screen, where all is flat.
+    /// Something flat is drawn on the bottom screen. In battle nothing else is.
     pub fn bottom(&mut self, event: OverlayEvent) {
-        match event.batch(BOTTOM) {
-            Err(failure) => self.fail_bottom(failure),
-            Ok(batch) => {
-                if let Ok(batches) = self.bottom.get_or_insert_with(|| Ok(Vec::new())) {
-                    batches.push(batch);
-                }
+        self.below(|feed| {
+            if feed.tick().is_some() {
+                return feed.overlay(event);
             }
-        }
+            match event.batch(BOTTOM) {
+                Err(failure) => feed.fail(failure),
+                Ok(batch) => feed.bottom.push(batch),
+            }
+        });
     }
 
     /// Leaves out the bottom screen's picture being drawn. The first reason is kept.
     pub fn fail_bottom(&mut self, reason: impl ToString) {
-        if !matches!(self.bottom, Some(Err(_))) {
-            self.bottom = Some(Err(reason.to_string()));
-        }
+        self.below(|feed| feed.fail(reason));
     }
 
     /// The scene of the bottom screen's picture that is now whole, or None if nothing was drawn.
@@ -366,8 +447,7 @@ impl Feed {
         &mut self,
         fence: GpuFenceToken,
     ) -> Option<Result<SceneSnapshot, Failure>> {
-        let batches = self.bottom.take()?;
-        Some(self.finish_flat(batches, fence))
+        self.below(|feed| feed.finish(fence))
     }
 
     fn finish_flat(
@@ -398,17 +478,28 @@ impl Feed {
     /// The scene of the picture that is now whole, or None if nothing was drawn. The renderer may still use what this
     /// replaces until `fence`.
     pub fn finish(&mut self, fence: GpuFenceToken) -> Option<Result<SceneSnapshot, Failure>> {
-        let top = self.top.take();
-        let draws = std::mem::take(&mut self.draws);
+        let failure = self.now.failure.take();
+        let draws = std::mem::take(&mut self.now.draws);
+        let under = std::mem::take(&mut self.now.under);
         let Some(tick) = draws.first().map(|draw| draw.tick) else {
-            return top.map(|(_, batches)| self.finish_flat(batches, fence));
+            let flat = if self.is_below() {
+                let batches = std::mem::take(&mut self.bottom);
+                match failure {
+                    Some(reason) => Some(Err(reason)),
+                    None => (!batches.is_empty()).then_some(Ok(batches)),
+                }
+            } else {
+                let top = self.top.take().filter(|top| top.whole);
+                top.map(|top| top.made).or(failure.map(Err))
+            };
+            return flat.map(|batches| self.finish_flat(batches, fence));
         };
-        let made = match self.failure.take() {
+        let made = match failure {
             Some(reason) => Err(reason.into()),
-            None => self.build(tick, &draws, fence),
+            None => self.build(tick, &draws, under, fence),
         };
         // it may be drawn over again without new meshes
-        self.effects.forget_before(tick + 1);
+        self.now.effects.forget_before(tick + 1);
         self.advance(fence);
         Some(made)
     }
@@ -477,6 +568,7 @@ impl Feed {
                 uvs: corners,
                 colors: [[1.0; 4]; 4],
             }],
+            after: None,
         };
         self.flat(vec![batch])
     }
@@ -501,12 +593,14 @@ impl Feed {
         &mut self,
         tick: u64,
         draws: &[MeshDraw],
+        under: Vec<OverlayBatch>,
         fence: GpuFenceToken,
     ) -> Result<SceneSnapshot, Failure> {
         let (eye, generation) = (self.eye, self.tracker.scene_generation());
         self.tracker.begin_tick(tick);
         let shot = self.tracker.shot();
         let mut builder = SceneSnapshotBuilder::new(generation, shot, tick);
+        builder.set_menu(self.is_menu || self.now.effects.below);
         let first = draws.first().ok_or("no draws")?;
         let camera = CameraSample {
             shot,
@@ -517,9 +611,15 @@ impl Feed {
         builder
             .set_eye_camera(eye, camera)
             .map_err(|e| format!("{e:?}"))?;
+        for mut batch in under {
+            batch.after = Some(0);
+            builder
+                .push_overlay(eye, batch)
+                .map_err(|e| format!("{e:?}"))?;
+        }
 
         let laying = Laying {
-            effects: &self.effects,
+            effects: &self.now.effects,
             tables: &self.tables,
             images: &self.images,
             generation,
@@ -528,6 +628,12 @@ impl Feed {
             // the store has them all
             texture: |_| None,
             draws: Default::default(),
+            camera: Default::default(),
+            whole: Some(DrawCamera {
+                view: camera.view,
+                projection: camera.projection,
+                clip: None,
+            }),
         };
         let store = &mut self.store;
         for draw in draws {
@@ -541,14 +647,21 @@ impl Feed {
                     format!("a mesh reads a lost texture at {:08X}", texture.address).into(),
                 );
             }
-            let key = MaterialKey(u64::from(*address));
-            let mut material = recovered.resource(key, |texture| self.images.find(texture))?;
+            let mut paint = MaterialKey(u64::from(*address));
+            let mut material = recovered.resource(paint, |texture| self.images.find(texture))?;
             material.stencil = draw.stencil;
-            // the picture's draws share what the store has when it is done
-            let shared = self.used.insert(Used::Material(key), self.count) == Some(self.count);
-            if shared && store.material(key).is_some_and(|m| m.stencil != draw.stencil) {
-                return Err(format!("two stencils of the material at {address:08X}").into());
+            // the picture's draws share what the store has when it is done, and menus change a material between draws
+            while self.used.insert(Used::Material(paint), self.count) == Some(self.count) {
+                let Some(known) = store.material(paint) else {
+                    break;
+                };
+                (material.key, material.version) = (paint, known.version);
+                if *known == material {
+                    break;
+                }
+                paint.0 += VARIANT;
             }
+            material.key = paint;
             let alpha_mode = material.alpha_mode;
             keep_material(store, generation, material, fence);
 
@@ -571,7 +684,15 @@ impl Feed {
             let skinned = store.mesh(key).is_some_and(|mesh| mesh.is_skinned());
             let skin_palette = skinned.then(|| builder.push_bone_palette(&draw.palette));
             let skin_palette = skin_palette.transpose().map_err(|e| format!("{e:?}"))?;
-            let environment = draw.environment.read(&self.tables, draw.offset)?;
+            let mut environment = draw.environment.read(&self.tables, draw.offset)?;
+            if (draw.camera, draw.offset) != (first.camera, first.offset) || draw.clip.is_some() {
+                environment.camera = Some(DrawCamera {
+                    view: draw.camera.world_view(draw.offset),
+                    projection: draw.camera.projection(),
+                    clip: draw.clip,
+                });
+            }
+            let own_camera = environment.camera;
             let environment = builder
                 .push_environment(environment)
                 .map_err(|e| format!("{e:?}"))?;
@@ -593,7 +714,7 @@ impl Feed {
             laying.before_draw(&mut builder, store, eye)?;
             let instance = SceneInstanceDraw {
                 key,
-                material: Some(MaterialKey(u64::from(*address))),
+                material: Some(paint),
                 pass_kind: match alpha_mode {
                     _ if !draw.writes_color => RenderPassKind::DepthOnly,
                     AlphaMode::Blend => RenderPassKind::Translucent,
@@ -610,6 +731,7 @@ impl Feed {
             builder
                 .push_draw(eye, instance, Some(store))
                 .map_err(|e| format!("{e:?}"))?;
+            laying.camera.set(own_camera);
         }
         laying.finish(&mut builder, store)?;
         let snapshot = builder.build().map_err(|e| format!("{e:?}"))?;
@@ -697,6 +819,7 @@ mod tests {
             hemisphere: None,
             projector: None,
             second_projector: None,
+            camera: None,
             light: None,
             fog: None,
         }
@@ -724,6 +847,7 @@ mod tests {
                 projection: [[0.0; 4]; 4],
                 view: environment().view,
             },
+            clip: None,
         }
     }
 
@@ -868,6 +992,7 @@ mod tests {
 
     fn flat(screen_part: Option<[f32; 4]>, texture: Option<u64>) -> OverlayEvent {
         OverlayEvent {
+            letters: false,
             frame: 1,
             target: Hex(0x1800_0000),
             quads: Some(Vec::new()),
@@ -963,8 +1088,89 @@ mod tests {
         feed.top(fill(PICTURE, 400.0));
         let made = finish(&mut feed).unwrap();
         let view = made.eye_view(Eye::Left).unwrap();
-        assert_eq!((view.draws.len(), view.overlays.len()), (1, 0));
+        let after: Vec<_> = view.overlays.iter().map(|batch| batch.after).collect();
+        assert_eq!((view.draws.len(), after), (1, vec![Some(0)]));
         assert!(feed.finish(FENCE).is_none());
+    }
+
+    #[test]
+    fn words_stay_between_the_models_they_came_between() {
+        let mut feed = Feed::new(Eye::Left);
+        feed.mesh(draw(1, Eye::Left, 1));
+        feed.overlay(fill(PICTURE, 400.0));
+        feed.mesh(draw(1, Eye::Left, 2));
+        feed.overlay(fill(PICTURE, 400.0));
+        let made = finish(&mut feed).unwrap();
+        let view = made.eye_view(Eye::Left).unwrap();
+        let after: Vec<_> = view.overlays.iter().map(|batch| batch.after).collect();
+        assert_eq!((view.draws.len(), after), (2, vec![Some(1), None]));
+    }
+
+    #[test]
+    fn each_screen_has_a_scene_of_its_own() {
+        let mut feed = Feed::new(Eye::Left);
+        feed.mesh(draw(1, Eye::Left, 1));
+        feed.turn();
+        assert!(feed.is_below());
+        feed.mesh(draw(1, Eye::Left, 2));
+        feed.mesh(draw(1, Eye::Left, 3));
+        feed.turn();
+        // a menu may go back to the top
+        feed.mesh(draw(1, Eye::Left, 4));
+        feed.mesh(draw(1, Eye::Left, 5));
+        let count = |made: SceneSnapshot| {
+            assert!(made.is_menu);
+            made.eye_view(Eye::Left).unwrap().draws.len()
+        };
+        feed.is_menu = true;
+        assert_eq!(count(finish(&mut feed).unwrap()), 3);
+        let below = feed.finish_bottom(FENCE).unwrap();
+        assert_eq!(below.map(count).map_err(|e| e.to_string()), Ok(2));
+        assert!(!feed.is_below());
+    }
+
+    #[test]
+    fn a_draw_keeps_its_own_camera_and_part_of_the_picture() {
+        let mut feed = Feed::new(Eye::Left);
+        let part = Some([0.25, 0.5, 0.75, 1.0]);
+        let mut moved = draw(1, Eye::Left, 2);
+        moved.camera.projection[0][3] = 0.5;
+        moved.clip = part;
+        feed.mesh(draw(1, Eye::Left, 1));
+        feed.mesh(moved);
+        let made = finish(&mut feed).unwrap();
+        let view = made.eye_view(Eye::Left).unwrap();
+        let own = |i: usize| {
+            made.environment(view.draws[i].environment).unwrap().camera
+        };
+        assert_eq!(own(0), None);
+        let own = own(1).unwrap();
+        assert_eq!((own.projection[3], own.clip), (0.5, part));
+    }
+
+    #[test]
+    fn a_material_changed_between_draws_is_kept_both_ways() {
+        let mut feed = Feed::new(Eye::Left);
+        for tick in [1, 2] {
+            for (mesh, depth_test) in [(1, 0xF00), (2, 0xF41), (3, 0xF00)] {
+                let mut state = plain(false);
+                state.0.insert(0x107, depth_test);
+                let made = Material::decode(|register| state.get(register)).unwrap();
+                let mut next = draw(tick, Eye::Left, mesh);
+                let recovered = Recovered {
+                    material: made,
+                    ..(*material(false)).clone()
+                };
+                next.material = (0x0A00_0000, Rc::new(recovered));
+                feed.mesh(next);
+            }
+            let made = finish(&mut feed).unwrap();
+            let draws = &made.eye_view(Eye::Left).unwrap().draws;
+            let keys: Vec<_> = draws.iter().map(|draw| draw.material.unwrap()).collect();
+            assert!(keys[0] == keys[2] && keys[0] != keys[1]);
+            let tests = [0, 1].map(|i| feed.store.material(keys[i]).unwrap().depth_test);
+            assert!(tests[0].is_none() && tests[1].is_some());
+        }
     }
 
     #[test]

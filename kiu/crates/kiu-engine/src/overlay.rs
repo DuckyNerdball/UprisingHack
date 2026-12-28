@@ -1,5 +1,5 @@
-//! What is drawn flat: the HUD over the finished picture, its text and fades, and all of the
-//! bottom screen.
+//! What is drawn flat: the HUD over the finished picture, its text and fades, the words of
+//! menus, and all of the bottom screen in battle.
 
 use crate::geometry::{MaterialResource, TextureKey};
 
@@ -32,6 +32,9 @@ pub struct OverlayBatch {
     /// which of red, green, blue and alpha it changes
     pub writes: [bool; 4],
     pub quads: Vec<ScreenQuad>,
+    /// How many of the Eye's mesh draws come first. Without a number it goes over the finished
+    /// picture, after its filter.
+    pub after: Option<usize>,
 }
 
 impl ScreenQuad {
@@ -71,14 +74,19 @@ impl OverlayBatch {
     /// The left, top, width and height of its clip in a picture with so many pixels.
     pub fn clip_in(&self, size: [u32; 2]) -> Option<[u32; 4]> {
         let clip = self.clip?;
-        let at = |i: usize| {
-            let share = (clip[i] / self.screen[i % 2]).clamp(0.0, 1.0);
-            (share * size[i % 2] as f32).round() as u32
-        };
-        let [left, top, right, bottom] = [at(0), at(1), at(2), at(3)];
-        let (width, height) = (right.saturating_sub(left), bottom.saturating_sub(top));
-        Some([left, top, width, height])
+        Some(share_in(
+            std::array::from_fn(|i| clip[i] / self.screen[i % 2]),
+            size,
+        ))
     }
+}
+
+/// The left, top, width and height in pixels of a part of a picture, given as shares of it.
+pub fn share_in(part: [f32; 4], size: [u32; 2]) -> [u32; 4] {
+    let at = |i: usize| (part[i].clamp(0.0, 1.0) * size[i % 2] as f32).round() as u32;
+    let [left, top, right, bottom] = [at(0), at(1), at(2), at(3)];
+    let (width, height) = (right.saturating_sub(left), bottom.saturating_sub(top));
+    [left, top, width, height]
 }
 
 #[cfg(test)]
@@ -115,6 +123,7 @@ mod tests {
     #[test]
     fn a_clip_grows_with_the_picture() {
         let mut batch = OverlayBatch {
+            after: None,
             texture: None,
             material: Material::decode(|_| 0).unwrap().filter().unwrap(),
             screen: BOTTOM,
