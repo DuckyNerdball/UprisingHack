@@ -82,7 +82,7 @@ pub struct NativePreview {
 impl NativePreview {
     /// has the probe follow the game from its next frame on. An error leaves
     /// the game as it was.
-    pub fn start(system: &mut System, device: Arc<SharedDevice>) -> Result<NativePreview, String> {
+    pub fn start(system: &mut System, device: Arc<SharedDevice>, anisotropy: u8, ao: f32, shadows: u32) -> Result<NativePreview, String> {
         let raw = device.raw();
         let host = HostDevice {
             entry: raw.entry,
@@ -94,7 +94,14 @@ impl NativePreview {
         };
         // SAFETY: the handles are the shared device's, which the renderer keeps, and everything that submits to its queue
         // runs on the window's thread
-        let renderer = unsafe { UnlitRenderer::on_device(host, device, 400, 240) }.map_err(|error| error.to_string())?;
+        let mut renderer = unsafe { UnlitRenderer::on_device(host, device, 400, 240) }.map_err(|error| error.to_string())?;
+        let requested_af = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::from(anisotropy));
+        let active_af = renderer.set_max_anisotropy(requested_af).map_err(|error| error.to_string())?;
+        let requested_ao = std::env::var("KIU_NATIVE_AO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(ao);
+        let active_ao = renderer.set_ambient_occlusion(requested_ao);
+        let requested_shadows = std::env::var("KIU_NATIVE_SHADOWS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(shadows);
+        let active_shadows = renderer.set_shadow_resolution(requested_shadows);
+        log::info!("native preview: {active_af:.0}x AF, AO={active_ao:.2}, shadows={active_shadows}");
         let mut probe = Owners::default();
         live::begin(system, &mut probe)?;
         if let Some(library) = &system.recompiled {
@@ -110,6 +117,26 @@ impl NativePreview {
     pub fn stop(self, system: &mut System) {
         system.gpu.set_extra_unseen_target(None);
         owners::release(system);
+    }
+
+    pub fn set_anisotropy(&mut self, af: u8) {
+        if let Err(error) = self.renderer.set_max_anisotropy(f32::from(af)) {
+            log::warn!("could not update native preview anisotropy: {error}");
+        }
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_ao(&mut self, ao: f32) {
+        self.renderer.set_ambient_occlusion(ao);
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_shadows(&mut self, resolution: u32) {
+        self.renderer.set_shadow_resolution(resolution);
+        self.top.drawn = None;
+        self.bottom.drawn = None;
     }
 
     /// forgets the pictures, after the game's memory was replaced.

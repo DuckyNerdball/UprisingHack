@@ -865,6 +865,15 @@ pub struct Settings {
     /// the native renderer's pictures where it has them, with Developer tools
     /// on (ADR 0023)
     pub native_preview: bool,
+    /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
+    #[serde(default = "default_native_anisotropy")]
+    pub native_anisotropy: u8,
+    /// screen-space ambient occlusion strength for the native renderer (0.0 = off, up to 2.0)
+    #[serde(default = "default_native_ao")]
+    pub native_ao: f32,
+    /// directional shadow map resolution for the native renderer (0 = off, 1024, 2048)
+    #[serde(default = "default_native_shadows")]
+    pub native_shadows: u32,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
     pub show_log: bool,
@@ -932,6 +941,9 @@ impl Default for Settings {
             show_fps: false,
             developer_tools: false,
             native_preview: false,
+            native_anisotropy: default_native_anisotropy(),
+            native_ao: default_native_ao(),
+            native_shadows: default_native_shadows(),
             show_log: true,
             background: None,
             background_opacity: 0.35,
@@ -1450,4 +1462,16 @@ mod tests {
 
 fn yes() -> bool {
     true
+}
+
+fn default_native_anisotropy() -> u8 {
+    16
+}
+
+fn default_native_ao() -> f32 {
+    1.0
+}
+
+fn default_native_shadows() -> u32 {
+    2048
 }

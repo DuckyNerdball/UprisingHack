@@ -882,6 +882,24 @@ impl Gpu {
         1
     }
 
+    /// changes the host GPU's internal resolution scale immediately, flushing any dirty
+    /// surfaces to guest memory first, and returns the active scale.
+    pub fn set_scale<M: GpuMemory>(&mut self, memory: &mut M, scale: u32) -> u32 {
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            match hardware.change_scale(memory, scale) {
+                Ok(active) => return active,
+                Err(error) => {
+                    log::error!("could not change GPU resolution scale to {scale}x: {error}");
+                    return hardware.scale();
+                }
+            }
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (memory, scale);
+        1
+    }
+
     /// the newest picture the host's GPU drew for a screen's buffer, at the scale it draws at,
     /// while guest memory still holds the same picture
     /// size is the pixels of a row the screen shows and its rows, stride the pixels a row takes in memory

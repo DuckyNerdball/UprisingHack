@@ -43,6 +43,9 @@ pub struct DebugView {
     pub warping: bool,
     /// is the native renderer's preview on, and what each screen shows or why it can't run
     pub native: bool,
+    pub native_anisotropy: u8,
+    pub native_ao: f32,
+    pub native_shadows: u32,
     pub native_state: Vec<String>,
 }
 
@@ -230,6 +233,12 @@ pub enum Action {
     DebugCauldronChapter(u8),
     /// the native renderer's preview on or off
     DebugNative(bool),
+    /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
+    DebugNativeAnisotropy(u8),
+    /// screen-space ambient occlusion strength for the native renderer (0.0..=2.0)
+    DebugNativeAo(f32),
+    /// directional shadow map resolution for the native renderer (0 = Off, 1024, 2048)
+    DebugNativeShadows(u32),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -1105,8 +1114,56 @@ impl Menus {
             });
             heading(ui, "Renderer");
             let mut native = view.native;
-            if ui.checkbox(&mut native, "Native renderer").on_hover_text("Shows the port's own renderer where it can draw what the game does, and the emulator's picture elsewhere. Unfinished, and slower: both draw.").changed() {
+            if ui.checkbox(&mut native, "Native renderer").on_hover_text("Shows the port's own renderer where it can draw what the game does, and the emulator's picture elsewhere.").changed() {
                 actions.push(Action::DebugNative(native));
+            }
+            if view.native {
+                let mut af = view.native_anisotropy;
+                let af_label = |level: u8| match level {
+                    1 => "Native",
+                    2 => "2x AF",
+                    4 => "4x AF",
+                    8 => "8x AF",
+                    _ => "16x AF",
+                };
+                ui.horizontal(|ui| {
+                    ui.label("Filtering");
+                    egui::ComboBox::from_id_salt("debug native af")
+                        .selected_text(af_label(af))
+                        .show_ui(ui, |ui| {
+                            for level in [1u8, 2, 4, 8, 16] {
+                                if ui.selectable_value(&mut af, level, af_label(level)).changed() {
+                                    actions.push(Action::DebugNativeAnisotropy(level));
+                                }
+                            }
+                        });
+                });
+                let mut ao = view.native_ao;
+                let slider = egui::Slider::new(&mut ao, 0.0..=2.0)
+                    .step_by(0.05)
+                    .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{v:.2}") })
+                    .text("SSAO");
+                if ui.add(slider).on_hover_text("Screen-space ambient occlusion strength.").changed() {
+                    actions.push(Action::DebugNativeAo(ao));
+                }
+                let mut shadows = view.native_shadows;
+                let shadow_label = |res: u32| match res {
+                    0 => "Off",
+                    1024 => "1024",
+                    _ => "2048",
+                };
+                ui.horizontal(|ui| {
+                    ui.label("Shadows");
+                    egui::ComboBox::from_id_salt("debug native shadows")
+                        .selected_text(shadow_label(shadows))
+                        .show_ui(ui, |ui| {
+                            for res in [0u32, 1024, 2048] {
+                                if ui.selectable_value(&mut shadows, res, shadow_label(res)).changed() {
+                                    actions.push(Action::DebugNativeShadows(res));
+                                }
+                            }
+                        });
+                });
             }
             for line in view.native_state.iter().filter(|_| view.native) {
                 ui.label(RichText::new(line).weak().small());
@@ -2125,7 +2182,7 @@ impl Menus {
                 own(ui, &mut game.language, &general.language, |ui, value| language(ui, value, Some(program_id)));
                 own(ui, &mut game.recompiled, &general.recompiled, code);
                 ui.separator();
-                ui.label(RichText::new("Where the 3D is drawn, its resolution, the texture packs, the language and what runs the code change the next time the game starts, or with Reset.").weak());
+                ui.label(RichText::new("Where the 3D is drawn, the texture packs, the language and what runs the code change the next time the game starts, or with Reset.").weak());
                 if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
                     game = GameSettings::default();
                 }

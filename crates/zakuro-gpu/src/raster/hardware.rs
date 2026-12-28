@@ -2132,6 +2132,34 @@ impl Hardware {
         self.scale
     }
 
+    /// changes the internal resolution scale live, flushing dirty surfaces back to guest
+    /// memory and rebuilding scaled GPU surfaces on demand at the new scale.
+    pub fn change_scale<M: GpuMemory>(&mut self, memory: &mut M, scale: u32) -> Result<u32, String> {
+        if !self.blits {
+            return Ok(self.scale);
+        }
+        let wanted = scale.clamp(1, 8).min((self.max_image_size / 1024).max(1));
+        if wanted == self.scale {
+            return Ok(self.scale);
+        }
+        self.flush(memory)?;
+        // Wait for any shared presenter using direct-mode VkImageViews before destroying surfaces.
+        unsafe {
+            let _ = self.device.device_wait_idle();
+        }
+        for surface in std::mem::take(&mut self.surfaces) {
+            self.destroy_surface(&surface);
+        }
+        for copy in std::mem::take(&mut self.copies)
+            .into_values()
+            .chain(std::mem::take(&mut self.twin_copies).into_values())
+        {
+            self.destroy_image(&copy.image);
+        }
+        self.scale = wanted;
+        Ok(self.scale)
+    }
+
     pub(crate) fn memory_stats(&self) -> crate::GpuMemoryStats {
         let stats = self.allocator.lock().unwrap_or_else(PoisonError::into_inner).stats();
         let ring_bytes = self.ring.size
@@ -6581,7 +6609,8 @@ pub(crate) fn render_device(
         .depth_clamp(dynamic.depth_clamp)
         .geometry_shader(dynamic.geometry)
         .logic_op(logic_ops)
-        .pipeline_statistics_query(statistics);
+        .pipeline_statistics_query(statistics)
+        .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)

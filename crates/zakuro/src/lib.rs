@@ -2448,6 +2448,12 @@ impl App {
             backend.set_present_mode(mode);
         }
         self.active = self.settings.for_game(self.program_id());
+        if let Some(game) = &mut self.game {
+            if game.system.gpu.draws_on_gpu() && game.system.gpu.scale() != self.active.resolution {
+                let scale = game.system.set_resolution(self.active.resolution);
+                log::info!("resolution changed to {scale}x");
+            }
+        }
         // a cap change takes effect at once, and the pacer starts over so
         // no picture keeps the old pace
         let host_step = self.settings.high_refresh_cap.step(self.display_step);
@@ -3558,6 +3564,27 @@ impl App {
                 self.native_failure = None;
                 self.save_settings();
             }
+            Action::DebugNativeAnisotropy(af) => {
+                self.settings.native_anisotropy = af;
+                if let Some(native) = &mut self.native {
+                    native.set_anisotropy(af);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeAo(ao) => {
+                self.settings.native_ao = ao;
+                if let Some(native) = &mut self.native {
+                    native.set_ao(ao);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeShadows(res) => {
+                self.settings.native_shadows = res;
+                if let Some(native) = &mut self.native {
+                    native.set_shadows(res);
+                }
+                self.save_settings();
+            }
             Action::ReloadCheats => {
                 if let (Some(path), Some(game)) = (self.cheats_path(), &mut self.game) {
                     let enhancements: Vec<_> = game.system.cheats.drain(..).filter(|cheat| cheat.builtin).collect();
@@ -4057,7 +4084,7 @@ impl App {
             return;
         }
         let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
-        match native_preview::NativePreview::start(&mut game.system, device) {
+        match native_preview::NativePreview::start(&mut game.system, device, self.settings.native_anisotropy, self.settings.native_ao, self.settings.native_shadows) {
             Ok(native) => {
                 self.native = Some(native);
                 log::info!("native renderer preview on");
@@ -4512,6 +4539,9 @@ impl App {
                 refused: debug_tool::warp_refused(system),
                 warping,
                 native,
+                native_anisotropy: self.settings.native_anisotropy,
+                native_ao: self.settings.native_ao,
+                native_shadows: self.settings.native_shadows,
                 native_state,
             })
         });

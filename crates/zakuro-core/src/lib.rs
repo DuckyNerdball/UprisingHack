@@ -1489,6 +1489,20 @@ impl System {
         self.gpu.sync_memory(&mut guest, addr, len);
     }
 
+    /// changes the internal rendering resolution scale immediately on the running GPU.
+    pub fn set_resolution(&mut self, scale: u32) -> u32 {
+        self.config.resolution = scale;
+        let linear_base = self.kernel.linear_base;
+        let mut guest = GuestMemory {
+            writes: 0,
+            linear_base,
+            memory: &mut self.memory,
+        };
+        let active = self.gpu.set_scale(&mut guest, scale);
+        self.showing = [None; 3];
+        active
+    }
+
     /// writes what a service hands the title (a file it read, say) over guest memory, after what the host GPU drew there
     /// on the console the drawing hit memory long b4, and the title can put the buffer where one it finished drawing to was
     pub fn write_from_service(&mut self, addr: u32, data: &[u8]) {

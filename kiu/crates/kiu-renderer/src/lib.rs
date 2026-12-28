@@ -8,10 +8,12 @@
 //! PICA200 6-stage TEV combiners, alpha testing, `f64` view-model math, and
 //! PICA-pivoted or standard Vulkan projections.
 
+mod ao;
 mod filter;
 mod mips;
 pub mod present;
 pub mod shader;
+mod shadow;
 mod window;
 
 use std::any::Any;
@@ -431,6 +433,14 @@ pub struct UnlitRenderer {
     frag_module: vk::ShaderModule,
     pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
+    /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
+    max_anisotropy: f32,
+    /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
+    ao_strength: f32,
+    ao_pass: Option<ao::AoPass>,
+    /// directional shadow map resolution (0 = off, 1024, or 2048; default 0 for 3DS parity)
+    shadow_resolution: u32,
+    shadow_pass: Option<shadow::ShadowPass>,
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
@@ -558,9 +568,13 @@ impl UnlitRenderer {
         } else {
             &[]
         };
+        let supported = unsafe { instance.get_physical_device_features(physical_device) };
+        let features = vk::PhysicalDeviceFeatures::default()
+            .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
         let device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_infos)
-            .enabled_extension_names(extensions);
+            .enabled_extension_names(extensions)
+            .enabled_features(&features);
         let device = match unsafe { instance.create_device(physical_device, &device_info, None) } {
             Ok(dev) => dev,
             Err(err) => {
@@ -671,6 +685,11 @@ impl UnlitRenderer {
             frag_module: res.frag_module,
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
+            max_anisotropy: 1.0,
+            ao_strength: 0.0,
+            ao_pass: None,
+            shadow_resolution: 0,
+            shadow_pass: None,
             bone_buffer: res.bone_buffer,
             bone_memory: res.bone_memory,
             bone_capacity_bytes: res.bone_capacity_bytes,
@@ -904,6 +923,9 @@ impl UnlitRenderer {
         };
         self.swap_targets(&mut second, &mut work);
         self.replaced_textures.clear();
+        // Bottom screen is 2D HUD/menus; skip 3D screen-space AO and shadows there.
+        let saved_ao = std::mem::replace(&mut self.ao_strength, 0.0);
+        let saved_shadows = std::mem::replace(&mut self.shadow_resolution, 0);
         let drawn = self.draw_eye(
             store,
             snapshot,
@@ -913,6 +935,8 @@ impl UnlitRenderer {
             None,
             goes,
         );
+        self.ao_strength = saved_ao;
+        self.shadow_resolution = saved_shadows;
         self.swap_targets(&mut second, &mut work);
         let image = second.targets.color_image;
         self.second = Some(second);
@@ -1034,6 +1058,61 @@ impl UnlitRenderer {
         &self.device_name
     }
 
+    /// Enables anisotropic filtering up to `requested` (clamped to `1.0..=min(16.0, device_limit)`).
+    /// Returns the effective max anisotropy level. Defaults to `1.0` (disabled) so differential
+    /// parity tests match the 3DS PICA's isotropic mip selection.
+    pub fn set_max_anisotropy(&mut self, requested: f32) -> Result<f32, RenderError> {
+        let supported = unsafe {
+            self.instance
+                .get_physical_device_features(self.physical_device)
+                .sampler_anisotropy
+                == vk::TRUE
+        };
+        let effective = if supported && requested > 1.0 {
+            let limit = unsafe {
+                self.instance
+                    .get_physical_device_properties(self.physical_device)
+                    .limits
+                    .max_sampler_anisotropy
+            };
+            requested.min(limit).min(16.0).max(1.0)
+        } else {
+            1.0
+        };
+        if (effective - self.max_anisotropy).abs() < f32::EPSILON {
+            return Ok(self.max_anisotropy);
+        }
+        self.finish()?;
+        self.free_sets(|_| true);
+        for sampler in std::mem::take(&mut self.samplers).into_values() {
+            unsafe { self.device.destroy_sampler(sampler, None) };
+        }
+        self.max_anisotropy = effective;
+        Ok(self.max_anisotropy)
+    }
+
+    /// Sets screen-space ambient occlusion strength (`0.0` = off, clamped to `0.0..=2.0`).
+    /// Defaults to `0.0` so headless differential tests match 3DS PICA output.
+    pub fn set_ambient_occlusion(&mut self, strength: f32) -> f32 {
+        self.ao_strength = if strength.is_finite() {
+            strength.clamp(0.0, 2.0)
+        } else {
+            0.0
+        };
+        self.ao_strength
+    }
+
+    /// Sets directional shadow map resolution (`0` = off, `1024`, or `2048`).
+    /// Defaults to `0` so headless differential tests match 3DS PICA output.
+    pub fn set_shadow_resolution(&mut self, resolution: u32) -> u32 {
+        self.shadow_resolution = match resolution {
+            0 => 0,
+            1..=1024 => 1024,
+            _ => 2048,
+        };
+        self.shadow_resolution
+    }
+
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -1049,6 +1128,12 @@ impl UnlitRenderer {
             return Ok(());
         }
         self.finish()?;
+        if let Some(ao) = &mut self.ao_pass {
+            unsafe { ao.drop_targets(&self.device) };
+        }
+        if let Some(shadow) = &mut self.shadow_pass {
+            unsafe { shadow.drop_apply_targets(&self.device) };
+        }
         let targets = unsafe {
             create_render_targets(
                 &self.instance,
@@ -2002,6 +2087,114 @@ impl UnlitRenderer {
             },
         ];
 
+        // Use a world-locked overhead sun direction transformed into camera view space
+        // so turning or pitching the camera never rotates or shifts the shadows.
+        let rotate_world_to_view = |w: [f32; 3]| -> [f32; 3] {
+            let v = &active_camera.view;
+            let vx = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+            let vy = v[4] * w[0] + v[5] * w[1] + v[6] * w[2];
+            let vz = v[8] * w[0] + v[9] * w[1] + v[10] * w[2];
+            let len = (vx * vx + vy * vy + vz * vz).sqrt().max(1e-6);
+            [vx / len, vy / len, vz / len]
+        };
+        let world_up_view = rotate_world_to_view([0.0, 1.0, 0.0]);
+        let world_north_view = rotate_world_to_view([0.0, 0.0, -1.0]);
+        let sun_dir_view = rotate_world_to_view([0.20, 0.92, 0.34]);
+        let shadow_vp = if self.shadow_resolution > 0 && scene_draws > 0 {
+            shadow::build_light_vp(
+                sun_dir_view,
+                world_up_view,
+                world_north_view,
+                [0.0, 0.0, -140.0],
+                180.0,
+                450.0,
+                self.shadow_resolution,
+            )
+        } else {
+            None
+        };
+        let shadow_casters: Vec<shadow::ShadowCaster<'_>> = if let Some(light_vp) = &shadow_vp {
+            planned[..scene_draws]
+                .iter()
+                .filter_map(|plan| {
+                    if !plan.pipeline.depth_write {
+                        return None;
+                    }
+                    let Shape::Mesh(mesh_key) = plan.shape else {
+                        return None;
+                    };
+                    let gpu_mesh = self.uploaded_meshes.get(&mesh_key)?;
+                    let cpu_mesh = store.mesh(mesh_key)?;
+                    let bounds = cpu_mesh.bounds();
+                    // Skip giant sky domes / enclosing backdrop meshes that would shadow the whole arena.
+                    let max_dim = (bounds.max[0] - bounds.min[0])
+                        .max(bounds.max[1] - bounds.min[1])
+                        .max(bounds.max[2] - bounds.min[2]);
+                    if max_dim > 300.0 {
+                        return None;
+                    }
+                    // Rigid meshes are frustum-culled on CPU against the shadow ortho box.
+                    if !cpu_mesh.is_skinned() {
+                        if let Some(bone) = frame_bones.get(plan.bone_offset as usize) {
+                            if !shadow::in_shadow_frustum(light_vp, bone, bounds) {
+                                return None;
+                            }
+                        }
+                    }
+                    Some(shadow::ShadowCaster {
+                        mesh: gpu_mesh,
+                        bone_offset: plan.bone_offset,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let run_shadows = shadow_vp.is_some() && !shadow_casters.is_empty();
+        if run_shadows {
+            if self.shadow_pass.is_none() {
+                self.shadow_pass = Some(unsafe { shadow::ShadowPass::new(&self.device)? });
+            }
+            if let Some(shadow) = &mut self.shadow_pass {
+                let d_fmt = depth_format(&self.instance, self.physical_device);
+                unsafe {
+                    shadow.ensure_resources(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.shadow_resolution,
+                        self.bone_buffer,
+                        self.bone_capacity_bytes,
+                        self.color_view,
+                        self.depth_image,
+                        d_fmt,
+                        [self.width, self.height],
+                    )?;
+                }
+            }
+        }
+
+        let run_ao = self.ao_strength > 0.0 && scene_draws > 0;
+        if run_ao {
+            if self.ao_pass.is_none() {
+                self.ao_pass = Some(unsafe { ao::AoPass::new(&self.device)? });
+            }
+            if let Some(ao) = &mut self.ao_pass {
+                let d_fmt = depth_format(&self.instance, self.physical_device);
+                unsafe {
+                    ao.ensure_targets(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.color_view,
+                        self.depth_image,
+                        d_fmt,
+                        [self.width, self.height],
+                    )?;
+                }
+            }
+        }
+
         let mut draws_submitted = 0usize;
         unsafe {
             self.device
@@ -2075,6 +2268,16 @@ impl UnlitRenderer {
                     &post_barriers,
                 );
             }
+            if run_shadows {
+                if let (Some(shadow), Some(light_vp)) = (&self.shadow_pass, &shadow_vp) {
+                    shadow.record_depth_pass(
+                        &self.device,
+                        self.command_buffer,
+                        light_vp,
+                        &shadow_casters,
+                    );
+                }
+            }
             let rp_begin = vk::RenderPassBeginInfo::default()
                 .render_pass(self.render_pass)
                 .framebuffer(self.framebuffer)
@@ -2122,6 +2325,32 @@ impl UnlitRenderer {
                 draws_submitted += 1;
             }
             self.device.cmd_end_render_pass(self.command_buffer);
+            if run_shadows {
+                if let (Some(shadow), Some(light_vp)) = (&self.shadow_pass, &shadow_vp) {
+                    shadow.record_apply_pass(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        self.depth_image,
+                        &proj_col_major,
+                        light_vp,
+                        sun_dir_view,
+                    );
+                }
+            }
+            if run_ao {
+                if let Some(ao) = &self.ao_pass {
+                    ao.record(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        self.depth_image,
+                        &proj_col_major,
+                        self.ao_strength,
+                        run_shadows,
+                    );
+                }
+            }
             if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
                 images.begin(&self.device, self.command_buffer);
                 for (i, ((pass, _, limits), plan)) in passes.iter().zip(filter).enumerate() {
@@ -2506,6 +2735,7 @@ impl UnlitRenderer {
                 .get_physical_device_properties(self.physical_device);
             of.limits.max_sampler_lod_bias
         };
+        let anisotropy = filter.linear_minify && self.max_anisotropy > 1.0;
         let sampler = unsafe {
             self.device.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -2521,7 +2751,9 @@ impl UnlitRenderer {
                     .max_lod(f32::from(filter.levels[1]))
                     .address_mode_u(mode(wrap[0]))
                     .address_mode_v(mode(wrap[1]))
-                    .address_mode_w(vk::SamplerAddressMode::REPEAT),
+                    .address_mode_w(vk::SamplerAddressMode::REPEAT)
+                    .anisotropy_enable(anisotropy)
+                    .max_anisotropy(if anisotropy { self.max_anisotropy } else { 1.0 }),
                 None,
             )?
         };
@@ -2875,7 +3107,7 @@ impl UnlitRenderer {
                 .format(depth_format(instance, physical_device))
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .load_op(vk::AttachmentLoadOp::CLEAR)
-                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .store_op(vk::AttachmentStoreOp::STORE)
                 .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
                 .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
                 .initial_layout(vk::ImageLayout::UNDEFINED)
@@ -3176,6 +3408,12 @@ impl Drop for UnlitRenderer {
             self.fallback_cube.destroy(&self.device);
             if let Some(images) = &self.filter_images {
                 images.destroy(&self.device);
+            }
+            if let Some(mut ao) = self.ao_pass.take() {
+                ao.destroy(&self.device);
+            }
+            if let Some(mut shadow) = self.shadow_pass.take() {
+                shadow.destroy(&self.device);
             }
             self.device.destroy_buffer(self.quad_buffer, None);
             self.device.free_memory(self.quad_memory, None);
@@ -3545,7 +3783,7 @@ unsafe fn create_render_targets(
         1,
         1,
         depth_format(instance, physical_device),
-        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
         vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
     ) {
         Ok(triple) => triple,
