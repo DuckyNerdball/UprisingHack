@@ -190,11 +190,12 @@ impl Resources {
     }
 
     /// A command list ends. The bottom screen's come last, so the top's picture is finished then, or when one leaves it alone.
+    /// One without meshes waits for the end of the frame: a later list may draw a menu over it, as the opening movie's does.
     pub fn list_done(&mut self, targets: &BTreeSet<u32>) {
         let Some(live) = &mut self.live else { return };
         live.list_done();
         let is_last = std::mem::take(&mut self.draws_below);
-        if !live.feed.is_menu && (is_last || !targets.is_empty() && targets.is_disjoint(&self.pictures)) && live.finish() {
+        if !live.feed.is_menu && live.feed.tick().is_some() && (is_last || !targets.is_empty() && targets.is_disjoint(&self.pictures)) && live.finish() {
             self.pictures.clear();
             self.meshes.picture_done();
         }
@@ -204,7 +205,7 @@ impl Resources {
     /// The game is done with a frame. A menu's lists may turn from one screen to the other and back until then.
     pub fn frame_done(&mut self) {
         self.finish_bottom();
-        if self.live.as_mut().is_some_and(|live| live.feed.is_menu && live.finish()) {
+        if self.live.as_mut().is_some_and(|live| (live.feed.is_menu || live.feed.tick().is_none()) && live.finish()) {
             self.pictures.clear();
             self.meshes.picture_done();
         }
@@ -1456,6 +1457,29 @@ mod tests {
         assert_eq!(data.describe_fog(), Some(changed_fog));
         assert!(data.live.as_ref().unwrap().feed.has_table(changed));
         assert!(data.live.as_ref().unwrap().feed.has_table(changed_fog));
+    }
+
+    #[test]
+    fn a_picture_without_meshes_waits_for_the_end_of_the_frame() {
+        const PICTURE: u32 = 0x1808_0000;
+        let quad = kiu_engine::overlay::ScreenQuad {
+            corners: [[0.0, 0.0], [400.0, 0.0], [0.0, 240.0], [400.0, 240.0]],
+            uvs: [[0.0; 2]; 4],
+            colors: [[1.0; 4]; 4],
+        };
+        // nothing but the color, over what was there
+        let state = [(0x100, 0x100), (0x101, 0x0101 << 16), (0x107, 0xF00)];
+        let state = Registers(state.into_iter().collect());
+        let mut data = Resources::live(Live::new());
+        let flat = Flat { quads: Ok(vec![quad]), texture: None, clip: None, letters: false, state };
+        data.live.as_mut().unwrap().overlay(1, PICTURE, flat);
+        // the movie's list draws both Eyes, and the menu over it comes in the next one
+        data.list_done(&BTreeSet::from([0x1800_0000, PICTURE]));
+        assert!(data.live.as_mut().unwrap().take().is_none());
+        data.frame_done();
+        assert!(data.live.as_mut().unwrap().take().unwrap().is_ok());
+        data.frame_done();
+        assert!(data.live.as_mut().unwrap().take().is_none());
     }
 
     #[test]
