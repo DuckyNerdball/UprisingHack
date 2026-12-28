@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use kiu_live::watch::{self, Part};
 
+use kiu_engine::geometry::TextureKey;
 use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
@@ -82,7 +83,20 @@ pub struct NativePreview {
 impl NativePreview {
     /// has the probe follow the game from its next frame on. An error leaves
     /// the game as it was.
-    pub fn start(system: &mut System, device: Arc<SharedDevice>, anisotropy: u8, antialiasing: u32, ao: f32, shadows: u32) -> Result<NativePreview, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        system: &mut System,
+        device: Arc<SharedDevice>,
+        anisotropy: u8,
+        lod_bias: f32,
+        antialiasing: u32,
+        ao: f32,
+        shadows: u32,
+        rt_reflections: f32,
+        motion_blur: bool,
+        chromatic_aberration: bool,
+        film_grain: bool,
+    ) -> Result<NativePreview, String> {
         let raw = device.raw();
         let host = HostDevice {
             entry: raw.entry,
@@ -91,19 +105,45 @@ impl NativePreview {
             device: raw.device,
             queue: raw.queue,
             queue_family: raw.family,
+            ray_tracing: raw.ray_tracing,
+            independent_blend: raw.independent_blend,
         };
         // SAFETY: the handles are the shared device's, which the renderer keeps, and everything that submits to its queue
         // runs on the window's thread
         let mut renderer = unsafe { UnlitRenderer::on_device(host, device, 400, 240) }.map_err(|error| error.to_string())?;
         let requested_af = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::from(anisotropy));
         let active_af = renderer.set_max_anisotropy(requested_af).map_err(|error| error.to_string())?;
+        let requested_lod = std::env::var("KIU_NATIVE_LOD_BIAS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(lod_bias);
+        let active_lod = renderer.set_mip_lod_bias(requested_lod).map_err(|error| error.to_string())?;
         let requested_aa = std::env::var("KIU_NATIVE_AA").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(antialiasing);
         let active_aa = renderer.set_anti_aliasing(requested_aa).map_err(|error| error.to_string())?;
         let requested_ao = std::env::var("KIU_NATIVE_AO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(ao);
         let active_ao = renderer.set_ambient_occlusion(requested_ao);
-        let requested_shadows = std::env::var("KIU_NATIVE_SHADOWS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(shadows);
-        let active_shadows = renderer.set_shadow_resolution(requested_shadows);
-        log::info!("native preview: {active_af:.0}x AF, {active_aa}x AA, AO={active_ao:.2}, shadows={active_shadows}");
+        let requested_shadows = match std::env::var("KIU_NATIVE_SHADOWS").ok().as_deref() {
+            Some("rt" | "RT") => 1,
+            Some(v) => v.parse::<u32>().unwrap_or(shadows),
+            None => shadows,
+        };
+        let (active_rt, active_shadows) = if requested_shadows == 1 && renderer.supports_ray_tracing() {
+            (renderer.set_ray_traced_shadows(true), renderer.set_shadow_resolution(0))
+        } else {
+            (renderer.set_ray_traced_shadows(false), renderer.set_shadow_resolution(if requested_shadows == 1 { 0 } else { requested_shadows }))
+        };
+        let requested_rt_refl = std::env::var("KIU_NATIVE_RT_REFL").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(rt_reflections);
+        let active_rt_refl = renderer.set_ray_traced_reflections(requested_rt_refl);
+        let env_bool = |name: &str, fallback: bool| match std::env::var(name).ok().as_deref() {
+            Some("1" | "true" | "TRUE" | "on" | "ON") => true,
+            Some("0" | "false" | "FALSE" | "off" | "OFF") => false,
+            _ => fallback,
+        };
+        let active_mb = renderer.set_motion_blur(env_bool("KIU_NATIVE_MOTION_BLUR", motion_blur));
+        let active_ca = renderer.set_chromatic_aberration(env_bool("KIU_NATIVE_CHROMATIC_ABERRATION", chromatic_aberration));
+        let active_grain = renderer.set_film_grain(env_bool("KIU_NATIVE_FILM_GRAIN", film_grain));
+        log::info!(
+            "native preview: {active_af:.0}x AF, LOD={active_lod:+.2}, {active_aa}x AA, SSAO={active_ao:.2}, shadows={}, RT refl={active_rt_refl:.2} (RT supported={}), motion_blur={active_mb}, chromatic_aberration={active_ca}, film_grain={active_grain}",
+            if active_rt { "ray-traced".to_owned() } else { active_shadows.to_string() },
+            renderer.supports_ray_tracing()
+        );
         let mut probe = Owners::default();
         live::begin(system, &mut probe)?;
         if let Some(library) = &system.recompiled {
@@ -129,6 +169,14 @@ impl NativePreview {
         self.bottom.drawn = None;
     }
 
+    pub fn set_lod_bias(&mut self, bias: f32) {
+        if let Err(error) = self.renderer.set_mip_lod_bias(bias) {
+            log::warn!("could not update native preview LOD bias: {error}");
+        }
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
     pub fn set_antialiasing(&mut self, samples: u32) {
         if let Err(error) = self.renderer.set_anti_aliasing(samples) {
             log::warn!("could not update native preview antialiasing: {error}");
@@ -143,8 +191,42 @@ impl NativePreview {
         self.bottom.drawn = None;
     }
 
+    pub fn supports_ray_tracing(&self) -> bool {
+        self.renderer.supports_ray_tracing()
+    }
+
     pub fn set_shadows(&mut self, resolution: u32) {
-        self.renderer.set_shadow_resolution(resolution);
+        if resolution == 1 && self.renderer.supports_ray_tracing() {
+            self.renderer.set_ray_traced_shadows(true);
+            self.renderer.set_shadow_resolution(0);
+        } else {
+            self.renderer.set_ray_traced_shadows(false);
+            self.renderer.set_shadow_resolution(if resolution == 1 { 0 } else { resolution });
+        }
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_rt_reflections(&mut self, strength: f32) {
+        self.renderer.set_ray_traced_reflections(strength);
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_motion_blur(&mut self, enabled: bool) {
+        self.renderer.set_motion_blur(enabled);
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_chromatic_aberration(&mut self, enabled: bool) {
+        self.renderer.set_chromatic_aberration(enabled);
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_film_grain(&mut self, enabled: bool) {
+        self.renderer.set_film_grain(enabled);
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
@@ -245,6 +327,9 @@ impl NativePreview {
             return Ok(Some(drawn));
         }
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
+        for (key, refl) in live.pack_reflectivity.drain() {
+            self.renderer.set_pack_texture_reflectivity(TextureKey(key), refl);
+        }
         let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
         match drawn {

@@ -1,5 +1,21 @@
 # Reconstruction progress
 
+## R5 smooth normals and subdivision, 28 December 2026
+
+The scene pass writes interpolated view-space normals to a separate RGBA8 attachment. Its alpha records validity. SSAO, directional shadow maps, ray-traced shadows and reflections use the resolved normal when coverage and length are sufficient. Missing or zero normals fall back to depth. Rigid and skinned meshes use the same path. Each screen owns its attachment. The extra image costs four bytes per pixel plus four per MSAA sample before resolve.
+
+On RX 6600, `KIU_RENDERER_REQUIRE_GPU=1 cargo test --locked -p kiu-renderer -- --test-threads=2` passed 90 tests. The AO corner test changes only the normals, checks the result at 1×, requested 4× and 1× again, and compares zero normals with missing normals.
+
+For a visual comparison, load a local Chapter 18 checkpoint in the flower field. Capture the front of the girl and then walk toward the fence. Compare shadows off, 8192 shadow maps, RT shadows and SSAO at matching ticks. In a temporary headless replay at 1600×960 with 8× AA requested, four frames with effects disabled matched the previous renderer byte for byte. The hard triangular shadows on the dress and arms softened. A dark shadow on the side of the dress remained with the 8192 map.
+
+Two local subdivision experiments projected edge midpoints using the endpoint normals and interpolated UVs, colors, tangents and joint weights before skinning. Splitting every edge changed 938 vertices and 1,081 triangles to 2,900 vertices and 4,324 triangles and opened a seam across the hair. Splitting only edges shared by two triangles gave 2,219 vertices and 3,643 triangles, closed the visible seam and rounded the chin. Both retained the skirt shadow. Neither variant ships. Check joint deformation, split vertices and frame time across more models before considering an opt-in mode.
+
+## R5 ray-traced character shadows, 28 December 2026
+
+On RX 6600, the Chapter 18 girl cast no visible shadow on the dirt path with the previous skinned receiver mask. A headless replay at 1600×960 compared shadows off, the previous shader and the updated shader at matching ticks. The updated shader restored the ground silhouette and shading on the dress in the flower field. The unshadowed images matched across runs.
+
+To repeat with a local Chapter 18 checkpoint, walk from the flower field to the dirt path and compare the same pose with Shadows off and Ray Traced. Check the front view, the back of the dress, the arms and the ground beside the feet. Run `cargo test --locked -p kiu-renderer rt::tests::` on RT hardware for the synthetic skinned caster and receiver check. Other character scales and the cost of eight samples on skinned surfaces still need wider testing. The 8192 shadow map uses a separate shader and can still show triangular patches.
+
 ## R0 — standalone foundations
 
 - `kiu-recon` validates the USA inventory, sparse annotation file, finding references and declared calls. Run [report](tooling.md) for current counts.
@@ -422,3 +438,10 @@ Integrated the recovery work, including the earlier reload and input changes. It
 ## R5 asynchronous window recovery
 
 Extended `a_window_shows_a_second_drawn_picture` on a headless Vulkan window. With a pending secondary draw, a missing primary Eye left no primary work submitted. The retry preserved both secondary pixel markers. The test also covers CPU image substitution, resizing and hiding, and dropping the renderer with secondary work outstanding. Fence accounting allows completion of the secondary during resource reclamation. All five strict recovery groups passed on RX 6600. This covers synthetic presentation only. Desktop event delivery and live transitions remain unverified.
+
+## Effects on see-through floors, 28 December 2026
+
+- **The problem.** The checkered floor of the dog's room in Chapter 18 is blended and writes no depth. The depth under it is a pit 235 units lower, so ray-traced shadows of the pit's walls landed on the finished floor.
+- **The fix.** `surface.rs` in `kiu-renderer` draws such floors into the resolved depth, the normals and the ray tracing data before the effects run. The game's own depth is used for everything drawn later.
+- **What counts as a floor**: a mesh that is not skinned, at least 90% level, alpha-blended without depth writes, and only where its alpha is at least 0.5. See-through walls, slopes and effects do not count.
+- **Checked** on nine saved states with 8 samples and ray tracing, and with one sample and a shadow map. Six are the same as before. The river of Chapter 1's flight now also takes the enemies' shadows.

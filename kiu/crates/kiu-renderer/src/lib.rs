@@ -11,9 +11,12 @@
 mod ao;
 mod filter;
 mod mips;
+mod post;
 pub mod present;
+mod rt;
 pub mod shader;
 mod shadow;
+mod surface;
 mod window;
 
 use std::any::Any;
@@ -169,6 +172,8 @@ enum TargetPass {
     Scene,
     /// Post-opaque translucent pass (1x, loads resolved color + depth after AO/shadows).
     Translucent,
+    /// See-through floors into the resolved depth and normals, before AO/shadows (1x).
+    Surface,
     /// Post-scene filter or overlay pass (1x, no depth buffer).
     Filter,
 }
@@ -186,33 +191,165 @@ struct PipelineKey {
 }
 
 /// 1x render pass that resumes drawing translucent / depth-only scene items on top of the
+const TRANSLUCENT_SEED_VERT_GLSL: &str = r#"#version 450
+void main() {
+    vec2 pos = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
+    gl_Position = vec4(pos, 0.0, 1.0);
+}
+"#;
+
+const TRANSLUCENT_SEED_FRAG_GLSL: &str = r#"#version 450
+layout(set = 0, binding = 0) uniform texture2D u_prev;
+layout(set = 0, binding = 1) uniform sampler u_nearest;
+layout(location = 0) out vec4 out_color;
+void main() {
+    out_color = texelFetch(sampler2D(u_prev, u_nearest), ivec2(gl_FragCoord.xy), 0);
+}
+"#;
+
+struct TranslucentMsaaSeed {
+    set_layout: vk::DescriptorSetLayout,
+    pipeline_layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+    pool: vk::DescriptorPool,
+    set: vk::DescriptorSet,
+    sampler: vk::Sampler,
+    copy_image: vk::Image,
+    copy_memory: vk::DeviceMemory,
+    copy_view: vk::ImageView,
+    copy_size: [u32; 2],
+}
+
+/// Secondary scene render pass (`LOAD` color and depth) that draws translucent geometry over the
 /// resolved opaque color and depth buffers after screen-space shadow and AO compositing.
+/// When MSAA is active (`samples > 1`), seeds the MSAA color buffer from the shadowed/AO'd
+/// resolved image, tests against the preserved MSAA depth buffer, and resolves back to `color_image`.
 struct TranslucentPass {
+    samples: vk::SampleCountFlags,
     render_pass: vk::RenderPass,
-    framebuffer: Option<(vk::Framebuffer, vk::ImageView, vk::ImageView)>,
+    framebuffer: Option<(vk::Framebuffer, vk::ImageView, vk::ImageView, vk::ImageView)>,
+    seed: Option<TranslucentMsaaSeed>,
 }
 
 impl TranslucentPass {
-    unsafe fn new(device: &ash::Device, depth_format: vk::Format) -> Result<Self, RenderError> {
+    unsafe fn new(
+        device: &ash::Device,
+        depth_format: vk::Format,
+        samples: vk::SampleCountFlags,
+    ) -> Result<Self, RenderError> {
+        if samples == vk::SampleCountFlags::TYPE_1 {
+            let attachments = [
+                vk::AttachmentDescription::default()
+                    .format(COLOR_FORMAT)
+                    .samples(vk::SampleCountFlags::TYPE_1)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                    .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                    .initial_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+                vk::AttachmentDescription::default()
+                    .format(depth_format)
+                    .samples(vk::SampleCountFlags::TYPE_1)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .stencil_load_op(vk::AttachmentLoadOp::LOAD)
+                    .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                    .initial_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                    .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+            ];
+            let color_ref = [vk::AttachmentReference {
+                attachment: 0,
+                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            }];
+            let depth_ref = vk::AttachmentReference {
+                attachment: 1,
+                layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            };
+            let subpasses = [vk::SubpassDescription::default()
+                .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+                .color_attachments(&color_ref)
+                .depth_stencil_attachment(&depth_ref)];
+            let deps = [
+                vk::SubpassDependency::default()
+                    .src_subpass(vk::SUBPASS_EXTERNAL)
+                    .dst_subpass(0)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                            | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    )
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                            | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                    )
+                    .src_access_mask(
+                        vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::SHADER_READ,
+                    )
+                    .dst_access_mask(
+                        vk::AccessFlags::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                            | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                            | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                    ),
+                vk::SubpassDependency::default()
+                    .src_subpass(0)
+                    .dst_subpass(vk::SUBPASS_EXTERNAL)
+                    .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    )
+                    .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                    .dst_access_mask(
+                        vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::SHADER_READ,
+                    ),
+            ];
+            let render_pass = device.create_render_pass(
+                &vk::RenderPassCreateInfo::default()
+                    .attachments(&attachments)
+                    .subpasses(&subpasses)
+                    .dependencies(&deps),
+                None,
+            )?;
+            return Ok(Self {
+                samples,
+                render_pass,
+                framebuffer: None,
+                seed: None,
+            });
+        }
+
+        // MSAA translucent pass:
+        // 0 = smooth.color (MSAA, seeded by fullscreen copy, resolved to 2)
+        // 1 = smooth.depth (MSAA, loaded from opaque pass)
+        // 2 = color_image (1x resolve target, TRANSFER_SRC_OPTIMAL)
         let attachments = [
             vk::AttachmentDescription::default()
                 .format(COLOR_FORMAT)
-                .samples(vk::SampleCountFlags::TYPE_1)
+                .samples(samples)
+                .load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .final_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
+            vk::AttachmentDescription::default()
+                .format(depth_format)
+                .samples(samples)
                 .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .stencil_load_op(vk::AttachmentLoadOp::LOAD)
+                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .initial_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+            vk::AttachmentDescription::default()
+                .format(COLOR_FORMAT)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::DONT_CARE)
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
                 .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-                .initial_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
                 .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
-            vk::AttachmentDescription::default()
-                .format(depth_format)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE)
-                .stencil_load_op(vk::AttachmentLoadOp::LOAD)
-                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-                .initial_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
-                .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
         ];
         let color_ref = [vk::AttachmentReference {
             attachment: 0,
@@ -222,30 +359,40 @@ impl TranslucentPass {
             attachment: 1,
             layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
+        let resolve_ref = [vk::AttachmentReference {
+            attachment: 2,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        }];
         let subpasses = [vk::SubpassDescription::default()
             .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
             .color_attachments(&color_ref)
-            .depth_stencil_attachment(&depth_ref)];
+            .depth_stencil_attachment(&depth_ref)
+            .resolve_attachments(&resolve_ref)];
         let deps = [
             vk::SubpassDependency::default()
                 .src_subpass(vk::SUBPASS_EXTERNAL)
                 .dst_subpass(0)
                 .src_stage_mask(
                     vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                        | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags::TRANSFER,
                 )
                 .dst_stage_mask(
                     vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags::FRAGMENT_SHADER,
                 )
                 .src_access_mask(
-                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::SHADER_READ,
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE
+                        | vk::AccessFlags::TRANSFER_WRITE,
                 )
                 .dst_access_mask(
                     vk::AccessFlags::COLOR_ATTACHMENT_READ
                         | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
                         | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE
+                        | vk::AccessFlags::SHADER_READ,
                 ),
             vk::SubpassDependency::default()
                 .src_subpass(0)
@@ -264,27 +411,217 @@ impl TranslucentPass {
                 .dependencies(&deps),
             None,
         )?;
+
+        let bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
+        let set_layout = device.create_descriptor_set_layout(
+            &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+            None,
+        )?;
+        let pipeline_layout = device.create_pipeline_layout(
+            &vk::PipelineLayoutCreateInfo::default().set_layouts(&[set_layout]),
+            None,
+        )?;
+        let vert_words =
+            shader::compile_glsl_to_spirv(TRANSLUCENT_SEED_VERT_GLSL, naga::ShaderStage::Vertex)
+                .map_err(RenderError::ShaderCompile)?;
+        let frag_words =
+            shader::compile_glsl_to_spirv(TRANSLUCENT_SEED_FRAG_GLSL, naga::ShaderStage::Fragment)
+                .map_err(RenderError::ShaderCompile)?;
+        let vert_mod = device.create_shader_module(
+            &vk::ShaderModuleCreateInfo::default().code(&vert_words),
+            None,
+        )?;
+        let frag_mod = device.create_shader_module(
+            &vk::ShaderModuleCreateInfo::default().code(&frag_words),
+            None,
+        )?;
+        let entry = c"main";
+        let stages = [
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::VERTEX)
+                .module(vert_mod)
+                .name(entry),
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::FRAGMENT)
+                .module(frag_mod)
+                .name(entry),
+        ];
+        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+        let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+            .viewport_count(1)
+            .scissor_count(1);
+        let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
+            .polygon_mode(vk::PolygonMode::FILL)
+            .cull_mode(vk::CullModeFlags::NONE)
+            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .line_width(1.0);
+        let multisampling =
+            vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples);
+        let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(false)
+            .depth_write_enable(false);
+        let blend_att = [vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(false)
+            .color_write_mask(vk::ColorComponentFlags::RGBA)];
+        let color_blending =
+            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_att);
+        let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+        let dynamic_state =
+            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+        let pipeline = device
+            .create_graphics_pipelines(
+                vk::PipelineCache::null(),
+                &[vk::GraphicsPipelineCreateInfo::default()
+                    .stages(&stages)
+                    .vertex_input_state(&vertex_input)
+                    .input_assembly_state(&input_assembly)
+                    .viewport_state(&viewport_state)
+                    .rasterization_state(&rasterizer)
+                    .multisample_state(&multisampling)
+                    .depth_stencil_state(&depth_stencil)
+                    .color_blend_state(&color_blending)
+                    .dynamic_state(&dynamic_state)
+                    .layout(pipeline_layout)
+                    .render_pass(render_pass)
+                    .subpass(0)],
+                None,
+            )
+            .map_err(|(_, e)| RenderError::Vulkan(e))?[0];
+        device.destroy_shader_module(vert_mod, None);
+        device.destroy_shader_module(frag_mod, None);
+
+        let sampler = device.create_sampler(
+            &vk::SamplerCreateInfo::default()
+                .mag_filter(vk::Filter::NEAREST)
+                .min_filter(vk::Filter::NEAREST)
+                .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE),
+            None,
+        )?;
+        let pool = device.create_descriptor_pool(
+            &vk::DescriptorPoolCreateInfo::default()
+                .max_sets(1)
+                .pool_sizes(&[
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::SAMPLED_IMAGE,
+                        descriptor_count: 1,
+                    },
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::SAMPLER,
+                        descriptor_count: 1,
+                    },
+                ]),
+            None,
+        )?;
+        let set = device.allocate_descriptor_sets(
+            &vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(pool)
+                .set_layouts(&[set_layout]),
+        )?[0];
+
         Ok(Self {
+            samples,
             render_pass,
             framebuffer: None,
+            seed: Some(TranslucentMsaaSeed {
+                set_layout,
+                pipeline_layout,
+                pipeline,
+                pool,
+                set,
+                sampler,
+                copy_image: vk::Image::null(),
+                copy_memory: vk::DeviceMemory::null(),
+                copy_view: vk::ImageView::null(),
+                copy_size: [0, 0],
+            }),
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn ensure_framebuffer(
         &mut self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         color_view: vk::ImageView,
         depth_view: vk::ImageView,
+        smooth: Option<&Smooth>,
         [width, height]: [u32; 2],
     ) -> Result<vk::Framebuffer, RenderError> {
-        if let Some((fb, cv, dv)) = self.framebuffer {
-            if cv == color_view && dv == depth_view {
+        if let Some(seed) = &mut self.seed {
+            if seed.copy_size != [width, height] || seed.copy_image == vk::Image::null() {
+                if seed.copy_view != vk::ImageView::null() {
+                    device.destroy_image_view(seed.copy_view, None);
+                    device.destroy_image(seed.copy_image, None);
+                    device.free_memory(seed.copy_memory, None);
+                }
+                let (img, mem, view) = create_image_and_view(
+                    instance,
+                    physical_device,
+                    device,
+                    width,
+                    height,
+                    1,
+                    1,
+                    COLOR_FORMAT,
+                    vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+                    vk::ImageAspectFlags::COLOR,
+                )?;
+                seed.copy_image = img;
+                seed.copy_memory = mem;
+                seed.copy_view = view;
+                seed.copy_size = [width, height];
+                let img_info = [vk::DescriptorImageInfo::default()
+                    .image_view(view)
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                let samp_info = [vk::DescriptorImageInfo::default().sampler(seed.sampler)];
+                let writes = [
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(seed.set)
+                        .dst_binding(0)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&img_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(seed.set)
+                        .dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLER)
+                        .image_info(&samp_info),
+                ];
+                device.update_descriptor_sets(&writes, &[]);
+            }
+        }
+        let (k0, k1, k2) = match smooth {
+            Some(s) if self.samples != vk::SampleCountFlags::TYPE_1 => {
+                (s.color.2, s.depth.2, color_view)
+            }
+            _ => (color_view, depth_view, vk::ImageView::null()),
+        };
+        if let Some((fb, a, b, c)) = self.framebuffer {
+            if a == k0 && b == k1 && c == k2 {
                 return Ok(fb);
             }
             device.destroy_framebuffer(fb, None);
             self.framebuffer = None;
         }
-        let views = [color_view, depth_view];
+        let views: Vec<vk::ImageView> = if k2 != vk::ImageView::null() {
+            vec![k0, k1, k2]
+        } else {
+            vec![k0, k1]
+        };
         let fb = device.create_framebuffer(
             &vk::FramebufferCreateInfo::default()
                 .render_pass(self.render_pass)
@@ -294,18 +631,137 @@ impl TranslucentPass {
                 .layers(1),
             None,
         )?;
-        self.framebuffer = Some((fb, color_view, depth_view));
+        self.framebuffer = Some((fb, k0, k1, k2));
         Ok(fb)
     }
 
+    unsafe fn record_pre_copy(
+        &self,
+        device: &ash::Device,
+        cmd: vk::CommandBuffer,
+        color_image: vk::Image,
+        [width, height]: [u32; 2],
+    ) {
+        let Some(seed) = &self.seed else { return };
+        if seed.copy_image == vk::Image::null() {
+            return;
+        }
+        let pre = [vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::SHADER_READ)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .image(seed.copy_image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            })];
+        device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::FRAGMENT_SHADER
+                | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &pre,
+        );
+        let region = vk::ImageCopy {
+            src_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            src_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
+            dst_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            dst_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
+            extent: vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            },
+        };
+        device.cmd_copy_image(
+            cmd,
+            color_image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            seed.copy_image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &[region],
+        );
+        let post = [vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ)
+            .image(seed.copy_image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            })];
+        device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &post,
+        );
+    }
+
+    unsafe fn record_seed_draw(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
+        let Some(seed) = &self.seed else { return };
+        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, seed.pipeline);
+        device.cmd_bind_descriptor_sets(
+            cmd,
+            vk::PipelineBindPoint::GRAPHICS,
+            seed.pipeline_layout,
+            0,
+            &[seed.set],
+            &[],
+        );
+        device.cmd_draw(cmd, 3, 1, 0, 0);
+    }
+
     unsafe fn drop_framebuffer(&mut self, device: &ash::Device) {
-        if let Some((fb, _, _)) = self.framebuffer.take() {
+        if let Some((fb, _, _, _)) = self.framebuffer.take() {
             device.destroy_framebuffer(fb, None);
+        }
+        if let Some(seed) = &mut self.seed {
+            if seed.copy_view != vk::ImageView::null() {
+                device.destroy_image_view(seed.copy_view, None);
+                device.destroy_image(seed.copy_image, None);
+                device.free_memory(seed.copy_memory, None);
+                seed.copy_view = vk::ImageView::null();
+                seed.copy_image = vk::Image::null();
+                seed.copy_memory = vk::DeviceMemory::null();
+                seed.copy_size = [0, 0];
+            }
         }
     }
 
     unsafe fn destroy(&mut self, device: &ash::Device) {
         self.drop_framebuffer(device);
+        if let Some(seed) = self.seed.take() {
+            device.destroy_descriptor_pool(seed.pool, None);
+            device.destroy_sampler(seed.sampler, None);
+            device.destroy_pipeline(seed.pipeline, None);
+            device.destroy_pipeline_layout(seed.pipeline_layout, None);
+            device.destroy_descriptor_set_layout(seed.set_layout, None);
+        }
         device.destroy_render_pass(self.render_pass, None);
     }
 }
@@ -437,6 +893,138 @@ fn filter_for_cut(mut filter: TextureFilter) -> TextureFilter {
     filter
 }
 
+/// Whether a material is laid over what is behind it without hiding it from later draws. Light that is
+/// added and stains that are multiplied are no surfaces.
+fn is_see_through(material: &MaterialResource) -> bool {
+    material.blend.enabled
+        && !material.depth_write
+        && material.depth_test.is_some()
+        && material.blend.color_op == BlendState::ALPHA_BLEND.color_op
+        && material.blend.src_color == BlendState::ALPHA_BLEND.src_color
+        && material.blend.dst_color == BlendState::ALPHA_BLEND.dst_color
+}
+
+/// How many draws come up to and with the last solid one, after which the effects run.
+fn last_surface(scene: &[Planned]) -> usize {
+    let is_solid = |plan: &Planned| {
+        !plan.pipeline.blend.enabled
+            && plan.pipeline.depth_write
+            && plan.pipeline.color_write == [true; 4]
+    };
+    scene.iter().rposition(is_solid).map_or(0, |last| last + 1)
+}
+
+/// Estimates RT reflectivity (`0.0..=1.0`) from the game's own PICA200 material state:
+/// cube/reflection/sphere environment maps and active specular/Fresnel lighting LUTs.
+/// Matte surfaces (stone, dirt, cloth, brick without envmaps or specular) return `0.0`.
+fn auto_pica_reflectivity(
+    mat: Option<&MaterialResource>,
+    env: Option<&kiu_engine::lighting::DrawEnvironment>,
+) -> f32 {
+    let mut refl = 0.0f32;
+    if let Some(m) = mat {
+        for binding in m.texture_units.iter().flatten() {
+            if binding.cube {
+                refl = refl.max(0.85);
+            } else {
+                match binding.mapping {
+                    kiu_engine::material::Mapping::Cube => refl = refl.max(0.80),
+                    kiu_engine::material::Mapping::Sphere => refl = refl.max(0.70),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(light) = env.and_then(|e| e.light.as_ref()) {
+        let d0_on = light.lookups[0].is_some();
+        let d1_on = light.lookups[1].is_some();
+        let fresnel_on = light.lookups[2].is_some() && (light.fresnel[0] || light.fresnel[1]);
+        let rr_on = light.lookups[3].is_some();
+        let mut max_spec = 0.0f32;
+        for src in &light.sources {
+            let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            if d0_on {
+                max_spec = max_spec.max(luma(src.specular[0]));
+            }
+            if d1_on || rr_on {
+                max_spec = max_spec.max(luma(src.specular[1]));
+            }
+        }
+        if max_spec > 0.22 {
+            let boost = if fresnel_on || rr_on { 1.25 } else { 1.0 };
+            refl = refl.max(((max_spec - 0.18) * 0.90 * boost).clamp(0.0, 0.75));
+        }
+    }
+    refl
+}
+
+/// Picks the dominant world-space sun direction from opaque draws' directional lights.
+/// Clusters nearby directions (`dot > 0.90`) so a handful of bright rim or prop lights
+/// cannot hijack the stage sun, ignores near-horizontal lights (`y <= 0.25`) and zero-diffuse
+/// lights, and clamps elevation to `0.35..=0.85` while preserving horizontal azimuth.
+fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 3] {
+    const FALLBACK: [f32; 3] = [0.36, 0.78, 0.51];
+    struct Cluster {
+        sum: [f32; 3],
+        rep: [f32; 3],
+        count: u32,
+        lum: f32,
+    }
+    let mut clusters: Vec<Cluster> = Vec::new();
+    for (d, lum) in lights {
+        if lum <= 0.01 {
+            continue;
+        }
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if len < 1e-4 {
+            continue;
+        }
+        let dir = [d[0] / len, d[1] / len, d[2] / len];
+        if dir[1] <= 0.25 {
+            continue;
+        }
+        if let Some(c) = clusters
+            .iter_mut()
+            .find(|c| c.rep[0] * dir[0] + c.rep[1] * dir[1] + c.rep[2] * dir[2] > 0.90)
+        {
+            c.sum[0] += dir[0];
+            c.sum[1] += dir[1];
+            c.sum[2] += dir[2];
+            c.count += 1;
+            c.lum += lum;
+        } else {
+            clusters.push(Cluster {
+                sum: dir,
+                rep: dir,
+                count: 1,
+                lum,
+            });
+        }
+    }
+    let Some(best) = clusters.into_iter().max_by(|a, b| {
+        a.count
+            .cmp(&b.count)
+            .then_with(|| a.lum.total_cmp(&b.lum))
+    }) else {
+        return FALLBACK;
+    };
+    let len = (best.sum[0] * best.sum[0] + best.sum[1] * best.sum[1] + best.sum[2] * best.sum[2])
+        .sqrt();
+    if len < 1e-4 {
+        return FALLBACK;
+    }
+    let dir = [best.sum[0] / len, best.sum[1] / len, best.sum[2] / len];
+    let y = dir[1].clamp(0.35, 0.85);
+    let horiz = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt();
+    let target_horiz = (1.0 - y * y).sqrt();
+    if horiz > 1e-4 {
+        let s = target_horiz / horiz;
+        [dir[0] * s, y, dir[2] * s]
+    } else {
+        FALLBACK
+    }
+}
+
 /// What a texture unit reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Reads {
@@ -500,9 +1088,12 @@ struct GpuMesh {
     version: ResourceVersion,
     vertex_buffer: vk::Buffer,
     vertex_memory: vk::DeviceMemory,
+    vertex_count: u32,
     index_buffer: vk::Buffer,
     index_memory: vk::DeviceMemory,
     index_count: u32,
+    /// for [`surface::lies_level`]
+    square_shares: [f32; 3],
 }
 
 impl GpuMesh {
@@ -570,6 +1161,9 @@ pub struct HostDevice {
     pub device: ash::Device,
     pub queue: vk::Queue,
     pub queue_family: u32,
+    pub ray_tracing: bool,
+    /// Whether the logical device enabled independentBlend.
+    pub independent_blend: bool,
 }
 
 /// Which of its two pictures the renderer draws.
@@ -638,10 +1232,21 @@ impl Work {
 ///
 /// At most one frame is under way, and the picture beside it. They still are when
 /// [`Self::present_eye`] returns, and everything that would disturb them waits for them first.
+/// Previous frame's camera matrix for screen-space camera-velocity motion blur.
+#[derive(Clone, Copy)]
+struct PrevCamera {
+    generation: kiu_engine::identity::SceneGeneration,
+    shot: kiu_engine::Shot,
+    eye: Eye,
+    tick: u64,
+    vp_row_major: [f64; 16],
+}
+
 pub struct UnlitRenderer {
     _entry: ash::Entry,
     /// what keeps the device alive if it is somebody else's, who then destroys it
     host: Option<Arc<dyn Any>>,
+    independent_blend: bool,
     instance: ash::Instance,
     physical_device: vk::PhysicalDevice,
     device_name: String,
@@ -654,6 +1259,7 @@ pub struct UnlitRenderer {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
+    normal: SceneImage,
     depth_image: vk::Image,
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
@@ -670,6 +1276,8 @@ pub struct UnlitRenderer {
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
     max_anisotropy: f32,
+    /// extra mipmap LOD bias for 3D textures (negative = sharper distant textures, 0.0 = native)
+    mip_lod_bias: f32,
     /// samples of each pixel the scene is drawn with, which smooth the outlines of models (1 = off, as on the 3DS)
     samples: vk::SampleCountFlags,
     /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
@@ -678,7 +1286,21 @@ pub struct UnlitRenderer {
     /// directional shadow map resolution (0 = off, 1024, 2048, 4096, or 8192; default 0 for 3DS parity)
     shadow_resolution: u32,
     shadow_pass: Option<shadow::ShadowPass>,
+    ray_tracing: bool,
+    rt_shadows: bool,
+    rt_reflections: f32,
+    /// Per-texture reflectivity overrides from loaded texture packs (`TextureKey` -> `0.0..=1.0`).
+    rt_pack_reflectivity: BTreeMap<TextureKey, f32>,
+    rt_pass: Option<rt::RtPass>,
+    /// optional post-processing toggles (all default false for 3DS parity)
+    motion_blur: bool,
+    chromatic_aberration: bool,
+    film_grain: bool,
+    post_pass: Option<post::PostPass>,
+    post_frame_counter: u32,
+    prev_camera: Option<PrevCamera>,
     translucent_pass: Option<TranslucentPass>,
+    surface_pass: Option<surface::SurfacePass>,
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
@@ -800,19 +1422,60 @@ impl UnlitRenderer {
         let queue_infos = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(queue_family)
             .queue_priorities(&priorities)];
-        let swapchains = [ash::khr::swapchain::NAME.as_ptr()];
-        let extensions = if surface.is_some() {
-            &swapchains[..]
-        } else {
-            &[]
+        let available = unsafe { instance.enumerate_device_extension_properties(physical_device) }
+            .unwrap_or_default();
+        let has_ext = |name: &std::ffi::CStr| {
+            available
+                .iter()
+                .any(|e| e.extension_name_as_c_str() == Ok(name))
         };
+        let mut rt_v12 = vk::PhysicalDeviceVulkan12Features::default();
+        let mut rt_as = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
+        let mut rt_rq = vk::PhysicalDeviceRayQueryFeaturesKHR::default();
+        let rt_exts = has_ext(ash::khr::deferred_host_operations::NAME)
+            && has_ext(ash::khr::acceleration_structure::NAME)
+            && has_ext(ash::khr::ray_query::NAME);
+        if rt_exts {
+            let mut queried = vk::PhysicalDeviceFeatures2::default()
+                .push_next(&mut rt_v12)
+                .push_next(&mut rt_as)
+                .push_next(&mut rt_rq);
+            unsafe { instance.get_physical_device_features2(physical_device, &mut queried) };
+        }
+        let ray_tracing = rt_exts
+            && rt_v12.buffer_device_address == vk::TRUE
+            && rt_as.acceleration_structure == vk::TRUE
+            && rt_rq.ray_query == vk::TRUE;
+        let mut extensions = Vec::new();
+        if surface.is_some() {
+            extensions.push(ash::khr::swapchain::NAME.as_ptr());
+        }
+        if ray_tracing {
+            extensions.push(ash::khr::deferred_host_operations::NAME.as_ptr());
+            extensions.push(ash::khr::acceleration_structure::NAME.as_ptr());
+            extensions.push(ash::khr::ray_query::NAME.as_ptr());
+        }
         let supported = unsafe { instance.get_physical_device_features(physical_device) };
         let features = vk::PhysicalDeviceFeatures::default()
+            .independent_blend(supported.independent_blend == vk::TRUE)
             .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
-        let device_info = vk::DeviceCreateInfo::default()
+        let mut features12 =
+            vk::PhysicalDeviceVulkan12Features::default().buffer_device_address(true);
+        let mut accel_features =
+            vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default()
+                .acceleration_structure(true);
+        let mut ray_query_features =
+            vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(true);
+        let mut device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_infos)
-            .enabled_extension_names(extensions)
+            .enabled_extension_names(&extensions)
             .enabled_features(&features);
+        if ray_tracing {
+            device_info = device_info
+                .push_next(&mut features12)
+                .push_next(&mut accel_features)
+                .push_next(&mut ray_query_features);
+        }
         let device = match unsafe { instance.create_device(physical_device, &device_info, None) } {
             Ok(dev) => dev,
             Err(err) => {
@@ -829,6 +1492,8 @@ impl UnlitRenderer {
             device: device.clone(),
             queue,
             queue_family,
+            ray_tracing,
+            independent_blend: features.independent_blend == vk::TRUE,
         };
         let mut made = match Self::with_device(opened, device_name, None, width, height) {
             Ok(made) => made,
@@ -883,6 +1548,8 @@ impl UnlitRenderer {
             device,
             queue,
             queue_family,
+            ray_tracing,
+            independent_blend,
         } = opened;
         let res = unsafe {
             Self::create_resources(
@@ -897,6 +1564,7 @@ impl UnlitRenderer {
         };
         Ok(Self {
             _entry: entry,
+            independent_blend,
             host,
             instance,
             physical_device,
@@ -910,6 +1578,7 @@ impl UnlitRenderer {
             color_image: res.color_image,
             color_memory: res.color_memory,
             color_view: res.color_view,
+            normal: res.normal,
             depth_image: res.depth_image,
             depth_memory: res.depth_memory,
             depth_view: res.depth_view,
@@ -925,12 +1594,25 @@ impl UnlitRenderer {
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
             max_anisotropy: 1.0,
+            mip_lod_bias: 0.0,
             samples: vk::SampleCountFlags::TYPE_1,
             ao_strength: 0.0,
             ao_pass: None,
             shadow_resolution: 0,
             shadow_pass: None,
+            ray_tracing,
+            rt_shadows: false,
+            rt_reflections: 0.0,
+            rt_pack_reflectivity: BTreeMap::new(),
+            rt_pass: None,
+            motion_blur: false,
+            chromatic_aberration: false,
+            film_grain: false,
+            post_pass: None,
+            post_frame_counter: 0,
+            prev_camera: None,
             translucent_pass: None,
+            surface_pass: None,
             bone_buffer: res.bone_buffer,
             bone_memory: res.bone_memory,
             bone_capacity_bytes: res.bone_capacity_bytes,
@@ -1151,6 +1833,9 @@ impl UnlitRenderer {
                 self.free_sets_of(&mut work.descriptor_cache, reads_image);
                 self.second_work = Some(work);
             }
+            if let Some(surface) = &mut self.surface_pass {
+                unsafe { surface.drop_targets(&self.device) };
+            }
             unsafe { old.destroy(&self.device) };
         }
         let mut work = match self.second_work.take() {
@@ -1165,9 +1850,14 @@ impl UnlitRenderer {
         };
         self.swap_targets(&mut second, &mut work);
         self.replaced_textures.clear();
-        // Bottom screen is 2D HUD/menus; skip 3D screen-space AO and shadows there.
+        // Bottom screen is 2D HUD/menus; skip 3D screen-space AO, shadows, and post-processing there.
         let saved_ao = std::mem::replace(&mut self.ao_strength, 0.0);
         let saved_shadows = std::mem::replace(&mut self.shadow_resolution, 0);
+        let saved_rt = std::mem::replace(&mut self.rt_shadows, false);
+        let saved_rt_refl = std::mem::replace(&mut self.rt_reflections, 0.0);
+        let saved_mb = std::mem::replace(&mut self.motion_blur, false);
+        let saved_ca = std::mem::replace(&mut self.chromatic_aberration, false);
+        let saved_grain = std::mem::replace(&mut self.film_grain, false);
         let drawn = self.draw_eye(
             store,
             snapshot,
@@ -1179,6 +1869,11 @@ impl UnlitRenderer {
         );
         self.ao_strength = saved_ao;
         self.shadow_resolution = saved_shadows;
+        self.rt_shadows = saved_rt;
+        self.rt_reflections = saved_rt_refl;
+        self.motion_blur = saved_mb;
+        self.chromatic_aberration = saved_ca;
+        self.film_grain = saved_grain;
         self.swap_targets(&mut second, &mut work);
         let image = second.targets.color_image;
         self.second = Some(second);
@@ -1257,6 +1952,7 @@ impl UnlitRenderer {
         swap(&mut self.color_image, &mut targets.color_image);
         swap(&mut self.color_memory, &mut targets.color_memory);
         swap(&mut self.color_view, &mut targets.color_view);
+        swap(&mut self.normal, &mut targets.normal);
         swap(&mut self.depth_image, &mut targets.depth_image);
         swap(&mut self.depth_memory, &mut targets.depth_memory);
         swap(&mut self.depth_view, &mut targets.depth_view);
@@ -1334,6 +2030,32 @@ impl UnlitRenderer {
         Ok(self.max_anisotropy)
     }
 
+    /// Sets an extra mipmap LOD bias for 3D scene textures (negative values select sharper
+    /// higher-resolution mip levels at a distance; `0.0` matches native 3DS mip selection).
+    pub fn set_mip_lod_bias(&mut self, requested: f32) -> Result<f32, RenderError> {
+        let limit = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+                .limits
+                .max_sampler_lod_bias
+        };
+        let effective = if requested.is_finite() {
+            requested.clamp(-3.0, 2.0).clamp(-limit, limit)
+        } else {
+            0.0
+        };
+        if (effective - self.mip_lod_bias).abs() < 1e-4 {
+            return Ok(self.mip_lod_bias);
+        }
+        self.finish()?;
+        self.free_sets(|_| true);
+        for sampler in std::mem::take(&mut self.samplers).into_values() {
+            unsafe { self.device.destroy_sampler(sampler, None) };
+        }
+        self.mip_lod_bias = effective;
+        Ok(self.mip_lod_bias)
+    }
+
     /// Draws the scene with up to `requested` samples of each pixel (1, 2, 4 or 8), and gives how many it
     /// became. What is flat, as the HUD, is drawn after the scene and stays as it is. Off by default, so
     /// headless comparisons match the 3DS.
@@ -1360,7 +2082,7 @@ impl UnlitRenderer {
                 )
             };
             let own = match framebuffer(
-                [self.color_view, self.depth_view],
+                [self.color_view, self.depth_view, self.normal.2],
                 [self.width, self.height],
             ) {
                 Ok(made) => made,
@@ -1371,7 +2093,7 @@ impl UnlitRenderer {
             };
             let beside = self.second.as_ref().map(|second| {
                 let targets = &second.targets;
-                framebuffer([targets.color_view, targets.depth_view], second.size)
+                framebuffer([targets.color_view, targets.depth_view, targets.normal.2], second.size)
             });
             let beside = match beside.transpose() {
                 Ok(made) => made,
@@ -1402,6 +2124,9 @@ impl UnlitRenderer {
             }
             for pipeline in std::mem::take(&mut self.pipelines).into_values() {
                 self.device.destroy_pipeline(pipeline, None);
+            }
+            if let Some(mut tp) = self.translucent_pass.take() {
+                tp.destroy(&self.device);
             }
             self.device.destroy_render_pass(self.render_pass, None);
             self.render_pass = render_pass;
@@ -1469,6 +2194,54 @@ impl UnlitRenderer {
         self.shadow_resolution
     }
 
+    pub fn supports_ray_tracing(&self) -> bool {
+        self.ray_tracing
+    }
+
+    pub fn set_ray_traced_shadows(&mut self, enabled: bool) -> bool {
+        self.rt_shadows = enabled && self.ray_tracing;
+        self.rt_shadows
+    }
+
+    pub fn set_ray_traced_reflections(&mut self, strength: f32) -> f32 {
+        self.rt_reflections = if self.ray_tracing && strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.rt_reflections
+    }
+
+    pub fn set_motion_blur(&mut self, enabled: bool) -> bool {
+        self.motion_blur = enabled;
+        if !enabled {
+            self.prev_camera = None;
+        }
+        self.motion_blur
+    }
+
+    pub fn set_chromatic_aberration(&mut self, enabled: bool) -> bool {
+        self.chromatic_aberration = enabled;
+        self.chromatic_aberration
+    }
+
+    pub fn set_film_grain(&mut self, enabled: bool) -> bool {
+        self.film_grain = enabled;
+        self.film_grain
+    }
+
+    /// Registers a texture-pack reflectivity override (`0.0..=1.0`) for a `TextureKey`.
+    pub fn set_pack_texture_reflectivity(&mut self, key: TextureKey, reflectivity: f32) {
+        if reflectivity.is_finite() {
+            self.rt_pack_reflectivity
+                .insert(key, reflectivity.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn clear_pack_texture_reflectivity(&mut self) {
+        self.rt_pack_reflectivity.clear();
+    }
+
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -1490,8 +2263,17 @@ impl UnlitRenderer {
         if let Some(shadow) = &mut self.shadow_pass {
             unsafe { shadow.drop_apply_targets(&self.device) };
         }
+        if let Some(rt) = &mut self.rt_pass {
+            unsafe { rt.drop_apply_targets(&self.device) };
+        }
+        if let Some(post) = &mut self.post_pass {
+            unsafe { post.drop_targets(&self.device) };
+        }
         if let Some(tp) = &mut self.translucent_pass {
             unsafe { tp.drop_framebuffer(&self.device) };
+        }
+        if let Some(surface) = &mut self.surface_pass {
+            unsafe { surface.drop_targets(&self.device) };
         }
         let targets = unsafe {
             create_render_targets(
@@ -1522,6 +2304,7 @@ impl UnlitRenderer {
             if let Some(smooth) = self.smooth.take() {
                 smooth.destroy(&self.device);
             }
+            destroy_scene_image(&self.device, self.normal);
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -1532,6 +2315,7 @@ impl UnlitRenderer {
         self.color_image = targets.color_image;
         self.color_memory = targets.color_memory;
         self.color_view = targets.color_view;
+        self.normal = targets.normal;
         self.depth_image = targets.depth_image;
         self.depth_memory = targets.depth_memory;
         self.depth_view = targets.depth_view;
@@ -1595,6 +2379,9 @@ impl UnlitRenderer {
                         .get(&key)
                         .is_some_and(|gpu| gpu.version == version);
                     if matches {
+                        if let Some(rt) = &mut self.rt_pass {
+                            unsafe { rt.evict_mesh(&self.device, key) };
+                        }
                         if let Some(gpu) = self.uploaded_meshes.remove(&key) {
                             gpu.destroy(&self.device);
                             destroyed += 1;
@@ -1826,19 +2613,28 @@ impl UnlitRenderer {
             if needs_upload {
                 let vb_bytes = shader::pack_skinned_vertices_le(mesh);
                 let ib_bytes = mesh.pack_triangle_indices_le();
+                let vertex_count = mesh.positions().len() as u32;
                 let index_count = (ib_bytes.len() / 4) as u32;
+                let mut vb_usage = vk::BufferUsageFlags::VERTEX_BUFFER;
+                let mut ib_usage = vk::BufferUsageFlags::INDEX_BUFFER;
+                if self.ray_tracing {
+                    let rt_flags = vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                        | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR;
+                    vb_usage |= rt_flags | vk::BufferUsageFlags::STORAGE_BUFFER;
+                    ib_usage |= rt_flags;
+                }
                 let (vertex_buffer, vertex_memory) = create_host_buffer(
                     &self.instance,
                     self.physical_device,
                     &self.device,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    vb_usage,
                     &vb_bytes,
                 )?;
                 let (index_buffer, index_memory) = match create_host_buffer(
                     &self.instance,
                     self.physical_device,
                     &self.device,
-                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    ib_usage,
                     &ib_bytes,
                 ) {
                     Ok(pair) => pair,
@@ -1856,12 +2652,17 @@ impl UnlitRenderer {
                         version: mesh.version(),
                         vertex_buffer,
                         vertex_memory,
+                        vertex_count,
                         index_buffer,
                         index_memory,
                         index_count,
+                        square_shares: surface::square_shares(mesh.positions(), mesh.indices()),
                     },
                 ) {
                     self.finish_beside()?;
+                    if let Some(rt) = &mut self.rt_pass {
+                        unsafe { rt.evict_mesh(&self.device, mesh_key) };
+                    }
                     old.destroy(&self.device);
                 }
             }
@@ -2065,7 +2866,20 @@ impl UnlitRenderer {
         let mut planned: Vec<Planned> = Vec::with_capacity(eye_view.draws.len());
         let mut quad_bytes = Vec::new();
         let mut items = Vec::with_capacity(eye_view.draws.len() + eye_view.effects.len());
-        let suppress_ground_shadows = self.shadow_resolution > 0 && !snapshot.is_menu;
+        let suppress_ground_shadows =
+            (self.shadow_resolution > 0 || (self.rt_shadows && self.ray_tracing))
+                && !snapshot.is_menu;
+        let encode_rt_meta = (self.rt_shadows || self.rt_reflections > 0.0)
+            && self.ray_tracing
+            && !snapshot.is_menu;
+        // Without blending of its own, the normals' attachment cannot be written alone.
+        let effects_read_depth = (encode_rt_meta
+            || self.shadow_resolution > 0
+            || self.ao_strength > 0.0)
+            && !snapshot.is_menu
+            && self.independent_blend;
+        // each see-through floor's draw and its material for the surface pass
+        let mut floors: Vec<(usize, [u8; shader::GPU_MATERIAL_BYTES])> = Vec::new();
         for place in 0..=eye_view.draws.len() {
             let effects = eye_view.effects.iter();
             items.extend(
@@ -2286,6 +3100,50 @@ impl UnlitRenderer {
                     .is_some_and(|mesh| mesh.colors().is_some()),
                 _ => true,
             };
+            let is_depth_only = pass_kind == RenderPassKind::DepthOnly;
+            let is_opaque_surface = match mat {
+                Some(m) => !is_depth_only && m.depth_write && !m.blend.enabled,
+                None => !is_depth_only,
+            };
+            let is_floor = effects_read_depth
+                && mat.is_some_and(is_see_through)
+                && matches!(item, Drawn::Mesh(draw) if self.uploaded_meshes.get(&draw.key.mesh).is_some_and(|gpu| {
+                    let mesh = store.mesh(draw.key.mesh);
+                    let up = mesh.map(|mesh| match mesh.coordinate_space() {
+                        CoordinateSpace::Local => Some([4, 5, 6].map(|i| draw.transform[i])),
+                        CoordinateSpace::World => None,
+                    });
+                    !mesh.is_some_and(|mesh| mesh.is_skinned())
+                        && up.is_some_and(|up| surface::lies_level(gpu.square_shares, up))
+                }));
+            let surface_data = if encode_rt_meta && (is_opaque_surface || is_floor) {
+                let is_skinned = matches!(
+                    item,
+                    Drawn::Mesh(draw) if store.mesh(draw.key.mesh).is_some_and(|m| m.is_skinned())
+                );
+                let refl = if self.rt_reflections > 0.0 {
+                    let mut pack_override: Option<f32> = None;
+                    for (reads, _) in &desc_key {
+                        if let Some(Reads::Texture(tex_key)) = reads {
+                            if let Some(&v) = self.rt_pack_reflectivity.get(tex_key) {
+                                pack_override =
+                                    Some(pack_override.map_or(v, |prev| prev.max(v)));
+                            }
+                        }
+                    }
+                    pack_override.unwrap_or_else(|| auto_pica_reflectivity(mat, environment))
+                } else {
+                    0.0
+                };
+                // Pack is_skinned in the upper half (>= 0.51) and reflectivity in 0..0.49.
+                Some(if is_skinned {
+                    0.51 + refl * 0.49
+                } else {
+                    refl * 0.49
+                })
+            } else {
+                None
+            };
             let context = shader::DrawContext {
                 samples: self.samples.as_raw(),
                 has_tex,
@@ -2297,10 +3155,26 @@ impl UnlitRenderer {
                 fog_table: environment
                     .and_then(|e| e.fog.as_ref())
                     .map_or(0, |fog| frame_tables.place(fog.table.0.as_slice())),
+                rt_reflectivity: surface_data.filter(|_| is_opaque_surface),
             };
             material_bytes.extend_from_slice(&shader::pack_gpu_material_le(mat, &context));
+            if let Some(mat) = mat.filter(|_| is_floor) {
+                let least = match mat.alpha_test {
+                    Some((CompareOp::Greater | CompareOp::GreaterEqual, cut)) => {
+                        cut.max(surface::LEAST_ALPHA)
+                    }
+                    _ => surface::LEAST_ALPHA,
+                };
+                let mut solid = mat.clone();
+                solid.alpha_test = Some((CompareOp::GreaterEqual, least));
+                let context = shader::DrawContext {
+                    samples: 1,
+                    rt_reflectivity: surface_data,
+                    ..context
+                };
+                floors.push((planned.len(), shader::pack_gpu_material_le(Some(&solid), &context)));
+            }
 
-            let is_depth_only = pass_kind == RenderPassKind::DepthOnly;
             let (pipe_key, blend_const) = match mat {
                 Some(m) => {
                     let blend = if is_depth_only {
@@ -2403,6 +3277,7 @@ impl UnlitRenderer {
                 .map(|quad| quad.map(|(place, uv)| (place, [uv; 3], [1.0; 4])));
             passes.push((pass, quads.collect(), None));
         }
+        let scene_filter_end = passes.len();
         let target = [self.width, self.height];
         for (batch, pass) in &overlays {
             let quads = batch.quads.iter().map(|quad| {
@@ -2460,6 +3335,40 @@ impl UnlitRenderer {
                     count: (quads.len() * QUAD.len()) as u32,
                 },
             });
+        }
+
+        // Only what is drawn before the effects can be shaded by them.
+        let effects_from = last_surface(&planned[..scene_draws]);
+        floors.retain(|&(draw, _)| draw < effects_from);
+        let first_floor = planned.len();
+        for (draw, material) in &floors {
+            let floor = &planned[*draw];
+            let floor = Planned {
+                pipeline: PipelineKey {
+                    depth_write: true,
+                    stencil: None,
+                    color_write: [false, false, false, encode_rt_meta],
+                    blend: BlendState::OPAQUE,
+                    pass: TargetPass::Surface,
+                    ..floor.pipeline
+                },
+                descriptors: floor.descriptors,
+                blend_constant: floor.blend_constant,
+                bone_offset: floor.bone_offset,
+                projection: floor.projection,
+                clip: floor.clip,
+                shape: match floor.shape {
+                    Shape::Mesh(key) => Shape::Mesh(key),
+                    Shape::Vertices { first, count } => Shape::Vertices { first, count },
+                },
+            };
+            material_bytes.extend_from_slice(material);
+            planned.push(floor);
+        }
+        if !floors.is_empty() && self.surface_pass.is_none() {
+            let format = depth_format(&self.instance, self.physical_device);
+            self.surface_pass =
+                Some(unsafe { surface::SurfacePass::new(&self.device, format)? });
         }
 
         if frame_bones.is_empty() {
@@ -2534,55 +3443,30 @@ impl UnlitRenderer {
                     stencil: 0,
                 },
             },
+            // Normals at attachment 2 (single sample) or 4 (MSAA).
+            vk::ClearValue::default(),
+            vk::ClearValue::default(),
+            vk::ClearValue::default(),
         ];
 
-        // Use the game's brightest world-space directional light (clamped to a comfortable
-        // elevation while preserving its exact horizontal azimuth) so dynamic shadows align
-        // with the scene's own lighting and baked stage shadows, and stay world-locked as the
-        // camera turns.
-        let mut best_sun: Option<([f32; 3], f32)> = None;
-        for draw in &eye_view.draws {
-            let Some(env) = snapshot.environment(draw.environment) else {
-                continue;
-            };
-            let Some(light) = &env.light else {
-                continue;
-            };
-            for source in &light.sources {
-                if source.place.is_some() {
-                    continue;
-                }
-                let d = source.direction;
-                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                if len < 1e-4 {
-                    continue;
-                }
-                let dir = [d[0] / len, d[1] / len, d[2] / len];
-                if dir[1] <= 0.1 {
-                    continue;
-                }
-                let lum = source.diffuse[0] * 0.299
-                    + source.diffuse[1] * 0.587
-                    + source.diffuse[2] * 0.114;
-                if best_sun.is_none_or(|(_, best)| lum > best) {
-                    best_sun = Some((dir, lum));
-                }
-            }
-        }
-        let world_sun = match best_sun {
-            Some((dir, _)) => {
-                let y = dir[1].clamp(0.55, 0.85);
-                let horiz = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt();
-                let target_horiz = (1.0 - y * y).sqrt();
-                if horiz > 1e-4 {
-                    let s = target_horiz / horiz;
-                    [dir[0] * s, y, dir[2] * s]
-                } else {
-                    [0.36, 0.78, 0.51]
-                }
-            }
-            None => [0.36, 0.78, 0.51],
-        };
+        // Use the game's dominant world-space directional light across opaque draws so a
+        // handful of bright rim/prop lights cannot hijack the sun direction, and preserve
+        // its elevation down to 0.35 so dynamic shadows match baked stage shadows.
+        let world_sun = select_world_sun(
+            eye_view
+                .draws
+                .iter()
+                .filter(|draw| draw.pass_kind == RenderPassKind::Opaque)
+                .filter_map(|draw| snapshot.environment(draw.environment)?.light.as_ref())
+                .flat_map(|light| light.sources.iter())
+                .filter(|source| source.place.is_none())
+                .map(|source| {
+                    let lum = source.diffuse[0] * 0.299
+                        + source.diffuse[1] * 0.587
+                        + source.diffuse[2] * 0.114;
+                    (source.direction, lum)
+                }),
+        );
         let rotate_world_to_view = |w: [f32; 3]| -> [f32; 3] {
             let v = &active_camera.view;
             let vx = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
@@ -2594,7 +3478,18 @@ impl UnlitRenderer {
         let world_up_view = rotate_world_to_view([0.0, 1.0, 0.0]);
         let world_north_view = rotate_world_to_view([0.0, 0.0, -1.0]);
         let sun_dir_view = rotate_world_to_view(world_sun);
-        let shadow_vp = if self.shadow_resolution > 0 && scene_draws > 0 && !snapshot.is_menu {
+        let want_rt_shadows =
+            self.rt_shadows && self.ray_tracing && scene_draws > 0 && !snapshot.is_menu;
+        let want_rt_refl = self.rt_reflections > 0.0
+            && self.ray_tracing
+            && scene_draws > 0
+            && !snapshot.is_menu;
+        let want_rt = want_rt_shadows || want_rt_refl;
+        let shadow_vp = if !want_rt_shadows
+            && self.shadow_resolution > 0
+            && scene_draws > 0
+            && !snapshot.is_menu
+        {
             shadow::build_light_vp(
                 sun_dir_view,
                 world_up_view,
@@ -2607,6 +3502,63 @@ impl UnlitRenderer {
         } else {
             None
         };
+        let rt_caster_specs: Vec<(MeshKey, bool, u32, [f32; 16])> = if want_rt {
+            planned[..scene_draws]
+                .iter()
+                .filter_map(|plan| {
+                    if !plan.pipeline.depth_write
+                        || plan.pipeline.blend.enabled
+                        || plan.pipeline.color_write != [true; 4]
+                    {
+                        return None;
+                    }
+                    let Shape::Mesh(mesh_key) = plan.shape else {
+                        return None;
+                    };
+                    if !self.uploaded_meshes.contains_key(&mesh_key) {
+                        return None;
+                    }
+                    let cpu_mesh = store.mesh(mesh_key)?;
+                    let bounds = cpu_mesh.bounds();
+                    let max_dim = (bounds.max[0] - bounds.min[0])
+                        .max(bounds.max[1] - bounds.min[1])
+                        .max(bounds.max[2] - bounds.min[2]);
+                    if max_dim > 2000.0 {
+                        return None;
+                    }
+                    let vm = frame_bones
+                        .get(plan.bone_offset as usize)
+                        .copied()
+                        .unwrap_or(IDENTITY);
+                    Some((mesh_key, cpu_mesh.is_skinned(), plan.bone_offset, vm))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let run_rt = want_rt && !rt_caster_specs.is_empty();
+        if run_rt {
+            if self.rt_pass.is_none() {
+                self.rt_pass = Some(unsafe {
+                    rt::RtPass::new(&self.instance, self.physical_device, &self.device)?
+                });
+            }
+            if let Some(rt) = &mut self.rt_pass {
+                let d_fmt = depth_format(&self.instance, self.physical_device);
+                unsafe {
+                    rt.ensure_apply_targets(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.color_view,
+                        self.depth_image,
+                        self.normal.2,
+                        d_fmt,
+                        [self.width, self.height],
+                    )?;
+                }
+            }
+        }
         let shadow_caster_specs: Vec<(MeshKey, u32)> = if let Some(light_vp) = &shadow_vp {
             planned[..scene_draws]
                 .iter()
@@ -2663,6 +3615,7 @@ impl UnlitRenderer {
                         self.bone_capacity_bytes,
                         self.color_view,
                         self.depth_image,
+                        self.normal.2,
                         d_fmt,
                         [self.width, self.height],
                     )?;
@@ -2684,6 +3637,7 @@ impl UnlitRenderer {
                         &self.device,
                         self.color_view,
                         self.depth_image,
+                        self.normal.2,
                         d_fmt,
                         [self.width, self.height],
                     )?;
@@ -2691,31 +3645,96 @@ impl UnlitRenderer {
             }
         }
 
-        // Split opaque vs translucent/depth-only draws when screen-space shadows or AO are active
-        // so AO and shadows apply strictly to opaque geometry (never turning faded/transparent Pit
-        // or particles into depth-buffer silhouettes).
-        let opaque_end = if run_shadows || run_ao {
-            planned[..scene_draws]
-                .iter()
-                .position(|plan| {
-                    plan.pipeline.blend.enabled || plan.pipeline.color_write != [true; 4]
-                })
-                .unwrap_or(scene_draws)
+        let run_post = (self.motion_blur || self.chromatic_aberration || self.film_grain)
+            && scene_draws > 0
+            && !snapshot.is_menu;
+        let mut post_curr_to_prev = IDENTITY;
+        let mut post_mb_strength = 0.0f32;
+        if run_post {
+            if self.post_pass.is_none() {
+                self.post_pass = Some(unsafe { post::PostPass::new(&self.device)? });
+            }
+            if let Some(post_pass) = &mut self.post_pass {
+                let d_fmt = depth_format(&self.instance, self.physical_device);
+                unsafe {
+                    post_pass.ensure_targets(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.color_view,
+                        self.depth_image,
+                        d_fmt,
+                        [self.width, self.height],
+                    )?;
+                }
+            }
+            if self.motion_blur {
+                let curr_vp = post::mul_proj_view_f64(&proj_row_major, &active_camera.view);
+                if let Some(prev) = self.prev_camera.filter(|p| {
+                    p.generation == snapshot.scene_generation
+                        && p.shot == snapshot.shot
+                        && p.eye == eye
+                }) {
+                    if let Some(reproj) =
+                        post::curr_to_prev_clip_col_major(&curr_vp, &prev.vp_row_major)
+                    {
+                        post_curr_to_prev = reproj;
+                        post_mb_strength = post::MOTION_BLUR_STRENGTH;
+                    }
+                }
+                if self.prev_camera.is_none_or(|p| {
+                    p.generation != snapshot.scene_generation
+                        || p.shot != snapshot.shot
+                        || p.eye != eye
+                        || p.tick != snapshot.tick
+                }) {
+                    self.prev_camera = Some(PrevCamera {
+                        generation: snapshot.scene_generation,
+                        shot: snapshot.shot,
+                        eye,
+                        tick: snapshot.tick,
+                        vp_row_major: curr_vp,
+                    });
+                }
+            }
+            self.post_frame_counter = self.post_frame_counter.wrapping_add(1) & 0x3FF;
+        } else if !self.motion_blur {
+            self.prev_camera = None;
+        }
+
+        // Split opaque/depth-writing geometry from trailing translucent/depth-only draws when
+        // screen-space shadows or AO are active so solid floors and characters drawn after
+        // distant blended sky/cloud layers (as in the Boss Arena) still receive shadows and AO,
+        // while trailing flames, particles, and faded depth-only silhouettes draw afterwards.
+        let any_post_rt = run_shadows || run_rt;
+        let opaque_end = if any_post_rt || run_ao {
+            effects_from
         } else {
             scene_draws
         };
-        let split_translucent = (run_shadows || run_ao) && opaque_end < scene_draws;
+        let split_translucent = (any_post_rt || run_ao) && opaque_end < scene_draws;
         let translucent_fb = if split_translucent {
             let d_fmt = depth_format(&self.instance, self.physical_device);
-            if self.translucent_pass.is_none() {
-                self.translucent_pass = Some(unsafe { TranslucentPass::new(&self.device, d_fmt)? });
+            if self
+                .translucent_pass
+                .as_ref()
+                .is_none_or(|tp| tp.samples != self.samples)
+            {
+                if let Some(mut old) = self.translucent_pass.take() {
+                    unsafe { old.destroy(&self.device) };
+                }
+                self.translucent_pass =
+                    Some(unsafe { TranslucentPass::new(&self.device, d_fmt, self.samples)? });
             }
             let fb = if let Some(tp) = &mut self.translucent_pass {
                 unsafe {
                     tp.ensure_framebuffer(
+                        &self.instance,
+                        self.physical_device,
                         &self.device,
                         self.color_view,
                         self.depth_view,
+                        self.smooth.as_ref(),
                         [self.width, self.height],
                     )?
                 }
@@ -2730,6 +3749,24 @@ impl UnlitRenderer {
         } else {
             None
         };
+
+        // With one sample, what is drawn after the effects is tested against the same depth.
+        let run_floors = !floors.is_empty() && (any_post_rt || run_ao);
+        let keep_depth = split_translucent && self.samples == vk::SampleCountFlags::TYPE_1;
+        if let Some(surface) = self.surface_pass.as_mut().filter(|_| run_floors) {
+            let format = depth_format(&self.instance, self.physical_device);
+            unsafe {
+                surface.ensure_targets(
+                    &self.instance,
+                    self.physical_device,
+                    &self.device,
+                    [self.color_view, self.depth_view, self.normal.2],
+                    format,
+                    [self.width, self.height],
+                    keep_depth,
+                )?;
+            }
+        }
 
         let mut draws_submitted = 0usize;
         unsafe {
@@ -2804,6 +3841,32 @@ impl UnlitRenderer {
                     &post_barriers,
                 );
             }
+            let mut rt_built = false;
+            if run_rt {
+                if let Some(rt) = &mut self.rt_pass {
+                    let casters: Vec<rt::RtCaster<'_>> = rt_caster_specs
+                        .iter()
+                        .filter_map(|&(mesh_key, skinned, bone_offset, view_model)| {
+                            Some(rt::RtCaster {
+                                mesh_key,
+                                mesh: self.uploaded_meshes.get(&mesh_key)?,
+                                skinned,
+                                bone_offset,
+                                view_model,
+                            })
+                        })
+                        .collect();
+                    rt_built = rt.record_build(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.command_buffer,
+                        self.bone_buffer,
+                        self.bone_capacity_bytes,
+                        &casters,
+                    )?;
+                }
+            }
             if run_shadows {
                 if let (Some(shadow), Some(light_vp)) = (&self.shadow_pass, &shadow_vp) {
                     let shadow_casters: Vec<shadow::ShadowCaster<'_>> = shadow_caster_specs
@@ -2833,7 +3896,7 @@ impl UnlitRenderer {
                         height: self.height,
                     },
                 })
-                .clear_values(&clear_values);
+                .clear_values(&clear_values[..if self.smooth.is_some() { 5 } else { 3 }]);
             self.device.cmd_begin_render_pass(
                 self.command_buffer,
                 &rp_begin,
@@ -2864,12 +3927,24 @@ impl UnlitRenderer {
             );
 
             let (scene, filter) = planned.split_at(scene_draws);
+            let (filter, floors) = filter.split_at(first_floor - scene_draws);
             let mut bound = Bound::default();
             for (number, plan) in scene[..opaque_end].iter().enumerate() {
                 self.record(plan, number, &mut bound);
                 draws_submitted += 1;
             }
             self.device.cmd_end_render_pass(self.command_buffer);
+            if let Some(surface) = self.surface_pass.as_ref().filter(|_| run_floors) {
+                if keep_depth {
+                    surface.record_keep(&self.device, self.command_buffer, self.depth_image);
+                }
+                surface.begin(&self.device, self.command_buffer, [self.width, self.height]);
+                bound = Bound::default();
+                for (i, plan) in floors.iter().enumerate() {
+                    self.record(plan, first_floor + i, &mut bound);
+                }
+                self.device.cmd_end_render_pass(self.command_buffer);
+            }
             if run_shadows {
                 if let (Some(shadow), Some(light_vp)) = (&self.shadow_pass, &shadow_vp) {
                     shadow.record_apply_pass(
@@ -2883,6 +3958,21 @@ impl UnlitRenderer {
                     );
                 }
             }
+            if rt_built {
+                if let Some(rt) = &self.rt_pass {
+                    rt.record_apply(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        self.depth_image,
+                        &proj_col_major,
+                        sun_dir_view,
+                        want_rt_shadows,
+                        if want_rt_refl { self.rt_reflections } else { 0.0 },
+                        run_shadows,
+                    );
+                }
+            }
             if run_ao {
                 if let Some(ao) = &self.ao_pass {
                     ao.record(
@@ -2892,11 +3982,20 @@ impl UnlitRenderer {
                         self.depth_image,
                         &proj_col_major,
                         self.ao_strength,
-                        run_shadows,
+                        run_shadows || rt_built,
                     );
                 }
             }
+            if let Some(surface) = self.surface_pass.as_ref().filter(|_| run_floors && keep_depth) {
+                surface.record_put_back(&self.device, self.command_buffer, self.depth_image);
+            }
             if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
+                tp.record_pre_copy(
+                    &self.device,
+                    self.command_buffer,
+                    self.color_image,
+                    [self.width, self.height],
+                );
                 let tp_begin = vk::RenderPassBeginInfo::default()
                     .render_pass(tp.render_pass)
                     .framebuffer(fb)
@@ -2935,6 +4034,7 @@ impl UnlitRenderer {
                         },
                     }],
                 );
+                tp.record_seed_draw(&self.device, self.command_buffer);
                 bound = Bound::default();
                 for (i, plan) in scene[opaque_end..].iter().enumerate() {
                     self.record(plan, opaque_end + i, &mut bound);
@@ -2942,7 +4042,64 @@ impl UnlitRenderer {
                 }
                 self.device.cmd_end_render_pass(self.command_buffer);
             }
-            if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
+            if run_post {
+                if let Some(mut images) = self.filter_images.take_if(|_| scene_filter_end > 0) {
+                    images.begin(&self.device, self.command_buffer);
+                    for (i, ((pass, ..), plan)) in passes[..scene_filter_end]
+                        .iter()
+                        .zip(&filter[..scene_filter_end])
+                        .enumerate()
+                    {
+                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        self.record(plan, scene_draws + i, &mut bound);
+                        self.device.cmd_end_render_pass(self.command_buffer);
+                    }
+                    images.end(&self.device, self.command_buffer);
+                    self.filter_images = Some(images);
+                }
+                if let Some(post_pass) = &self.post_pass {
+                    let depth_already_read_only = (run_shadows || rt_built || run_ao)
+                        && !(translucent_fb.is_some()
+                            && self.samples == vk::SampleCountFlags::TYPE_1);
+                    post_pass.record(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        self.depth_image,
+                        &post_curr_to_prev,
+                        post_mb_strength,
+                        if self.chromatic_aberration {
+                            post::CHROMATIC_ABERRATION_STRENGTH
+                        } else {
+                            0.0
+                        },
+                        if self.film_grain {
+                            post::FILM_GRAIN_STRENGTH
+                        } else {
+                            0.0
+                        },
+                        self.post_frame_counter as f32,
+                        depth_already_read_only,
+                    );
+                }
+                if let Some(mut images) =
+                    self.filter_images.take_if(|_| scene_filter_end < passes.len())
+                {
+                    images.begin(&self.device, self.command_buffer);
+                    bound = Bound::default();
+                    for (i, ((pass, ..), plan)) in passes[scene_filter_end..]
+                        .iter()
+                        .zip(&filter[scene_filter_end..])
+                        .enumerate()
+                    {
+                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        self.record(plan, scene_draws + scene_filter_end + i, &mut bound);
+                        self.device.cmd_end_render_pass(self.command_buffer);
+                    }
+                    images.end(&self.device, self.command_buffer);
+                    self.filter_images = Some(images);
+                }
+            } else if let Some(mut images) = self.filter_images.take_if(|_| !passes.is_empty()) {
                 images.begin(&self.device, self.command_buffer);
                 for (i, ((pass, ..), plan)) in passes.iter().zip(filter).enumerate() {
                     images.begin_pass(&self.device, self.command_buffer, pass);
@@ -3343,7 +4500,11 @@ impl UnlitRenderer {
                     } else {
                         vk::SamplerMipmapMode::NEAREST
                     })
-                    .mip_lod_bias((f32::from(filter.bias) / 256.0).clamp(-most_bias, most_bias))
+                    .mip_lod_bias(
+                        (f32::from(filter.bias) / 256.0
+                            + if allow_aniso { self.mip_lod_bias } else { 0.0 })
+                        .clamp(-most_bias, most_bias),
+                    )
                     .min_lod(f32::from(filter.levels[0]))
                     .max_lod(f32::from(filter.levels[1]))
                     .border_color(match filter.border {
@@ -3521,7 +4682,11 @@ impl UnlitRenderer {
                 None => (self.render_pass, self.samples),
             },
             TargetPass::Translucent => match &self.translucent_pass {
-                Some(tp) => (tp.render_pass, vk::SampleCountFlags::TYPE_1),
+                Some(tp) => (tp.render_pass, tp.samples),
+                None => (self.render_pass, self.samples),
+            },
+            TargetPass::Surface => match &self.surface_pass {
+                Some(surface) => (surface.render_pass, vk::SampleCountFlags::TYPE_1),
                 None => (self.render_pass, self.samples),
             },
             TargetPass::Scene => (self.render_pass, self.samples),
@@ -3640,7 +4805,7 @@ impl UnlitRenderer {
             .fold(vk::ColorComponentFlags::empty(), |all, (part, _)| {
                 all | part
             });
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        let color_attachment = vk::PipelineColorBlendAttachmentState::default()
             .blend_enable(key.blend.enabled)
             .color_blend_op(map_blend_op(key.blend.color_op))
             .src_color_blend_factor(map_blend_factor(key.blend.src_color))
@@ -3648,9 +4813,26 @@ impl UnlitRenderer {
             .alpha_blend_op(map_blend_op(key.blend.alpha_op))
             .src_alpha_blend_factor(map_blend_factor(key.blend.src_alpha))
             .dst_alpha_blend_factor(map_blend_factor(key.blend.dst_alpha))
-            .color_write_mask(color_write)];
-        let color_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+            .color_write_mask(color_write);
+        // Keep overlays from replacing the surface normal associated with depth.
+        // Devices without independent blend require identical attachment states.
+        let normal_attachment = if self.independent_blend {
+            let writes = if key.depth_write {
+                vk::ColorComponentFlags::RGBA
+            } else {
+                vk::ColorComponentFlags::empty()
+            };
+            vk::PipelineColorBlendAttachmentState::default().color_write_mask(writes)
+        } else {
+            color_attachment
+        };
+        let attachments = [color_attachment, normal_attachment];
+        let count = match key.pass {
+            TargetPass::Scene | TargetPass::Surface => 2,
+            TargetPass::Translucent | TargetPass::Filter => 1,
+        };
+        let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
+            .attachments(&attachments[..count]);
         let dynamic_states = [
             vk::DynamicState::VIEWPORT,
             vk::DynamicState::SCISSOR,
@@ -3717,6 +4899,7 @@ impl UnlitRenderer {
         let color_image = targets.color_image;
         let color_memory = targets.color_memory;
         let color_view = targets.color_view;
+        let normal = targets.normal;
         let depth_image = targets.depth_image;
         let depth_memory = targets.depth_memory;
         let depth_view = targets.depth_view;
@@ -3907,6 +5090,7 @@ impl UnlitRenderer {
             color_image,
             color_memory,
             color_view,
+            normal,
             depth_image,
             depth_memory,
             depth_view,
@@ -3958,8 +5142,17 @@ impl Drop for UnlitRenderer {
             if let Some(mut shadow) = self.shadow_pass.take() {
                 shadow.destroy(&self.device);
             }
+            if let Some(mut rt) = self.rt_pass.take() {
+                rt.destroy(&self.device);
+            }
+            if let Some(mut post) = self.post_pass.take() {
+                post.destroy(&self.device);
+            }
             if let Some(mut tp) = self.translucent_pass.take() {
                 tp.destroy(&self.device);
+            }
+            if let Some(mut surface) = self.surface_pass.take() {
+                surface.destroy(&self.device);
             }
             self.device.destroy_buffer(self.quad_buffer, None);
             self.device.free_memory(self.quad_memory, None);
@@ -3997,6 +5190,7 @@ impl Drop for UnlitRenderer {
             if let Some(smooth) = self.smooth.take() {
                 smooth.destroy(&self.device);
             }
+            destroy_scene_image(&self.device, self.normal);
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -4022,6 +5216,7 @@ struct RendererResources {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
+    normal: SceneImage,
     depth_image: vk::Image,
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
@@ -4229,18 +5424,25 @@ unsafe fn upload_gpu_texture(
     })
 }
 
-/// The images of several samples a pixel that a scene is drawn to, before they are merged into its picture.
+type SceneImage = (vk::Image, vk::DeviceMemory, vk::ImageView);
+
+unsafe fn destroy_scene_image(device: &ash::Device, (image, memory, view): SceneImage) {
+    device.destroy_image_view(view, None);
+    device.destroy_image(image, None);
+    device.free_memory(memory, None);
+}
+
+/// Multisampled attachments before the scene resolve.
 struct Smooth {
-    color: (vk::Image, vk::DeviceMemory, vk::ImageView),
-    depth: (vk::Image, vk::DeviceMemory, vk::ImageView),
+    color: SceneImage,
+    depth: SceneImage,
+    normal: SceneImage,
 }
 
 impl Smooth {
     unsafe fn destroy(&self, device: &ash::Device) {
-        for (image, memory, view) in [self.color, self.depth] {
-            device.destroy_image_view(view, None);
-            device.destroy_image(image, None);
-            device.free_memory(memory, None);
+        for image in [self.color, self.depth, self.normal] {
+            destroy_scene_image(device, image);
         }
     }
 }
@@ -4252,7 +5454,7 @@ unsafe fn create_scene_framebuffer(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     samples: vk::SampleCountFlags,
-    [color_view, depth_view]: [vk::ImageView; 2],
+    [color_view, depth_view, normal_view]: [vk::ImageView; 3],
     [width, height]: [u32; 2],
 ) -> Result<(vk::Framebuffer, Option<Smooth>), RenderError> {
     let image = |format, usage, aspect| {
@@ -4266,7 +5468,7 @@ unsafe fn create_scene_framebuffer(
             1,
             1,
             format,
-            usage | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+            usage,
             aspect,
         )
     };
@@ -4275,16 +5477,28 @@ unsafe fn create_scene_framebuffer(
     } else {
         let color = image(
             COLOR_FORMAT,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
             vk::ImageAspectFlags::COLOR,
         )?;
+        // Depth is stored across opaque -> MSAA translucent pass, so do not mark transient.
         let depth = image(
             depth_format(instance, physical_device),
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
             vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
         );
         match depth {
-            Ok(depth) => Some(Smooth { color, depth }),
+            Ok(depth) => match image(
+                COLOR_FORMAT,
+                vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                vk::ImageAspectFlags::COLOR,
+            ) {
+                Ok(normal) => Some(Smooth { color, depth, normal }),
+                Err(error) => {
+                    destroy_scene_image(device, color);
+                    destroy_scene_image(device, depth);
+                    return Err(error);
+                }
+            },
             Err(error) => {
                 device.destroy_image_view(color.2, None);
                 device.destroy_image(color.0, None);
@@ -4294,8 +5508,8 @@ unsafe fn create_scene_framebuffer(
         }
     };
     let views = match &smooth {
-        Some(smooth) => vec![smooth.color.2, smooth.depth.2, color_view, depth_view],
-        None => vec![color_view, depth_view],
+        Some(smooth) => vec![smooth.color.2, smooth.depth.2, color_view, depth_view, smooth.normal.2, normal_view],
+        None => vec![color_view, depth_view, normal_view],
     };
     let info = vk::FramebufferCreateInfo::default()
         .render_pass(render_pass)
@@ -4343,9 +5557,19 @@ unsafe fn create_scene_pass(
             .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
             .initial_layout(vk::ImageLayout::UNDEFINED)
             .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+        vk::AttachmentDescription::default()
+            .format(COLOR_FORMAT)
+            .samples(samples)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
     ];
     let color_ref = [vk::AttachmentReference {
         attachment: 0,
+        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    }, vk::AttachmentReference {
+        attachment: 2,
         layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
     }];
     let depth_ref = vk::AttachmentReference {
@@ -4384,9 +5608,9 @@ unsafe fn create_scene_pass(
             .src_subpass(0)
             .dst_subpass(vk::SUBPASS_EXTERNAL)
             .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
+            .dst_stage_mask(vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::FRAGMENT_SHADER)
             .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::SHADER_READ),
     ];
     let made = device.create_render_pass(
         &vk::RenderPassCreateInfo::default()
@@ -4428,11 +5652,22 @@ unsafe fn create_smooth_pass(
             .initial_layout(vk::ImageLayout::UNDEFINED)
             .final_layout(layout)
     };
+    let drawn_depth = vk::AttachmentDescription2::default()
+        .format(depth_format)
+        .samples(samples)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
+        .stencil_store_op(vk::AttachmentStoreOp::STORE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(DEPTH);
     let attachments = [
         drawn(COLOR_FORMAT, COLOR),
-        drawn(depth_format, DEPTH),
+        drawn_depth,
         merged(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         merged(depth_format, DEPTH),
+        drawn(COLOR_FORMAT, COLOR),
+        merged(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
     ];
     let reference = |attachment, layout, aspect| {
         vk::AttachmentReference2::default()
@@ -4441,8 +5676,14 @@ unsafe fn create_smooth_pass(
             .aspect_mask(aspect)
     };
     let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
-    let color = [reference(0, COLOR, vk::ImageAspectFlags::COLOR)];
-    let color_merged = [reference(2, COLOR, vk::ImageAspectFlags::COLOR)];
+    let color = [
+        reference(0, COLOR, vk::ImageAspectFlags::COLOR),
+        reference(4, COLOR, vk::ImageAspectFlags::COLOR),
+    ];
+    let color_merged = [
+        reference(2, COLOR, vk::ImageAspectFlags::COLOR),
+        reference(5, COLOR, vk::ImageAspectFlags::COLOR),
+    ];
     let depth = reference(1, DEPTH, both);
     let depth_merged = reference(3, DEPTH, both);
     // depths between two models would be of neither, so one sample's is taken. Every device can do that.
@@ -4487,7 +5728,7 @@ unsafe fn create_smooth_pass(
             .dst_subpass(vk::SUBPASS_EXTERNAL)
             .src_stage_mask(Stage::COLOR_ATTACHMENT_OUTPUT | Stage::LATE_FRAGMENT_TESTS)
             .dst_stage_mask(
-                Stage::TRANSFER
+                Stage::TRANSFER | Stage::FRAGMENT_SHADER
                     | Stage::COLOR_ATTACHMENT_OUTPUT
                     | Stage::EARLY_FRAGMENT_TESTS
                     | Stage::LATE_FRAGMENT_TESTS,
@@ -4496,7 +5737,7 @@ unsafe fn create_smooth_pass(
                 Access::COLOR_ATTACHMENT_WRITE | Access::DEPTH_STENCIL_ATTACHMENT_WRITE,
             )
             .dst_access_mask(
-                Access::TRANSFER_READ
+                Access::TRANSFER_READ | Access::SHADER_READ
                     | Access::COLOR_ATTACHMENT_READ
                     | Access::COLOR_ATTACHMENT_WRITE
                     | Access::DEPTH_STENCIL_ATTACHMENT_READ
@@ -4514,6 +5755,7 @@ struct RenderTargets {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
+    normal: SceneImage,
     depth_image: vk::Image,
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
@@ -4540,6 +5782,7 @@ impl RenderTargets {
         if let Some(smooth) = &self.smooth {
             smooth.destroy(device);
         }
+        destroy_scene_image(device, self.normal);
         device.destroy_image_view(self.depth_view, None);
         device.destroy_image(self.depth_image, None);
         device.free_memory(self.depth_memory, None);
@@ -4619,7 +5862,11 @@ unsafe fn create_render_targets(
         1,
         1,
         depth_format(instance, physical_device),
-        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        // the copies are for a surface pass with one sample
+        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_SRC
+            | vk::ImageUsageFlags::TRANSFER_DST,
         vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
     ) {
         Ok(triple) => triple,
@@ -4630,17 +5877,30 @@ unsafe fn create_render_targets(
             return Err(err);
         }
     };
+    let normal = match create_image_and_view(
+        instance, physical_device, device, width, height, 1, 1, COLOR_FORMAT,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    ) {
+        Ok(image) => image,
+        Err(err) => {
+            destroy_scene_image(device, (depth_image, depth_memory, depth_view));
+            destroy_scene_image(device, (color_image, color_memory, color_view));
+            return Err(err);
+        }
+    };
     let (framebuffer, smooth) = match create_scene_framebuffer(
         instance,
         physical_device,
         device,
         render_pass,
         samples,
-        [color_view, depth_view],
+        [color_view, depth_view, normal.2],
         [width, height],
     ) {
         Ok(made) => made,
         Err(err) => {
+            destroy_scene_image(device, normal);
             device.destroy_image_view(depth_view, None);
             device.destroy_image(depth_image, None);
             device.free_memory(depth_memory, None);
@@ -4663,6 +5923,7 @@ unsafe fn create_render_targets(
             if let Some(smooth) = &smooth {
                 smooth.destroy(device);
             }
+            destroy_scene_image(device, normal);
             device.destroy_image_view(depth_view, None);
             device.destroy_image(depth_image, None);
             device.free_memory(depth_memory, None);
@@ -4676,6 +5937,7 @@ unsafe fn create_render_targets(
         color_image,
         color_memory,
         color_view,
+        normal,
         depth_image,
         depth_memory,
         depth_view,
@@ -4892,12 +6154,15 @@ fn create_host_buffer(
         } else {
             find(coherent)?
         };
-        let memory = device.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(req.size)
-                .memory_type_index(mem_type),
-            None,
-        )?;
+        let mut alloc_flags = vk::MemoryAllocateFlagsInfo::default()
+            .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
+        let mut alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(req.size)
+            .memory_type_index(mem_type);
+        if usage.contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS) {
+            alloc_info = alloc_info.push_next(&mut alloc_flags);
+        }
+        let memory = device.allocate_memory(&alloc_info, None)?;
         device.bind_buffer_memory(buffer, memory, 0)?;
         let ptr = device.map_memory(memory, 0, size, vk::MemoryMapFlags::empty())? as *mut u8;
         std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
@@ -6673,6 +7938,8 @@ mod tests {
                 device: owner.device.clone(),
                 queue: owner.queue,
                 queue_family: family,
+                ray_tracing: owner.ray_tracing,
+                independent_blend: owner.independent_blend,
             };
             unsafe { UnlitRenderer::on_device(host, keep.clone(), 8, 8) }.unwrap()
         };
@@ -9027,5 +10294,28 @@ mod tests {
             ..quad
         };
         assert_eq!(inset_overlay_uvs(&tiled, SCREEN, [1600, 960], [64, 64]), tiled.uvs);
+    }
+
+    #[test]
+    fn select_world_sun_picks_dominant_stage_sun_over_bright_rim_outliers() {
+        // Mirrors Chapter 1 Land Battle: 44 stage sun draws (~(-0.74, 0.40, -0.54), warm diffuse)
+        // vs 24 character draws and 12 bright-white near-horizontal outlier draws.
+        let mut lights = Vec::new();
+        for _ in 0..24 {
+            lights.push(([-0.71, 0.46, -0.53], 0.30));
+        }
+        for _ in 0..20 {
+            lights.push(([-0.77, 0.32, -0.55], 0.38));
+        }
+        for _ in 0..24 {
+            lights.push(([-0.71, 0.71, 0.0], 0.35));
+        }
+        for _ in 0..12 {
+            lights.push(([0.12, 0.11, -0.99], 1.0));
+        }
+        let sun = select_world_sun(lights);
+        assert!(sun[0] < -0.65, "expected sun X near -0.74, got {sun:?}");
+        assert!(sun[1] > 0.35 && sun[1] < 0.45, "expected sun Y near 0.40, got {sun:?}");
+        assert!(sun[2] < -0.45, "expected sun Z near -0.54, got {sun:?}");
     }
 }

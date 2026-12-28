@@ -18,6 +18,7 @@ void main() {
 
 const AO_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_depth;
+layout(set = 0, binding = 2) uniform texture2D u_normal;
 layout(set = 0, binding = 1) uniform sampler u_nearest;
 
 layout(push_constant) uniform AoPush {
@@ -62,7 +63,10 @@ void main() {
 
     vec3 dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
     vec3 dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
-    vec3 n = cross(dx, dy);
+    // Mixed coverage at a silhouette can resolve normals from another surface.
+    vec4 encoded = texture(sampler2D(u_normal, u_nearest), v_uv);
+    vec3 smooth_n = encoded.xyz * 2.0 - 1.0;
+    vec3 n = (encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5) ? smooth_n : cross(dx, dy);
     float n_len = length(n);
     if (n_len < 1e-6) {
         out_ao = 1.0;
@@ -77,10 +81,25 @@ void main() {
     float bias = pc.params.y;
     float intensity = pc.params.z;
 
-    // Project a small world-space radius to screen-space UV radius.
+    // Fade AO out smoothly at far distances so skyboxes and distant backdrops
+    // never get darkened by depth-buffer quantization or facet seams.
     float view_z = max(abs(p.z), 0.1);
+    const float FAR_FADE_START = 120.0;
+    const float FAR_FADE_END = 350.0;
+    float dist_fade = smoothstep(FAR_FADE_END, FAR_FADE_START, view_z);
+    if (dist_fade <= 0.001) {
+        out_ao = 1.0;
+        return;
+    }
+
+    // Project a small world-space radius to screen-space UV radius.
     float proj_scale = max(length(dx), length(dy));
-    float px_radius = clamp(radius / max(proj_scale, 1e-4), 3.0, pc.params.w);
+    float raw_px = radius / max(proj_scale, 1e-4);
+    if (raw_px < 1.0) {
+        out_ao = 1.0;
+        return;
+    }
+    float px_radius = clamp(raw_px, 1.0, pc.params.w);
     // Keep screen-space radius bounded relative to distance so far geometry doesn't over-darken.
     px_radius = min(px_radius, pc.params.w * clamp(40.0 / view_z, 0.15, 1.0));
     vec2 uv_radius = px_radius * inv_size;
@@ -108,6 +127,10 @@ void main() {
                 continue;
             }
             vec3 sp = view_pos(sample_uv, sd);
+            if (abs(sp.z) >= FAR_FADE_END) {
+                valid += 1.0;
+                continue;
+            }
             vec3 diff = sp - p;
             float dist = length(diff);
             if (dist < 1e-4) {
@@ -123,7 +146,7 @@ void main() {
     }
 
     float avg = (valid > 0.0) ? (occ / valid) : 0.0;
-    float ao = clamp(1.0 - avg * intensity, 0.0, 1.0);
+    float ao = clamp(1.0 - avg * intensity * dist_fade, 0.0, 1.0);
     out_ao = pow(ao, 1.25);
 }
 "#;
@@ -340,6 +363,11 @@ impl AoPass {
         let linear_sampler = make_sampler(vk::Filter::LINEAR)?;
 
         let ao_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
@@ -630,6 +658,7 @@ impl AoPass {
         device: &ash::Device,
         color_view: vk::ImageView,
         depth_image: vk::Image,
+        normal_view: vk::ImageView,
         depth_format: vk::Format,
         size: [u32; 2],
     ) -> Result<(), RenderError> {
@@ -674,7 +703,15 @@ impl AoPass {
             image_view: vk::ImageView::null(),
             image_layout: vk::ImageLayout::UNDEFINED,
         }];
+        let normal_info = [vk::DescriptorImageInfo::default()
+            .image_view(normal_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_set(self.ao_set)
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&normal_info),
             vk::WriteDescriptorSet::default()
                 .dst_set(self.ao_set)
                 .dst_binding(0)
@@ -1089,7 +1126,7 @@ mod tests {
             part: MeshPart(0),
         };
         // Two perpendicular white walls forming a 90-degree vertical corner facing the camera.
-        let mesh = MeshGeometry::new(MeshGeometryDesc {
+        let mut corner = MeshGeometryDesc {
             key: mesh_key,
             version: ResourceVersion(0),
             coordinate_space: CoordinateSpace::World,
@@ -1111,8 +1148,8 @@ mod tests {
             colors: None,
             skin_weights: None,
             indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
-        })
-        .unwrap();
+        };
+        let mesh = MeshGeometry::new(corner.clone()).unwrap();
         store.upsert_mesh(generation, mesh, fence);
 
         let mut mat = MaterialResource::new(
@@ -1206,5 +1243,156 @@ mod tests {
             ao_luma < flat_luma,
             "expected crevice to darken: without={flat_luma}, with_ao={ao_luma}"
         );
+
+        // Same depth and material, but normals turn continuously across the
+        // crease. Changing just this stream must affect AO after both resolves.
+        let mut render = |samples, normals| {
+            renderer.set_anti_aliasing(samples).unwrap();
+            corner.normals = normals;
+            let mesh = MeshGeometry::new(corner.clone()).unwrap();
+            store.upsert_mesh(generation, mesh, renderer.last_fence());
+            renderer.render_eye_with_mode(
+                &mut store, &snapshot, Eye::Left, sky, ProjectionMode::VulkanStandard, None,
+            ).unwrap()
+        };
+        for samples in [1, 4, 1] {
+            let fallback = render(samples, None);
+            let zero = render(samples, Some(vec![[0.0; 3]; 8]));
+            assert_eq!(fallback.rgba8, zero.rgba8);
+            let smooth = render(samples, Some(vec![
+                [0.7, 0.0, 0.7], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.7, 0.0, 0.7],
+                [0.0, 0.0, 1.0], [-0.7, 0.0, 0.7], [-0.7, 0.0, 0.7], [0.0, 0.0, 1.0],
+            ]));
+            assert_eq!(smooth.pixel(32, 1), without.pixel(32, 1));
+            assert!((26..38).any(|x| smooth.pixel(x, 32) != fallback.pixel(x, 32)),
+                "AO ignored the authored normals with {samples} requested samples");
+        }
+    }
+
+    #[test]
+    fn ambient_occlusion_skips_distant_skybox_geometry() {
+        let Ok(mut renderer) = UnlitRenderer::new(64, 64) else {
+            return;
+        };
+        let mut store = ResourceStore::new();
+        let generation = SceneGeneration(1);
+        let fence = GpuFenceToken(0);
+
+        let mesh_key = MeshKey {
+            asset: AssetKey(2),
+            part: MeshPart(0),
+        };
+        // Large 90-degree vertical skybox corner far from the camera (z = -500..-800),
+        // well inside the far clip plane (10000) so depth < 0.9999.
+        let mesh = MeshGeometry::new(MeshGeometryDesc {
+            key: mesh_key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![
+                [-600.0, -500.0, -500.0],
+                [0.0, -500.0, -800.0],
+                [0.0, 500.0, -800.0],
+                [-600.0, 500.0, -500.0],
+                [0.0, -500.0, -800.0],
+                [600.0, -500.0, -500.0],
+                [600.0, 500.0, -500.0],
+                [0.0, 500.0, -800.0],
+            ],
+            normals: None,
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+        })
+        .unwrap();
+        store.upsert_mesh(generation, mesh, fence);
+
+        let mut mat = MaterialResource::new(
+            MaterialKey(2),
+            ResourceVersion(0),
+            [1.0, 1.0, 1.0, 1.0],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.blend = BlendState::OPAQUE;
+        store.upsert_material(generation, mat, fence);
+
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Air,
+        };
+        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+        let near = 2.0f32;
+        let far = 10_000.0f32;
+        let camera = CameraSample {
+            shot,
+            tick: 1,
+            view: [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+            ],
+            projection: [
+                1.5, 0.0, 0.0, 0.0,
+                0.0, 1.5, 0.0, 0.0,
+                0.0, 0.0, -(far + near) / (far - near), -(2.0 * far * near) / (far - near),
+                0.0, 0.0, -1.0, 0.0,
+            ],
+        };
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        builder
+            .push_draw(
+                Eye::Left,
+                SceneInstanceDraw {
+                    key: InstanceMeshKey {
+                        instance: InstanceId(2),
+                        mesh: mesh_key,
+                    },
+                    material: Some(MaterialKey(2)),
+                    pass_kind: RenderPassKind::Opaque,
+                    pass_index: 0,
+                    transform: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                    motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                    world_bounds: None,
+                    skin_palette: None,
+                    previous_skin_palette: None,
+                    environment: None,
+                },
+                Some(&store),
+            )
+            .unwrap();
+        let snapshot = builder.build().unwrap();
+        let sky = [0.2, 0.4, 0.8, 1.0];
+
+        renderer.set_ambient_occlusion(0.0);
+        let without = renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                sky,
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+
+        renderer.set_ambient_occlusion(1.5);
+        let with_ao = renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                sky,
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(with_ao.pixel(32, 32), without.pixel(32, 32));
+        assert_eq!(with_ao.pixel(16, 32), without.pixel(16, 32));
     }
 }

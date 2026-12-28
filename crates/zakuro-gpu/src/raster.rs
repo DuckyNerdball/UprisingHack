@@ -1820,6 +1820,19 @@ impl TextureCache {
         self.font_sheets.as_deref().and_then(|sheets| sheets(address, format, width, height, data))
     }
 
+    /// Looks up an optional texture-pack reflectivity override (`0.0..=1.0`) for a guest texture.
+    pub fn pack_reflectivity(
+        &self,
+        format: TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<f32> {
+        let pack = self.pack.as_deref()?;
+        let mut rows = Vec::new();
+        pack.reflectivity(data, format, width, height, &mut rows)
+    }
+
     fn refresh_pictures(&mut self) {
         for (&key, decoded) in self.entries.iter_mut() {
             decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), &decoded.bytes, &decoded.texels, key, &mut self.rows);

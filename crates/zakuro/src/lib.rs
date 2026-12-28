@@ -3571,6 +3571,13 @@ impl App {
                 }
                 self.save_settings();
             }
+            Action::DebugNativeLodBias(bias) => {
+                self.settings.native_lod_bias = bias;
+                if let Some(native) = &mut self.native {
+                    native.set_lod_bias(bias);
+                }
+                self.save_settings();
+            }
             Action::DebugNativeAo(ao) => {
                 self.settings.native_ao = ao;
                 if let Some(native) = &mut self.native {
@@ -3589,6 +3596,34 @@ impl App {
                 self.settings.native_shadows = res;
                 if let Some(native) = &mut self.native {
                     native.set_shadows(res);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeRtReflections(strength) => {
+                self.settings.native_rt_reflections = strength;
+                if let Some(native) = &mut self.native {
+                    native.set_rt_reflections(strength);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeMotionBlur(enabled) => {
+                self.settings.native_motion_blur = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_motion_blur(enabled);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeChromaticAberration(enabled) => {
+                self.settings.native_chromatic_aberration = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_chromatic_aberration(enabled);
+                }
+                self.save_settings();
+            }
+            Action::DebugNativeFilmGrain(enabled) => {
+                self.settings.native_film_grain = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_film_grain(enabled);
                 }
                 self.save_settings();
             }
@@ -4091,7 +4126,19 @@ impl App {
             return;
         }
         let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
-        match native_preview::NativePreview::start(&mut game.system, device, self.settings.native_anisotropy, self.settings.native_antialiasing, self.settings.native_ao, self.settings.native_shadows) {
+        match native_preview::NativePreview::start(
+            &mut game.system,
+            device,
+            self.settings.native_anisotropy,
+            self.settings.native_lod_bias,
+            self.settings.native_antialiasing,
+            self.settings.native_ao,
+            self.settings.native_shadows,
+            self.settings.native_rt_reflections,
+            self.settings.native_motion_blur,
+            self.settings.native_chromatic_aberration,
+            self.settings.native_film_grain,
+        ) {
             Ok(native) => {
                 self.native = Some(native);
                 log::info!("native renderer preview on");
@@ -4547,9 +4594,15 @@ impl App {
                 warping,
                 native,
                 native_anisotropy: self.settings.native_anisotropy,
+                native_lod_bias: self.settings.native_lod_bias,
                 native_antialiasing: self.settings.native_antialiasing,
                 native_ao: self.settings.native_ao,
                 native_shadows: self.settings.native_shadows,
+                native_rt_reflections: self.settings.native_rt_reflections,
+                native_rt_supported: self.native.as_ref().is_some_and(native_preview::NativePreview::supports_ray_tracing),
+                native_motion_blur: self.settings.native_motion_blur,
+                native_chromatic_aberration: self.settings.native_chromatic_aberration,
+                native_film_grain: self.settings.native_film_grain,
                 native_state,
             })
         });

@@ -19,6 +19,9 @@ pub struct SharedDevice {
     pub(crate) statistics: bool,
     /// the blend state draws set as they go
     pub(crate) dynamic: crate::raster::hardware::Dynamic,
+    /// whether VK_KHR_acceleration_structure + VK_KHR_ray_query + buffer_device_address are enabled
+    pub(crate) ray_tracing: bool,
+    pub(crate) independent_blend: bool,
 }
 
 impl SharedDevice {
@@ -37,6 +40,8 @@ impl SharedDevice {
             family: self.family,
             device: self.device.clone(),
             queue: self.queue,
+            ray_tracing: self.ray_tracing,
+            independent_blend: self.independent_blend,
         }
     }
 }
@@ -49,6 +54,8 @@ pub struct RawDevice {
     pub family: u32,
     pub device: ash::Device,
     pub queue: vk::Queue,
+    pub ray_tracing: bool,
+    pub independent_blend: bool,
 }
 
 impl std::fmt::Debug for SharedDevice {

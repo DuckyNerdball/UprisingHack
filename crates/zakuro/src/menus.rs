@@ -44,9 +44,15 @@ pub struct DebugView {
     /// is the native renderer's preview on, and what each screen shows or why it can't run
     pub native: bool,
     pub native_anisotropy: u8,
+    pub native_lod_bias: f32,
     pub native_antialiasing: u32,
     pub native_ao: f32,
     pub native_shadows: u32,
+    pub native_rt_reflections: f32,
+    pub native_rt_supported: bool,
+    pub native_motion_blur: bool,
+    pub native_chromatic_aberration: bool,
+    pub native_film_grain: bool,
     pub native_state: Vec<String>,
 }
 
@@ -236,12 +242,22 @@ pub enum Action {
     DebugNative(bool),
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
     DebugNativeAnisotropy(u8),
+    /// extra mipmap LOD bias for 3D textures (-3.0..=2.0, negative = sharper)
+    DebugNativeLodBias(f32),
     /// screen-space ambient occlusion strength for the native renderer (0.0..=2.0)
     DebugNativeAo(f32),
     /// samples of each pixel the native renderer smooths outlines with
     DebugNativeAntialiasing(u32),
-    /// directional shadow map resolution for the native renderer (0 = Off, 1024, 2048, 4096, 8192)
+    /// directional shadow map resolution for the native renderer (0 = Off, 1 = Ray traced, 1024, 2048, 4096, 8192)
     DebugNativeShadows(u32),
+    /// hardware ray-traced reflection strength (0.0..=1.0)
+    DebugNativeRtReflections(f32),
+    /// camera-velocity motion blur toggle for the native renderer
+    DebugNativeMotionBlur(bool),
+    /// radial chromatic aberration toggle for the native renderer
+    DebugNativeChromaticAberration(bool),
+    /// animated film grain toggle for the native renderer
+    DebugNativeFilmGrain(bool),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -1156,6 +1172,14 @@ impl Menus {
                         });
                 });
                 let mut ao = view.native_ao;
+                let mut lod = view.native_lod_bias;
+                let lod_slider = egui::Slider::new(&mut lod, -3.0..=2.0)
+                    .step_by(0.25)
+                    .custom_formatter(|v, _| if v.abs() < 0.01 { "Native".into() } else { format!("{v:+.2}") })
+                    .text("LOD bias");
+                if ui.add(lod_slider).on_hover_text("Texture mipmap LOD bias. Negative values keep distant textures sharper.").changed() {
+                    actions.push(Action::DebugNativeLodBias(lod));
+                }
                 let slider = egui::Slider::new(&mut ao, 0.0..=2.0)
                     .step_by(0.05)
                     .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{v:.2}") })
@@ -1166,6 +1190,7 @@ impl Menus {
                 let mut shadows = view.native_shadows;
                 let shadow_label = |res: u32| match res {
                     0 => "Off",
+                    1 => "Ray traced",
                     1024 => "1024",
                     2048 => "2048",
                     4096 => "4096",
@@ -1181,8 +1206,35 @@ impl Menus {
                                     actions.push(Action::DebugNativeShadows(res));
                                 }
                             }
+                            if view.native_rt_supported {
+                                if ui.selectable_value(&mut shadows, 1u32, shadow_label(1)).changed() {
+                                    actions.push(Action::DebugNativeShadows(1));
+                                }
+                            }
                         });
                 });
+                if view.native_rt_supported {
+                    let mut refl = view.native_rt_reflections;
+                    let refl_slider = egui::Slider::new(&mut refl, 0.0..=1.0)
+                        .step_by(0.05)
+                        .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{v:.2}") })
+                        .text("RT Reflections");
+                    if ui.add(refl_slider).on_hover_text("Hardware ray-traced reflections on reflective materials and texture-pack roughness maps.").changed() {
+                        actions.push(Action::DebugNativeRtReflections(refl));
+                    }
+                }
+                let mut motion_blur = view.native_motion_blur;
+                if ui.checkbox(&mut motion_blur, "Motion blur").on_hover_text("Camera-velocity screen-space motion blur on the 3D scene.").changed() {
+                    actions.push(Action::DebugNativeMotionBlur(motion_blur));
+                }
+                let mut chromatic_aberration = view.native_chromatic_aberration;
+                if ui.checkbox(&mut chromatic_aberration, "Chromatic aberration").on_hover_text("Subtle radial RGB lens fringe toward the screen edges.").changed() {
+                    actions.push(Action::DebugNativeChromaticAberration(chromatic_aberration));
+                }
+                let mut film_grain = view.native_film_grain;
+                if ui.checkbox(&mut film_grain, "Film grain").on_hover_text("Subtle animated photographic film grain over the 3D scene.").changed() {
+                    actions.push(Action::DebugNativeFilmGrain(film_grain));
+                }
             }
             for line in view.native_state.iter().filter(|_| view.native) {
                 ui.label(RichText::new(line).weak().small());

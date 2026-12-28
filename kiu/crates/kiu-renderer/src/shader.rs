@@ -6,7 +6,7 @@ use kiu_engine::geometry::{CompareOp, MaterialResource, MeshGeometry};
 use kiu_engine::lighting::{DrawEnvironment, Input, MOST_SOURCES, TABLES};
 use kiu_engine::material::{Operation, Source};
 use naga::back::spv;
-use naga::front::glsl;
+use naga::front::{glsl, wgsl};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 /// Interleaved byte stride of [`pack_skinned_vertices_le`].
@@ -235,7 +235,8 @@ layout(location = 6) in vec3 v_view;
 layout(location = 7) in vec3 v_reflection;
 layout(location = 8) in vec3 v_projected;
 layout(location = 0) out vec4 out_color;
-layout(location = 1) out uint out_samples; // becomes the sample mask
+layout(location = 1) out vec4 out_normal;
+layout(location = 2) out uint out_samples; // becomes the sample mask
 
 vec2 pick_uv(uint channel) {
     if (channel == 1u) return v_uv1;
@@ -551,7 +552,16 @@ void main() {
         result.rgb = mix(m.fog_color.rgb, result.rgb, share);
         result = whole_bytes(result);
     }
+    if (m.fog_color.w >= 0.0) {
+        result.a = m.fog_color.w;
+    }
     out_color = result;
+    // Store the interpolated, skinned view normal. Zero alpha marks missing
+    // normals and uncovered samples, without changing the material alpha.
+    out_normal = vec4(0.0);
+    if (dot(v_normal, v_normal) > 1e-8) {
+        out_normal = vec4(normalize(v_normal) * 0.5 + 0.5, 1.0);
+    }
 }
 "#
 );
@@ -612,6 +622,40 @@ pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<V
         let pipeline = spv::PipelineOptions {
             shader_stage: stage,
             entry_point: "main".into(),
+        };
+        spv::write_vec(&module, &info, &options, Some(&pipeline)).map_err(|error| error.to_string())
+    };
+    std::panic::catch_unwind(run).unwrap_or_else(|_| Err("naga panicked".to_owned()))
+}
+
+/// Compiles WGSL source using `VK_KHR_ray_query` into validated SPIR-V 1.4 words.
+pub fn compile_wgsl_ray_query_to_spirv(
+    source: &str,
+    stage: naga::ShaderStage,
+    entry_point: &str,
+) -> Result<Vec<u32>, String> {
+    let entry_point = entry_point.to_owned();
+    let run = move || -> Result<Vec<u32>, String> {
+        let mut opts = wgsl::Options::new();
+        opts.capabilities = Capabilities::RAY_QUERY | Capabilities::IMMEDIATES;
+        let module = wgsl::Frontend::new_with_options(opts)
+            .parse(source)
+            .map_err(|error| error.emit_to_string_with_path(source, "rt shader"))?;
+        let info = Validator::new(
+            ValidationFlags::all(),
+            Capabilities::RAY_QUERY | Capabilities::IMMEDIATES,
+        )
+        .validate(&module)
+        .map_err(|error| error.emit_to_string_with_path(source, "rt shader"))?;
+        let options = spv::Options {
+            lang_version: (1, 4),
+            flags: spv::WriterFlags::empty(),
+            force_loop_bounding: false,
+            ..spv::Options::default()
+        };
+        let pipeline = spv::PipelineOptions {
+            shader_stage: stage,
+            entry_point,
         };
         spv::write_vec(&module, &info, &options, Some(&pipeline)).map_err(|error| error.to_string())
     };
@@ -894,6 +938,8 @@ pub struct DrawContext<'a> {
     pub distance_tables: [u32; MOST_SOURCES],
     /// the same for the fog's
     pub fog_table: u32,
+    /// when `Some(r)`, packs per-surface RT reflectivity (0..1) into `out_color.a`
+    pub rt_reflectivity: Option<f32>,
 }
 
 /// The matrix that undoes a view, which only turns and moves.
@@ -930,6 +976,7 @@ pub fn pack_gpu_material_le(
         for i in 0..4 {
             write_f32(&mut out, i * 4, 1.0);
         }
+        write_f32(&mut out, 924, draw.rt_reflectivity.unwrap_or(-1.0));
         write_u32(&mut out, 132, 8); // alpha_test disabled
         return out;
     };
@@ -1136,6 +1183,7 @@ pub fn pack_gpu_material_le(
     }
     let cube = m.texture_units[0].is_some_and(|binding| binding.cube);
     write_u32(&mut out, 508, u32::from(cube));
+    write_f32(&mut out, 924, draw.rt_reflectivity.unwrap_or(-1.0));
 
     out
 }

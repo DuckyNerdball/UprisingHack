@@ -6579,9 +6579,34 @@ pub(crate) fn render_device(
     let available = unsafe { instance.enumerate_device_extension_properties(physical) }.unwrap_or_default();
     let push_descriptors = std::env::var_os("ZAKURO_DESCRIPTOR_SETS").is_none()
         && available.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::push_descriptor::NAME));
+    let has_ext = |name: &std::ffi::CStr| available.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
+    let mut rt_v12 = vk::PhysicalDeviceVulkan12Features::default();
+    let mut rt_as = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
+    let mut rt_rq = vk::PhysicalDeviceRayQueryFeaturesKHR::default();
+    let rt_exts = std::env::var_os("ZAKURO_NO_RT").is_none()
+        && has_ext(ash::khr::deferred_host_operations::NAME)
+        && has_ext(ash::khr::acceleration_structure::NAME)
+        && has_ext(ash::khr::ray_query::NAME);
+    if rt_exts {
+        let mut queried = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut rt_v12)
+            .push_next(&mut rt_as)
+            .push_next(&mut rt_rq);
+        // SAFETY: physical belongs to this instance.
+        unsafe { instance.get_physical_device_features2(physical, &mut queried) };
+    }
+    let ray_tracing = rt_exts
+        && rt_v12.buffer_device_address == vk::TRUE
+        && rt_as.acceleration_structure == vk::TRUE
+        && rt_rq.ray_query == vk::TRUE;
     let mut extensions = Vec::new();
     if push_descriptors {
         extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
+    }
+    if ray_tracing {
+        extensions.push(ash::khr::deferred_host_operations::NAME.as_ptr());
+        extensions.push(ash::khr::acceleration_structure::NAME.as_ptr());
+        extensions.push(ash::khr::ray_query::NAME.as_ptr());
     }
     extensions.extend_from_slice(extra);
     extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
@@ -6610,17 +6635,24 @@ pub(crate) fn render_device(
         .geometry_shader(dynamic.geometry)
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics)
+        .independent_blend(supported.independent_blend == vk::TRUE)
         .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true)
         .pipeline_creation_cache_control(true);
+    let mut features12 = vk::PhysicalDeviceVulkan12Features::default().buffer_device_address(true);
+    let mut accel_features = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default().acceleration_structure(true);
+    let mut ray_query_features = vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(true);
     let mut info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queues)
         .enabled_extension_names(&extensions)
         .enabled_features(&features)
         .push_next(&mut features13);
+    if ray_tracing {
+        info = info.push_next(&mut features12).push_next(&mut accel_features).push_next(&mut ray_query_features);
+    }
     if dynamic.blend {
         info = info.push_next(&mut blend_state);
     }
@@ -6632,7 +6664,7 @@ pub(crate) fn render_device(
     // safe bc it's a queue the device was made w/
     let queue = unsafe { device.get_device_queue(family, 0) };
     let (_entry, instance) = (entry.clone(), instance.clone());
-    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic })
+    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic, ray_tracing, independent_blend: features.independent_blend == vk::TRUE })
 }
 
 /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two

@@ -111,6 +111,8 @@ pub struct Live {
     seen: HashMap<Named, Option<u64>>,
     /// their bytes, to know them again in later lists
     texels: Kept<Named, Texels>,
+    /// optional texture-pack reflectivity overrides (`TextureKey.0` -> `0.0..=1.0`)
+    pub pack_reflectivity: HashMap<u64, f32>,
     stage: StageObserver,
     /// observed Air <-> Land transitions and loading-screen cuts
     pub transitions: u32,
@@ -132,6 +134,7 @@ impl Live {
             done_below: None,
             seen: HashMap::new(),
             texels: Kept::default(),
+            pack_reflectivity: HashMap::new(),
             stage: StageObserver::default(),
             transitions: 0,
             cuts: 0,
@@ -147,6 +150,7 @@ impl Live {
             done_below: None,
             seen: HashMap::new(),
             texels: Kept::default(),
+            pack_reflectivity: HashMap::new(),
             stage: StageObserver::default(),
             ..self
         }
@@ -267,6 +271,11 @@ impl Live {
             .then(|| system.gpu.font_sheet(texture.address, format, texture.width, texture.height, texels.bytes()))
             .flatten();
         let key = font_sheet.as_ref().map_or(texels.key, |material| texels.key ^ material.hash());
+        if font_sheet.is_none() && texels.faces == 1 {
+            if let Some(refl) = system.gpu.pack_reflectivity(format, texture.width, texture.height, texels.bytes()) {
+                self.pack_reflectivity.insert(key, refl);
+            }
+        }
         self.seen.insert(named, Some(key));
         let _within = enter(Part::Adapter);
         let key_obj = TextureKey(key);

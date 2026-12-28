@@ -868,15 +868,30 @@ pub struct Settings {
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
     #[serde(default = "default_native_anisotropy")]
     pub native_anisotropy: u8,
+    /// extra mipmap LOD bias for 3D textures in the native renderer (-3.0..=2.0, negative = sharper)
+    #[serde(default)]
+    pub native_lod_bias: f32,
     /// samples of each pixel the native renderer smooths outlines with (1 = off, 2, 4, 8)
     #[serde(default = "default_native_antialiasing")]
     pub native_antialiasing: u32,
     /// screen-space ambient occlusion strength for the native renderer (0.0 = off, up to 2.0)
     #[serde(default = "default_native_ao")]
     pub native_ao: f32,
-    /// directional shadow map resolution for the native renderer (0 = off, 1024, 2048, 4096, 8192)
+    /// directional shadow map resolution for the native renderer (0 = off, 1 = ray-traced, 1024, 2048, 4096, 8192)
     #[serde(default = "default_native_shadows")]
     pub native_shadows: u32,
+    /// hardware ray-traced reflection strength for the native renderer (0.0 = off, up to 1.0)
+    #[serde(default)]
+    pub native_rt_reflections: f32,
+    /// camera-velocity screen-space motion blur in the native renderer
+    #[serde(default)]
+    pub native_motion_blur: bool,
+    /// radial chromatic aberration in the native renderer
+    #[serde(default)]
+    pub native_chromatic_aberration: bool,
+    /// animated film grain in the native renderer
+    #[serde(default)]
+    pub native_film_grain: bool,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
     pub show_log: bool,
@@ -945,9 +960,14 @@ impl Default for Settings {
             developer_tools: false,
             native_preview: false,
             native_anisotropy: default_native_anisotropy(),
+            native_lod_bias: 0.0,
             native_antialiasing: default_native_antialiasing(),
             native_ao: default_native_ao(),
             native_shadows: default_native_shadows(),
+            native_rt_reflections: 0.0,
+            native_motion_blur: false,
+            native_chromatic_aberration: false,
+            native_film_grain: false,
             show_log: true,
             background: None,
             background_opacity: 0.35,

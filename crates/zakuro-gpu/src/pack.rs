@@ -26,6 +26,8 @@ pub enum Hashing {
 pub struct Pack {
     hashing: Hashing,
     materials: HashMap<u64, Arc<Material>>,
+    /// optional per-texture reflectivity overrides (`0.0..=1.0`) from `pack.json` or `.rough`/`.refl` PNGs
+    reflectivity: HashMap<u64, f32>,
     /// the packs under it, the next one first, looked in for what it has no picture of
     under: Vec<Pack>,
 }
@@ -80,9 +82,19 @@ impl Pack {
         }
         let (files, config) = files_and_config(dir);
         let mut materials: HashMap<u64, Arc<Material>> = HashMap::new();
+        let mut reflectivity: HashMap<u64, f32> = config.reflectivity.clone();
         let (mut duplicates, mut other_formats) = (0, 0);
         for path in files {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+            if let Some((is_roughness, hashes)) = config.material_map_hashes(name) {
+                if let Ok(mean) = png_mean_luma(&path) {
+                    let refl = if is_roughness { 1.0 - mean } else { mean };
+                    for hash in hashes {
+                        reflectivity.entry(hash).or_insert(refl);
+                    }
+                }
+                continue;
+            }
             let Some(hashes) = config.hashes(name, &mut other_formats) else { continue };
             for hash in hashes {
                 // the first file in the order Windows lists them wins, like in Citra, and packs do hold the same picture twice
@@ -104,7 +116,7 @@ impl Pack {
         if other_formats > 0 {
             log::warn!("{other_formats} pictures of the texture pack in {} are DDS or KTX, which Zakuro does not read, only PNG", dir.display());
         }
-        if materials.is_empty() {
+        if materials.is_empty() && reflectivity.is_empty() {
             return None;
         }
         let hashing = match config.hashing {
@@ -112,12 +124,29 @@ impl Pack {
             Hashing::Rows => "as Citra uploaded them",
         };
         log::info!(
-            "texture pack in {}, {} pictures, textures hashed {hashing}{}",
+            "texture pack in {}, {} pictures, {} reflectivity maps, textures hashed {hashing}{}",
             dir.display(),
             materials.len(),
+            reflectivity.len(),
             if duplicates > 0 { format!(", {duplicates} files left out for another of the same hash") } else { String::new() }
         );
-        Some(Pack { hashing: config.hashing, materials, under: Vec::new() })
+        Some(Pack { hashing: config.hashing, materials, reflectivity, under: Vec::new() })
+    }
+
+    /// optional reflectivity override (`0.0..=1.0`) from `pack.json` or `.rough`/`.refl` sidecars
+    pub fn reflectivity(&self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>) -> Option<f32> {
+        std::iter::once(self).chain(&self.under).find_map(|pack| {
+            if pack.reflectivity.is_empty() {
+                return None;
+            }
+            let other = match pack.hashing {
+                Hashing::Bytes => Hashing::Rows,
+                Hashing::Rows => Hashing::Bytes,
+            };
+            [pack.hashing, other]
+                .into_iter()
+                .find_map(|hashing| pack.reflectivity.get(&hash(hashing, data, format, width, height, rows)?).copied())
+        })
     }
 
     /// the picture replacing a texture of these bytes, format and size,
@@ -329,12 +358,14 @@ struct Config {
     upright: bool,
     /// file names pack.json gives hashes to, besides the hash in a name
     mapped: HashMap<String, Vec<u64>>,
+    /// per-texture reflectivity overrides (`0.0..=1.0`) from `pack.json` `"reflectivity"` / `"roughness"`
+    reflectivity: HashMap<u64, f32>,
 }
 
 impl Config {
     fn read(path: &Path) -> Config {
         // w/o a pack.json the hashes are Citra's from b4 pack.json
-        let legacy = Config { hashing: Hashing::Rows, upright: true, mapped: HashMap::new() };
+        let legacy = Config { hashing: Hashing::Rows, upright: true, mapped: HashMap::new(), reflectivity: HashMap::new() };
         let text = match std::fs::read(path) {
             Ok(bytes) if !bytes.is_empty() => String::from_utf8_lossy(&bytes).into_owned(),
             _ => return legacy,
@@ -372,7 +403,44 @@ impl Config {
                 }
             }
         }
-        Ok(Config { hashing, upright: option("flip_png_files", true), mapped })
+        let mut reflectivity: HashMap<u64, f32> = HashMap::new();
+        if let Some(map) = json["roughness"].as_object() {
+            for (key, value) in map {
+                if let (Some(hash), Some(v)) = (leading_hex(key.trim_start()), value.as_f64()) {
+                    reflectivity.insert(hash, (1.0 - v as f32).clamp(0.0, 1.0));
+                }
+            }
+        }
+        if let Some(map) = json["reflectivity"].as_object() {
+            for (key, value) in map {
+                if let (Some(hash), Some(v)) = (leading_hex(key.trim_start()), value.as_f64()) {
+                    reflectivity.insert(hash, (v as f32).clamp(0.0, 1.0));
+                }
+            }
+        }
+        Ok(Config { hashing, upright: option("flip_png_files", true), mapped, reflectivity })
+    }
+
+    /// detects `.rough.png`, `.roughness.png`, `.refl.png`, `.reflectivity.png` sidecar maps.
+    /// returns `Some((is_roughness, hashes))`.
+    fn material_map_hashes(&self, name: &str) -> Option<(bool, Vec<u64>)> {
+        let parts: Vec<&str> = name.split('.').collect();
+        if parts.len() != 3 || !parts[2].eq_ignore_ascii_case("png") {
+            return None;
+        }
+        let kind = parts[1].to_ascii_lowercase();
+        let is_roughness = match kind.as_str() {
+            "rough" | "roughness" => true,
+            "refl" | "reflectivity" | "metallic" => false,
+            _ => return None,
+        };
+        let mut hashes = self.mapped.get(name).cloned().unwrap_or_default();
+        if let Some(hash) = name_hash(parts[0]) {
+            if !hashes.contains(&hash) {
+                hashes.push(hash);
+            }
+        }
+        (!hashes.is_empty()).then_some((is_roughness, hashes))
     }
 
     /// the hashes a file of the pack replaces textures of, none when it isn't a color picture Zakuro reads, counting DDS and KTX ones
@@ -420,6 +488,20 @@ fn name_hash(name: &str) -> Option<u64> {
     let hash = u64::from_str_radix(&rest[..end], 16).ok()?;
     decimal(rest[end..].strip_prefix('_')?)?;
     Some(hash)
+}
+
+/// Average luminance (`0.0..=1.0`) of a sidecar roughness/reflectivity PNG.
+fn png_mean_luma(path: &Path) -> Result<f32, String> {
+    let pic = read_png(path, false, 256)?;
+    if pic.texels.len() < 4 {
+        return Ok(0.0);
+    }
+    let mut sum = 0.0f64;
+    let pixels = pic.texels.len() / 4;
+    for px in pic.texels.chunks_exact(4) {
+        sum += (0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])) / 255.0;
+    }
+    Ok((sum / pixels as f64) as f32)
 }
 
 /// the hexadecimal number text starts with
@@ -1003,7 +1085,7 @@ mod tests {
         let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::Unloaded), made: false, generate: None });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
-                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]), under: Vec::new() };
+                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]), reflectivity: HashMap::new(), under: Vec::new() };
                 assert_eq!(pack.find(&data, format, 8, 8, &mut rows).map(|found| found.hash), Some(named));
             }
         }
@@ -1019,8 +1101,8 @@ mod tests {
         let hash_of = |data: &[u8], rows: &mut Vec<u8>| hash(Hashing::Bytes, data, format, 8, 8, rows).unwrap();
         let (both_hash, lower_hash) = (hash_of(&both, &mut rows), hash_of(&lower_only, &mut rows));
         let material = |hash, path: &str| Arc::new(Material { hash, path: PathBuf::from(path), flipped: false, state: Mutex::new(State::Unloaded), made: false, generate: None });
-        let lower = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "lower")), (lower_hash, material(lower_hash, "lower"))]), under: Vec::new() };
-        let top = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "top"))]), under: vec![lower] };
+        let lower = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "lower")), (lower_hash, material(lower_hash, "lower"))]), reflectivity: HashMap::new(), under: Vec::new() };
+        let top = Pack { hashing: Hashing::Bytes, materials: HashMap::from([(both_hash, material(both_hash, "top"))]), reflectivity: HashMap::new(), under: vec![lower] };
         assert_eq!(top.find(&both, format, 8, 8, &mut rows).unwrap().path, PathBuf::from("top"));
         assert_eq!(top.find(&lower_only, format, 8, 8, &mut rows).unwrap().path, PathBuf::from("lower"));
     }

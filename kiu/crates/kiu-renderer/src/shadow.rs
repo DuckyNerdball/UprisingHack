@@ -48,6 +48,7 @@ void main() {
 
 const SHADOW_APPLY_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_depth;
+layout(set = 0, binding = 3) uniform texture2D u_normal;
 layout(set = 0, binding = 1) uniform texture2D u_shadow;
 layout(set = 0, binding = 2) uniform sampler u_nearest;
 
@@ -90,7 +91,10 @@ void main() {
 
     vec3 dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
     vec3 dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
-    vec3 n = cross(dx, dy);
+    // Mixed coverage at a silhouette can resolve normals from another surface.
+    vec4 encoded = texture(sampler2D(u_normal, u_nearest), v_uv);
+    vec3 smooth_n = encoded.xyz * 2.0 - 1.0;
+    vec3 n = (encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5) ? smooth_n : cross(dx, dy);
     float n_len = length(n);
     if (n_len > 1e-6) {
         n /= n_len;
@@ -123,7 +127,7 @@ void main() {
         return;
     }
     float texel = pc.params.x;
-    float bias = pc.params.y * (1.0 + 1.5 * (1.0 - clamp(ndotl, 0.0, 1.0)));
+    float bias = pc.params.y * (1.0 + (1.0 - clamp(ndotl, 0.0, 1.0)));
 
     float occluded = 0.0;
     for (int y = -1; y <= 1; ++y) {
@@ -330,6 +334,11 @@ impl ShadowPass {
 
         let apply_bindings = [
             vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .descriptor_count(1)
@@ -357,7 +366,7 @@ impl ShadowPass {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: 2,
+                descriptor_count: 3,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
@@ -658,6 +667,7 @@ impl ShadowPass {
         bone_bytes: usize,
         color_view: vk::ImageView,
         depth_image: vk::Image,
+        normal_view: vk::ImageView,
         depth_format: vk::Format,
         size: [u32; 2],
     ) -> Result<(), RenderError> {
@@ -722,7 +732,15 @@ impl ShadowPass {
                     image_view: vk::ImageView::null(),
                     image_layout: vk::ImageLayout::UNDEFINED,
                 }];
+                let normal_info = [vk::DescriptorImageInfo::default()
+                    .image_view(normal_view)
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
                 let writes = [
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(self.apply_set)
+                        .dst_binding(3)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&normal_info),
                     vk::WriteDescriptorSet::default()
                         .dst_set(self.apply_set)
                         .dst_binding(0)
@@ -936,12 +954,12 @@ impl ShadowPass {
             &[self.apply_set],
             &[],
         );
-        let normal_offset = 0.85 * (2048.0 / map.resolution as f32).sqrt().clamp(0.5, 1.5);
+        let normal_offset = (360.0 / map.resolution as f32 * 1.25).clamp(0.08, 0.45);
         let push = ShadowApplyPush {
             inv_proj,
             light_vp: *light_vp,
             light_dir: [light_dir_view[0], light_dir_view[1], light_dir_view[2], 0.48],
-            params: [1.0 / map.resolution as f32, 0.0020, normal_offset, 0.0],
+            params: [1.0 / map.resolution as f32, 0.00045, normal_offset, 0.0],
         };
         let bytes = std::slice::from_raw_parts(
             (&push as *const ShadowApplyPush) as *const u8,

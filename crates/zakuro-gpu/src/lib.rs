@@ -783,6 +783,17 @@ impl Gpu {
         self.resources.textures.font_sheet(address, format, width, height, data)
     }
 
+    /// Looks up an optional texture-pack reflectivity override (`0.0..=1.0`) for a guest texture.
+    pub fn pack_reflectivity(
+        &self,
+        format: texture::TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<f32> {
+        self.resources.textures.pack_reflectivity(format, width, height, data)
+    }
+
     /// is the 3D drawn on the host's GPU (enable_hardware_renderer worked) instead of in software
     pub fn draws_on_gpu(&self) -> bool {
         #[cfg(feature = "vulkan")]
