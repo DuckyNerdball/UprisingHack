@@ -933,6 +933,10 @@ pub struct Flat {
 }
 
 impl Texels {
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
     /// Whether memory still has what was read for this texture.
     pub fn is_same(&self, system: &System, texture: &Texture) -> bool {
         let addresses = texture.faces.as_ref().map_or(std::slice::from_ref(&texture.address), |faces| faces.as_slice());

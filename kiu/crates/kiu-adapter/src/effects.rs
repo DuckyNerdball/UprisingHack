@@ -161,7 +161,7 @@ impl OverlayEvent {
         self.clip.is_none() && self.quads.iter().flatten().any(hides)
     }
 
-    pub(crate) fn batch(self, screen: [f32; 2]) -> Result<OverlayBatch, Failure> {
+    pub(crate) fn batch(self, screen: [f32; 2], levels: usize) -> Result<OverlayBatch, Failure> {
         let missing = || self.error.unwrap_or("an empty overlay".into());
         let quads = self.quads.ok_or_else(missing)?;
         let quads = quads.into_iter().map(|quad| ScreenQuad {
@@ -175,9 +175,17 @@ impl OverlayEvent {
         }
         let mut made = material.filter().map_err(|e| format!("{e:?}"))?;
         if self.letters {
-            // smaller sizes would only blur them
+            // Smaller sizes below the native sheet blur letters; a higher-resolution
+            // outline sheet keeps its levels down to the native size with a sharp bias,
+            // matching zakuro-gpu's Filtering::picture.
             for unit in made.texture_units.iter_mut().flatten() {
-                (unit.filter.linear_mipmaps, unit.filter.levels) = (false, [0, 0]);
+                if levels > 1 {
+                    unit.filter.linear_mipmaps = unit.filter.linear_minify;
+                    unit.filter.levels = [0, (levels - 1) as u8];
+                    unit.filter.bias = -128;
+                } else {
+                    (unit.filter.linear_mipmaps, unit.filter.levels) = (false, [0, 0]);
+                }
             }
         }
         Ok(OverlayBatch {
@@ -355,12 +363,16 @@ impl Effects {
 
     /// The HUD, its text and fades.
     pub fn overlay(&mut self, event: OverlayEvent) -> Result<(), Failure> {
+        self.overlay_with_levels(event, 1)
+    }
+
+    pub(crate) fn overlay_with_levels(&mut self, event: OverlayEvent, levels: usize) -> Result<(), Failure> {
         let target = event.target.0 as u32;
         let Some((view, _)) = self.pictures.get(&target) else {
             return Ok(());
         };
         let drawn = event.frame;
-        let mut batch = event.batch(if self.below { BOTTOM } else { SCREEN })?;
+        let mut batch = event.batch(if self.below { BOTTOM } else { SCREEN }, levels)?;
         batch.after = self.mesh_draws.get(view).copied();
         let (frame, batches) = self.overlays.entry(*view).or_default();
         if *frame != drawn {
@@ -591,5 +603,46 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn letter_overlay_uses_sharp_mips_for_high_res_font_sheets() {
+        let mut regs = BTreeMap::new();
+        // Unit 0 enabled (bit 0), linear mag (bit 1) + linear min (bit 2), 256x256 A4
+        regs.insert(0x080, 1);
+        regs.insert(0x082, (256 << 16) | 256);
+        regs.insert(0x083, (1 << 1) | (1 << 2));
+        regs.insert(0x08E, 11); // A4
+        let make = |levels| {
+            OverlayEvent {
+                target: Hex(0x1800_0000),
+                frame: 1,
+                texture: Some(Hex(0x1234)),
+                clip: None,
+                letters: true,
+                quads: Some(vec![ScreenQuadEvent {
+                    corners: [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]],
+                    uvs: [[0.0, 0.0], [0.1, 0.0], [0.0, 0.1], [0.1, 0.1]],
+                    colors: [[1.0; 4]; 4],
+                }]),
+                error: None,
+                state: Registers(regs.clone()),
+            }
+            .batch(SCREEN, levels)
+            .unwrap()
+        };
+        let native = make(1);
+        let nf = native.material.texture_units[0].unwrap().filter;
+        assert_eq!((nf.linear_mipmaps, nf.levels), (false, [0, 0]));
+
+        let outline = make(3);
+        let of = outline.material.texture_units[0].unwrap().filter;
+        assert_eq!((of.linear_mipmaps, of.levels, of.bias), (true, [0, 2], -128));
     }
 }

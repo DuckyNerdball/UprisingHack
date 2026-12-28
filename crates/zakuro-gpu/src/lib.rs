@@ -771,6 +771,18 @@ impl Gpu {
         self.resources.textures.set_font_sheets(sheets);
     }
 
+    /// Looks up a high-resolution outline glyph sheet for a guest font texture, if active.
+    pub fn font_sheet(
+        &self,
+        address: u32,
+        format: texture::TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<std::sync::Arc<pack::Material>> {
+        self.resources.textures.font_sheet(address, format, width, height, data)
+    }
+
     /// is the 3D drawn on the host's GPU (enable_hardware_renderer worked) instead of in software
     pub fn draws_on_gpu(&self) -> bool {
         #[cfg(feature = "vulkan")]

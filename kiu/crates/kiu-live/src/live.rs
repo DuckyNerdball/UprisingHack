@@ -258,15 +258,32 @@ impl Live {
         let within = enter(Part::Textures);
         let texels = self.texels.get(&named, |texels| texels.is_same(system, texture), || Texels::read(system, texture));
         drop(within);
-        let key = texels.as_ref().map(|texels| texels.key);
-        self.seen.insert(named, key);
-        if let Some(texels) = texels {
-            let _within = enter(Part::Adapter);
-            let key = TextureKey(texels.key);
+        let Some(texels) = texels else {
+            self.seen.insert(named, None);
+            return None;
+        };
+        let format = zakuro_gpu::texture::TextureFormat::from_raw(u32::from(texture.format));
+        let font_sheet = (texels.faces == 1 && texture.levels() == 1)
+            .then(|| system.gpu.font_sheet(texture.address, format, texture.width, texture.height, texels.bytes()))
+            .flatten();
+        let key = font_sheet.as_ref().map_or(texels.key, |material| texels.key ^ material.hash());
+        self.seen.insert(named, Some(key));
+        let _within = enter(Part::Adapter);
+        let key_obj = TextureKey(key);
+        self.feed.image(texture, key_obj, || {
+            if let Some(material) = &font_sheet {
+                if let Some(picture) = material.picture(4096) {
+                    let times = (picture.width / texture.width.max(1)).min(picture.height / texture.height.max(1));
+                    let levels = (times.max(1).ilog2() as usize + 1).min(picture.levels.len());
+                    let rgba = flip_picture_levels(&picture, levels);
+                    material.release();
+                    return environment::texture(key_obj, [picture.width, picture.height], [1, levels], &rgba);
+                }
+            }
             let counts = [texels.faces, texture.levels() as usize];
-            self.feed.image(texture, key, || environment::texture(key, [texture.width, texture.height], counts, &texels.pixels(texture)));
-        }
-        key
+            environment::texture(key_obj, [texture.width, texture.height], counts, &texels.pixels(texture))
+        });
+        Some(key)
     }
 
     pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), recovered: Rc<Recovered>, environment: EnvironmentEvent, (camera, clip): (Camera, Option<[f32; 4]>), registers: &[u32]) {
@@ -434,9 +451,46 @@ fn hex(value: u32) -> Hex {
     Hex(u64::from(value))
 }
 
+/// Converts the first `levels` of a top-down `zakuro_gpu::pack::Picture` into
+/// bottom-up RGBA8 bytes, matching `Texels::pixels`.
+fn flip_picture_levels(picture: &zakuro_gpu::pack::Picture, levels: usize) -> Vec<u8> {
+    let total: usize = picture.levels[..levels]
+        .iter()
+        .map(|level| level.width as usize * level.height as usize * 4)
+        .sum();
+    let mut out = Vec::with_capacity(total);
+    for level in &picture.levels[..levels] {
+        let row_bytes = level.width as usize * 4;
+        let bytes = row_bytes * level.height as usize;
+        let slice = &picture.texels[level.offset..level.offset + bytes];
+        for row in slice.chunks_exact(row_bytes).rev() {
+            out.extend_from_slice(row);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flip_picture_levels_reverses_rows_per_level() {
+        // 4x2 top-down image: top row is [1,2,3,4], bottom row is [5,6,7,8]
+        let top_down = vec![
+            1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255,
+            5, 0, 0, 255, 6, 0, 0, 255, 7, 0, 0, 255, 8, 0, 0, 255,
+        ];
+        let material = zakuro_gpu::pack::Material::generated(1, 4, 2, move || top_down.clone());
+        let picture = material.picture(4096).expect("generated picture");
+        assert_eq!(picture.levels.len(), 3);
+        let flipped = flip_picture_levels(&picture, 2);
+        // Level 0 (4x2): bottom row first, then top row
+        assert_eq!(&flipped[0..16], &[5, 0, 0, 255, 6, 0, 0, 255, 7, 0, 0, 255, 8, 0, 0, 255]);
+        assert_eq!(&flipped[16..32], &[1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255]);
+        // Level 1 (2x1): single row of 2 pixels = 8 bytes
+        assert_eq!(flipped.len(), 32 + 8);
+    }
 
     #[test]
     fn stage_observer_detects_loading_cut_and_air_to_land_transition() {

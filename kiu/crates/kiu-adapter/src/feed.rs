@@ -379,8 +379,15 @@ impl Feed {
         self.note(result);
     }
 
+    fn texture_levels(&self, texture: Option<Hex>) -> usize {
+        texture
+            .and_then(|key| self.store.texture(TextureKey(key.0)))
+            .map_or(1, |tex| tex.mip_levels().len())
+    }
+
     pub fn overlay(&mut self, event: OverlayEvent) {
-        let result = self.now.effects.overlay(event);
+        let levels = self.texture_levels(event.texture);
+        let result = self.now.effects.overlay_with_levels(event, levels);
         self.note(result);
     }
 
@@ -402,11 +409,12 @@ impl Feed {
                 made,
             });
         }
+        let levels = self.texture_levels(event.texture);
         let Some(Top { made, .. }) = &mut self.top else {
             return;
         };
         if let Ok(batches) = made {
-            match event.batch(SCREEN) {
+            match event.batch(SCREEN, levels) {
                 Ok(batch) => batches.push(batch),
                 Err(failure) => *made = Err(failure.to_string()),
             }
@@ -430,7 +438,8 @@ impl Feed {
             if feed.tick().is_some() {
                 return feed.overlay(event);
             }
-            match event.batch(BOTTOM) {
+            let levels = feed.texture_levels(event.texture);
+            match event.batch(BOTTOM, levels) {
                 Err(failure) => feed.fail(failure),
                 Ok(batch) => feed.bottom.push(batch),
             }

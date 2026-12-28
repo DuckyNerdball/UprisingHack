@@ -339,8 +339,93 @@ impl<'a> FrameTables<'a> {
     }
 }
 
-type SamplerKey = ([WrapMode; 2], TextureFilter);
+type SamplerKey = ([WrapMode; 2], TextureFilter, bool);
 type DescriptorKey = [(Option<Reads>, SamplerKey); 3];
+
+/// Insets axis-aligned 2D overlay quad UVs when rendered above native resolution so bilinear
+/// magnification never samples past the quad's UV rectangle into neighboring atlas texels.
+/// Returns `quad.uvs` unchanged at 1x native resolution, for repeating quads (`span > 1`),
+/// or for non-axis-aligned UVs.
+fn inset_overlay_uvs(
+    quad: &kiu_engine::overlay::ScreenQuad,
+    screen: [f32; 2],
+    target: [u32; 2],
+    tex_size: [u32; 2],
+) -> [[f32; 2]; 4] {
+    let mut uvs = quad.uvs;
+    if target[0] as f32 <= screen[0] && target[1] as f32 <= screen[1] {
+        return uvs;
+    }
+    if tex_size[0] == 0 || tex_size[1] == 0 || screen[0] <= 0.0 || screen[1] <= 0.0 {
+        return uvs;
+    }
+    let sx = target[0] as f32 / screen[0];
+    let sy = target[1] as f32 / screen[1];
+    let c = quad.corners;
+    let len_01 = ((c[1][0] - c[0][0]) * sx).hypot((c[1][1] - c[0][1]) * sy);
+    let len_02 = ((c[2][0] - c[0][0]) * sx).hypot((c[2][1] - c[0][1]) * sy);
+
+    let upright = uvs[0][0] == uvs[2][0]
+        && uvs[1][0] == uvs[3][0]
+        && uvs[0][1] == uvs[1][1]
+        && uvs[2][1] == uvs[3][1];
+    let rotated = !upright
+        && uvs[0][0] == uvs[1][0]
+        && uvs[2][0] == uvs[3][0]
+        && uvs[0][1] == uvs[2][1]
+        && uvs[1][1] == uvs[3][1];
+    if !upright && !rotated {
+        return uvs;
+    }
+    let (px_u, px_v) = if upright {
+        (len_01, len_02)
+    } else {
+        (len_02, len_01)
+    };
+    let adjust = |axis: usize, px: f32, tex_dim: f32, uvs: &mut [[f32; 2]; 4]| {
+        if px <= 1.0 {
+            return;
+        }
+        let lo = uvs.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+        let hi = uvs.iter().map(|p| p[axis]).fold(f32::NEG_INFINITY, f32::max);
+        let span = hi - lo;
+        if span <= 0.0 || span > 1.0 {
+            return;
+        }
+        let raw = (0.5 / tex_dim - (0.5 / px) * span) / (1.0 - 1.0 / px);
+        let inset = raw.clamp(0.0, 0.5 * span);
+        if inset <= 0.0 {
+            return;
+        }
+        for p in uvs.iter_mut() {
+            if p[axis] == lo {
+                p[axis] = lo + inset;
+            } else if p[axis] == hi {
+                p[axis] = hi - inset;
+            }
+        }
+    };
+    adjust(0, px_u, tex_size[0] as f32, &mut uvs);
+    adjust(1, px_v, tex_size[1] as f32, &mut uvs);
+    uvs
+}
+
+fn overlay_quad_uvs(
+    quad: &kiu_engine::overlay::ScreenQuad,
+    batch: &OverlayBatch,
+    target: [u32; 2],
+    store: &ResourceStore,
+) -> [[f32; 2]; 4] {
+    let linear_mag = batch.material.texture_units[0]
+        .is_some_and(|b| b.filter.linear_magnify);
+    if !linear_mag {
+        return quad.uvs;
+    }
+    let Some(tex) = batch.texture.and_then(|key| store.texture(key)) else {
+        return quad.uvs;
+    };
+    inset_overlay_uvs(quad, batch.screen, target, [tex.width(), tex.height()])
+}
 
 /// How a texture that an alpha test cuts is read with several samples a pixel. Leaves have texels that
 /// do not blend, which are blocks with nothing between to smooth, so theirs do. Only scenery has smaller
@@ -2019,10 +2104,12 @@ impl UnlitRenderer {
                         continue;
                     }
                     let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+                    let target = [self.width, self.height];
                     for quad in &batch.quads {
                         let places = quad.places(batch.screen);
+                        let quad_uvs = overlay_quad_uvs(quad, batch, target, store);
                         for i in QUAD {
-                            let ([x, y], uvs) = (places[i], [quad.uvs[i]; 3]);
+                            let ([x, y], uvs) = (places[i], [quad_uvs[i]; 3]);
                             let color = quad.colors[i];
                             shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
                         }
@@ -2032,10 +2119,11 @@ impl UnlitRenderer {
                         ..shader::DrawContext::default()
                     };
                     let material = &batch.material;
-                    let unused = ([WrapMode::Repeat; 2], TextureFilter::default());
+                    let unused = ([WrapMode::Repeat; 2], TextureFilter::default(), false);
                     let packed = shader::pack_gpu_material_le(Some(material), &context);
                     material_bytes.extend_from_slice(&packed);
-                    let sampler = material.texture_units[0].map_or(unused, |b| (b.wrap, b.filter));
+                    let sampler = material.texture_units[0]
+                        .map_or(unused, |b| (b.wrap, b.filter, false));
                     planned.push(Planned {
                         pipeline: PipelineKey {
                             cull: CullMode::None,
@@ -2145,12 +2233,12 @@ impl UnlitRenderer {
                 frame_bones.push(shader::compose_view_model_f64_col_major(&view, model));
             }
 
-            let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default()));
+            let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default(), false));
             let mut desc_key: DescriptorKey = match mat {
                 Some(m) if m.tev.is_some() => std::array::from_fn(|u| match m.texture_units[u] {
                     Some(b) => {
                         let key = b.texture.filter(|k| self.uploaded_textures.contains_key(k));
-                        (key.map(Reads::Texture), (b.wrap, b.filter))
+                        (key.map(Reads::Texture), (b.wrap, b.filter, true))
                     }
                     None => unused,
                 }),
@@ -2159,7 +2247,7 @@ impl UnlitRenderer {
                         .albedo_texture
                         .filter(|k| self.uploaded_textures.contains_key(k));
                     let key = key.map(Reads::Texture);
-                    [(key, (m.wrap, TextureFilter::default())), unused, unused]
+                    [(key, (m.wrap, TextureFilter::default(), true)), unused, unused]
                 }
                 None => [unused; 3],
             };
@@ -2315,10 +2403,12 @@ impl UnlitRenderer {
                 .map(|quad| quad.map(|(place, uv)| (place, [uv; 3], [1.0; 4])));
             passes.push((pass, quads.collect(), None));
         }
+        let target = [self.width, self.height];
         for (batch, pass) in &overlays {
             let quads = batch.quads.iter().map(|quad| {
                 let places = quad.places(batch.screen);
-                std::array::from_fn(|i| (places[i], [quad.uvs[i]; 3], quad.colors[i]))
+                let quad_uvs = overlay_quad_uvs(quad, batch, target, store);
+                std::array::from_fn(|i| (places[i], [quad_uvs[i]; 3], quad.colors[i]))
             });
             passes.push((pass, quads.collect(), Some(batch)));
         }
@@ -2352,8 +2442,8 @@ impl UnlitRenderer {
                 },
                 descriptors: std::array::from_fn(|unit| {
                     let sampler = material.texture_units[unit]
-                        .map_or(([WrapMode::Repeat; 2], TextureFilter::default()), |b| {
-                            (b.wrap, b.filter)
+                        .map_or(([WrapMode::Repeat; 2], TextureFilter::default(), false), |b| {
+                            (b.wrap, b.filter, false)
                         });
                     let reads = pass.sources[unit].map(|source| match source {
                         Image::Texture(key) => Reads::Texture(key),
@@ -3222,7 +3312,7 @@ impl UnlitRenderer {
     }
 
     fn get_or_create_sampler(&mut self, key: SamplerKey) -> Result<vk::Sampler, RenderError> {
-        let (wrap, filter) = key;
+        let (wrap, filter, allow_aniso) = key;
         if let Some(&s) = self.samplers.get(&key) {
             return Ok(s);
         }
@@ -3242,7 +3332,7 @@ impl UnlitRenderer {
                 .get_physical_device_properties(self.physical_device);
             of.limits.max_sampler_lod_bias
         };
-        let anisotropy = filter.linear_minify && self.max_anisotropy > 1.0;
+        let anisotropy = allow_aniso && filter.linear_minify && self.max_anisotropy > 1.0;
         let sampler = unsafe {
             self.device.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -8890,5 +8980,52 @@ mod tests {
             assert_eq!(renderer.pipeline_count(), base_pipelines);
             assert_eq!(renderer.sampler_count(), base_samplers);
         }
+    }
+
+    #[test]
+    fn overlay_uv_inset_prevents_atlas_bleed_at_high_res() {
+        let quad = ScreenQuad {
+            corners: [[0.0, 0.0], [16.0, 0.0], [0.0, 16.0], [16.0, 16.0]],
+            uvs: [[0.25, 0.25], [0.50, 0.25], [0.25, 0.50], [0.50, 0.50]],
+            colors: [[1.0; 4]; 4],
+        };
+        // At 1x native resolution, UVs stay untouched for exact 3DS parity.
+        assert_eq!(inset_overlay_uvs(&quad, SCREEN, [400, 240], [64, 64]), quad.uvs);
+
+        // At 4x resolution (64 host px wide for a 16-texel sub-rect), the outermost pixel center
+        // (t = 0.5 / 64) lands on the exact center of the first texel (16.5 / 64).
+        let hi = inset_overlay_uvs(&quad, SCREEN, [1600, 960], [64, 64]);
+        let u_first_px = hi[0][0] + (0.5 / 64.0) * (hi[1][0] - hi[0][0]);
+        assert!((u_first_px - 16.5 / 64.0).abs() < 1e-6);
+
+        // A 1-texel-wide 9-slice bar stretched horizontally clamps to the exact texel center.
+        let slice = ScreenQuad {
+            corners: [[0.0, 0.0], [100.0, 0.0], [0.0, 16.0], [100.0, 16.0]],
+            uvs: [
+                [16.0 / 64.0, 0.25],
+                [17.0 / 64.0, 0.25],
+                [16.0 / 64.0, 0.50],
+                [17.0 / 64.0, 0.50],
+            ],
+            colors: [[1.0; 4]; 4],
+        };
+        let slice_hi = inset_overlay_uvs(&slice, SCREEN, [1600, 960], [64, 64]);
+        assert!((slice_hi[0][0] - 16.5 / 64.0).abs() < 1e-6);
+        assert!((slice_hi[1][0] - 16.5 / 64.0).abs() < 1e-6);
+
+        // Flipped quads preserve orientation while insetting both edges inward.
+        let flipped = ScreenQuad {
+            uvs: [[0.50, 0.25], [0.25, 0.25], [0.50, 0.50], [0.25, 0.50]],
+            ..quad
+        };
+        let flipped_hi = inset_overlay_uvs(&flipped, SCREEN, [1600, 960], [64, 64]);
+        assert!(flipped_hi[0][0] < 0.50 && flipped_hi[1][0] > 0.25);
+
+        // Repeating quads (span > 1.0) are not inset.
+        let tiled = ScreenQuad {
+            uvs: [[0.0, 0.0], [2.0, 0.0], [0.0, 2.0], [2.0, 2.0]],
+            ..quad
+        };
+        assert_eq!(inset_overlay_uvs(&tiled, SCREEN, [1600, 960], [64, 64]), tiled.uvs);
     }
 }

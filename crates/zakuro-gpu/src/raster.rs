@@ -1808,6 +1808,18 @@ impl TextureCache {
         self.refresh_pictures();
     }
 
+    /// Looks up a high-resolution outline glyph sheet for a guest font texture, if active.
+    pub fn font_sheet(
+        &self,
+        address: u32,
+        format: TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<Arc<crate::pack::Material>> {
+        self.font_sheets.as_deref().and_then(|sheets| sheets(address, format, width, height, data))
+    }
+
     fn refresh_pictures(&mut self) {
         for (&key, decoded) in self.entries.iter_mut() {
             decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), &decoded.bytes, &decoded.texels, key, &mut self.rows);
