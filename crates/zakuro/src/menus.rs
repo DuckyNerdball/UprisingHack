@@ -44,6 +44,7 @@ pub struct DebugView {
     /// is the native renderer's preview on, and what each screen shows or why it can't run
     pub native: bool,
     pub native_anisotropy: u8,
+    pub native_antialiasing: u32,
     pub native_ao: f32,
     pub native_shadows: u32,
     pub native_state: Vec<String>,
@@ -237,6 +238,8 @@ pub enum Action {
     DebugNativeAnisotropy(u8),
     /// screen-space ambient occlusion strength for the native renderer (0.0..=2.0)
     DebugNativeAo(f32),
+    /// samples of each pixel the native renderer smooths outlines with
+    DebugNativeAntialiasing(u32),
     /// directional shadow map resolution for the native renderer (0 = Off, 1024, 2048)
     DebugNativeShadows(u32),
     /// a Scripted Menu layer moved by the editor.
@@ -1134,6 +1137,20 @@ impl Menus {
                             for level in [1u8, 2, 4, 8, 16] {
                                 if ui.selectable_value(&mut af, level, af_label(level)).changed() {
                                     actions.push(Action::DebugNativeAnisotropy(level));
+                                }
+                            }
+                        });
+                });
+                let mut aa = view.native_antialiasing;
+                let aa_label = |samples: u32| if samples <= 1 { "Off".to_owned() } else { format!("{samples}x") };
+                ui.horizontal(|ui| {
+                    ui.label("Antialiasing").on_hover_text("Smooths the outlines of models.");
+                    egui::ComboBox::from_id_salt("debug native antialiasing")
+                        .selected_text(aa_label(aa))
+                        .show_ui(ui, |ui| {
+                            for samples in [1u32, 2, 4, 8] {
+                                if ui.selectable_value(&mut aa, samples, aa_label(samples)).changed() {
+                                    actions.push(Action::DebugNativeAntialiasing(samples));
                                 }
                             }
                         });

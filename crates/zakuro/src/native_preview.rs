@@ -82,7 +82,7 @@ pub struct NativePreview {
 impl NativePreview {
     /// has the probe follow the game from its next frame on. An error leaves
     /// the game as it was.
-    pub fn start(system: &mut System, device: Arc<SharedDevice>, anisotropy: u8, ao: f32, shadows: u32) -> Result<NativePreview, String> {
+    pub fn start(system: &mut System, device: Arc<SharedDevice>, anisotropy: u8, antialiasing: u32, ao: f32, shadows: u32) -> Result<NativePreview, String> {
         let raw = device.raw();
         let host = HostDevice {
             entry: raw.entry,
@@ -97,11 +97,13 @@ impl NativePreview {
         let mut renderer = unsafe { UnlitRenderer::on_device(host, device, 400, 240) }.map_err(|error| error.to_string())?;
         let requested_af = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::from(anisotropy));
         let active_af = renderer.set_max_anisotropy(requested_af).map_err(|error| error.to_string())?;
+        let requested_aa = std::env::var("KIU_NATIVE_AA").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(antialiasing);
+        let active_aa = renderer.set_anti_aliasing(requested_aa).map_err(|error| error.to_string())?;
         let requested_ao = std::env::var("KIU_NATIVE_AO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(ao);
         let active_ao = renderer.set_ambient_occlusion(requested_ao);
         let requested_shadows = std::env::var("KIU_NATIVE_SHADOWS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(shadows);
         let active_shadows = renderer.set_shadow_resolution(requested_shadows);
-        log::info!("native preview: {active_af:.0}x AF, AO={active_ao:.2}, shadows={active_shadows}");
+        log::info!("native preview: {active_af:.0}x AF, {active_aa}x AA, AO={active_ao:.2}, shadows={active_shadows}");
         let mut probe = Owners::default();
         live::begin(system, &mut probe)?;
         if let Some(library) = &system.recompiled {
@@ -122,6 +124,14 @@ impl NativePreview {
     pub fn set_anisotropy(&mut self, af: u8) {
         if let Err(error) = self.renderer.set_max_anisotropy(f32::from(af)) {
             log::warn!("could not update native preview anisotropy: {error}");
+        }
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn set_antialiasing(&mut self, samples: u32) {
+        if let Err(error) = self.renderer.set_anti_aliasing(samples) {
+            log::warn!("could not update native preview antialiasing: {error}");
         }
         self.top.drawn = None;
         self.bottom.drawn = None;

@@ -429,6 +429,7 @@ pub struct UnlitRenderer {
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
     framebuffer: vk::Framebuffer,
+    smooth: Option<Smooth>,
     readback_buffer: vk::Buffer,
     readback_memory: vk::DeviceMemory,
     descriptor_set_layout: vk::DescriptorSetLayout,
@@ -440,6 +441,8 @@ pub struct UnlitRenderer {
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
     max_anisotropy: f32,
+    /// samples of each pixel the scene is drawn with, which smooth the outlines of models (1 = off, as on the 3DS)
+    samples: vk::SampleCountFlags,
     /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
     ao_strength: f32,
     ao_pass: Option<ao::AoPass>,
@@ -517,7 +520,7 @@ impl UnlitRenderer {
         let app_info = vk::ApplicationInfo::default()
             .application_name(c"kiu-renderer")
             .engine_name(c"kiu-engine")
-            .api_version(vk::API_VERSION_1_1);
+            .api_version(vk::API_VERSION_1_2);
         let extensions = match &shown {
             Some((source, _)) => source.extensions()?,
             None => Vec::new(),
@@ -681,6 +684,7 @@ impl UnlitRenderer {
             depth_memory: res.depth_memory,
             depth_view: res.depth_view,
             framebuffer: res.framebuffer,
+            smooth: res.smooth,
             readback_buffer: res.readback_buffer,
             readback_memory: res.readback_memory,
             descriptor_set_layout: res.descriptor_set_layout,
@@ -691,6 +695,7 @@ impl UnlitRenderer {
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
             max_anisotropy: 1.0,
+            samples: vk::SampleCountFlags::TYPE_1,
             ao_strength: 0.0,
             ao_pass: None,
             shadow_resolution: 0,
@@ -893,6 +898,7 @@ impl UnlitRenderer {
                         self.physical_device,
                         &self.device,
                         self.render_pass,
+                        self.samples,
                         size[0],
                         size[1],
                     )?
@@ -1024,6 +1030,7 @@ impl UnlitRenderer {
         swap(&mut self.depth_memory, &mut targets.depth_memory);
         swap(&mut self.depth_view, &mut targets.depth_view);
         swap(&mut self.framebuffer, &mut targets.framebuffer);
+        swap(&mut self.smooth, &mut targets.smooth);
         swap(&mut self.readback_buffer, &mut targets.readback_buffer);
         swap(&mut self.readback_memory, &mut targets.readback_memory);
         swap(&mut self.filter_images, filter_images);
@@ -1096,6 +1103,105 @@ impl UnlitRenderer {
         Ok(self.max_anisotropy)
     }
 
+    /// Draws the scene with up to `requested` samples of each pixel (1, 2, 4 or 8), and gives how many it
+    /// became. What is flat, as the HUD, is drawn after the scene and stays as it is. Off by default, so
+    /// headless comparisons match the 3DS.
+    pub fn set_anti_aliasing(&mut self, requested: u32) -> Result<u32, RenderError> {
+        let samples = unsafe { self.most_samples(requested) };
+        if samples == self.samples {
+            return Ok(samples.as_raw());
+        }
+        self.finish()?;
+        unsafe {
+            self.device.device_wait_idle()?;
+            // all of the new is made before any of the old goes, so an error leaves the renderer as it was
+            let format = depth_format(&self.instance, self.physical_device);
+            let render_pass = create_scene_pass(&self.device, format, samples)?;
+            let framebuffer = |views, size| {
+                create_scene_framebuffer(
+                    &self.instance,
+                    self.physical_device,
+                    &self.device,
+                    render_pass,
+                    samples,
+                    views,
+                    size,
+                )
+            };
+            let own = match framebuffer(
+                [self.color_view, self.depth_view],
+                [self.width, self.height],
+            ) {
+                Ok(made) => made,
+                Err(error) => {
+                    self.device.destroy_render_pass(render_pass, None);
+                    return Err(error);
+                }
+            };
+            let beside = self.second.as_ref().map(|second| {
+                let targets = &second.targets;
+                framebuffer([targets.color_view, targets.depth_view], second.size)
+            });
+            let beside = match beside.transpose() {
+                Ok(made) => made,
+                Err(error) => {
+                    self.device.destroy_framebuffer(own.0, None);
+                    if let Some(smooth) = own.1 {
+                        smooth.destroy(&self.device);
+                    }
+                    self.device.destroy_render_pass(render_pass, None);
+                    return Err(error);
+                }
+            };
+            let mut old = vec![(
+                std::mem::replace(&mut self.framebuffer, own.0),
+                std::mem::replace(&mut self.smooth, own.1),
+            )];
+            if let (Some(second), Some(made)) = (&mut self.second, beside) {
+                old.push((
+                    std::mem::replace(&mut second.targets.framebuffer, made.0),
+                    std::mem::replace(&mut second.targets.smooth, made.1),
+                ));
+            }
+            for (framebuffer, smooth) in old {
+                self.device.destroy_framebuffer(framebuffer, None);
+                if let Some(smooth) = smooth {
+                    smooth.destroy(&self.device);
+                }
+            }
+            for pipeline in std::mem::take(&mut self.pipelines).into_values() {
+                self.device.destroy_pipeline(pipeline, None);
+            }
+            self.device.destroy_render_pass(self.render_pass, None);
+            self.render_pass = render_pass;
+        }
+        self.samples = samples;
+        Ok(samples.as_raw())
+    }
+
+    /// The most samples that are not more than asked for and that the device can draw and merge.
+    unsafe fn most_samples(&self, requested: u32) -> vk::SampleCountFlags {
+        let properties = self
+            .instance
+            .get_physical_device_properties(self.physical_device);
+        // merging the depth is Vulkan 1.2's
+        if properties.api_version < vk::API_VERSION_1_2 {
+            return vk::SampleCountFlags::TYPE_1;
+        }
+        let limits = properties.limits;
+        let can = limits.framebuffer_color_sample_counts
+            & limits.framebuffer_depth_sample_counts
+            & limits.framebuffer_stencil_sample_counts;
+        [
+            vk::SampleCountFlags::TYPE_8,
+            vk::SampleCountFlags::TYPE_4,
+            vk::SampleCountFlags::TYPE_2,
+        ]
+        .into_iter()
+        .find(|&samples| samples.as_raw() <= requested && can.contains(samples))
+        .unwrap_or(vk::SampleCountFlags::TYPE_1)
+    }
+
     /// Sets screen-space ambient occlusion strength (`0.0` = off, clamped to `0.0..=2.0`).
     /// Defaults to `0.0` so headless differential tests match 3DS PICA output.
     pub fn set_ambient_occlusion(&mut self, strength: f32) -> f32 {
@@ -1145,6 +1251,7 @@ impl UnlitRenderer {
                 self.physical_device,
                 &self.device,
                 self.render_pass,
+                self.samples,
                 width,
                 height,
             )?
@@ -1164,6 +1271,9 @@ impl UnlitRenderer {
             self.device.destroy_buffer(self.readback_buffer, None);
             self.device.free_memory(self.readback_memory, None);
             self.device.destroy_framebuffer(self.framebuffer, None);
+            if let Some(smooth) = self.smooth.take() {
+                smooth.destroy(&self.device);
+            }
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -1178,6 +1288,7 @@ impl UnlitRenderer {
         self.depth_memory = targets.depth_memory;
         self.depth_view = targets.depth_view;
         self.framebuffer = targets.framebuffer;
+        self.smooth = targets.smooth;
         self.readback_buffer = targets.readback_buffer;
         self.readback_memory = targets.readback_memory;
         self.width = width;
@@ -2997,9 +3108,9 @@ impl UnlitRenderer {
         if let Some(&pipe) = self.pipelines.get(&key) {
             return Ok(pipe);
         }
-        let render_pass = match &self.filter_images {
-            Some(images) if key.filter => images.render_pass,
-            _ => self.render_pass,
+        let (render_pass, samples) = match &self.filter_images {
+            Some(images) if key.filter => (images.render_pass, vk::SampleCountFlags::TYPE_1),
+            _ => (self.render_pass, self.samples),
         };
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -3089,8 +3200,7 @@ impl UnlitRenderer {
             })
             .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
             .line_width(1.0);
-        let multisample = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let multisample = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples);
         let (depth_test_enable, depth_compare_op) = match key.depth_test {
             Some(op) => (true, map_compare(op)),
             None => (false, vk::CompareOp::ALWAYS),
@@ -3177,83 +3287,16 @@ impl UnlitRenderer {
         )?[0];
         let fence = device.create_fence(&vk::FenceCreateInfo::default(), None)?;
 
-        let attachments = [
-            vk::AttachmentDescription::default()
-                .format(COLOR_FORMAT)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
-                .store_op(vk::AttachmentStoreOp::STORE)
-                .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-                .initial_layout(vk::ImageLayout::UNDEFINED)
-                .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
-            vk::AttachmentDescription::default()
-                .format(depth_format(instance, physical_device))
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
-                .store_op(vk::AttachmentStoreOp::STORE)
-                .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
-                .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-                .initial_layout(vk::ImageLayout::UNDEFINED)
-                .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-        ];
-        let color_ref = [vk::AttachmentReference {
-            attachment: 0,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        }];
-        let depth_ref = vk::AttachmentReference {
-            attachment: 1,
-            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-        };
-        let subpasses = [vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&color_ref)
-            .depth_stencil_attachment(&depth_ref)];
-        let deps = [
-            // whoever still reads the last picture is done before this one is drawn over it
-            vk::SubpassDependency::default()
-                .src_subpass(vk::SUBPASS_EXTERNAL)
-                .dst_subpass(0)
-                .src_stage_mask(
-                    vk::PipelineStageFlags::FRAGMENT_SHADER
-                        | vk::PipelineStageFlags::TRANSFER
-                        | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
-                )
-                .dst_stage_mask(
-                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-                )
-                .src_access_mask(
-                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                )
-                .dst_access_mask(
-                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                ),
-            vk::SubpassDependency::default()
-                .src_subpass(0)
-                .dst_subpass(vk::SUBPASS_EXTERNAL)
-                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-                .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
-                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
-        ];
-        let render_pass = device.create_render_pass(
-            &vk::RenderPassCreateInfo::default()
-                .attachments(&attachments)
-                .subpasses(&subpasses)
-                .dependencies(&deps),
-            None,
-        )?;
+        let samples = vk::SampleCountFlags::TYPE_1;
+        let depth = depth_format(instance, physical_device);
+        let render_pass = create_scene_pass(device, depth, samples)?;
 
         let targets = create_render_targets(
             instance,
             physical_device,
             device,
             render_pass,
+            vk::SampleCountFlags::TYPE_1,
             width,
             height,
         )?;
@@ -3264,6 +3307,7 @@ impl UnlitRenderer {
         let depth_memory = targets.depth_memory;
         let depth_view = targets.depth_view;
         let framebuffer = targets.framebuffer;
+        let smooth = targets.smooth;
         let readback_buffer = targets.readback_buffer;
         let readback_memory = targets.readback_memory;
 
@@ -3453,6 +3497,7 @@ impl UnlitRenderer {
             depth_memory,
             depth_view,
             framebuffer,
+            smooth,
             readback_buffer,
             readback_memory,
             descriptor_set_layout,
@@ -3532,6 +3577,9 @@ impl Drop for UnlitRenderer {
             self.device.destroy_buffer(self.readback_buffer, None);
             self.device.free_memory(self.readback_memory, None);
             self.device.destroy_framebuffer(self.framebuffer, None);
+            if let Some(smooth) = self.smooth.take() {
+                smooth.destroy(&self.device);
+            }
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -3561,6 +3609,7 @@ struct RendererResources {
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
     framebuffer: vk::Framebuffer,
+    smooth: Option<Smooth>,
     readback_buffer: vk::Buffer,
     readback_memory: vk::DeviceMemory,
     descriptor_set_layout: vk::DescriptorSetLayout,
@@ -3763,6 +3812,287 @@ unsafe fn upload_gpu_texture(
     })
 }
 
+/// The images of several samples a pixel that a scene is drawn to, before they are merged into its picture.
+struct Smooth {
+    color: (vk::Image, vk::DeviceMemory, vk::ImageView),
+    depth: (vk::Image, vk::DeviceMemory, vk::ImageView),
+}
+
+impl Smooth {
+    unsafe fn destroy(&self, device: &ash::Device) {
+        for (image, memory, view) in [self.color, self.depth] {
+            device.destroy_image_view(view, None);
+            device.destroy_image(image, None);
+            device.free_memory(memory, None);
+        }
+    }
+}
+
+/// What a scene is drawn to, for a pass of as many samples.
+unsafe fn create_scene_framebuffer(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    render_pass: vk::RenderPass,
+    samples: vk::SampleCountFlags,
+    [color_view, depth_view]: [vk::ImageView; 2],
+    [width, height]: [u32; 2],
+) -> Result<(vk::Framebuffer, Option<Smooth>), RenderError> {
+    let image = |format, usage, aspect| {
+        create_sampled_image(
+            instance,
+            physical_device,
+            device,
+            samples,
+            width,
+            height,
+            1,
+            1,
+            format,
+            usage | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+            aspect,
+        )
+    };
+    let smooth = if samples == vk::SampleCountFlags::TYPE_1 {
+        None
+    } else {
+        let color = image(
+            COLOR_FORMAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            vk::ImageAspectFlags::COLOR,
+        )?;
+        let depth = image(
+            depth_format(instance, physical_device),
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
+        );
+        match depth {
+            Ok(depth) => Some(Smooth { color, depth }),
+            Err(error) => {
+                device.destroy_image_view(color.2, None);
+                device.destroy_image(color.0, None);
+                device.free_memory(color.1, None);
+                return Err(error);
+            }
+        }
+    };
+    let views = match &smooth {
+        Some(smooth) => vec![smooth.color.2, smooth.depth.2, color_view, depth_view],
+        None => vec![color_view, depth_view],
+    };
+    let info = vk::FramebufferCreateInfo::default()
+        .render_pass(render_pass)
+        .attachments(&views)
+        .width(width)
+        .height(height)
+        .layers(1);
+    match device.create_framebuffer(&info, None) {
+        Ok(framebuffer) => Ok((framebuffer, smooth)),
+        Err(error) => {
+            if let Some(smooth) = smooth {
+                smooth.destroy(device);
+            }
+            Err(RenderError::Vulkan(error))
+        }
+    }
+}
+
+/// The pass a scene is drawn in. With several samples it ends by merging them into the picture and its
+/// depth, which are then as a pass of one leaves them.
+unsafe fn create_scene_pass(
+    device: &ash::Device,
+    depth_format: vk::Format,
+    samples: vk::SampleCountFlags,
+) -> Result<vk::RenderPass, RenderError> {
+    if samples != vk::SampleCountFlags::TYPE_1 {
+        return create_smooth_pass(device, depth_format, samples);
+    }
+    let attachments = [
+        vk::AttachmentDescription::default()
+            .format(COLOR_FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        vk::AttachmentDescription::default()
+            .format(depth_format)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+    ];
+    let color_ref = [vk::AttachmentReference {
+        attachment: 0,
+        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    }];
+    let depth_ref = vk::AttachmentReference {
+        attachment: 1,
+        layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+    let subpasses = [vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(&color_ref)
+        .depth_stencil_attachment(&depth_ref)];
+    let deps = [
+        // whoever still reads the last picture is done before this one is drawn over it
+        vk::SubpassDependency::default()
+            .src_subpass(vk::SUBPASS_EXTERNAL)
+            .dst_subpass(0)
+            .src_stage_mask(
+                vk::PipelineStageFlags::FRAGMENT_SHADER
+                    | vk::PipelineStageFlags::TRANSFER
+                    | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                    | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+            )
+            .dst_stage_mask(
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            )
+            .src_access_mask(
+                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            )
+            .dst_access_mask(
+                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
+        vk::SubpassDependency::default()
+            .src_subpass(0)
+            .dst_subpass(vk::SUBPASS_EXTERNAL)
+            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+            .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
+    ];
+    let made = device.create_render_pass(
+        &vk::RenderPassCreateInfo::default()
+            .attachments(&attachments)
+            .subpasses(&subpasses)
+            .dependencies(&deps),
+        None,
+    )?;
+    Ok(made)
+}
+
+unsafe fn create_smooth_pass(
+    device: &ash::Device,
+    depth_format: vk::Format,
+    samples: vk::SampleCountFlags,
+) -> Result<vk::RenderPass, RenderError> {
+    use vk::{AccessFlags as Access, PipelineStageFlags as Stage};
+    const COLOR: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+    const DEPTH: vk::ImageLayout = vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    let drawn = |format, layout| {
+        vk::AttachmentDescription2::default()
+            .format(format)
+            .samples(samples)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .stencil_load_op(vk::AttachmentLoadOp::CLEAR)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(layout)
+    };
+    let merged = |format, layout| {
+        vk::AttachmentDescription2::default()
+            .format(format)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(layout)
+    };
+    let attachments = [
+        drawn(COLOR_FORMAT, COLOR),
+        drawn(depth_format, DEPTH),
+        merged(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        merged(depth_format, DEPTH),
+    ];
+    let reference = |attachment, layout, aspect| {
+        vk::AttachmentReference2::default()
+            .attachment(attachment)
+            .layout(layout)
+            .aspect_mask(aspect)
+    };
+    let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
+    let color = [reference(0, COLOR, vk::ImageAspectFlags::COLOR)];
+    let color_merged = [reference(2, COLOR, vk::ImageAspectFlags::COLOR)];
+    let depth = reference(1, DEPTH, both);
+    let depth_merged = reference(3, DEPTH, both);
+    // depths between two models would be of neither, so one sample's is taken. Every device can do that.
+    let mut merge = vk::SubpassDescriptionDepthStencilResolve::default()
+        .depth_resolve_mode(vk::ResolveModeFlags::SAMPLE_ZERO)
+        .stencil_resolve_mode(vk::ResolveModeFlags::SAMPLE_ZERO)
+        .depth_stencil_resolve_attachment(&depth_merged);
+    let subpasses = [vk::SubpassDescription2::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(&color)
+        .resolve_attachments(&color_merged)
+        .depth_stencil_attachment(&depth)
+        .push_next(&mut merge)];
+    let dependencies = [
+        // whoever still reads the last picture is done before this one is drawn over it
+        vk::SubpassDependency2::default()
+            .src_subpass(vk::SUBPASS_EXTERNAL)
+            .dst_subpass(0)
+            .src_stage_mask(
+                Stage::FRAGMENT_SHADER
+                    | Stage::TRANSFER
+                    | Stage::COLOR_ATTACHMENT_OUTPUT
+                    | Stage::LATE_FRAGMENT_TESTS,
+            )
+            .dst_stage_mask(
+                Stage::COLOR_ATTACHMENT_OUTPUT
+                    | Stage::EARLY_FRAGMENT_TESTS
+                    | Stage::LATE_FRAGMENT_TESTS,
+            )
+            .src_access_mask(
+                Access::COLOR_ATTACHMENT_WRITE | Access::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            )
+            .dst_access_mask(
+                Access::COLOR_ATTACHMENT_READ
+                    | Access::COLOR_ATTACHMENT_WRITE
+                    | Access::DEPTH_STENCIL_ATTACHMENT_READ
+                    | Access::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
+        // the depth is merged where colors are written, and what reads it next waits for the depth tests
+        vk::SubpassDependency2::default()
+            .src_subpass(0)
+            .dst_subpass(vk::SUBPASS_EXTERNAL)
+            .src_stage_mask(Stage::COLOR_ATTACHMENT_OUTPUT | Stage::LATE_FRAGMENT_TESTS)
+            .dst_stage_mask(
+                Stage::TRANSFER
+                    | Stage::COLOR_ATTACHMENT_OUTPUT
+                    | Stage::EARLY_FRAGMENT_TESTS
+                    | Stage::LATE_FRAGMENT_TESTS,
+            )
+            .src_access_mask(
+                Access::COLOR_ATTACHMENT_WRITE | Access::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            )
+            .dst_access_mask(
+                Access::TRANSFER_READ
+                    | Access::COLOR_ATTACHMENT_READ
+                    | Access::COLOR_ATTACHMENT_WRITE
+                    | Access::DEPTH_STENCIL_ATTACHMENT_READ
+                    | Access::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
+    ];
+    let info = vk::RenderPassCreateInfo2::default()
+        .attachments(&attachments)
+        .subpasses(&subpasses)
+        .dependencies(&dependencies);
+    Ok(device.create_render_pass2(&info, None)?)
+}
+
 struct RenderTargets {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
@@ -3771,6 +4101,7 @@ struct RenderTargets {
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
     framebuffer: vk::Framebuffer,
+    smooth: Option<Smooth>,
     readback_buffer: vk::Buffer,
     readback_memory: vk::DeviceMemory,
 }
@@ -3789,6 +4120,9 @@ impl RenderTargets {
         device.destroy_buffer(self.readback_buffer, None);
         device.free_memory(self.readback_memory, None);
         device.destroy_framebuffer(self.framebuffer, None);
+        if let Some(smooth) = &self.smooth {
+            smooth.destroy(device);
+        }
         device.destroy_image_view(self.depth_view, None);
         device.destroy_image(self.depth_image, None);
         device.free_memory(self.depth_memory, None);
@@ -3837,6 +4171,7 @@ unsafe fn create_render_targets(
     physical_device: vk::PhysicalDevice,
     device: &ash::Device,
     render_pass: vk::RenderPass,
+    samples: vk::SampleCountFlags,
     width: u32,
     height: u32,
 ) -> Result<RenderTargets, RenderError> {
@@ -3878,17 +4213,16 @@ unsafe fn create_render_targets(
             return Err(err);
         }
     };
-    let fb_attachments = [color_view, depth_view];
-    let framebuffer = match device.create_framebuffer(
-        &vk::FramebufferCreateInfo::default()
-            .render_pass(render_pass)
-            .attachments(&fb_attachments)
-            .width(width)
-            .height(height)
-            .layers(1),
-        None,
+    let (framebuffer, smooth) = match create_scene_framebuffer(
+        instance,
+        physical_device,
+        device,
+        render_pass,
+        samples,
+        [color_view, depth_view],
+        [width, height],
     ) {
-        Ok(fb) => fb,
+        Ok(made) => made,
         Err(err) => {
             device.destroy_image_view(depth_view, None);
             device.destroy_image(depth_image, None);
@@ -3896,7 +4230,7 @@ unsafe fn create_render_targets(
             device.destroy_image_view(color_view, None);
             device.destroy_image(color_image, None);
             device.free_memory(color_memory, None);
-            return Err(RenderError::Vulkan(err));
+            return Err(err);
         }
     };
     let (readback_buffer, readback_memory) = match create_host_buffer(
@@ -3909,6 +4243,9 @@ unsafe fn create_render_targets(
         Ok(pair) => pair,
         Err(err) => {
             device.destroy_framebuffer(framebuffer, None);
+            if let Some(smooth) = &smooth {
+                smooth.destroy(device);
+            }
             device.destroy_image_view(depth_view, None);
             device.destroy_image(depth_image, None);
             device.free_memory(depth_memory, None);
@@ -3926,6 +4263,7 @@ unsafe fn create_render_targets(
         depth_memory,
         depth_view,
         framebuffer,
+        smooth,
         readback_buffer,
         readback_memory,
     })
@@ -4025,6 +4363,37 @@ unsafe fn create_image_and_view(
     usage: vk::ImageUsageFlags,
     aspect: vk::ImageAspectFlags,
 ) -> Result<(vk::Image, vk::DeviceMemory, vk::ImageView), RenderError> {
+    let samples = vk::SampleCountFlags::TYPE_1;
+    create_sampled_image(
+        instance,
+        physical_device,
+        device,
+        samples,
+        width,
+        height,
+        layers,
+        levels,
+        format,
+        usage,
+        aspect,
+    )
+}
+
+/// The same with several samples of each pixel.
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_sampled_image(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    samples: vk::SampleCountFlags,
+    width: u32,
+    height: u32,
+    layers: u32,
+    levels: u32,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+    aspect: vk::ImageAspectFlags,
+) -> Result<(vk::Image, vk::DeviceMemory, vk::ImageView), RenderError> {
     let info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
         .format(format)
@@ -4040,7 +4409,7 @@ unsafe fn create_image_and_view(
         } else {
             vk::ImageCreateFlags::empty()
         })
-        .samples(vk::SampleCountFlags::TYPE_1)
+        .samples(samples)
         .tiling(vk::ImageTiling::OPTIMAL)
         .usage(usage)
         .initial_layout(vk::ImageLayout::UNDEFINED);
@@ -6638,6 +7007,82 @@ mod tests {
         );
         canvas.renderer.resize(8, 8).unwrap();
         assert_eq!(canvas.filter(&[], passes()).rgba8, initial.rgba8);
+    }
+
+    #[test]
+    fn anti_aliasing_blends_only_the_edges_and_can_be_turned_off() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let paint = canvas.paint;
+        // its right and lower edges go through the middle of pixels
+        let draw = |canvas: &mut Canvas| {
+            canvas.draw(|builder, _| {
+                let quad = vec![square([-0.4, -0.4], 0.52, RED)];
+                let effect = Effect::Ground(quad);
+                builder
+                    .push_effect(Eye::Left, paint, None, effect)
+                    .unwrap();
+            })
+        };
+        let blended = |frame: &RenderedFrame| {
+            let pixels = frame.rgba8.chunks_exact(4);
+            pixels.filter(|p| !matches!(p[0], 0 | 255)).count()
+        };
+        let plain = draw(&mut canvas);
+        assert_eq!(blended(&plain), 0);
+
+        let samples = canvas.renderer.set_anti_aliasing(4).unwrap();
+        if samples == 1 {
+            return;
+        }
+        let smooth = draw(&mut canvas);
+        assert!(blended(&smooth) > 0);
+        assert_eq!(smooth.pixel(2, 2), plain.pixel(2, 2));
+        assert_eq!(smooth.pixel(7, 7), plain.pixel(7, 7));
+
+        // the passes after the scene, which read the merged picture and its depth
+        canvas.renderer.set_ambient_occlusion(1.0);
+        canvas.renderer.set_shadow_resolution(1024);
+        let passes = vec![pass(Image::Picture, Image::Picture, |_| {})];
+        assert_eq!(canvas.filter(&[], passes).filter_passes, 1);
+        canvas.renderer.set_ambient_occlusion(0.0);
+        canvas.renderer.set_shadow_resolution(0);
+
+        canvas.renderer.resize(16, 16).unwrap();
+        assert!(blended(&draw(&mut canvas)) > 0);
+        canvas.renderer.resize(8, 8).unwrap();
+        assert_eq!(draw(&mut canvas).rgba8, smooth.rgba8);
+        assert_eq!(canvas.renderer.set_anti_aliasing(0).unwrap(), 1);
+        assert_eq!(draw(&mut canvas).rgba8, plain.rgba8);
+
+        // the other screen's picture keeps its image as the samples change under it
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let camera = CameraSample {
+            shot,
+            tick: 0,
+            view: identity_3x4(0.0, 0.0, 0.0),
+            projection: IDENTITY,
+        };
+        let mut empty = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        empty.set_eye_camera(Eye::Left, camera).unwrap();
+        let empty = empty.build().unwrap();
+        let mut beside = |renderer: &mut UnlitRenderer| {
+            let (mode, black) = (ProjectionMode::VulkanStandard, [0.0; 4]);
+            let (store, eye) = (&mut canvas.store, Eye::Left);
+            let picture = Sampled::Beside;
+            renderer
+                .draw_for_shaders(store, &empty, eye, black, mode, picture, [8, 6])
+                .unwrap()
+        };
+        let before = beside(&mut canvas.renderer);
+        for wanted in [4, 2, 1] {
+            canvas.renderer.set_anti_aliasing(wanted).unwrap();
+            assert_eq!(beside(&mut canvas.renderer), before);
+        }
     }
 
     #[test]

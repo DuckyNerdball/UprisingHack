@@ -3578,6 +3578,13 @@ impl App {
                 }
                 self.save_settings();
             }
+            Action::DebugNativeAntialiasing(samples) => {
+                self.settings.native_antialiasing = samples;
+                if let Some(native) = &mut self.native {
+                    native.set_antialiasing(samples);
+                }
+                self.save_settings();
+            }
             Action::DebugNativeShadows(res) => {
                 self.settings.native_shadows = res;
                 if let Some(native) = &mut self.native {
@@ -4084,7 +4091,7 @@ impl App {
             return;
         }
         let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
-        match native_preview::NativePreview::start(&mut game.system, device, self.settings.native_anisotropy, self.settings.native_ao, self.settings.native_shadows) {
+        match native_preview::NativePreview::start(&mut game.system, device, self.settings.native_anisotropy, self.settings.native_antialiasing, self.settings.native_ao, self.settings.native_shadows) {
             Ok(native) => {
                 self.native = Some(native);
                 log::info!("native renderer preview on");
@@ -4540,6 +4547,7 @@ impl App {
                 warping,
                 native,
                 native_anisotropy: self.settings.native_anisotropy,
+                native_antialiasing: self.settings.native_antialiasing,
                 native_ao: self.settings.native_ao,
                 native_shadows: self.settings.native_shadows,
                 native_state,

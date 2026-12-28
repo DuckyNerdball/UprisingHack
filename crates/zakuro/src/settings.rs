@@ -868,6 +868,9 @@ pub struct Settings {
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
     #[serde(default = "default_native_anisotropy")]
     pub native_anisotropy: u8,
+    /// samples of each pixel the native renderer smooths outlines with (1 = off, 2, 4, 8)
+    #[serde(default = "default_native_antialiasing")]
+    pub native_antialiasing: u32,
     /// screen-space ambient occlusion strength for the native renderer (0.0 = off, up to 2.0)
     #[serde(default = "default_native_ao")]
     pub native_ao: f32,
@@ -942,6 +945,7 @@ impl Default for Settings {
             developer_tools: false,
             native_preview: false,
             native_anisotropy: default_native_anisotropy(),
+            native_antialiasing: default_native_antialiasing(),
             native_ao: default_native_ao(),
             native_shadows: default_native_shadows(),
             show_log: true,
@@ -1466,6 +1470,10 @@ fn yes() -> bool {
 
 fn default_native_anisotropy() -> u8 {
     16
+}
+
+fn default_native_antialiasing() -> u32 {
+    4
 }
 
 fn default_native_ao() -> f32 {
