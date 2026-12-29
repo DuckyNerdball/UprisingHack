@@ -1180,6 +1180,8 @@ pub struct TextureResource {
     cube_faces: Vec<Vec<Vec<u8>>>,
     fingerprint: Option<ResourceFingerprint>,
     debug_name: Option<String>,
+    /// It replaces one of the game's that has a single size, and its smaller sizes are not the game's.
+    stands_in: bool,
 }
 
 impl TextureResource {
@@ -1256,6 +1258,7 @@ impl TextureResource {
             height,
             format,
             mip_levels,
+            stands_in: false,
             cube_faces: Vec::new(),
             fingerprint: None,
             debug_name: None,
@@ -1367,6 +1370,18 @@ impl TextureResource {
     /// The levels of the five images after `mip_levels`' in a cube map, or nothing.
     pub fn cube_faces(&self) -> &[Vec<Vec<u8>>] {
         &self.cube_faces
+    }
+
+    /// Marks a picture of a player's pack or a finer sheet of the font, which stands in for a texture of the game's with
+    /// a single size.
+    pub fn standing_in(mut self) -> Self {
+        self.stands_in = true;
+        self
+    }
+
+    /// How many sizes it has that the game knows nothing of, or else none.
+    pub fn finer_levels(&self) -> usize {
+        if self.stands_in { self.mip_levels.len() } else { 0 }
     }
 
     pub fn mip_levels(&self) -> &[Vec<u8>] {

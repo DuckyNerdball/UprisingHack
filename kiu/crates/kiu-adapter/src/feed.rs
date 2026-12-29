@@ -422,6 +422,27 @@ impl Feed {
         Some(key.0)
     }
 
+    /// Has a picture with several sizes that stands in for the game's, made unless it is here already. False if it
+    /// cannot be made yet.
+    pub fn stand_in(&mut self, key: TextureKey, make: impl FnOnce() -> Option<([u32; 2], usize, Vec<u8>)>) -> bool {
+        if self.keep(key) {
+            return true;
+        }
+        let made = make().and_then(|(size, levels, rgba)| texture(key, size, [1, levels], &rgba).ok());
+        let Some(made) = made else { return false };
+        self.store.upsert_texture(self.tracker.scene_generation(), made.standing_in(), GpuFenceToken(0));
+        self.keep(key)
+    }
+
+    /// Has an image stay for as long as others in the feed. False if it is gone.
+    pub fn keep(&mut self, key: TextureKey) -> bool {
+        let is_there = self.store.texture(key).is_some();
+        if is_there {
+            self.used.insert(Used::Texture(key), self.count);
+        }
+        is_there
+    }
+
     fn texture_levels(&self, texture: Option<Hex>) -> usize {
         texture
             .and_then(|key| self.store.texture(TextureKey(key.0)))

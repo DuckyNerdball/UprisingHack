@@ -1755,6 +1755,8 @@ pub struct TextureCache {
     /// the Dynamic Input Textures, tried b4 the pack
     dynamic: Option<Arc<crate::dynamic::DynamicTextures>>,
     font_sheets: Option<Box<FontSheets>>,
+    /// counts the changes of the three above
+    replacements: u64,
     rows: Vec<u8>,
 }
 
@@ -1786,6 +1788,7 @@ impl TextureCache {
     /// replaces textures w/ the pack's pictures from now on, or w/ none
     pub fn set_pack(&mut self, pack: Option<Arc<crate::pack::Pack>>) {
         self.pack = pack;
+        self.replacements += 1;
         self.entries.clear();
         self.texels = 0;
     }
@@ -1808,8 +1811,10 @@ impl TextureCache {
         self.refresh_pictures();
     }
 
-    /// Looks up a high-resolution outline glyph sheet for a guest font texture, if active.
-    pub fn font_sheet(
+    /// The picture that replaces a texture of one size with these bytes, for a renderer other than this crate's:
+    /// a Dynamic Input Texture, then a texture pack's, then the shared font's outlines, as for its own draws.
+    /// Finding it hashes the bytes, so what comes out is worth keeping until `replacements` changes.
+    pub fn replacement(
         &self,
         address: u32,
         format: TextureFormat,
@@ -1817,7 +1822,23 @@ impl TextureCache {
         height: u32,
         data: &[u8],
     ) -> Option<Arc<crate::pack::Material>> {
-        self.font_sheets.as_deref().and_then(|sheets| sheets(address, format, width, height, data))
+        let size = texture_bytes(format, width, height, 1);
+        let data = data.get(..size)?;
+        // only what is put together from the texture's own texels needs them
+        let texels: Vec<[u8; 4]> = match &self.dynamic {
+            Some(_) => (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .map(|(x, y)| crate::texture::sample_texel(data, format, width, x, y))
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut rows = Vec::new();
+        find_picture(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), data, &texels, (address, format, width, height, 1), &mut rows)
+    }
+
+    /// Another number whenever a texture may get another picture.
+    pub fn replacements(&self) -> u64 {
+        self.replacements
     }
 
     /// Looks up an optional texture-pack reflectivity override (`0.0..=1.0`) for a guest texture.
@@ -1834,6 +1855,7 @@ impl TextureCache {
     }
 
     fn refresh_pictures(&mut self) {
+        self.replacements += 1;
         for (&key, decoded) in self.entries.iter_mut() {
             decoded.replacement = picture_for(self.pack.as_deref(), self.dynamic.as_deref(), self.font_sheets.as_deref(), &decoded.bytes, &decoded.texels, key, &mut self.rows);
         }
@@ -1967,11 +1989,23 @@ fn picture_for(
     rows: &mut Vec<u8>,
 ) -> Option<Arc<crate::pack::Material>> {
     // packs know textures by their largest size alone
-    let (address, format, width, height, _) = key;
+    let (_, format, width, height, _) = key;
     let (data, texels) = (&data[..texture_bytes(format, width, height, 1)], &texels[..(width * height) as usize]);
     if crate::pack::recording() {
         crate::pack::record(data, texels, format, width, height);
     }
+    find_picture(pack, dynamic, font_sheets, data, texels, key, rows)
+}
+
+fn find_picture(
+    pack: Option<&crate::pack::Pack>,
+    dynamic: Option<&crate::dynamic::DynamicTextures>,
+    font_sheets: Option<&FontSheets>,
+    data: &[u8],
+    texels: &[[u8; 4]],
+    (address, format, width, height, _): TextureKey,
+    rows: &mut Vec<u8>,
+) -> Option<Arc<crate::pack::Material>> {
     if let Some(found) = dynamic.and_then(|dynamic| dynamic.find(data, format, width, height, texels, rows)) {
         return Some(found);
     }

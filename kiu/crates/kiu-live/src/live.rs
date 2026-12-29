@@ -2,6 +2,7 @@
 //! docs/reconstruction/r5-live.md explains it.
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kiu_adapter::effects::{EffectEvent, FacingEvent, FilterEvent, FlareEvent, FlareSpriteEvent, GroundEvent, OverlayEvent, PointEvent, ScreenQuadEvent, SpriteEvent, StripEvent, StripPointEvent};
 use kiu_adapter::environment::{self, EnvironmentEvent, Hex, Registers};
@@ -18,6 +19,7 @@ use kiu_engine::Battle;
 use zakuro_core::FrameOutcome;
 use zakuro_core::aim_mouse::debug_tool::{self, Stage};
 use zakuro_core::services::hid::InputState;
+use zakuro_gpu::pack::Material;
 
 use super::System;
 use super::kept::Kept;
@@ -101,6 +103,31 @@ impl StageObserver {
 /// the image of a texture unit that is on without one. No content hashes to it but by a miracle.
 const NOTHING: TextureKey = TextureKey(u64::MAX - 1);
 
+/// The longest side of a picture that replaces a texture.
+const LARGEST: u32 = 4096;
+/// Textures whose replacements are known at a time.
+const MOST_STAND_INS: usize = 4096;
+
+/// What the player's packs have for a texture. Asking them costs a hash of all its bytes.
+struct StandIn {
+    picture: Option<Arc<Material>>,
+    reflectivity: Option<f32>,
+}
+
+impl StandIn {
+    fn find(system: &System, texture: &Texture, texels: &Texels) -> StandIn {
+        let format = zakuro_gpu::texture::TextureFormat::from_raw(u32::from(texture.format));
+        let (width, height, bytes) = (texture.width, texture.height, texels.bytes());
+        let address = gpu_linear_address(system.kernel.linear_base, texture.address);
+        // the game's own smaller sizes would not go with a picture's
+        let is_plain = texels.faces == 1 && texture.levels() == 1;
+        StandIn {
+            picture: is_plain.then(|| system.gpu.replacement(address, format, width, height, bytes)).flatten(),
+            reflectivity: (texels.faces == 1).then(|| system.gpu.pack_reflectivity(format, width, height, bytes)).flatten(),
+        }
+    }
+}
+
 pub struct Live {
     pub feed: Feed,
     /// what the renderer drew last, set before the game runs on
@@ -112,6 +139,8 @@ pub struct Live {
     seen: HashMap<Named, Option<u64>>,
     /// their bytes, to know them again in later lists
     texels: Kept<Named, Texels>,
+    /// what replaces textures by what they are and have, as long as this number of the emulator's is the same
+    stand_ins: (u64, HashMap<(Named, u64), StandIn>),
     stage: StageObserver,
     /// observed Air <-> Land transitions and loading-screen cuts
     pub transitions: u32,
@@ -133,6 +162,7 @@ impl Live {
             done_below: None,
             seen: HashMap::new(),
             texels: Kept::default(),
+            stand_ins: Default::default(),
             stage: StageObserver::default(),
             transitions: 0,
             cuts: 0,
@@ -282,34 +312,35 @@ impl Live {
             self.seen.insert(named, None);
             return None;
         };
-        let format = zakuro_gpu::texture::TextureFormat::from_raw(u32::from(texture.format));
-        let linear_addr = gpu_linear_address(system.kernel.linear_base, texture.address);
-        let font_sheet = (texels.faces == 1 && texture.levels() == 1)
-            .then(|| system.gpu.font_sheet(linear_addr, format, texture.width, texture.height, texels.bytes()))
-            .flatten();
-        let key = font_sheet.as_ref().map_or(texels.key, |material| texels.key ^ material.hash());
-        if font_sheet.is_none() && texels.faces == 1 {
-            // none takes back what a pack said that is off by now
-            let reflectivity = system.gpu.pack_reflectivity(format, texture.width, texture.height, texels.bytes());
-            self.feed.overrides.set_texture(TextureKey(key), Override { reflectivity, ..Override::default() });
+        if self.stand_ins.0 != system.gpu.replacements() || self.stand_ins.1.len() > MOST_STAND_INS {
+            self.stand_ins = (system.gpu.replacements(), HashMap::new());
         }
-        self.seen.insert(named, Some(key));
-        let _within = enter(Part::Adapter);
-        let key_obj = TextureKey(key);
-        self.feed.image(texture, key_obj, || {
-            if let Some(material) = &font_sheet {
-                if let Some(picture) = material.picture(4096) {
-                    let times = (picture.width / texture.width.max(1)).min(picture.height / texture.height.max(1));
-                    let levels = (times.max(1).ilog2() as usize + 1).min(picture.levels.len());
-                    let rgba = flip_picture_levels(&picture, levels);
-                    material.release();
-                    return environment::texture(key_obj, [picture.width, picture.height], [1, levels], &rgba);
-                }
-            }
-            let counts = [texels.faces, texture.levels() as usize];
-            environment::texture(key_obj, [texture.width, texture.height], counts, &texels.pixels(texture))
+        let found = self.stand_ins.1.entry((named, texels.key)).or_insert_with(|| StandIn::find(system, texture, texels));
+        // one that is still being read from a file comes in a later list
+        let picture = found.picture.as_ref().and_then(|material| {
+            let key = TextureKey(texels.key ^ material.hash());
+            let make = || {
+                let picture = material.picture(LARGEST)?;
+                material.release();
+                let times = (picture.width / texture.width).min(picture.height / texture.height);
+                let levels = (times.max(1).ilog2() as usize + 1).min(picture.levels.len());
+                Some(([picture.width, picture.height], levels, flip_picture_levels(&picture, levels)))
+            };
+            self.feed.stand_in(key, make).then_some(key)
         });
-        Some(key)
+        let key = picture.unwrap_or(TextureKey(texels.key));
+        if texels.faces == 1 {
+            // none takes back what a pack said that is off by now
+            let reflectivity = found.reflectivity;
+            self.feed.overrides.set_texture(key, Override { reflectivity, ..Override::default() });
+        }
+        self.seen.insert(named, Some(key.0));
+        let _within = enter(Part::Adapter);
+        self.feed.image(texture, key, || {
+            let counts = [texels.faces, texture.levels() as usize];
+            environment::texture(key, [texture.width, texture.height], counts, &texels.pixels(texture))
+        });
+        Some(key.0)
     }
 
     pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), (recovered, told): (Rc<Recovered>, Rc<Told>), environment: EnvironmentEvent, (camera, clip): (Camera, Option<[f32; 4]>), registers: &[u32]) {

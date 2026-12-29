@@ -771,8 +771,8 @@ impl Gpu {
         self.resources.textures.set_font_sheets(sheets);
     }
 
-    /// Looks up a high-resolution outline glyph sheet for a guest font texture, if active.
-    pub fn font_sheet(
+    /// The picture that replaces a texture of one size, for a renderer other than this crate's, see `TextureCache::replacement`.
+    pub fn replacement(
         &self,
         address: u32,
         format: texture::TextureFormat,
@@ -780,7 +780,12 @@ impl Gpu {
         height: u32,
         data: &[u8],
     ) -> Option<std::sync::Arc<pack::Material>> {
-        self.resources.textures.font_sheet(address, format, width, height, data)
+        self.resources.textures.replacement(address, format, width, height, data)
+    }
+
+    /// Another number whenever a texture may get another picture.
+    pub fn replacements(&self) -> u64 {
+        self.resources.textures.replacements()
     }
 
     /// Looks up an optional texture-pack reflectivity override (`0.0..=1.0`) for a guest texture.
