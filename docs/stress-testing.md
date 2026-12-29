@@ -36,4 +36,10 @@ Invincibility and full health are on, so a run doesn't end early. A quick check 
 - Memory `a -> b` goes from a quarter of the way in to the end. A leak keeps growing in a longer run.
 - The exit code is 1 if a case crashed, hung or stopped.
 
+- `memory.csv` in each case's folder has the memory twice a second.
+- `--sample slow` or `--sample all` samples which functions the CPU time went to, for `cpu_profile.py`.
+- **Compile nothing meanwhile.** A build on all cores made frames of 100 to 200 ms that were not the game's.
+
+`rate_check.py` plays a state at several refresh rates and compares the game's clocks with the time passed.
+
 The script copies the data folder and links the library, so saves, states and hints stay as they are.

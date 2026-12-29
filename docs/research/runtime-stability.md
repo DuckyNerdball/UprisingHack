@@ -73,3 +73,65 @@ missing from the list. 1,000 functions held 97% of it.
 
 ## Pacing and latency
 
+The port in a headless compositor, a second or more into Chapter 1's Air Battle, 9 to 12 s a run. The setting is the
+Frame Rate; "every refresh" waits for V-Sync.
+
+| Display, setting | Frames a second | p50 | p99 | Work | Waiting for the display, asleep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 60 Hz, every refresh | 60.2 | 16.61 | 18.29 | 3.5 | 13.0 |
+| 144 Hz, every refresh | 145.0 | 6.90 | 6.94 | 2.5 | 4.4 |
+| 240 Hz, 90 | 90.4 | 11.06 | 11.08 | 2.6 | 8.4 |
+| 240 Hz, 120 | 120.7 | 8.29 | 8.29 | 2.5 | 5.8 |
+| 240 Hz, uncapped | 235.9 | 4.24 | 4.25 | 2.3 | 1.9 |
+| 144 Hz, native renderer at 2x | 145.1 | 6.89 | 6.95 | 3.7 | 3.1 |
+| 144 Hz, native renderer at 6x | 92.9 | 10.78 | 11.12 | 4.0 | 0.2, and 6.6 for the GPU |
+
+Nothing limits a frame twice, waits busily or oversleeps. Mouse and controllers are read right before the update that
+uses them. At 6x the GPU sets the rate: 8.1 ms a picture, 4.4 of it ray tracing.
+
+**Finished frames piled up.** The swapchain has four images, and with time to spare the game ran until all were taken,
+so a turn of the mouse was drawn at once and shown after the two or three pictures before it. The next frame now
+begins once the last picture but one is on screen (`VK_KHR_present_wait`; `ZAKURO_PRESENT_WAIT=0` turns it off).
+
+| Reading the input to its picture on screen, p50 | Before | Now |
+| --- | ---: | ---: |
+| 60 Hz | 66.5 ms | 33.3 ms |
+| 144 Hz | 27.6 ms | 13.9 ms |
+| 144 Hz, every 2nd refresh | 27.6 ms | 20.8 ms |
+| 144 Hz, limited by the GPU | 24.5 ms | 20.8 ms |
+
+One picture stays queued, so a frame may still run late once without a gap. This is the port's part, to the
+compositor. A mouse, a real compositor and a display add theirs, which were not measured.
+
+## Long runs
+
+| Run | Frames | Longest | Over 50 ms | Memory, a quarter in to the end |
+| --- | ---: | ---: | ---: | --- |
+| Air Battle, 15 minutes | 63,000 | 63 ms, the first after the load | 1 | 167 to 173 MB |
+| 90 debug warps in 15 minutes, all chapters shuffled | 63,000 | 22 ms | 0 | 156 to 130 MB |
+| 300 saved states loaded in one process | 42,000 | below | below | 594 to 395 MB |
+| Pause menu opened and closed for 10 minutes | 42,000 | below | below | 463 to 186 MB |
+| 40 debug warps, native renderer drawing | 28,000 | 18 ms | 0 | 577 to 593 MB, flat from halfway |
+| 30 to 240 Hz, and a rate that changes twice a second | 31,097 | 31 ms, the first after the load | 0 | flat |
+
+No run crashed, hung or logged an error, and none kept growing. Resident memory goes down when the system takes the
+library's and the dump's pages back.
+
+The saved states and the pause menu ran while another program compiled on all cores, and frames of 100 to 206 ms fall
+in the same seconds as its output. 65 states loaded with nothing else running had a longest frame of 35 ms.
+
+**A busy computer still stutters the game.** Its threads have no priority over a compiler's.
+
+## Left to do
+
+- **Native renderer pipelines, the largest stall left.** `get_or_create_pipeline` makes them in the picture that needs
+  them, 20 to 40 ms each while the driver has not cached them, up to nine in one picture. Making them ahead on another
+  thread needs render passes that outlive its work, and a list of the pipelines the game uses that ships with the port.
+  One kept from earlier play would only help from the second visit on, as the driver's cache already does. `KIU_SLOW_FRAMES` shows them as `render` at 11. To repeat it: `MESA_SHADER_CACHE_DISABLE=true` and
+  `stress.py run rapid --probing draw`.
+- The first frame after a saved state loads takes 30 to 60 ms, as everything is decoded again.
+- The bottom map's fling after a drag is slower above 60 Hz (`0x00A18AA8`), and what waits six updates after a dialogue
+  line waits less long (`0x0060E16C`). FINDINGS.md has both.
+- One GPU command list of 427 ms was seen once and not repeated.
+- Not tested: turning the native renderer on and off over and over, changes of window focus, deaths and retries,
+  Windows, and other GPUs.

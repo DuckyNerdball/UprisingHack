@@ -1722,7 +1722,8 @@ mod tests {
     fn a_window_nobody_sees_is_not_waited_for_each_time() {
         let mut queued = Queued::default();
         queued.restart();
-        (queued.next(), queued.next());
+        queued.next();
+        queued.next();
         queued.unwaited = UNWAITED;
         for _ in 0..UNWAITED {
             queued.next();
