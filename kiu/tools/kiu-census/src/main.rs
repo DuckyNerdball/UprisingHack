@@ -442,6 +442,26 @@ fn lights(census: &mut Census, blob: &Blob, file: &str) {
     }
 }
 
+/// The bitmap fonts in some data, by the size of a letter's cell and of their sheets.
+fn fonts(census: &mut Census, data: &[u8], path: &str) {
+    let word = |at: usize| data.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+    for at in (0..data.len().saturating_sub(0x60)).step_by(4) {
+        // the header, the metrics and then the sheets
+        if !matches!(&data[at..at + 4], b"CFNT" | b"CFNU") || word(at + 4) != 0xFEFF {
+            continue;
+        }
+        let sheets = at + usize::from(word(at + 6)) + 0x20;
+        let shape = match data.get(sheets..sheets + 0x20) {
+            Some(part) if part.starts_with(b"TGLP") => format!(
+                "letters of {}x{}, {} sheets of {}x{} in format {}",
+                part[8], part[9], word(sheets + 16), word(sheets + 24), word(sheets + 26), word(sheets + 18)
+            ),
+            _ => "without sheets after its metrics".into(),
+        };
+        census.add("fonts", shape, path);
+    }
+}
+
 fn unpack(census: &mut Census, data: &[u8], file: &str, path: &str) {
     if data.first() == Some(&0x11) {
         if let Ok(data) = lz11_decompress(data) {
@@ -458,6 +478,7 @@ fn unpack(census: &mut Census, data: &[u8], file: &str, path: &str) {
     let blob = Blob(data);
     let kind: String = data.iter().take(4).map(|&b| if b.is_ascii_graphic() { char::from(b) } else { '.' }).collect();
     census.add("files", kind, file);
+    fonts(census, data, path);
     if data.starts_with(b"CGFX") {
         model_file(census, &blob, file);
         lights(census, &blob, file);
@@ -541,6 +562,7 @@ fn run() -> Result<(), String> {
         }
     }
     if let Ok(code) = title.code() {
+        fonts(&mut census, &code, "code");
         let blob = Blob(&code);
         for at in (0..code.len().saturating_sub(8)).step_by(4).filter(|&at| &code[at..at + 4] == b"DVLB") {
             programs(&mut census, &blob, at, "code");
@@ -589,6 +611,22 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_is_found_by_its_header_and_told_by_its_sheets() {
+        let mut data = vec![0u8; 0x100];
+        data[0x10..0x18].copy_from_slice(b"CFNT\xFF\xFE\x14\0");
+        data[0x44..0x48].copy_from_slice(b"TGLP");
+        data[0x4C..0x4E].copy_from_slice(&[24, 27]);
+        data[0x54..0x5C].copy_from_slice(&[14, 0, 11, 0, 5, 0, 1, 0]);
+        data[0x5C..0x60].copy_from_slice(&[128, 0, 32, 0]);
+        let mut census = Census::default();
+        fonts(&mut census, &data, "a");
+        // the name alone is not a font
+        fonts(&mut census, &[b"CFNT".as_slice(), &[0; 0x80]].concat(), "b");
+        let found: Vec<_> = census.found["fonts"].keys().collect();
+        assert_eq!(found, ["letters of 24x27, 14 sheets of 128x32 in format 11"]);
+    }
 
     fn bytes(words: &[u32]) -> Vec<u8> {
         words.iter().flat_map(|word| word.to_le_bytes()).collect()
