@@ -6,6 +6,8 @@
 //! over the scene depth buffer, eliminating shadow-map resolution limits, frustum borders,
 //! and peter-panning.
 
+pub(crate) mod rehearse;
+
 use std::collections::HashMap;
 
 use ash::vk;

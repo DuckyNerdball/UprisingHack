@@ -1985,6 +1985,7 @@ name = "kiu-census"
 version = "0.1.0"
 dependencies = [
  "kiu-engine",
+ "kiu-renderer",
  "zakuro-fs",
 ]
 

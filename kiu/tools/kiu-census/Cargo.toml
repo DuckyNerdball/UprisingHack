@@ -7,4 +7,5 @@ publish = false
 
 [dependencies]
 kiu-engine = { path = "../../crates/kiu-engine" }
+kiu-renderer = { path = "../../crates/kiu-renderer" }
 zakuro-fs.workspace = true

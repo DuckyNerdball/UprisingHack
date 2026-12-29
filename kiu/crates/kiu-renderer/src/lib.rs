@@ -8,10 +8,12 @@
 //! PICA200 6-stage TEV combiners, alpha testing, `f64` view-model math, and
 //! PICA-pivoted or standard Vulkan projections.
 
+mod ahead;
 mod ao;
 mod compiled;
 mod filter;
 pub mod gpu_timer;
+pub mod listed;
 pub mod material_surface;
 mod mips;
 mod pass_util;
@@ -25,6 +27,7 @@ mod translucent;
 mod ui;
 mod window;
 
+use ahead::{Ahead, Attachments, Made, Need};
 use translucent::TranslucentPass;
 use ui::ComposedKey;
 
@@ -839,8 +842,8 @@ pub struct UnlitRenderer {
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
-    vert_modules: BTreeMap<shader::VertVariant, vk::ShaderModule>,
-    frag_modules: BTreeMap<shader::FragVariant, vk::ShaderModule>,
+    ahead: Ahead,
+    /// those used with the attachments there are now. They are `ahead`'s.
     pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
@@ -1137,6 +1140,15 @@ impl UnlitRenderer {
                 height,
             )?
         };
+        let ahead = Ahead::new(ahead::Context {
+            instance: instance.clone(),
+            physical_device,
+            device: device.clone(),
+            queue_family,
+            layout: res.pipeline_layout,
+            depth_format: depth_format(&instance, physical_device),
+            independent_blend,
+        });
         let gpu_timer =
             unsafe { gpu_timer::GpuTimer::new(&instance, physical_device, &device, queue_family) };
         let rt_shadows_full_res = std::env::var("KIU_NATIVE_RT_SHADOW_FULL_RES")
@@ -1182,8 +1194,7 @@ impl UnlitRenderer {
             descriptor_set_layout: res.descriptor_set_layout,
             descriptor_pool: res.descriptor_pool,
             pipeline_layout: res.pipeline_layout,
-            vert_modules: res.vert_modules,
-            frag_modules: res.frag_modules,
+            ahead,
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
             max_anisotropy: 1.0,
@@ -2028,9 +2039,7 @@ impl UnlitRenderer {
             if let Some(smooth) = old_smooth {
                 smooth.destroy(&self.device);
             }
-            for pipeline in std::mem::take(&mut self.pipelines).into_values() {
-                self.device.destroy_pipeline(pipeline, None);
-            }
+            self.pipelines.clear();
             if let Some(mut tp) = self.translucent_pass.take() {
                 tp.destroy(&self.device);
             }
@@ -2880,10 +2889,7 @@ impl UnlitRenderer {
             TargetPass::Scene
         };
         if !self.in_beside {
-            let need_material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
-            let need_normal =
-                need_material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
-            let need_depth_store = need_normal || self.motion_blur;
+            let [need_normal, need_material, need_depth_store] = self.wanted_attachments();
             self.ensure_scene_attachments(need_normal, need_material, need_depth_store)?;
         }
         // Without blending of its own, the normals' attachment cannot be written alone.
@@ -3609,6 +3615,10 @@ impl UnlitRenderer {
                             self.table_capacity_bytes,
                             (t0_view, s0),
                             (t1_view, s1),
+                            || match self.ahead.take(Need::FusedBloom, true, &mut self.frame_cpu)? {
+                                Made::FusedBloom(made) => Ok(*made),
+                                _ => Err(RenderError::Vulkan(vk::Result::ERROR_UNKNOWN)),
+                            },
                         )?;
                     }
                 }
@@ -3620,6 +3630,7 @@ impl UnlitRenderer {
         self.frame_cpu.draws_flat = draws_flat;
 
         // Pre-create all needed pipelines and descriptor sets before recording.
+        let mut drawn_with = Vec::with_capacity(planned.len());
         for (idx, plan) in planned.iter().enumerate() {
             if idx >= scene_draws && idx < scene_draws + passes.len() {
                 let fi = idx - scene_draws;
@@ -3630,13 +3641,12 @@ impl UnlitRenderer {
                     continue;
                 }
             }
-            let t0 = std::time::Instant::now();
-            self.get_or_create_pipeline(plan.pipeline)?;
-            self.frame_cpu.pipelines_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            drawn_with.push(plan.pipeline);
             let t1 = std::time::Instant::now();
             self.get_or_create_descriptor_set(plan.descriptors)?;
             self.frame_cpu.descriptors_ms += t1.elapsed().as_secs_f64() * 1000.0;
         }
+        self.ensure_pipelines(drawn_with.into_iter())?;
 
         // The last thing that may find nothing to do, so that no image is taken in vain.
         let image = match (goes, &mut self.window) {
@@ -3869,9 +3879,9 @@ impl UnlitRenderer {
 
         if run_rt {
             if self.rt_pass.is_none() {
-                self.rt_pass = Some(unsafe {
-                    rt::RtPass::new(&self.instance, self.physical_device, &self.device)?
-                });
+                if let Made::RayTracing(made) = self.ahead.take(Need::RayTracing, false, &mut self.frame_cpu)? {
+                    self.rt_pass = Some(*made);
+                }
             }
             if let Some(rt) = &mut self.rt_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
@@ -3898,7 +3908,9 @@ impl UnlitRenderer {
         }
         if run_shadows {
             if self.shadow_pass.is_none() {
-                self.shadow_pass = Some(unsafe { shadow::ShadowPass::new(&self.device)? });
+                if let Made::ShadowMap(made) = self.ahead.take(Need::ShadowMap, false, &mut self.frame_cpu)? {
+                    self.shadow_pass = Some(*made);
+                }
             }
             if let Some(shadow) = &mut self.shadow_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
@@ -3923,7 +3935,9 @@ impl UnlitRenderer {
 
         if run_ao {
             if self.ao_pass.is_none() {
-                self.ao_pass = Some(unsafe { ao::AoPass::new(&self.device)? });
+                if let Made::Occlusion(made) = self.ahead.take(Need::Occlusion, false, &mut self.frame_cpu)? {
+                    self.ao_pass = Some(*made);
+                }
             }
             if let Some(ao) = &mut self.ao_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
@@ -3947,7 +3961,9 @@ impl UnlitRenderer {
         let mut post_mb_strength = 0.0f32;
         if run_post {
             if self.post_pass.is_none() {
-                self.post_pass = Some(unsafe { post::PostPass::new(&self.device)? });
+                if let Made::Post(made) = self.ahead.take(Need::Post, false, &mut self.frame_cpu)? {
+                    self.post_pass = Some(*made);
+                }
             }
             if let Some(post_pass) = &mut self.post_pass {
                 let (scratch_img, scratch_view) =
@@ -4004,7 +4020,6 @@ impl UnlitRenderer {
         // distant blended sky/cloud layers (as in the Boss Arena) still receive shadows and AO,
         // while trailing flames, particles, and faded depth-only silhouettes draw afterwards.
         let translucent_fb = if split_translucent {
-            let d_fmt = depth_format(&self.instance, self.physical_device);
             if self
                 .translucent_pass
                 .as_ref()
@@ -4013,8 +4028,9 @@ impl UnlitRenderer {
                 if let Some(mut old) = self.translucent_pass.take() {
                     unsafe { old.destroy(&self.device) };
                 }
-                self.translucent_pass =
-                    Some(unsafe { TranslucentPass::new(&self.device, d_fmt, self.samples)? });
+                if let Made::Translucent(made) = self.ahead.take(Need::Translucent(self.samples), true, &mut self.frame_cpu)? {
+                    self.translucent_pass = Some(*made);
+                }
             }
             let fb = if let Some(tp) = &mut self.translucent_pass {
                 unsafe {
@@ -4032,8 +4048,8 @@ impl UnlitRenderer {
             };
             for plan in &mut planned[opaque_end..scene_draws] {
                 plan.pipeline.pass = TargetPass::Translucent;
-                self.get_or_create_pipeline(plan.pipeline)?;
             }
+            self.ensure_pipelines(planned[opaque_end..scene_draws].iter().map(|plan| plan.pipeline))?;
             Some(fb)
         } else {
             None
@@ -4866,6 +4882,10 @@ impl UnlitRenderer {
                     &self.device,
                     self.material_buffer,
                     self.material_capacity_bytes,
+                    || match self.ahead.take(Need::Inplace, true, &mut self.frame_cpu)? {
+                        Made::Inplace(made) => Ok(*made),
+                        _ => Err(RenderError::Vulkan(vk::Result::ERROR_UNKNOWN)),
+                    },
                 )?;
             }
         }
@@ -5227,294 +5247,71 @@ impl UnlitRenderer {
         Ok(set)
     }
 
-    fn get_or_create_vert_module(
-        &mut self,
-        variant: shader::VertVariant,
-    ) -> Result<vk::ShaderModule, RenderError> {
-        if let Some(&module) = self.vert_modules.get(&variant) {
-            return Ok(module);
+    /// What the scene is drawn to now.
+    fn attachments(&self) -> Attachments {
+        Attachments {
+            samples: self.samples,
+            normal: self.with_normal,
+            material: self.with_material,
+            depth_store: self.with_depth_store,
         }
-        let spv = compiled::vertex(variant).map_err(RenderError::ShaderCompile)?;
-        let module = unsafe {
-            self.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spv), None)?
-        };
-        self.vert_modules.insert(variant, module);
-        Ok(module)
     }
 
-    fn get_or_create_frag_module(
-        &mut self,
-        variant: shader::FragVariant,
-    ) -> Result<vk::ShaderModule, RenderError> {
-        if let Some(&module) = self.frag_modules.get(&variant) {
-            return Ok(module);
-        }
-        let spv = compiled::fragment(variant).map_err(RenderError::ShaderCompile)?;
-        let module = unsafe {
-            self.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spv), None)?
-        };
-        self.frag_modules.insert(variant, module);
-        Ok(module)
+    /// The normals, materials and kept depth that the effects need.
+    fn wanted_attachments(&self) -> [bool; 3] {
+        let material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
+        let normal = material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
+        [normal, material, normal || self.motion_blur]
     }
 
-    fn get_or_create_pipeline(&mut self, key: PipelineKey) -> Result<vk::Pipeline, RenderError> {
-        if let Some(&pipe) = self.pipelines.get(&key) {
-            self.frame_cpu.pipeline_hits += 1;
-            return Ok(pipe);
+    /// Has threads make every pipeline that the game can need with the settings as they are. Call it again when
+    /// they change. Without it each is made for the first picture that needs it, which waits for it.
+    pub fn make_pipelines_ahead(&mut self) {
+        let [normal, material, depth_store] = self.wanted_attachments();
+        let scene = Attachments { samples: self.samples, normal, material, depth_store };
+        let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain;
+        let effects = [
+            (material && self.rt_pass.is_none(), Need::RayTracing),
+            (self.ao_strength > 0.0 && self.ao_pass.is_none(), Need::Occlusion),
+            (self.shadow_resolution > 0 && self.shadow_pass.is_none(), Need::ShadowMap),
+            (has_post && self.post_pass.is_none(), Need::Post),
+            (normal, Need::Translucent(self.samples)),
+            (true, Need::FusedBloom),
+            (true, Need::Inplace),
+        ];
+        let effects = effects.into_iter().filter(|&(is_wanted, _)| is_wanted).map(|(_, need)| need);
+        let keys = listed::for_scene(scene).into_iter();
+        self.ahead.start(effects.chain(keys.map(|key| Need::pipeline(scene, key))));
+    }
+
+    /// How many of those are not made yet.
+    pub fn pipelines_left(&self) -> usize {
+        self.ahead.left()
+    }
+
+    /// Has the pipelines made that are not there yet, all at once.
+    fn ensure_pipelines(&mut self, keys: impl Iterator<Item = PipelineKey>) -> Result<(), RenderError> {
+        let mut new = BTreeSet::new();
+        for key in keys {
+            if self.pipelines.contains_key(&key) {
+                self.frame_cpu.pipeline_hits += 1;
+            } else {
+                new.insert(key);
+            }
         }
-        self.frame_cpu.pipeline_misses += 1;
-        let (render_pass, samples) = match key.pass {
-            TargetPass::Filter => match &self.filter_images {
-                Some(images) => (images.render_pass, vk::SampleCountFlags::TYPE_1),
-                None => (self.render_pass, self.samples),
-            },
-            TargetPass::Translucent => match &self.translucent_pass {
-                Some(tp) => (tp.render_pass, tp.samples),
-                None => (self.render_pass, self.samples),
-            },
-            TargetPass::Surface => match &self.surface_pass {
-                Some(surface) => (surface.render_pass, vk::SampleCountFlags::TYPE_1),
-                None => (self.render_pass, self.samples),
-            },
-            TargetPass::Beside => (
-                self.beside_render_pass.unwrap_or(self.render_pass),
-                vk::SampleCountFlags::TYPE_1,
-            ),
-            TargetPass::Scene => (self.render_pass, self.samples),
-        };
-        let outputs = match key.pass {
-            TargetPass::Filter | TargetPass::Translucent | TargetPass::Beside => {
-                shader::OutputMask::ColorOnly
+        if new.is_empty() {
+            return Ok(());
+        }
+        let scene = self.attachments();
+        let needs: Vec<Need> = new.iter().map(|&key| Need::pipeline(scene, key)).collect();
+        self.ahead.get(&needs, &mut self.frame_cpu)?;
+        for (key, need) in new.into_iter().zip(needs) {
+            if let Some(pipeline) = self.ahead.pipeline(need) {
+                listed::record(key);
+                self.pipelines.insert(key, pipeline);
             }
-            TargetPass::Surface => {
-                if self.with_material {
-                    shader::OutputMask::ColorNormalMaterial
-                } else {
-                    shader::OutputMask::ColorNormal
-                }
-            }
-            TargetPass::Scene => {
-                if self.with_material {
-                    shader::OutputMask::ColorNormalMaterial
-                } else if self.with_normal {
-                    shader::OutputMask::ColorNormal
-                } else {
-                    shader::OutputMask::ColorOnly
-                }
-            }
-        };
-        let frag_variant = shader::FragVariant {
-            path: key.path,
-            alpha: key.alpha,
-            outputs,
-        };
-        let vert_variant = frag_variant.vertex_variant();
-        let vert_module = self.get_or_create_vert_module(vert_variant)?;
-        let frag_module = self.get_or_create_frag_module(frag_variant)?;
-        let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(vert_module)
-                .name(c"main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(frag_module)
-                .name(c"main"),
-        ];
-        let bindings = [vk::VertexInputBindingDescription {
-            binding: 0,
-            stride: shader::SKINNED_VERTEX_STRIDE,
-            input_rate: vk::VertexInputRate::VERTEX,
-        }];
-        let attrs_full = [
-            vk::VertexInputAttributeDescription {
-                location: 0,
-                binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
-                offset: 0,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 1,
-                binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
-                offset: 12,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 2,
-                binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
-                offset: 20,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 3,
-                binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
-                offset: 28,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 4,
-                binding: 0,
-                format: vk::Format::R32G32B32A32_SFLOAT,
-                offset: 36,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 5,
-                binding: 0,
-                format: vk::Format::R32G32B32A32_UINT,
-                offset: 52,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 6,
-                binding: 0,
-                format: vk::Format::R32G32B32A32_SFLOAT,
-                offset: 68,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 7,
-                binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
-                offset: 84,
-            },
-            vk::VertexInputAttributeDescription {
-                location: 8,
-                binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
-                offset: 96,
-            },
-        ];
-        let attrs_unlit = [
-            attrs_full[0],
-            attrs_full[1],
-            attrs_full[4],
-            attrs_full[5],
-            attrs_full[6],
-            attrs_full[7],
-        ];
-        let attrs: &[vk::VertexInputAttributeDescription] = match vert_variant {
-            shader::VertVariant::Flat2D => &attrs_full[..5],
-            shader::VertVariant::SceneUnlitColorOnly
-            | shader::VertVariant::SceneUnlitWithNormal => &attrs_unlit,
-            shader::VertVariant::Full => &attrs_full,
-        };
-        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&bindings)
-            .vertex_attribute_descriptions(attrs);
-        let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let raster = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(match key.cull {
-                CullMode::None => vk::CullModeFlags::NONE,
-                CullMode::Front => vk::CullModeFlags::FRONT,
-                CullMode::Back => vk::CullModeFlags::BACK,
-            })
-            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-            .line_width(1.0);
-        let multisample = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples);
-        let (depth_test_enable, depth_compare_op) = match key.depth_test {
-            Some(op) => (true, map_compare(op)),
-            None => (false, vk::CompareOp::ALWAYS),
-        };
-        let stencil = key.stencil.map_or_else(Default::default, map_stencil);
-        let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(depth_test_enable)
-            .depth_write_enable(key.depth_write)
-            .depth_compare_op(depth_compare_op)
-            .stencil_test_enable(key.stencil.is_some())
-            .front(stencil)
-            .back(stencil);
-        let parts = [
-            vk::ColorComponentFlags::R,
-            vk::ColorComponentFlags::G,
-            vk::ColorComponentFlags::B,
-            vk::ColorComponentFlags::A,
-        ];
-        let color_write = parts
-            .into_iter()
-            .zip(key.color_write)
-            .filter(|&(_, writes)| writes)
-            .fold(vk::ColorComponentFlags::empty(), |all, (part, _)| {
-                all | part
-            });
-        let color_attachment = vk::PipelineColorBlendAttachmentState::default()
-            .blend_enable(key.blend.enabled)
-            .color_blend_op(map_blend_op(key.blend.color_op))
-            .src_color_blend_factor(map_blend_factor(key.blend.src_color))
-            .dst_color_blend_factor(map_blend_factor(key.blend.dst_color))
-            .alpha_blend_op(map_blend_op(key.blend.alpha_op))
-            .src_alpha_blend_factor(map_blend_factor(key.blend.src_alpha))
-            .dst_alpha_blend_factor(map_blend_factor(key.blend.dst_alpha))
-            .color_write_mask(color_write);
-        // Keep overlays from replacing the surface normal associated with depth.
-        // Devices without independent blend require identical attachment states.
-        let normal_attachment = if self.independent_blend {
-            let writes = if key.depth_write {
-                vk::ColorComponentFlags::RGBA
-            } else {
-                vk::ColorComponentFlags::empty()
-            };
-            vk::PipelineColorBlendAttachmentState::default().color_write_mask(writes)
-        } else {
-            color_attachment
-        };
-        let material_attachment = if self.independent_blend {
-            let writes = if key.depth_write {
-                vk::ColorComponentFlags::R | vk::ColorComponentFlags::G
-            } else {
-                vk::ColorComponentFlags::empty()
-            };
-            vk::PipelineColorBlendAttachmentState::default().color_write_mask(writes)
-        } else {
-            color_attachment
-        };
-        let attachments = [color_attachment, normal_attachment, material_attachment];
-        let count = match key.pass {
-            TargetPass::Scene => {
-                1 + usize::from(self.with_normal) + usize::from(self.with_material)
-            }
-            TargetPass::Surface => {
-                if self.with_material {
-                    3
-                } else {
-                    2
-                }
-            }
-            TargetPass::Translucent | TargetPass::Filter | TargetPass::Beside => 1,
-        };
-        let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-            .attachments(&attachments[..count]);
-        let dynamic_states = [
-            vk::DynamicState::VIEWPORT,
-            vk::DynamicState::SCISSOR,
-            vk::DynamicState::BLEND_CONSTANTS,
-        ];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let pipe_info = [vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&vertex_input)
-            .input_assembly_state(&input_assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&raster)
-            .multisample_state(&multisample)
-            .depth_stencil_state(&depth_stencil)
-            .color_blend_state(&color_blend)
-            .dynamic_state(&dynamic_state)
-            .layout(self.pipeline_layout)
-            .render_pass(render_pass)
-            .subpass(0)];
-        let pipeline = unsafe {
-            self.device
-                .create_graphics_pipelines(vk::PipelineCache::null(), &pipe_info, None)
-                .map_err(|(_, err)| RenderError::Vulkan(err))?[0]
-        };
-        self.pipelines.insert(key, pipeline);
-        Ok(pipeline)
+        }
+        Ok(())
     }
 
     unsafe fn create_resources(
@@ -5716,8 +5513,6 @@ impl UnlitRenderer {
         )?;
 
         compiled::start();
-        let vert_modules = BTreeMap::new();
-        let frag_modules = BTreeMap::new();
 
         let set_layouts = [descriptor_set_layout];
         let push_ranges = [vk::PushConstantRange {
@@ -5750,8 +5545,6 @@ impl UnlitRenderer {
             descriptor_set_layout,
             descriptor_pool,
             pipeline_layout,
-            vert_modules,
-            frag_modules,
             bone_buffer,
             bone_memory,
             bone_capacity_bytes,
@@ -5815,15 +5608,7 @@ impl Drop for UnlitRenderer {
             for &sampler in self.samplers.values() {
                 self.device.destroy_sampler(sampler, None);
             }
-            for &pipe in self.pipelines.values() {
-                self.device.destroy_pipeline(pipe, None);
-            }
-            for &module in self.vert_modules.values() {
-                self.device.destroy_shader_module(module, None);
-            }
-            for &module in self.frag_modules.values() {
-                self.device.destroy_shader_module(module, None);
-            }
+            self.ahead.destroy();
             if let Some(second) = self.second.take() {
                 second.destroy(&self.device);
             }
@@ -5895,8 +5680,6 @@ struct RendererResources {
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
-    vert_modules: BTreeMap<shader::VertVariant, vk::ShaderModule>,
-    frag_modules: BTreeMap<shader::FragVariant, vk::ShaderModule>,
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
@@ -9529,6 +9312,77 @@ mod tests {
         );
         canvas.renderer.resize(8, 8).unwrap();
         assert_eq!(canvas.filter(&[], passes()).rgba8, initial.rgba8);
+    }
+
+    /// A renderer with all effects, and a picture that uses them.
+    fn with_effects(ahead: bool) -> Option<(Canvas, impl Fn(&mut Canvas) -> RenderedFrame)> {
+        let mut canvas = Canvas::new()?;
+        canvas.renderer.set_anti_aliasing(4).unwrap();
+        canvas.renderer.set_ambient_occlusion(1.0);
+        canvas.renderer.set_shadow_resolution(1024);
+        canvas.renderer.set_ray_traced_reflections(0.5);
+        canvas.renderer.set_film_grain(true);
+        if ahead {
+            canvas.renderer.make_pipelines_ahead();
+        }
+        let draw = |canvas: &mut Canvas| canvas.filter(&[], vec![pass(Image::Picture, Image::Picture, |_| {})]);
+        Some((canvas, draw))
+    }
+
+    fn wait_for_pipelines(renderer: &UnlitRenderer) {
+        let began = std::time::Instant::now();
+        while renderer.pipelines_left() > 0 {
+            assert!(began.elapsed().as_secs() < 120, "{} pipelines are left", renderer.pipelines_left());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_picture_waits_only_for_pipelines_that_are_not_listed() {
+        let Some((mut canvas, draw)) = with_effects(true) else {
+            return;
+        };
+        wait_for_pipelines(&canvas.renderer);
+        let picture = draw(&mut canvas);
+        let listed = listed::for_scene(canvas.renderer.attachments());
+        let unlisted = canvas.renderer.pipelines.keys().filter(|key| !listed.contains(key)).count();
+        assert_eq!(canvas.renderer.last_cpu_timings().pipeline_misses as usize, unlisted);
+        // another size makes the compute filters anew, which the threads had ready
+        wait_for_pipelines(&canvas.renderer);
+        canvas.renderer.resize(16, 16).unwrap();
+        draw(&mut canvas);
+        assert_eq!(canvas.renderer.last_cpu_timings().pipeline_misses, 0);
+
+        // and they are the pipelines it would have made itself
+        let Some((mut alone, draw)) = with_effects(false) else {
+            return;
+        };
+        assert_eq!(draw(&mut alone).rgba8, picture.rgba8);
+        assert!(alone.renderer.last_cpu_timings().pipeline_misses > 0);
+        assert_eq!(alone.renderer.pipelines_left(), 0);
+    }
+
+    #[test]
+    fn a_picture_need_not_wait_for_all_and_the_settings_may_change_meanwhile() {
+        let Some((mut canvas, draw)) = with_effects(true) else {
+            return;
+        };
+        let first = draw(&mut canvas);
+        for samples in [2, 0, 4] {
+            canvas.renderer.set_anti_aliasing(samples).unwrap();
+            canvas.renderer.make_pipelines_ahead();
+            draw(&mut canvas);
+        }
+        canvas.renderer.set_ambient_occlusion(0.0);
+        canvas.renderer.make_pipelines_ahead();
+        draw(&mut canvas);
+        canvas.renderer.set_ambient_occlusion(1.0);
+        canvas.renderer.make_pipelines_ahead();
+        // the grain moves from picture to picture
+        canvas.renderer.post_frame_counter = 0;
+        assert_eq!(draw(&mut canvas).rgba8, first.rgba8);
+        // dropped with most of them still to be made
+        assert!(canvas.renderer.pipelines_left() > 0);
     }
 
     #[test]

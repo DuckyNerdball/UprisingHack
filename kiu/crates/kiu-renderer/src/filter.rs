@@ -18,7 +18,23 @@ pub(crate) struct Target {
     layout: vk::ImageLayout,
 }
 
-struct InplaceCompute {
+/// Has a compute filter's set name the picture it changes.
+unsafe fn write_picture(device: &ash::Device, set: vk::DescriptorSet, view: vk::ImageView) {
+    let image = [vk::DescriptorImageInfo {
+        sampler: vk::Sampler::null(),
+        image_view: view,
+        image_layout: vk::ImageLayout::GENERAL,
+    }];
+    let write = vk::WriteDescriptorSet::default()
+        .dst_set(set)
+        .dst_binding(0)
+        .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+        .image_info(&image);
+    device.update_descriptor_sets(&[write], &[]);
+}
+
+/// Without a picture until [`FilterImages::ensure_inplace`] gives it one.
+pub(crate) struct InplaceCompute {
     set_layout: vk::DescriptorSetLayout,
     pipeline_layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
@@ -29,10 +45,7 @@ struct InplaceCompute {
 }
 
 impl InplaceCompute {
-    unsafe fn new(
-        device: &ash::Device,
-        picture_view: vk::ImageView,
-    ) -> Result<Self, RenderError> {
+    pub(crate) unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -112,19 +125,6 @@ impl InplaceCompute {
                 .descriptor_pool(pool)
                 .set_layouts(&[set_layout]),
         )?[0];
-        let img_info = [vk::DescriptorImageInfo {
-            sampler: vk::Sampler::null(),
-            image_view: picture_view,
-            image_layout: vk::ImageLayout::GENERAL,
-        }];
-        device.update_descriptor_sets(
-            &[vk::WriteDescriptorSet::default()
-                .dst_set(set)
-                .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&img_info)],
-            &[],
-        );
         Ok(Self {
             set_layout,
             pipeline_layout,
@@ -162,7 +162,7 @@ impl InplaceCompute {
         self.bound_mat_size = material_size;
     }
 
-    unsafe fn destroy(&self, device: &ash::Device) {
+    pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
         device.destroy_descriptor_pool(self.pool, None);
         device.destroy_pipeline(self.pipeline, None);
         device.destroy_pipeline_layout(self.pipeline_layout, None);
@@ -170,7 +170,7 @@ impl InplaceCompute {
     }
 }
 
-struct FusedBloomCompute {
+pub(crate) struct FusedBloomCompute {
     set_layout: vk::DescriptorSetLayout,
     pipeline_layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
@@ -185,10 +185,7 @@ struct FusedBloomCompute {
 }
 
 impl FusedBloomCompute {
-    unsafe fn new(
-        device: &ash::Device,
-        picture_view: vk::ImageView,
-    ) -> Result<Self, RenderError> {
+    pub(crate) unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -301,19 +298,6 @@ impl FusedBloomCompute {
                 .descriptor_pool(pool)
                 .set_layouts(&[set_layout]),
         )?[0];
-        let img_info = [vk::DescriptorImageInfo {
-            sampler: vk::Sampler::null(),
-            image_view: picture_view,
-            image_layout: vk::ImageLayout::GENERAL,
-        }];
-        device.update_descriptor_sets(
-            &[vk::WriteDescriptorSet::default()
-                .dst_set(set)
-                .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&img_info)],
-            &[],
-        );
         Ok(Self {
             set_layout,
             pipeline_layout,
@@ -422,7 +406,7 @@ impl FusedBloomCompute {
         self.bound_t1 = t1;
     }
 
-    unsafe fn destroy(&self, device: &ash::Device) {
+    pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
         device.destroy_descriptor_pool(self.pool, None);
         device.destroy_pipeline(self.pipeline, None);
         device.destroy_pipeline_layout(self.pipeline_layout, None);
@@ -930,7 +914,7 @@ impl Target {
     }
 }
 
-unsafe fn create_filter_render_pass(
+pub(crate) unsafe fn create_filter_render_pass(
     device: &ash::Device,
     load_op: vk::AttachmentLoadOp,
 ) -> Result<vk::RenderPass, RenderError> {
@@ -1029,9 +1013,12 @@ impl FilterImages {
         device: &ash::Device,
         material_buffer: vk::Buffer,
         material_size: usize,
+        make: impl FnOnce() -> Result<InplaceCompute, RenderError>,
     ) -> Result<(), RenderError> {
         if self.inplace.is_none() {
-            self.inplace = Some(InplaceCompute::new(device, self.picture.view)?);
+            let made = make()?;
+            write_picture(device, made.set, self.picture.view);
+            self.inplace = Some(made);
         }
         if let Some(ic) = &mut self.inplace {
             ic.bind_materials(device, material_buffer, material_size);
@@ -1050,9 +1037,12 @@ impl FilterImages {
         table_size: usize,
         t0: (vk::ImageView, vk::Sampler),
         t1: (vk::ImageView, vk::Sampler),
+        make: impl FnOnce() -> Result<FusedBloomCompute, RenderError>,
     ) -> Result<(), RenderError> {
         if self.fused_bloom.is_none() {
-            self.fused_bloom = Some(FusedBloomCompute::new(device, self.picture.view)?);
+            let made = make()?;
+            write_picture(device, made.set, self.picture.view);
+            self.fused_bloom = Some(made);
         }
         if let Some(fb) = &mut self.fused_bloom {
             fb.bind(device, mat_buf, mat_size, table_buf, table_size, t0, t1);

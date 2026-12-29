@@ -27,6 +27,7 @@ const PATIENCE: u64 = CPU_CLOCK_HZ / 10;
 const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 const NOTHING_YET: &str = "no native picture yet";
+const PREPARING: &str = "preparing shaders";
 
 /// what one screen shows
 struct Shown {
@@ -86,6 +87,8 @@ pub struct NativePreview {
     skip_emu_top: bool,
     probe: Owners,
     renderer: UnlitRenderer,
+    /// its threads make the pipelines for these settings, and the emulator's pictures show meanwhile
+    is_preparing: bool,
     top: Shown,
     bottom: Shown,
 }
@@ -154,6 +157,7 @@ impl NativePreview {
             if active_rt { "ray-traced".to_owned() } else { active_shadows.to_string() },
             renderer.supports_ray_tracing()
         );
+        renderer.make_pipelines_ahead();
         let mut probe = Owners::default();
         live::begin(system, &mut probe)?;
         if let Some(library) = &system.recompiled {
@@ -162,13 +166,19 @@ impl NativePreview {
         }
         let timing = (std::env::var("KIU_PREVIEW_TIMING").as_deref() == Ok("1")).then(Timing::default);
         let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() != Ok("0");
-        Ok(NativePreview { timing, waits: Waits::default(), skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
+        Ok(NativePreview { timing, waits: Waits::default(), skip_emu_top, probe, renderer, is_preparing: true, top: Shown::new(), bottom: Shown::new() })
     }
 
     /// lets the game go on without the probe, as fast as before it.
     pub fn stop(self, system: &mut System) {
         system.gpu.set_extra_unseen_target(None);
         owners::release(system);
+    }
+
+    /// has the pipelines made that new settings need
+    fn prepare(&mut self) {
+        self.renderer.make_pipelines_ahead();
+        self.is_preparing = true;
     }
 
     pub fn set_anisotropy(&mut self, af: u8) {
@@ -191,12 +201,14 @@ impl NativePreview {
         if let Err(error) = self.renderer.set_anti_aliasing(samples) {
             log::warn!("could not update native preview antialiasing: {error}");
         }
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
 
     pub fn set_ao(&mut self, ao: f32) {
         self.renderer.set_ambient_occlusion(ao);
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
@@ -213,30 +225,35 @@ impl NativePreview {
             self.renderer.set_ray_traced_shadows(false);
             self.renderer.set_shadow_resolution(if resolution == 1 { 0 } else { resolution });
         }
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
 
     pub fn set_rt_reflections(&mut self, strength: f32) {
         self.renderer.set_ray_traced_reflections(strength);
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
 
     pub fn set_motion_blur(&mut self, enabled: bool) {
         self.renderer.set_motion_blur(enabled);
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
 
     pub fn set_chromatic_aberration(&mut self, enabled: bool) {
         self.renderer.set_chromatic_aberration(enabled);
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
 
     pub fn set_film_grain(&mut self, enabled: bool) {
         self.renderer.set_film_grain(enabled);
+        self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
@@ -328,6 +345,12 @@ impl NativePreview {
                 shown.drop_picture("the scene changed");
             }
             shown.take(made, now);
+        }
+        // a picture that needs what isn't made yet would stop the game until it is
+        self.is_preparing = self.is_preparing && self.renderer.pipelines_left() > 0;
+        if self.is_preparing {
+            self.top.drop_picture(PREPARING);
+            self.bottom.drop_picture(PREPARING);
         }
         if self.top.picture.is_none() {
             system.gpu.set_extra_unseen_target(None);

@@ -1,6 +1,6 @@
 //! Counts what the game's own files ask of the native renderer.
 //!
-//! `kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE]` opens every archive under `us/`, reads each material, mesh, texture and shader
+//! `kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE] [--pipelines FILE]` opens every archive under `us/`, reads each material, mesh, texture and shader
 //! program, and runs the renderer's decoder over the materials. Nothing of the game is written, only names and counts.
 //!
 //! The layouts are in kiu/analysis/FINDINGS.md, "Chapter 1 meshes and materials". A pointer in a file counts from its
@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
-use kiu_engine::material::{Mapping, Material, Operation, Output, Source};
+use kiu_engine::geometry::{MaterialKey, TextureKey};
+use kiu_engine::material::{Coordinates, Mapping, Material, Operation, Output, Source};
+use kiu_engine::mesh::Usage;
 use zakuro_fs::menu::{darc_read, lz11_decompress};
 use zakuro_fs::romfs::DirEntry;
 use zakuro_fs::{RomFs, Title};
@@ -30,6 +32,8 @@ struct Census {
     uses: Vec<(String, u32, String)>,
     /// every material's registers, for comparing with a recorded run
     states: BTreeSet<String>,
+    /// the native renderer's pipelines for the materials, and how many use each
+    pipelines: BTreeMap<String, usize>,
     /// every mesh with what its model, itself and its material say of it, for studying surfaces
     surfaces: Vec<String>,
 }
@@ -157,6 +161,20 @@ fn material(census: &mut Census, blob: &Blob, at: usize, file: &str) {
         }
         if blob.word(at + 0x16C + set * 0x58) > 2 {
             census.add("refused", format!("texture coordinate set {}", blob.word(at + 0x16C + set * 0x58)), &place);
+        }
+    }
+
+    let coordinates: Vec<_> = (0..sets)
+        .map(|set| Coordinates {
+            source: [Usage::Uv0, Usage::Uv1, Usage::Uv2][blob.word(at + 0x16C + set * 0x58).min(2) as usize],
+            mapping: Mapping::from_number(mapping(set)).unwrap_or(Mapping::Uv),
+            // where it scrolls to is no part of a pipeline
+            matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        })
+        .collect();
+    if let Ok(material) = made.resource(MaterialKey(0), [1.0; 4], &coordinates, |_| Some(TextureKey(0))) {
+        for line in kiu_renderer::listed::of_material(&material) {
+            *census.pipelines.entry(line).or_default() += 1;
         }
     }
 
@@ -499,14 +517,15 @@ fn walk(romfs: &RomFs, dir: &DirEntry, path: &str, found: &mut Vec<(String, u64,
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let rom = args.next().ok_or("usage: kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE]")?;
-    let (mut csv, mut states, mut surfaces) = (None, None, None);
+    let rom = args.next().ok_or("usage: kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE] [--pipelines FILE]")?;
+    let (mut csv, mut states, mut surfaces, mut pipelines) = (None, None, None, None);
     while let Some(option) = args.next() {
         let file = Some(args.next().ok_or(format!("{option} needs a file"))?);
         match option.as_str() {
             "--csv" => csv = file,
             "--states" => states = file,
             "--surfaces" => surfaces = file,
+            "--pipelines" => pipelines = file,
             _ => return Err(format!("unknown argument {option}")),
         }
     }
@@ -547,6 +566,7 @@ fn run() -> Result<(), String> {
         census.cubes.extend(part.cubes);
         census.uses.extend(part.uses);
         census.states.extend(part.states);
+        part.pipelines.into_iter().for_each(|(line, count)| *census.pipelines.entry(line).or_default() += count);
         census.surfaces.extend(part.surfaces);
     }
     for (texture, mapping, place) in std::mem::take(&mut census.uses) {
@@ -589,6 +609,12 @@ fn run() -> Result<(), String> {
     if let Some(path) = states {
         let lines: Vec<_> = census.states.iter().map(String::as_str).collect();
         std::fs::write(&path, lines.join("\n")).map_err(|error| format!("{path}: {error}"))?;
+    }
+    if let Some(path) = pipelines {
+        let mut lines: Vec<_> = census.pipelines.iter().collect();
+        lines.sort_by_key(|&(line, &count)| (std::cmp::Reverse(count), line));
+        let text: String = lines.into_iter().map(|(line, _)| format!("{line}\n")).collect();
+        std::fs::write(&path, text).map_err(|error| format!("{path}: {error}"))?;
     }
     if let Some(path) = surfaces {
         census.surfaces.sort();

@@ -29,101 +29,109 @@ const DEPTH_AND_STENCIL: vk::ImageAspectFlags = vk::ImageAspectFlags::from_raw(
     vk::ImageAspectFlags::DEPTH.as_raw() | vk::ImageAspectFlags::STENCIL.as_raw(),
 );
 
+/// The pass that such floors are drawn in.
+pub(crate) unsafe fn create_surface_pass(
+    device: &ash::Device,
+    depth_format: vk::Format,
+    with_material: bool,
+) -> Result<vk::RenderPass, RenderError> {
+    let kept = |format, layout| {
+        vk::AttachmentDescription::default()
+            .format(format)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::LOAD)
+            .stencil_store_op(vk::AttachmentStoreOp::STORE)
+            .initial_layout(layout)
+            .final_layout(layout)
+    };
+    // each is left as the scene's pass leaves it
+    let mut attachments = vec![
+        kept(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        kept(depth_format, vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+        kept(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+    ];
+    let mut colors = vec![
+        vk::AttachmentReference {
+            attachment: 0,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        },
+        vk::AttachmentReference {
+            attachment: 2,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        },
+    ];
+    if with_material {
+        attachments.push(kept(
+            crate::material_surface::MATERIAL_FORMAT,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        ));
+        colors.push(vk::AttachmentReference {
+            attachment: 3,
+            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        });
+    }
+    let depth = vk::AttachmentReference {
+        attachment: 1,
+        layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+    let subpasses = [vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(&colors)
+        .depth_stencil_attachment(&depth)];
+    let tests = vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+        | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+    let drawn = vk::AccessFlags::COLOR_ATTACHMENT_READ
+        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
+    let written = vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
+    let dependencies = [
+        vk::SubpassDependency::default()
+            .src_subpass(vk::SUBPASS_EXTERNAL)
+            .dst_subpass(0)
+            .src_stage_mask(
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                    | tests
+                    | vk::PipelineStageFlags::TRANSFER,
+            )
+            .src_access_mask(written)
+            .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | tests)
+            .dst_access_mask(drawn),
+        vk::SubpassDependency::default()
+            .src_subpass(0)
+            .dst_subpass(vk::SUBPASS_EXTERNAL)
+            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | tests)
+            .src_access_mask(written)
+            .dst_stage_mask(
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                    | tests
+                    | vk::PipelineStageFlags::FRAGMENT_SHADER
+                    | vk::PipelineStageFlags::TRANSFER,
+            )
+            .dst_access_mask(
+                drawn | vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ,
+            ),
+    ];
+    Ok(device.create_render_pass(
+        &vk::RenderPassCreateInfo::default()
+            .attachments(&attachments)
+            .subpasses(&subpasses)
+            .dependencies(&dependencies),
+        None,
+    )?)
+}
+
 impl SurfacePass {
     pub(crate) unsafe fn new(
         device: &ash::Device,
         depth_format: vk::Format,
         with_material: bool,
     ) -> Result<Self, RenderError> {
-        let kept = |format, layout| {
-            vk::AttachmentDescription::default()
-                .format(format)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE)
-                .stencil_load_op(vk::AttachmentLoadOp::LOAD)
-                .stencil_store_op(vk::AttachmentStoreOp::STORE)
-                .initial_layout(layout)
-                .final_layout(layout)
-        };
-        // each is left as the scene's pass leaves it
-        let mut attachments = vec![
-            kept(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
-            kept(depth_format, vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-            kept(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-        ];
-        let mut colors = vec![
-            vk::AttachmentReference {
-                attachment: 0,
-                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-            },
-            vk::AttachmentReference {
-                attachment: 2,
-                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-            },
-        ];
-        if with_material {
-            attachments.push(kept(
-                crate::material_surface::MATERIAL_FORMAT,
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            ));
-            colors.push(vk::AttachmentReference {
-                attachment: 3,
-                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-            });
-        }
-        let depth = vk::AttachmentReference {
-            attachment: 1,
-            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-        };
-        let subpasses = [vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&colors)
-            .depth_stencil_attachment(&depth)];
-        let tests = vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
-            | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
-        let drawn = vk::AccessFlags::COLOR_ATTACHMENT_READ
-            | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-            | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
-            | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
-        let written = vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-            | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
-        let dependencies = [
-            vk::SubpassDependency::default()
-                .src_subpass(vk::SUBPASS_EXTERNAL)
-                .dst_subpass(0)
-                .src_stage_mask(
-                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | tests
-                        | vk::PipelineStageFlags::TRANSFER,
-                )
-                .src_access_mask(written)
-                .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | tests)
-                .dst_access_mask(drawn),
-            vk::SubpassDependency::default()
-                .src_subpass(0)
-                .dst_subpass(vk::SUBPASS_EXTERNAL)
-                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | tests)
-                .src_access_mask(written)
-                .dst_stage_mask(
-                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                        | tests
-                        | vk::PipelineStageFlags::FRAGMENT_SHADER
-                        | vk::PipelineStageFlags::TRANSFER,
-                )
-                .dst_access_mask(
-                    drawn | vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ,
-                ),
-        ];
-        let render_pass = device.create_render_pass(
-            &vk::RenderPassCreateInfo::default()
-                .attachments(&attachments)
-                .subpasses(&subpasses)
-                .dependencies(&dependencies),
-            None,
-        )?;
         Ok(Self {
-            render_pass,
+            render_pass: create_surface_pass(device, depth_format, with_material)?,
             with_material,
             framebuffer: None,
             kept: None,
