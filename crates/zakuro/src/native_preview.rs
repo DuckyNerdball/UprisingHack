@@ -12,7 +12,7 @@ use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
 use kiu_live::owners::{self, Owners};
-use kiu_renderer::{HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer};
+use kiu_renderer::{HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer, Waits};
 use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::{FrameOutcome, System};
@@ -63,9 +63,9 @@ impl Shown {
 }
 
 /// tells the slow frame recorder what the picture just drawn waited for and made
-fn credit_stages(cpu: &RendererCpuTimings) {
+fn credit_stages(cpu: &RendererCpuTimings, fence: Duration) {
     let time = |ms: f64| Duration::from_secs_f64(ms.max(0.0) / 1000.0);
-    slow_frames::credit(slow_frames::Kind::GpuWait, 3, 0, time(cpu.fence_wait_ms));
+    slow_frames::credit(slow_frames::Kind::GpuWait, 3, 0, fence);
     slow_frames::credit(slow_frames::Kind::Render, slow_frames::UPLOAD, cpu.meshes_uploaded + cpu.textures_uploaded, time(cpu.resource_upload_ms));
     slow_frames::credit(slow_frames::Kind::Render, slow_frames::PIPELINES, cpu.pipeline_misses, time(cpu.pipelines_ms));
 }
@@ -81,6 +81,8 @@ struct Timing {
 
 pub struct NativePreview {
     timing: Option<Timing>,
+    /// what drawing waited for since the last report
+    waits: Waits,
     skip_emu_top: bool,
     probe: Owners,
     renderer: UnlitRenderer,
@@ -160,7 +162,8 @@ impl NativePreview {
         }
         let timing = (std::env::var("KIU_PREVIEW_TIMING").as_deref() == Ok("1")).then(Timing::default);
         let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() != Ok("0");
-        Ok(NativePreview { timing, skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
+        Ok(NativePreview { timing,
+            waits: Waits::default(), skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
     }
 
     /// lets the game go on without the probe, as fast as before it.
@@ -263,7 +266,7 @@ impl NativePreview {
 
     pub fn report_timing(&mut self) {
         let Some(timing) = &mut self.timing else { return };
-        let waits = self.renderer.take_waits();
+        let waits = std::mem::take(&mut self.waits);
         let Timing { parts, frames, routes } = std::mem::take(timing);
         if frames == 0 { return; }
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0 / frames as f64;
@@ -363,7 +366,10 @@ impl NativePreview {
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
         let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
-        credit_stages(&self.renderer.last_cpu_timings());
+        let waited = self.renderer.take_waits();
+        self.waits.fence += waited.fence;
+        self.waits.upload += waited.upload;
+        credit_stages(&self.renderer.last_cpu_timings(), waited.fence);
         match drawn {
             Ok(view) => {
                 let drawn = GpuScreen::whole(view, size);
