@@ -522,6 +522,152 @@ macro_rules! eval_alpha_test {
     };
 }
 
+/// Fused in-place compute shader that combines a 1D per-channel color-grading LUT (`pass[0]`)
+/// with the final additive bloom/glow composite (`pass[8]`) in a single full-resolution pass
+/// over `color_image` (`rgba8`, `GENERAL`).
+pub const FUSED_BLOOM_COMP_GLSL: &str = concat!(
+    "#version 450\n",
+    "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 0, rgba8) uniform image2D u_picture;
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+layout(set = 0, binding = 2) uniform texture2D tex0;
+layout(set = 0, binding = 3) uniform texture2D tex1;
+layout(set = 0, binding = 4) uniform sampler samp0;
+layout(set = 0, binding = 5) uniform sampler samp1;
+layout(set = 0, binding = 6) readonly buffer Tables {
+    vec2 entries[];
+} tables;
+
+layout(push_constant) uniform Push {
+    uvec4 meta; // x = width, y = material_index (bloom pass), z = height, w = lut_entry_offset | (alpha_blend << 24)
+    vec4 u0_orig_dx; // xy = c0, zw = c1 - c0
+    vec4 u0_dy_u1_orig; // xy = c2 - c0 (u0), zw = c0 (u1)
+    vec4 u1_dx_dy; // xy = c1 - c0 (u1), zw = c2 - c0 (u1)
+} pc;
+"#,
+    tev_helpers!(),
+    r#"
+vec4 lut_grade(vec4 c, uint lut_base) {
+    uvec3 idx = uvec3(clamp(floor(c.rgb * 255.0 + 0.5), 0.0, 255.0));
+    float r = tables.entries[lut_base + idx.r * 2u].x;
+    float g = tables.entries[lut_base + idx.g * 2u].y;
+    float b = tables.entries[lut_base + idx.b * 2u + 1u].x;
+    float a = tables.entries[lut_base + 1u].y;
+    return vec4(r, g, b, a);
+}
+
+vec2 apply_mat_uv(vec2 uv, vec4 row0, vec4 row1) {
+    vec3 uv_h = vec3(uv, 1.0);
+    return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
+}
+
+float alpha_factor(uint code, float sa, float da) {
+    if (code == 0u) return 0.0;
+    if (code == 1u) return 1.0;
+    if (code == 2u) return sa;
+    if (code == 3u) return 1.0 - sa;
+    if (code == 4u) return da;
+    if (code == 5u) return 1.0 - da;
+    return 1.0;
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.meta.x || gid.y >= pc.meta.z) {
+        return;
+    }
+    ivec2 coord = ivec2(gid);
+    vec2 screen_uv = (vec2(gid) + vec2(0.5)) / vec2(float(pc.meta.x), float(pc.meta.z));
+
+    uint lut_base = pc.meta.w & 0x00FFFFFFu;
+    uint alpha_blend = pc.meta.w >> 24;
+    vec4 graded = lut_grade(imageLoad(u_picture, coord), lut_base);
+
+    vec4 t0 = vec4(1.0);
+    vec4 t1 = vec4(1.0);
+    vec4 t2 = vec4(1.0);
+    vec4 tm0 = materials.mats[pc.meta.y].tex_matrices[0];
+    if (tm0.w > 0.5) {
+        vec2 uv0 = pc.u0_orig_dx.xy + screen_uv.x * pc.u0_orig_dx.zw + screen_uv.y * pc.u0_dy_u1_orig.xy;
+        t0 = textureLod(sampler2D(tex0, samp0), apply_mat_uv(uv0, tm0, materials.mats[pc.meta.y].tex_matrices[1]), 0.0);
+    }
+    vec4 tm2 = materials.mats[pc.meta.y].tex_matrices[2];
+    if (tm2.w > 0.5) {
+        vec2 uv1 = pc.u0_dy_u1_orig.zw + screen_uv.x * pc.u1_dx_dy.xy + screen_uv.y * pc.u1_dx_dy.zw;
+        t1 = textureLod(sampler2D(tex1, samp1), apply_mat_uv(uv1, tm2, materials.mats[pc.meta.y].tex_matrices[3]), 0.0);
+    }
+
+    vec4 primary = vec4(1.0);
+    vec4 result = primary;
+    uint fb = materials.mats[pc.meta.y].flags.w & 0xFu;
+    if (fb == 1u) result *= t0;
+    else if (fb == 2u) result *= t1;
+
+    uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    vec4 light_primary = vec4(0.0);
+    vec4 light_secondary = vec4(0.0);
+"#,
+    eval_tev_stages!(),
+    r#"
+    result = whole_bytes(result);
+    vec3 out_rgb = clamp(graded.rgb + result.rgb, 0.0, 1.0);
+    float sf = alpha_factor((alpha_blend >> 4) & 0xFu, result.a, graded.a);
+    float df = alpha_factor(alpha_blend & 0xFu, result.a, graded.a);
+    float out_a = clamp(result.a * sf + graded.a * df, 0.0, 1.0);
+    imageStore(u_picture, coord, vec4(out_rgb, out_a));
+}
+"#
+);
+
+/// In-place compute shader for 1:1 `Picture -> Picture` [`FilterPass`](kiu_engine::filter::FilterPass)
+/// color-grading passes (saturation/contrast). Reads and writes `color_image` (`rgba8`, `GENERAL`)
+/// directly via `imageLoad`/`imageStore`, avoiding a full-resolution copy image and attachment `LOAD`.
+pub const INPLACE_FILTER_COMP_GLSL: &str = concat!(
+    "#version 450\n",
+    "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 0, rgba8) uniform image2D u_picture;
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(push_constant) uniform Push {
+    uvec4 meta; // x = width, y = material_index, z = height, w = 0
+} pc;
+"#,
+    tev_helpers!(),
+    r#"
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.meta.x || gid.y >= pc.meta.z) {
+        return;
+    }
+    ivec2 coord = ivec2(gid);
+    vec4 t0 = imageLoad(u_picture, coord);
+    vec4 t1 = vec4(1.0);
+    vec4 t2 = vec4(1.0);
+    vec4 primary = vec4(1.0);
+    vec4 result = primary;
+    uint fb = materials.mats[pc.meta.y].flags.w;
+    if (fb == 1u) result *= t0;
+
+    uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    vec4 light_primary = vec4(0.0);
+    vec4 light_secondary = vec4(0.0);
+"#,
+    eval_tev_stages!(),
+    r#"
+    result = whole_bytes(result);
+    imageStore(u_picture, coord, result);
+}
+"#
+);
+
 /// Lightweight vertex shader for 2D flat quads (FilterImages, Flare, Overlays, Composed text).
 /// Skips bone skinning, material SSBO reads, tangents, frames, reflections, and projections.
 pub const FLAT_VERTEX_GLSL: &str = r#"#version 450
@@ -561,6 +707,9 @@ layout(set = 0, binding = 4) uniform texture2D tex2;
 layout(set = 0, binding = 5) uniform sampler samp0;
 layout(set = 0, binding = 6) uniform sampler samp1;
 layout(set = 0, binding = 7) uniform sampler samp2;
+layout(set = 0, binding = 9) readonly buffer Tables {
+    vec2 entries[];
+} tables;
 
 layout(push_constant) uniform Push {
     mat4 proj;
@@ -604,6 +753,17 @@ void main() {
         else if (way == 4u) t0 = outlined_texel(uv);
         else t0 = smooth_texel(uv, way == 3u);
 #endif
+        uint lut_tag = materials.mats[pc.meta.y].flags.w >> 8;
+        if (lut_tag != 0u) {
+            uint lut_base = lut_tag - 1u;
+            uvec3 idx = uvec3(clamp(floor(t0.rgb * 255.0 + 0.5), 0.0, 255.0));
+            t0 = vec4(
+                tables.entries[lut_base + idx.r * 2u].x,
+                tables.entries[lut_base + idx.g * 2u].y,
+                tables.entries[lut_base + idx.b * 2u + 1u].x,
+                tables.entries[lut_base + 1u].y
+            );
+        }
     }
     vec4 tm2 = materials.mats[pc.meta.y].tex_matrices[2];
     if (tm2.w > 0.5) {
@@ -616,7 +776,7 @@ void main() {
 
     vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
     vec4 result = primary;
-    uint fb = materials.mats[pc.meta.y].flags.w;
+    uint fb = materials.mats[pc.meta.y].flags.w & 0xFu;
     if (fb == 1u) result *= t0;
     else if (fb == 2u) result *= t1;
     else if (fb == 3u) result *= t2;
@@ -1696,6 +1856,8 @@ pub struct DrawContext<'a> {
     pub distance_tables: [u32; MOST_SOURCES],
     /// the same for the fog's
     pub fog_table: u32,
+    /// optional 1D color-grading LUT entry offset in `tables` (`Some(offset)` applies LUT to `t0` in `FLAT_FRAGMENT_GLSL`)
+    pub filter_lut_offset: Option<u32>,
     /// per-draw surface classification written to the dedicated material G-buffer
     pub surface: Option<crate::material_surface::SurfaceClassification>,
 }
@@ -1817,7 +1979,8 @@ pub fn pack_gpu_material_le(
     let smoothed = if has_visible_cut(m) { draw.samples } else { 0 };
     write_u32(&mut out, 132, alpha_op | smoothed << 8);
     write_u32(&mut out, 136, alpha_ref.to_bits());
-    write_u32(&mut out, 140, picture);
+    let lut_tag = draw.filter_lut_offset.map_or(0, |off| (off + 1) << 8);
+    write_u32(&mut out, 140, picture | lut_tag);
 
     if let Some(tev) = m.tev {
         for (i, &c) in tev.buffer_color.iter().enumerate() {

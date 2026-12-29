@@ -544,6 +544,8 @@ fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 
 enum Reads {
     Texture(TextureKey),
     Image(Image),
+    /// Lazily allocated copy of `Image::Picture` (fallback for non-1:1 `Picture -> Picture` passes).
+    PictureCopy,
     Composed(ComposedKey),
 }
 
@@ -696,8 +698,12 @@ struct Second {
 }
 
 fn reads_image(key: &DescriptorKey) -> bool {
-    key.iter()
-        .any(|(reads, _)| matches!(reads, Some(Reads::Image(_) | Reads::Composed(_))))
+    key.iter().any(|(reads, _)| {
+        matches!(
+            reads,
+            Some(Reads::Image(_) | Reads::PictureCopy | Reads::Composed(_))
+        )
+    })
 }
 
 /// What the GPU reads and signals while it draws a picture. The one beside has its own, so that it
@@ -3050,6 +3056,7 @@ impl UnlitRenderer {
                 fog_table: environment
                     .and_then(|e| e.fog.as_ref())
                     .map_or(0, |fog| frame_tables.place(fog.table.0.as_slice())),
+                filter_lut_offset: None,
                 surface: surface_data.filter(|_| is_opaque_surface),
             };
             material_bytes.extend_from_slice(&shader::pack_gpu_material_le(mat, &context));
@@ -3202,18 +3209,54 @@ impl UnlitRenderer {
         if !passes.is_empty() || !words.images.is_empty() {
             frame_bones.push(IDENTITY);
         }
-        for (pass, quads, limits) in &passes {
+        let pure_filter_refs: Vec<&FilterPass> =
+            passes[..filter_passes].iter().map(|(p, ..)| *p).collect();
+        let fused_bloom = filter::detect_fused_bloom(&pure_filter_refs);
+        let fused_lut_entries = fused_bloom.as_ref().map(|fb| fb.lut_entries.clone());
+        let fused_lut_offset = fused_lut_entries
+            .as_deref()
+            .map(|entries| frame_tables.place(entries));
+        let mut filter_inplace = Vec::with_capacity(passes.len());
+        let mut filter_overwrite = Vec::with_capacity(passes.len());
+        for (pass_idx, (pass, quads, limits)) in passes.iter().enumerate() {
+            let is_fused_skip = fused_bloom.is_some() && pass_idx == 0;
+            let is_fused_final = fused_bloom
+                .as_ref()
+                .is_some_and(|fb| pass_idx == fb.final_pass_idx);
+            let is_inplace = !is_fused_skip
+                && !is_fused_final
+                && pass_idx < filter_passes
+                && limits.is_none()
+                && quads.len() == 1
+                && filter::is_inplace_picture_pass(pass);
+            let skip_quad_draw = is_fused_skip || is_fused_final || is_inplace;
+            let writes = limits.as_ref().map_or([true; 4], |(batch, _)| batch.writes);
+            let clipped = limits.as_ref().is_some_and(|(batch, _)| batch.clip.is_some());
+            let is_overwrite = pass_idx < filter_passes
+                && quads.len() == 1
+                && filter::pass_overwrites_target(pass, clipped, writes);
+            filter_inplace.push(is_inplace);
+            filter_overwrite.push(is_overwrite);
+
             let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
-            for quad in quads {
-                for ([x, y], uvs, color) in QUAD.map(|i| quad[i]) {
-                    shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
+            if !skip_quad_draw {
+                for quad in quads {
+                    for ([x, y], uvs, color) in QUAD.map(|i| quad[i]) {
+                        shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
+                    }
                 }
             }
+            let apply_lut_to_t0 = fused_lut_offset.filter(|_| {
+                pass_idx > 0
+                    && pass_idx < filter_passes
+                    && pass.sources == [Some(Image::Picture), None, None]
+            });
             let context = shader::DrawContext {
                 has_tex: pass.sources.map(|source| source.is_some()),
                 smoothing: limits
                     .as_ref()
                     .map_or(Default::default(), |(_, reading)| reading.smoothing),
+                filter_lut_offset: apply_lut_to_t0,
                 ..shader::DrawContext::default()
             };
             let material = &pass.material;
@@ -3233,7 +3276,7 @@ impl UnlitRenderer {
                     depth_test: None,
                     depth_write: false,
                     stencil: None,
-                    color_write: limits.as_ref().map_or([true; 4], |(batch, _)| batch.writes),
+                    color_write: writes,
                     blend: material.blend,
                     pass: TargetPass::Filter,
                     path,
@@ -3246,6 +3289,9 @@ impl UnlitRenderer {
                         });
                     let reads = pass.sources[unit].map(|source| match source {
                         Image::Texture(key) => Reads::Texture(key),
+                        Image::Picture if pass.target == Image::Picture && !skip_quad_draw => {
+                            Reads::PictureCopy
+                        }
                         image => Reads::Image(image),
                     });
                     match limits {
@@ -3260,7 +3306,11 @@ impl UnlitRenderer {
                     .and_then(|(batch, _)| batch.clip_in([self.width, self.height])),
                 shape: Shape::Vertices {
                     first,
-                    count: (quads.len() * QUAD.len()) as u32,
+                    count: if skip_quad_draw {
+                        0
+                    } else {
+                        (quads.len() * QUAD.len()) as u32
+                    },
                 },
                 casts_shadow: false,
                 visible_to_rays: false,
@@ -3409,8 +3459,47 @@ impl UnlitRenderer {
             let sizes = eye_view.filter.as_ref().map_or(&[][..], |f| f.sizes());
             let needs_copy = passes
                 .iter()
-                .any(|(pass, ..)| pass.sources.iter().flatten().any(|s| *s == Image::Picture));
-            self.ensure_filter_images(sizes, needs_copy)?;
+                .zip(&filter_inplace)
+                .enumerate()
+                .any(|(pi, ((pass, ..), &inplace))| {
+                    let fused_skip = fused_bloom.is_some() && pi == 0;
+                    !inplace
+                        && !fused_skip
+                        && pass.target == Image::Picture
+                        && pass.sources.iter().flatten().any(|s| *s == Image::Picture)
+                });
+            let needs_inplace = filter_inplace.iter().any(|&v| v);
+            self.ensure_filter_images(sizes, needs_copy, needs_inplace)?;
+            if let Some(fb) = &fused_bloom {
+                let final_plan = &planned[scene_draws + fb.final_pass_idx];
+                let final_pass = passes[fb.final_pass_idx].0;
+                let s0 = self.get_or_create_sampler(final_plan.descriptors[0].1)?;
+                let s1 = self.get_or_create_sampler(final_plan.descriptors[1].1)?;
+                let t1_view = match final_pass.sources[1] {
+                    Some(Image::Texture(key)) => self
+                        .uploaded_textures
+                        .get(&key)
+                        .filter(|g| !g.cube)
+                        .map_or(self.fallback_texture.view, |g| g.view),
+                    _ => self.fallback_texture.view,
+                };
+                if let Some(images) = &mut self.filter_images {
+                    let t0_view = final_pass.sources[0]
+                        .and_then(|img| images.view(img))
+                        .unwrap_or(self.fallback_texture.view);
+                    unsafe {
+                        images.ensure_fused_bloom(
+                            &self.device,
+                            self.material_buffer,
+                            self.material_capacity_bytes,
+                            self.table_buffer,
+                            self.table_capacity_bytes,
+                            (t0_view, s0),
+                            (t1_view, s1),
+                        )?;
+                    }
+                }
+            }
         }
         let new_words = self.ensure_composed(&words)?;
 
@@ -3418,7 +3507,16 @@ impl UnlitRenderer {
         self.frame_cpu.draws_flat = draws_flat;
 
         // Pre-create all needed pipelines and descriptor sets before recording.
-        for plan in &planned {
+        for (idx, plan) in planned.iter().enumerate() {
+            if idx >= scene_draws && idx < scene_draws + passes.len() {
+                let fi = idx - scene_draws;
+                let is_fused = fused_bloom
+                    .as_ref()
+                    .is_some_and(|fb| fi == 0 || fi == fb.final_pass_idx);
+                if filter_inplace[fi] || is_fused {
+                    continue;
+                }
+            }
             let t0 = std::time::Instant::now();
             self.get_or_create_pipeline(plan.pipeline)?;
             self.frame_cpu.pipelines_ms += t0.elapsed().as_secs_f64() * 1000.0;
@@ -4151,18 +4249,61 @@ impl UnlitRenderer {
                 if let Some(timer) = &mut self.gpu_timer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::Filters);
                 }
-                images.begin(&self.device, self.command_buffer);
+                let filter_refs: Vec<&FilterPass> =
+                    passes[..scene_filter_end].iter().map(|(p, ..)| *p).collect();
+                images.begin(&self.device, self.command_buffer, &filter_refs);
                 let mut open_target: Option<kiu_engine::filter::Image> = None;
                 for (i, ((pass, ..), plan)) in passes[..scene_filter_end]
                     .iter()
                     .zip(&filter[..scene_filter_end])
                     .enumerate()
                 {
+                    if fused_bloom.is_some() && i == 0 {
+                        continue;
+                    }
+                    if let Some((fb, lut_off)) = fused_bloom.as_ref().zip(fused_lut_offset) {
+                        if i == fb.final_pass_idx {
+                            if open_target.is_some() {
+                                self.device.cmd_end_render_pass(self.command_buffer);
+                                open_target = None;
+                            }
+                            if let Some(Image::Work(work_src)) = pass.sources[0] {
+                                images.record_fused_bloom(
+                                    &self.device,
+                                    self.command_buffer,
+                                    work_src,
+                                    (scene_draws + i) as u32,
+                                    lut_off,
+                                    fb.alpha_blend,
+                                    fb.u0_basis,
+                                    fb.u1_basis,
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                    if filter_inplace[i] {
+                        if open_target.is_some() {
+                            self.device.cmd_end_render_pass(self.command_buffer);
+                            open_target = None;
+                        }
+                        images.record_inplace(
+                            &self.device,
+                            self.command_buffer,
+                            (scene_draws + i) as u32,
+                        );
+                        continue;
+                    }
                     if !open_target.is_some_and(|t| images.can_coalesce(t, pass)) {
                         if open_target.is_some() {
                             self.device.cmd_end_render_pass(self.command_buffer);
                         }
-                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        images.begin_pass(
+                            &self.device,
+                            self.command_buffer,
+                            pass,
+                            filter_overwrite[i],
+                        );
                         bound = Bound::default();
                         open_target = Some(pass.target);
                     }
@@ -4225,7 +4366,7 @@ impl UnlitRenderer {
                         if open_target.is_some() {
                             self.device.cmd_end_render_pass(self.command_buffer);
                         }
-                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        images.begin_pass(&self.device, self.command_buffer, pass, false);
                         bound = Bound::default();
                         open_target = Some(pass.target);
                     }
@@ -4525,6 +4666,7 @@ impl UnlitRenderer {
         &mut self,
         sizes: &[[u32; 2]],
         needs_picture_copy: bool,
+        needs_inplace: bool,
     ) -> Result<(), RenderError> {
         let (instance, physical_device) = (&self.instance, self.physical_device);
         if self.filter_images.is_none() {
@@ -4542,6 +4684,15 @@ impl UnlitRenderer {
         };
         if needs_picture_copy {
             unsafe { images.ensure_copy(instance, physical_device, &self.device)? };
+        }
+        if needs_inplace {
+            unsafe {
+                images.ensure_inplace(
+                    &self.device,
+                    self.material_buffer,
+                    self.material_capacity_bytes,
+                )?;
+            }
         }
         // every frame is waited for, so none still uses the old ones
         if unsafe { images.resize(instance, physical_device, &self.device, sizes)? } {
@@ -4767,6 +4918,9 @@ impl UnlitRenderer {
             let t = match (reads, &self.filter_images) {
                 (Some(Reads::Image(image)), Some(images)) if !cube => {
                     return images.view(image).unwrap_or(fallback.view)
+                }
+                (Some(Reads::PictureCopy), Some(images)) if !cube => {
+                    return images.copy_view().unwrap_or(fallback.view)
                 }
                 (Some(Reads::Composed(key)), Some(images)) if !cube => {
                     return images.composed_view(key).unwrap_or(fallback.view)
@@ -6265,6 +6419,7 @@ unsafe fn create_render_targets(
         COLOR_FORMAT,
         vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::TRANSFER_SRC,
         vk::ImageAspectFlags::COLOR,
     )?;
