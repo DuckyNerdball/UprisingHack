@@ -176,7 +176,7 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     }
 
     let mat = textureSample(u_material, u_nearest, v_uv);
-    let is_skinned = mat.a > 0.5 && mat.g >= 0.5;
+    let is_skinned = mat.g >= 0.5;
     let sun = normalize(pc.light_dir.xyz);
     let ndotl = dot(n, sun);
     // Avoid a hard terminator on characters, especially with depth fallback.
@@ -320,7 +320,7 @@ void main() {
         center_n = normalize(center_n);
     }
     vec4 center_mat = texture(sampler2D(u_material, u_nearest), v_uv);
-    bool center_skinned = center_mat.a > 0.5 && center_mat.g >= 0.5;
+    bool center_skinned = center_mat.g >= 0.5;
 
     vec2 half_coord = v_uv * pc.params.zw;
     vec2 base_cell = floor(half_coord - 0.5);
@@ -358,7 +358,7 @@ void main() {
             }
 
             vec4 tap_mat = texture(sampler2D(u_material, u_nearest), tap_uv);
-            bool tap_skinned = tap_mat.a > 0.5 && tap_mat.g >= 0.5;
+            bool tap_skinned = tap_mat.g >= 0.5;
             float ws_kind = (tap_skinned == center_skinned) ? 1.0 : 0.05;
 
             vec2 dpos = tap_center - half_coord;
@@ -416,7 +416,7 @@ fn main(@location(0) v_uv: vec2<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let mat = textureSample(u_material, u_nearest, v_uv);
-    let surf_refl = select(0.0, mat.r, mat.a > 0.5);
+    let surf_refl = mat.r;
     if (surf_refl <= 0.004) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -661,18 +661,14 @@ impl HalfShadowTarget {
 }
 
 struct ReflTargets {
+    /// Non-owning handle to the renderer's shared scratch color image.
     scene_copy_image: vk::Image,
-    scene_copy_memory: vk::DeviceMemory,
-    scene_copy_view: vk::ImageView,
     refl_framebuffer: vk::Framebuffer,
 }
 
 impl ReflTargets {
     unsafe fn destroy(&self, device: &ash::Device) {
         device.destroy_framebuffer(self.refl_framebuffer, None);
-        device.destroy_image_view(self.scene_copy_view, None);
-        device.destroy_image(self.scene_copy_image, None);
-        device.free_memory(self.scene_copy_memory, None);
     }
 }
 
@@ -698,7 +694,7 @@ impl ApplyTargets {
         depth_format: vk::Format,
         size: [u32; 2],
         need_shadows: bool,
-        need_refl: bool,
+        scene_copy: Option<(vk::Image, vk::ImageView)>,
     ) -> Result<Self, RenderError> {
         let depth_only_view = device.create_image_view(
             &vk::ImageViewCreateInfo::default()
@@ -769,29 +765,7 @@ impl ApplyTargets {
         } else {
             None
         };
-        let refl = if need_refl {
-            let (scene_copy_image, scene_copy_memory, scene_copy_view) = match create_image_and_view(
-                instance,
-                physical_device,
-                device,
-                size[0],
-                size[1],
-                1,
-                1,
-                COLOR_FORMAT,
-                vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-                vk::ImageAspectFlags::COLOR,
-            ) {
-                Ok(t) => t,
-                Err(err) => {
-                    if let Some(sh) = shadow_half {
-                        sh.destroy(device);
-                    }
-                    device.destroy_framebuffer(color_framebuffer, None);
-                    device.destroy_image_view(depth_only_view, None);
-                    return Err(err);
-                }
-            };
+        let refl = if let Some((scene_copy_image, _)) = scene_copy {
             let refl_framebuffer = match device.create_framebuffer(
                 &vk::FramebufferCreateInfo::default()
                     .render_pass(refl_render_pass)
@@ -803,9 +777,6 @@ impl ApplyTargets {
             ) {
                 Ok(fb) => fb,
                 Err(err) => {
-                    device.destroy_image_view(scene_copy_view, None);
-                    device.destroy_image(scene_copy_image, None);
-                    device.free_memory(scene_copy_memory, None);
                     if let Some(sh) = shadow_half {
                         sh.destroy(device);
                     }
@@ -816,8 +787,6 @@ impl ApplyTargets {
             };
             Some(ReflTargets {
                 scene_copy_image,
-                scene_copy_memory,
-                scene_copy_view,
                 refl_framebuffer,
             })
         } else {
@@ -892,6 +861,7 @@ pub(crate) struct RtPass {
     bound_depth: vk::Image,
     bound_normal: vk::ImageView,
     bound_material: vk::ImageView,
+    bound_scene_copy: vk::ImageView,
     bound_need_shadows: bool,
     bound_need_refl: bool,
 }
@@ -1502,9 +1472,37 @@ impl RtPass {
             bound_depth: vk::Image::null(),
             bound_normal: vk::ImageView::null(),
             bound_material: vk::ImageView::null(),
+            bound_scene_copy: vk::ImageView::null(),
             bound_need_shadows: false,
             bound_need_refl: false,
         })
+    }
+
+    pub unsafe fn apply_memory_bytes(&self, device: &ash::Device) -> u64 {
+        self.apply
+            .as_ref()
+            .and_then(|a| a.shadow_half.as_ref())
+            .map_or(0, |sh| device.get_image_memory_requirements(sh.image).size)
+    }
+
+    pub unsafe fn accel_memory_bytes(&self, device: &ash::Device) -> u64 {
+        let mut total = 0u64;
+        for blas in self.static_blases.values() {
+            total += device.get_buffer_memory_requirements(blas.buf.buffer).size;
+        }
+        for blas in &self.frame_blases {
+            total += device.get_buffer_memory_requirements(blas.buf.buffer).size;
+        }
+        if let Some(tlas) = &self.tlas {
+            total += device.get_buffer_memory_requirements(tlas.buf.buffer).size;
+        }
+        for buf in [&self.skinned_vb, &self.instance_buf, &self.scratch_buf]
+            .into_iter()
+            .flatten()
+        {
+            total += device.get_buffer_memory_requirements(buf.buffer).size;
+        }
+        total
     }
 
     pub unsafe fn evict_mesh(&mut self, device: &ash::Device, key: MeshKey) {
@@ -1521,6 +1519,7 @@ impl RtPass {
         self.bound_depth = vk::Image::null();
         self.bound_normal = vk::ImageView::null();
         self.bound_material = vk::ImageView::null();
+        self.bound_scene_copy = vk::ImageView::null();
         self.bound_need_shadows = false;
         self.bound_need_refl = false;
     }
@@ -1535,16 +1534,20 @@ impl RtPass {
         depth_image: vk::Image,
         normal_view: vk::ImageView,
         material_view: vk::ImageView,
+        scene_copy: Option<(vk::Image, vk::ImageView)>,
         depth_format: vk::Format,
         size: [u32; 2],
         need_shadows: bool,
         need_refl: bool,
     ) -> Result<(), RenderError> {
+        let scene_copy_view = scene_copy.map_or(vk::ImageView::null(), |(_, v)| v);
+        let effective_copy = if need_refl { scene_copy } else { None };
         let needs = self.apply.as_ref().is_none_or(|t| t.size != size)
             || self.bound_color != color_view
             || self.bound_depth != depth_image
             || self.bound_normal != normal_view
             || self.bound_material != material_view
+            || self.bound_scene_copy != scene_copy_view
             || self.bound_need_shadows != need_shadows
             || self.bound_need_refl != need_refl;
         if !needs {
@@ -1563,7 +1566,7 @@ impl RtPass {
             depth_format,
             size,
             need_shadows,
-            need_refl,
+            effective_copy,
         )?;
         let depth_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.depth_only_view)
@@ -1632,9 +1635,9 @@ impl RtPass {
             ]);
         }
         let scene_info;
-        if let Some(refl) = &targets.refl {
+        if let Some((_, copy_view)) = effective_copy {
             scene_info = [vk::DescriptorImageInfo::default()
-                .image_view(refl.scene_copy_view)
+                .image_view(copy_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             writes.extend([
                 vk::WriteDescriptorSet::default()
@@ -1675,6 +1678,7 @@ impl RtPass {
         self.bound_depth = depth_image;
         self.bound_normal = normal_view;
         self.bound_material = material_view;
+        self.bound_scene_copy = scene_copy_view;
         self.bound_need_shadows = need_shadows;
         self.bound_need_refl = need_refl;
         Ok(())

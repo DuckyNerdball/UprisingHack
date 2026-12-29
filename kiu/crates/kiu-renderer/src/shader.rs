@@ -922,7 +922,7 @@ layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec4 out_normal;
 #endif
 #ifdef OUTPUT_MATERIAL
-layout(location = 2) out vec4 out_material;
+layout(location = 2) out vec2 out_material;
 #endif
 #ifdef ALPHA_TO_COVERAGE
 layout(location = 3) out uint out_samples;
@@ -977,12 +977,11 @@ void main() {
     }
 #endif
 #ifdef OUTPUT_MATERIAL
-    out_material = vec4(0.0);
+    out_material = vec2(0.0);
     if ((fog_cfg.w & 4u) != 0u) {
         float refl = clamp(materials.mats[pc.meta.y].fog_color.w, 0.0, 1.0);
         float skinned = ((fog_cfg.w & 1u) != 0u) ? 1.0 : 0.0;
-        float floor_kind = ((fog_cfg.w & 2u) != 0u) ? 0.5 : 0.0;
-        out_material = vec4(refl, skinned, floor_kind, 1.0);
+        out_material = vec2(refl, skinned);
     }
 #endif
 }
@@ -1172,7 +1171,7 @@ layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec4 out_normal;
 #endif
 #ifdef OUTPUT_MATERIAL
-layout(location = 2) out vec4 out_material;
+layout(location = 2) out vec2 out_material;
 #endif
 #ifdef ALPHA_TO_COVERAGE
 layout(location = 3) out uint out_samples; // becomes the sample mask
@@ -1394,13 +1393,12 @@ void main() {
     }
 #endif
 #ifdef OUTPUT_MATERIAL
-    // Dedicated material G-buffer: R=reflectivity, G=is_skinned, B=kind, A=valid.
-    out_material = vec4(0.0);
+    // Dedicated compact material G-buffer (R8G8_UNORM): R=reflectivity, G=is_skinned.
+    out_material = vec2(0.0);
     if ((fog_cfg.w & 4u) != 0u) {
         float refl = clamp(materials.mats[pc.meta.y].fog_color.w, 0.0, 1.0);
         float skinned = ((fog_cfg.w & 1u) != 0u) ? 1.0 : 0.0;
-        float floor_kind = ((fog_cfg.w & 2u) != 0u) ? 0.5 : 0.0;
-        out_material = vec4(refl, skinned, floor_kind, 1.0);
+        out_material = vec2(refl, skinned);
     }
 #endif
 }

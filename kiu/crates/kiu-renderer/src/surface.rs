@@ -247,6 +247,11 @@ impl SurfacePass {
         copy_depth(device, commands, from, depth, current_layout, read, size);
     }
 
+    pub(crate) unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
+        self.kept
+            .map_or(0, |((img, ..), _)| device.get_image_memory_requirements(img).size)
+    }
+
     pub(crate) unsafe fn drop_targets(&mut self, device: &ash::Device) {
         if let Some((framebuffer, _)) = self.framebuffer.take() {
             device.destroy_framebuffer(framebuffer, None);

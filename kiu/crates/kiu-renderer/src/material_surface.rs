@@ -1,14 +1,13 @@
-//! Dedicated material and surface property buffer interface (`R8G8B8A8_UNORM`).
+//! Dedicated material and surface property buffer interface (`R8G8_UNORM`).
 //!
 //! Replaces the legacy packing of `is_skinned` and `reflectivity` into the scene
 //! color buffer's alpha channel (`out_color.a`), preserving true PICA200 alpha and
-//! providing full 8-bit reflectivity plus room for unified surface classification.
+//! providing full 8-bit reflectivity at half the memory footprint and bandwidth of
+//! `R8G8B8A8_UNORM`.
 //!
 //! # Channel Layout (`u_material`)
-//! - `R`: `reflectivity` (`0.0..=1.0`, full 8-bit precision)
-//! - `G`: `is_skinned` (`1.0` for skeletal/character meshes, `0.0` for rigid geometry)
-//! - `B`: `surface_kind` (`0.0` opaque, `0.5` transparent floor; reserved for unified surface classes)
-//! - `A`: `valid` (`1.0` when written by a classified surface, `0.0` for background/uncovered)
+//! - `R`: `reflectivity` (`0.0..=1.0`, full 8-bit precision; `0.0` for background/non-reflective)
+//! - `G`: `is_skinned` (`1.0` for skeletal/character meshes, `0.0` for rigid/background)
 //!
 //! # Where it comes from
 //! [`kiu_engine::surface::Surface`] says what each draw is, and `lib.rs` maps it to
@@ -17,7 +16,7 @@
 use ash::vk;
 
 /// Vulkan format for the dedicated 1x resolved (and optional MSAA) material buffer.
-pub(crate) const MATERIAL_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+pub(crate) const MATERIAL_FORMAT: vk::Format = vk::Format::R8G8_UNORM;
 
 /// Bit flags packed into `GpuMaterial.fog.w` and decoded by `SCENE_FRAGMENT_GLSL`.
 pub(crate) const SURFACE_FLAG_SKINNED: u32 = 1 << 0;
@@ -204,7 +203,7 @@ mod tests {
             .unwrap();
         let snapshot = builder.build().unwrap();
 
-        // 1. Baseline render (all enhancements off): normal & material buffers stay unallocated.
+        // 1. Baseline render (all enhancements off): normal, material, depth store, and scratch stay unallocated.
         let base_frame = renderer
             .render_eye_with_mode(
                 &mut store,
@@ -219,6 +218,13 @@ mod tests {
         assert!(renderer.normal.is_none());
         assert!(!renderer.with_material);
         assert!(renderer.material_target.is_none());
+        assert!(!renderer.with_depth_store);
+        assert!(renderer.scratch_color.is_none());
+        let base_mem = renderer.gpu_memory_stats();
+        assert_eq!(base_mem.gbuffer_bytes, 0);
+        assert_eq!(base_mem.msaa_bytes, 0);
+        assert_eq!(base_mem.scratch_bytes, 0);
+        assert!(base_mem.color_bytes > 0 && base_mem.total_bytes >= base_mem.color_bytes);
         let center_px = base_frame.pixel(32, 32);
         // True PICA alpha (0.8 * 255 = 204) is preserved.
         assert!(
@@ -258,6 +264,27 @@ mod tests {
                 .expect("RT + MSAA + AO + post render");
             assert!(renderer.with_material);
             assert!(renderer.material_target.is_some());
+            assert!(renderer.with_depth_store);
+            assert!(renderer.scratch_color.is_some());
+            let rt_mem = renderer.gpu_memory_stats();
+            assert!(rt_mem.gbuffer_bytes > 0);
+            assert!(rt_mem.scratch_bytes > 0);
+            // Bottom screen stays lightweight (1x ColorOnly, no MSAA/normal/material) even while top screen uses MSAA+RT.
+            renderer
+                .draw_for_shaders(
+                    &mut store,
+                    &snapshot,
+                    Eye::Left,
+                    [0.0, 0.0, 0.0, 1.0],
+                    ProjectionMode::VulkanStandard,
+                    crate::Sampled::Beside,
+                    [64, 64],
+                )
+                .expect("beside render under MSAA + RT");
+            let sec = renderer.second.as_ref().expect("second target allocated");
+            assert!(sec.targets.smooth.is_none(), "bottom screen must stay 1x");
+            assert!(sec.targets.normal.is_none(), "bottom screen must not allocate normal");
+            assert!(sec.targets.material.is_none(), "bottom screen must not allocate material");
             let rt_px = rt_frame.pixel(48, 32);
             assert!(
                 (i32::from(rt_px[3]) - 204).abs() <= 2,
@@ -283,8 +310,11 @@ mod tests {
             assert!(renderer.with_normal);
             assert!(renderer.normal.is_some());
 
-            // Disabling AO as well frees the normal buffer too.
+            // Disabling AO and post-processing frees normal, depth-store, and shared scratch.
             renderer.set_ambient_occlusion(0.0);
+            renderer.set_motion_blur(false);
+            renderer.set_chromatic_aberration(false);
+            renderer.set_film_grain(false);
             renderer
                 .render_eye_with_mode(
                     &mut store,
@@ -294,9 +324,14 @@ mod tests {
                     ProjectionMode::VulkanStandard,
                     None,
                 )
-                .expect("post-AO disable render");
+                .expect("post-AO/post disable render");
             assert!(!renderer.with_normal);
             assert!(renderer.normal.is_none());
+            assert!(!renderer.with_depth_store);
+            assert!(renderer.scratch_color.is_none());
+            let clean_mem = renderer.gpu_memory_stats();
+            assert_eq!(clean_mem.gbuffer_bytes, 0);
+            assert_eq!(clean_mem.scratch_bytes, 0);
         }
 
         // 4. Switch back to 1x MSAA, resize back, and retire resources cleanly.

@@ -11,7 +11,7 @@ use crate::pass_util::{
     create_clamp_sampler, create_depth_only_view, image_barrier, set_fullscreen_viewport_scissor,
     COLOR_RANGE, DEPTH_STENCIL_RANGE, FULLSCREEN_VERT_GLSL,
 };
-use crate::{create_image_and_view, shader, RenderError, COLOR_FORMAT};
+use crate::{shader, RenderError, COLOR_FORMAT};
 
 const POST_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_color;
@@ -123,9 +123,8 @@ pub(crate) const FILM_GRAIN_STRENGTH: f32 = 0.04;
 
 struct PostTargets {
     size: [u32; 2],
+    /// Non-owning handle to the renderer's shared scratch color image.
     src_image: vk::Image,
-    src_memory: vk::DeviceMemory,
-    src_view: vk::ImageView,
     depth_only_view: vk::ImageView,
     color_framebuffer: vk::Framebuffer,
 }
@@ -133,37 +132,15 @@ struct PostTargets {
 impl PostTargets {
     #[allow(clippy::too_many_arguments)]
     unsafe fn new(
-        instance: &ash::Instance,
-        physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         render_pass: vk::RenderPass,
         color_view: vk::ImageView,
+        src_image: vk::Image,
         depth_image: vk::Image,
         depth_format: vk::Format,
         size: [u32; 2],
     ) -> Result<Self, RenderError> {
-        let (src_image, src_memory, src_view) = create_image_and_view(
-            instance,
-            physical_device,
-            device,
-            size[0],
-            size[1],
-            1,
-            1,
-            COLOR_FORMAT,
-            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-
-        let depth_only_view = match create_depth_only_view(device, depth_image, depth_format) {
-            Ok(v) => v,
-            Err(err) => {
-                device.destroy_image_view(src_view, None);
-                device.destroy_image(src_image, None);
-                device.free_memory(src_memory, None);
-                return Err(err);
-            }
-        };
+        let depth_only_view = create_depth_only_view(device, depth_image, depth_format)?;
 
         let color_att = [color_view];
         let color_framebuffer = match device.create_framebuffer(
@@ -178,9 +155,6 @@ impl PostTargets {
             Ok(fb) => fb,
             Err(err) => {
                 device.destroy_image_view(depth_only_view, None);
-                device.destroy_image_view(src_view, None);
-                device.destroy_image(src_image, None);
-                device.free_memory(src_memory, None);
                 return Err(RenderError::Vulkan(err));
             }
         };
@@ -188,8 +162,6 @@ impl PostTargets {
         Ok(Self {
             size,
             src_image,
-            src_memory,
-            src_view,
             depth_only_view,
             color_framebuffer,
         })
@@ -198,9 +170,6 @@ impl PostTargets {
     unsafe fn destroy(&self, device: &ash::Device) {
         device.destroy_framebuffer(self.color_framebuffer, None);
         device.destroy_image_view(self.depth_only_view, None);
-        device.destroy_image_view(self.src_view, None);
-        device.destroy_image(self.src_image, None);
-        device.free_memory(self.src_memory, None);
     }
 }
 
@@ -215,6 +184,7 @@ pub(crate) struct PostPass {
     pipeline: vk::Pipeline,
     targets: Option<PostTargets>,
     bound_color: vk::ImageView,
+    bound_src: vk::ImageView,
     bound_depth: vk::Image,
 }
 
@@ -394,6 +364,7 @@ impl PostPass {
             pipeline,
             targets: None,
             bound_color: vk::ImageView::null(),
+            bound_src: vk::ImageView::null(),
             bound_depth: vk::Image::null(),
         })
     }
@@ -403,40 +374,41 @@ impl PostPass {
             targets.destroy(device);
         }
         self.bound_color = vk::ImageView::null();
+        self.bound_src = vk::ImageView::null();
         self.bound_depth = vk::Image::null();
     }
 
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn ensure_targets(
         &mut self,
-        instance: &ash::Instance,
-        physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         color_view: vk::ImageView,
+        src_image: vk::Image,
+        src_view: vk::ImageView,
         depth_image: vk::Image,
         depth_format: vk::Format,
         size: [u32; 2],
     ) -> Result<(), RenderError> {
         let matches = self.targets.as_ref().is_some_and(|t| t.size == size)
             && self.bound_color == color_view
+            && self.bound_src == src_view
             && self.bound_depth == depth_image;
         if matches {
             return Ok(());
         }
         self.drop_targets(device);
         let targets = PostTargets::new(
-            instance,
-            physical_device,
             device,
             self.render_pass,
             color_view,
+            src_image,
             depth_image,
             depth_format,
             size,
         )?;
         let src_info = [vk::DescriptorImageInfo {
             sampler: vk::Sampler::null(),
-            image_view: targets.src_view,
+            image_view: src_view,
             image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         }];
         let depth_info = [vk::DescriptorImageInfo {
@@ -479,6 +451,7 @@ impl PostPass {
         device.update_descriptor_sets(&writes, &[]);
         self.targets = Some(targets);
         self.bound_color = color_view;
+        self.bound_src = src_view;
         self.bound_depth = depth_image;
         Ok(())
     }
@@ -496,20 +469,23 @@ impl PostPass {
         film_grain: f32,
         frame_seed: f32,
         depth_already_read_only: bool,
-    ) {
-        let Some(targets) = &self.targets else { return };
+    ) -> bool {
+        let Some(targets) = &self.targets else {
+            return depth_already_read_only;
+        };
         let [w, h] = targets.size;
+        let reads_depth = motion_blur > 0.0001;
 
-        // 1. Prepare src_image for copy destination, and ensure depth is readable.
+        // 1. Prepare src_image for copy destination, and ensure depth is readable if motion blur needs it.
         let src_to_dst = image_barrier(
             targets.src_image,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::AccessFlags::empty(),
+            vk::AccessFlags::SHADER_READ,
             vk::AccessFlags::TRANSFER_WRITE,
             COLOR_RANGE,
         );
-        if depth_already_read_only {
+        if !reads_depth || depth_already_read_only {
             device.cmd_pipeline_barrier(
                 cmd,
                 vk::PipelineStageFlags::FRAGMENT_SHADER
@@ -637,6 +613,7 @@ impl PostPass {
         );
         device.cmd_draw(cmd, 3, 1, 0, 0);
         device.cmd_end_render_pass(cmd);
+        depth_already_read_only || reads_depth
     }
 
     pub unsafe fn destroy(&mut self, device: &ash::Device) {

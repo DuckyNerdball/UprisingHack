@@ -1124,6 +1124,20 @@ impl FilterImages {
         self.copied = false;
     }
 
+    pub unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
+        let mut total = 0u64;
+        if let Some(copy) = &self.copy {
+            total += device.get_image_memory_requirements(copy.image).size;
+        }
+        for work in &self.works {
+            total += device.get_image_memory_requirements(work.image).size;
+        }
+        for (_, comp, _) in &self.composed {
+            total += device.get_image_memory_requirements(comp.image).size;
+        }
+        total
+    }
+
     pub unsafe fn destroy(&self, device: &ash::Device) {
         self.works.iter().for_each(|work| work.destroy(device));
         self.composed

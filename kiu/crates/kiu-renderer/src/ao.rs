@@ -622,6 +622,12 @@ impl AoPass {
         })
     }
 
+    pub unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
+        self.targets
+            .as_ref()
+            .map_or(0, |t| device.get_image_memory_requirements(t.ao_image).size)
+    }
+
     pub unsafe fn drop_targets(&mut self, device: &ash::Device) {
         if let Some(old) = self.targets.take() {
             old.destroy(device);

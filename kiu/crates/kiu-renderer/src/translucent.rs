@@ -9,7 +9,7 @@
 use ash::vk;
 
 use crate::pass_util::{create_clamp_sampler, image_barrier, COLOR_RANGE};
-use crate::{create_image_and_view, shader, RenderError, Smooth, COLOR_FORMAT};
+use crate::{shader, RenderError, Smooth, COLOR_FORMAT};
 
 const TRANSLUCENT_SEED_VERT_GLSL: &str = r#"#version 450
 void main() {
@@ -34,10 +34,9 @@ struct TranslucentMsaaSeed {
     pool: vk::DescriptorPool,
     set: vk::DescriptorSet,
     sampler: vk::Sampler,
+    /// Non-owning handle to the renderer's shared scratch color image.
     copy_image: vk::Image,
-    copy_memory: vk::DeviceMemory,
-    copy_view: vk::ImageView,
-    copy_size: [u32; 2],
+    bound_copy_view: vk::ImageView,
 }
 
 pub(crate) struct TranslucentPass {
@@ -353,9 +352,7 @@ impl TranslucentPass {
                 set,
                 sampler,
                 copy_image: vk::Image::null(),
-                copy_memory: vk::DeviceMemory::null(),
-                copy_view: vk::ImageView::null(),
-                copy_size: [0, 0],
+                bound_copy_view: vk::ImageView::null(),
             }),
         })
     }
@@ -363,54 +360,39 @@ impl TranslucentPass {
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn ensure_framebuffer(
         &mut self,
-        instance: &ash::Instance,
-        physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         color_view: vk::ImageView,
         depth_view: vk::ImageView,
         smooth: Option<&Smooth>,
+        seed_copy: Option<(vk::Image, vk::ImageView)>,
         [width, height]: [u32; 2],
     ) -> Result<vk::Framebuffer, RenderError> {
         if let Some(seed) = &mut self.seed {
-            if seed.copy_size != [width, height] || seed.copy_image == vk::Image::null() {
-                if seed.copy_view != vk::ImageView::null() {
-                    device.destroy_image_view(seed.copy_view, None);
-                    device.destroy_image(seed.copy_image, None);
-                    device.free_memory(seed.copy_memory, None);
+            if let Some((img, view)) = seed_copy {
+                if seed.copy_image != img || seed.bound_copy_view != view {
+                    seed.copy_image = img;
+                    seed.bound_copy_view = view;
+                    let img_info = [vk::DescriptorImageInfo::default()
+                        .image_view(view)
+                        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                    let samp_info = [vk::DescriptorImageInfo::default().sampler(seed.sampler)];
+                    let writes = [
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(seed.set)
+                            .dst_binding(0)
+                            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                            .image_info(&img_info),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(seed.set)
+                            .dst_binding(1)
+                            .descriptor_type(vk::DescriptorType::SAMPLER)
+                            .image_info(&samp_info),
+                    ];
+                    device.update_descriptor_sets(&writes, &[]);
                 }
-                let (img, mem, view) = create_image_and_view(
-                    instance,
-                    physical_device,
-                    device,
-                    width,
-                    height,
-                    1,
-                    1,
-                    COLOR_FORMAT,
-                    vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-                    vk::ImageAspectFlags::COLOR,
-                )?;
-                seed.copy_image = img;
-                seed.copy_memory = mem;
-                seed.copy_view = view;
-                seed.copy_size = [width, height];
-                let img_info = [vk::DescriptorImageInfo::default()
-                    .image_view(view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                let samp_info = [vk::DescriptorImageInfo::default().sampler(seed.sampler)];
-                let writes = [
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(seed.set)
-                        .dst_binding(0)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                        .image_info(&img_info),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(seed.set)
-                        .dst_binding(1)
-                        .descriptor_type(vk::DescriptorType::SAMPLER)
-                        .image_info(&samp_info),
-                ];
-                device.update_descriptor_sets(&writes, &[]);
+            } else {
+                seed.copy_image = vk::Image::null();
+                seed.bound_copy_view = vk::ImageView::null();
             }
         }
         let (k0, k1, k2) = match smooth {
@@ -540,15 +522,8 @@ impl TranslucentPass {
             device.destroy_framebuffer(fb, None);
         }
         if let Some(seed) = &mut self.seed {
-            if seed.copy_view != vk::ImageView::null() {
-                device.destroy_image_view(seed.copy_view, None);
-                device.destroy_image(seed.copy_image, None);
-                device.free_memory(seed.copy_memory, None);
-                seed.copy_view = vk::ImageView::null();
-                seed.copy_image = vk::Image::null();
-                seed.copy_memory = vk::DeviceMemory::null();
-                seed.copy_size = [0, 0];
-            }
+            seed.copy_image = vk::Image::null();
+            seed.bound_copy_view = vk::ImageView::null();
         }
     }
 

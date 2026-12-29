@@ -633,6 +633,12 @@ impl ShadowPass {
         })
     }
 
+    pub unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
+        self.map
+            .as_ref()
+            .map_or(0, |m| device.get_image_memory_requirements(m.image).size)
+    }
+
     pub unsafe fn drop_apply_targets(&mut self, device: &ash::Device) {
         if let Some(old) = self.apply.take() {
             old.destroy(device);
