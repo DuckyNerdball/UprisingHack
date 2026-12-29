@@ -477,6 +477,21 @@ correction on x. Headless screenshots checked in both modes at 16:9 and
 
 ## Upper subtitles and Score Display
 
+Native rendering, 28 December 2026. At the USA Upper draw (0x009E9B94,
+ARM), r0 is r1 + 0x3124. With the Chapter 1 Air Battle checkpoints 2–4
+and Land Battle checkpoints 5 and 8, the active message at r0 has a
+UTF-16LE pointer at +4 and a count of code units excluding the terminator
+at +8. A line break occupies one unit (0x000A). The float width and
+height at +0x1C and +0x20 equal the sampled region of a 512×128 RGBA8
+texture. Floats +0x24 through +0x30 give left, top, right and bottom UVs.
+The same coordinates appear on both quads, first a shadow then the
+foreground. The sampled height grows from 25.75 to 40.87 for two lines.
+The port's Upper copy uses 0x009E9A14 (ARM). The atlas at 0x181A8000
+was already rasterized by then. Replacing shared-font glyph sheets alone
+did not change the stored line. A white RGB image with glyph coverage
+only in alpha drew a solid rectangle. Replicating coverage across all
+channels restored both the shadow and foreground.
+
 Slot 1 on December 6 (Chapter 17) reproduces two copies of the subtitle
 after enabling Dialogue with Subtitles set to Upper. The Score Display
 hook claimed `0x009E9B94`, the native Upper draw called at `0x0060D6E4`.

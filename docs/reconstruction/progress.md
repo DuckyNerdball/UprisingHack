@@ -1,5 +1,9 @@
 # Reconstruction progress
 
+## R5 battle subtitle clarity, 28 December 2026
+
+Compared the same two ticks from each Chapter 1 checkpoint 2, 3, 4, 5 and 8 before and after replacing the active narration image. At 1600×960 only the subtitle rows changed. The high-resolution mask retained line breaks, fading foreground and drop shadow. Chapter 18 Land Battle also showed sharp one- and two-line dialogue after a local `debugwarp 17 0` with `narrtop`. The initial hand close-up and other languages remain unverified. For a visual check use Upper subtitles in the native preview at 4× or higher. Check a fade, a change of speaker and a two-line message. The shared-font sheet replacement and the narration image have separate paths.
+
 ## R5 smooth normals and subdivision, 28 December 2026
 
 The scene pass writes interpolated view-space normals to a separate RGBA8 attachment. Its alpha records validity. SSAO, directional shadow maps, ray-traced shadows and reflections use the resolved normal when coverage and length are sufficient. Missing or zero normals fall back to depth. Rigid and skinned meshes use the same path. Each screen owns its attachment. The extra image costs four bytes per pixel plus four per MSAA sample before resolve.

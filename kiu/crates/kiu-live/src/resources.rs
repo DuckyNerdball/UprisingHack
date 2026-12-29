@@ -602,8 +602,15 @@ impl Resources {
         });
         let (material, state) = decode(registers);
         let texture = material.and_then(|material| material.textures[0]);
-        let texture = texture.and_then(|texture| self.describe_texture(system, &texture));
         let mut quads = quads;
+        let texture = texture.and_then(|texture| {
+            if let (Some(live), Ok(batch)) = (&mut self.live, &mut quads) {
+                if let Some(key) = live.narration(system, &texture, batch) {
+                    return Some(key);
+                }
+            }
+            self.describe_texture(system, &texture)
+        });
         let part = overlay::part(registers, screen);
         if let (Ok(quads), true) = (&mut quads, part.is_some() || area != screen) {
             overlay::move_to(quads, part.unwrap_or([0.0, 0.0, screen[0], screen[1]]), area);

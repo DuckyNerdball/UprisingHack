@@ -246,6 +246,24 @@ impl Live {
         }
     }
 
+    /// Only the paired foreground and shadow reading the active narration
+    /// rectangle switch to the outline image. Other atlas users stay intact.
+    pub fn narration(&mut self, system: &System, texture: &Texture, batch: &mut [ScreenQuad]) -> Option<u64> {
+        if (texture.width, texture.height, texture.format) != (512, 128, 0) {
+            return None;
+        }
+        let [shadow, face] = batch else { return None };
+        if shadow.uvs != face.uvs {
+            return None;
+        }
+        let line = narration(system, face.uvs)?;
+        let key = self.feed.overlay_image(TextureKey(line.key()), || line.picture())?;
+        for quad in batch {
+            quad.uvs = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+        }
+        Some(key)
+    }
+
     pub fn texture(&mut self, system: &System, texture: &Texture) -> Option<u64> {
         let named = (texture.address, texture.width, texture.height, texture.levels(), texture.format);
         if let Some(&key) = self.seen.get(&named) {
@@ -265,8 +283,9 @@ impl Live {
             return None;
         };
         let format = zakuro_gpu::texture::TextureFormat::from_raw(u32::from(texture.format));
+        let linear_addr = gpu_linear_address(system.kernel.linear_base, texture.address);
         let font_sheet = (texels.faces == 1 && texture.levels() == 1)
-            .then(|| system.gpu.font_sheet(texture.address, format, texture.width, texture.height, texels.bytes()))
+            .then(|| system.gpu.font_sheet(linear_addr, format, texture.width, texture.height, texels.bytes()))
             .flatten();
         let key = font_sheet.as_ref().map_or(texels.key, |material| texels.key ^ material.hash());
         if font_sheet.is_none() && texels.faces == 1 {
@@ -415,6 +434,30 @@ impl Live {
     }
 }
 
+/// Only replace a complete active message. A stale context, another area of
+/// the same atlas or a control sequence must keep the game's own pixels.
+fn narration(system: &System, uv: [[f32; 2]; 4]) -> Option<zakuro_core::aim_mouse::Narration> {
+    let at = zakuro_core::aim_mouse::narration_message(system)?;
+    let head = super::kept::bytes(system, at, 0x34)?;
+    let word = |i| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+    let value = |i| f32::from_bits(word(i));
+    let (ptr, count) = (word(4), word(8));
+    if head[0] == 0 || ptr == 0 || !(1..=256).contains(&count) {
+        return None;
+    }
+    let (left, top, right, bottom) = (value(0x24), value(0x28), value(0x2c), value(0x30));
+    if uv != [[left, top], [right, top], [left, bottom], [right, bottom]] {
+        return None;
+    }
+    let (width, height) = (value(0x1c), value(0x20));
+    // The atlas dimensions are fixed, but the VRAM address can change.
+    if ((right - left) * 512.0 - width).abs() > 0.01 || ((top - bottom) * 128.0 - height).abs() > 0.01 {
+        return None;
+    }
+    let data = super::kept::bytes(system, ptr, count * 2)?;
+    zakuro_core::aim_mouse::Narration::decode(&data, width, height)
+}
+
 fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, letters, state }: Flat) -> OverlayEvent {
     let quad = |q: ScreenQuad| ScreenQuadEvent { corners: q.corners, uvs: q.uvs, colors: q.colors };
     let (quads, error) = match quads {
@@ -459,6 +502,22 @@ fn hex(value: u32) -> Hex {
     Hex(u64::from(value))
 }
 
+/// Translates a PICA200 physical texture address to the guest linear/VRAM address
+/// expected by `zakuro_gpu::TextureCache` and `shared_font::outline_sheets`.
+fn gpu_linear_address(linear_base: u32, paddr: u32) -> u32 {
+    const FCRAM_PADDR: u32 = 0x2000_0000;
+    const VRAM_PADDR: u32 = 0x1800_0000;
+    const VRAM_VADDR: u32 = 0x1F00_0000;
+    const VRAM_SIZE: u32 = 0x0060_0000;
+    if paddr >= FCRAM_PADDR {
+        linear_base.wrapping_add(paddr - FCRAM_PADDR)
+    } else if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr) {
+        VRAM_VADDR + (paddr - VRAM_PADDR)
+    } else {
+        paddr
+    }
+}
+
 /// Converts the first `levels` of a top-down `zakuro_gpu::pack::Picture` into
 /// bottom-up RGBA8 bytes, matching `Texels::pixels`.
 fn flip_picture_levels(picture: &zakuro_gpu::pack::Picture, levels: usize) -> Vec<u8> {
@@ -481,6 +540,13 @@ fn flip_picture_levels(picture: &zakuro_gpu::pack::Picture, levels: usize) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_linear_address_matches_fcram_and_vram_mappings() {
+        assert_eq!(gpu_linear_address(0x1400_0000, 0x2123_4000), 0x1523_4000);
+        assert_eq!(gpu_linear_address(0x3000_0000, 0x2123_4000), 0x3123_4000);
+        assert_eq!(gpu_linear_address(0x1400_0000, 0x1800_2000), 0x1F00_2000);
+    }
 
     #[test]
     fn flip_picture_levels_reverses_rows_per_level() {

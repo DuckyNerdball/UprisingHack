@@ -406,6 +406,22 @@ impl Feed {
         self.note(result);
     }
 
+    /// A generated overlay is keyed by its content, with no guest texture
+    /// address. Keep it alive for exactly as long as other images in the feed.
+    pub fn overlay_image(
+        &mut self,
+        key: TextureKey,
+        make: impl FnOnce() -> Option<([u32; 2], Vec<u8>)>,
+    ) -> Option<u64> {
+        if self.store.texture(key).is_none() {
+            let (size, rgba) = make()?;
+            let image = texture(key, size, [1, 1], &rgba).ok()?;
+            self.store.upsert_texture(self.tracker.scene_generation(), image, GpuFenceToken(0));
+        }
+        self.used.insert(Used::Texture(key), self.count);
+        Some(key.0)
+    }
+
     fn texture_levels(&self, texture: Option<Hex>) -> usize {
         texture
             .and_then(|key| self.store.texture(TextureKey(key.0)))
@@ -1066,6 +1082,17 @@ mod tests {
             feed.mesh(draw);
             finish(&mut feed).unwrap();
         }
+        assert_eq!(feed.store.texture_count(), 1);
+    }
+
+    #[test]
+    fn generated_overlay_is_cached_only_after_success() {
+        let mut feed = Feed::new(Eye::Left);
+        let key = TextureKey(72);
+        assert_eq!(feed.overlay_image(key, || None), None);
+        assert_eq!(feed.store.texture_count(), 0);
+        assert_eq!(feed.overlay_image(key, || Some(([2, 2], vec![255; 16]))), Some(72));
+        assert_eq!(feed.overlay_image(key, || panic!("duplicate rasterization")), Some(72));
         assert_eq!(feed.store.texture_count(), 1);
     }
 

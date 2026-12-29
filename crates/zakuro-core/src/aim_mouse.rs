@@ -17,6 +17,8 @@ mod menu_top;
 mod pause_settings;
 mod generated_rows;
 mod hud_display;
+mod narration;
+pub use narration::{narration_message, Narration};
 mod idol_award;
 mod menu_memory;
 pub mod port_arena;

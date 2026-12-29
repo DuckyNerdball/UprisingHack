@@ -66,6 +66,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- Battle subtitles in the native renderer stay sharp at high resolutions, including two-line dialogue and fades.
 - The native renderer now uses the models’ smooth shading for ambient occlusion, shadows and ray-traced reflections, reducing triangular patches on curved surfaces.
 - The native renderer's shadows and ambient occlusion now fall on see-through floors and water, not on what is below them: the checkered floor in Chapter 18 no longer shows strange boxes, and the dog has a shadow on it.
 - Ray-traced shadows in the native renderer now appear under the girl in Chapter 18 and across her clothing as she moves.
