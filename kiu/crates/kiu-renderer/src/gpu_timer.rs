@@ -167,34 +167,46 @@ impl GpuTimer {
     }
 
     /// Reads back timestamps from the previously completed frame (must be called after its fence is signaled).
+    ///
+    /// Uses `WITH_AVAILABILITY` so sparse frames (where only a subset of passes executed and
+    /// unwritten queries remain `NOT_READY`) still collect every written pass timestamp and total
+    /// frame time cleanly without stalling.
     pub(crate) unsafe fn collect(&mut self, device: &ash::Device) {
         if !self.frame_written {
             return;
         }
         self.frame_written = false;
-        let mut raw = [0u64; QUERY_COUNT as usize];
+        // Each query writes `[timestamp_u64, availability_u64]` (stride = 16, query_count = QUERY_COUNT).
+        let mut raw = [[0u64; 2]; QUERY_COUNT as usize];
         let res = device.get_query_pool_results(
             self.pool,
             0,
             &mut raw,
-            vk::QueryResultFlags::TYPE_64,
+            vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
         );
-        if res.is_err() {
-            return;
+        match res {
+            Ok(()) | Err(vk::Result::NOT_READY) => {}
+            Err(_) => return,
         }
-        let delta_ms = |start: u64, end: u64| -> f64 {
+        let read_pair = |start_q: usize, end_q: usize| -> Option<f64> {
+            let [start, start_avail] = raw[start_q];
+            let [end, end_avail] = raw[end_q];
+            if start_avail == 0 || end_avail == 0 {
+                return None;
+            }
             let ticks = end.wrapping_sub(start) & self.valid_mask;
-            (ticks as f64) * self.period_ns * 1e-6
+            Some((ticks as f64) * self.period_ns * 1e-6)
         };
-        let total_ms = delta_ms(
-            raw[FRAME_START_QUERY as usize],
-            raw[FRAME_END_QUERY as usize],
-        );
+        let Some(total_ms) = read_pair(FRAME_START_QUERY as usize, FRAME_END_QUERY as usize) else {
+            return;
+        };
         let mut passes_ms = [0.0f64; GpuPass::COUNT];
         for pass in GpuPass::ALL {
             let idx = pass as usize;
             if (self.written_mask & (1u32 << idx)) != 0 {
-                passes_ms[idx] = delta_ms(raw[idx * 2], raw[idx * 2 + 1]);
+                if let Some(ms) = read_pair(idx * 2, idx * 2 + 1) {
+                    passes_ms[idx] = ms;
+                }
             }
         }
         self.last = GpuTimings {
@@ -280,6 +292,19 @@ impl GpuTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ProjectionMode, UnlitRenderer};
+    use kiu_engine::geometry::{
+        AlphaMode, BlendState, CoordinateSpace, CullMode, MaterialKey, MaterialResource,
+        MeshGeometry, MeshGeometryDesc, ResourceVersion, Topology,
+    };
+    use kiu_engine::identity::{
+        AssetKey, Eye, HistoryInvalidation, InstanceId, InstanceMeshKey, MeshKey, MeshPart,
+        MotionHistory, SceneGeneration,
+    };
+    use kiu_engine::scene::{
+        GpuFenceToken, RenderPassKind, ResourceStore, SceneInstanceDraw, SceneSnapshotBuilder,
+    };
+    use kiu_engine::{Battle, CameraSample, Shot};
 
     #[test]
     fn summary_line_omits_unsupported_or_tiny_passes() {
@@ -299,5 +324,148 @@ mod tests {
         assert!(line.contains("opq 1.25"), "got: {line}");
         assert!(line.contains("rt 0.75"), "got: {line}");
         assert!(!line.contains("up "), "tiny pass should be omitted: {line}");
+    }
+
+    #[test]
+    fn sparse_pass_frames_collect_nonzero_gpu_timestamps() {
+        let mut renderer = match UnlitRenderer::new(128, 128) {
+            Ok(r) => r,
+            Err(err) if err.is_device_unavailable() => return,
+            Err(err) => panic!("unexpected headless startup failure: {err}"),
+        };
+        if !renderer.last_gpu_timings().supported {
+            return;
+        }
+
+        let mut store = ResourceStore::new();
+        let generation = SceneGeneration(1);
+        let fence = GpuFenceToken(1);
+        let mesh_key = MeshKey {
+            asset: AssetKey(1),
+            part: MeshPart(0),
+        };
+        let desc = MeshGeometryDesc {
+            key: mesh_key,
+            version: ResourceVersion(1),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![
+                [-2.0, -2.0, -3.0],
+                [2.0, -2.0, -3.0],
+                [0.0, 2.0, -3.0],
+            ],
+            normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2],
+        };
+        store.upsert_mesh(generation, MeshGeometry::new(desc).unwrap(), fence);
+        let mat_key = MaterialKey(1);
+        let mut mat = MaterialResource::new(
+            mat_key,
+            ResourceVersion(1),
+            [0.4, 0.6, 0.8, 1.0],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.blend = BlendState::OPAQUE;
+        store.upsert_material(generation, mat, fence);
+
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let proj = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, -1.01, -0.2,
+            0.0, 0.0, -1.0, 0.0,
+        ];
+        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+        builder
+            .set_eye_camera(
+                Eye::Left,
+                CameraSample {
+                    shot,
+                    tick: 1,
+                    view: identity,
+                    projection: proj,
+                },
+            )
+            .unwrap();
+        builder
+            .push_draw(
+                Eye::Left,
+                SceneInstanceDraw {
+                    key: InstanceMeshKey {
+                        instance: InstanceId(1),
+                        mesh: mesh_key,
+                    },
+                    material: Some(mat_key),
+                    pass_kind: RenderPassKind::Opaque,
+                    pass_index: 0,
+                    transform: identity,
+                    motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                    world_bounds: None,
+                    skin_palette: None,
+                    previous_skin_palette: None,
+                    environment: None,
+                },
+                Some(&store),
+            )
+            .unwrap();
+        let snapshot = builder.build().unwrap();
+
+        // Sparse frame: only Opaque and Present execute; all optional passes are skipped.
+        renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .expect("sparse baseline render");
+        let base = renderer.last_gpu_timings();
+        assert!(base.supported);
+        assert!(
+            base.total_ms > 0.0,
+            "sparse frame must collect non-zero total GPU time, got {base:?}"
+        );
+        assert!(
+            base.pass_ms(GpuPass::Opaque) > 0.0,
+            "sparse frame must collect non-zero Opaque pass time, got {base:?}"
+        );
+        assert_eq!(base.pass_ms(GpuPass::Ao), 0.0);
+        assert_eq!(base.pass_ms(GpuPass::Post), 0.0);
+        assert_eq!(base.pass_ms(GpuPass::ShadowMap), 0.0);
+        assert_eq!(base.pass_ms(GpuPass::RtBuild), 0.0);
+
+        // Enable AO + Film Grain (still sparse: no shadows/RT/filters/overlays).
+        renderer.set_ambient_occlusion(1.0);
+        renderer.set_film_grain(true);
+        renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .expect("sparse AO+Post render");
+        let with_fx = renderer.last_gpu_timings();
+        assert!(
+            with_fx.total_ms > 0.0 && with_fx.pass_ms(GpuPass::Ao) > 0.0 && with_fx.pass_ms(GpuPass::Post) > 0.0,
+            "sparse AO+Post frame must collect non-zero Ao and Post times, got {with_fx:?}"
+        );
+        assert_eq!(with_fx.pass_ms(GpuPass::ShadowMap), 0.0);
+        assert_eq!(with_fx.pass_ms(GpuPass::RtBuild), 0.0);
     }
 }
