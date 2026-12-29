@@ -6,7 +6,10 @@ All text the game composes itself, not only dialogue, is now composed again at t
 
 - At 1× both battle screens compared are the same as before, byte for byte. At 4× nothing outside of flat draws changed.
 - Art still has one texel for each console pixel, which only a pack can improve.
-- Not checked: other languages, Battle Results with words composed while watched, and a pack with a font of its own.
+- Letters are sharp whatever font is in memory. A save state from another computer gets this computer's font, and a dumped font or words from before the renderer watched are read by their outline. Button symbols have finer sheets of their own, and a pack's font sheet counts as soon as it is loaded.
+- Checked with states from a computer with another font, the same font left as if it were a dump, Battle Results drawn while watched, the credits, and a pack's test sheet that loads late.
+- Lettering that is a picture in the game's files, such as titles, `SCORE`, digits and the names in the credits, needs a pack.
+- Not checked: other languages, a dump from a real console, a pack with a real font, and the two fonts in the game's own files, which were not seen in use.
 
 ## R5 battle subtitle clarity, 28 December 2026
 

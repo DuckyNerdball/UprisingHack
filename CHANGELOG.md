@@ -67,6 +67,10 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Fixed
 
 - Battle subtitles and other text the game prepares in advance stay sharp at high resolutions in the native renderer.
+- Text from a save state made on another computer now uses this computer's font, so it is as sharp as the rest.
+- Text in a font dumped from a 3DS has sharp edges at high resolutions in the native renderer.
+- Button symbols in text are sharp at high resolutions and no longer lose their right edge.
+- A texture pack's font now also shows in text that was on screen before the pack finished loading, in the native renderer.
 - Portraits, icons and counters have smoother, cleaner edges at high resolutions in the native renderer.
 - Texture packs and controller button prompts now show in the native renderer.
 - The native renderer now uses the models’ smooth shading for ambient occlusion, shadows and ray-traced reflections, reducing triangular patches on curved surfaces.

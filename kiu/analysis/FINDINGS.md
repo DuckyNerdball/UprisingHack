@@ -502,6 +502,24 @@ They write red only (0x107). The subtitle's two quads later show that part,
 once for the shadow and once for the face. Doing the draws again on a larger
 target gives the same places, breaks and spacing.
 
+Who fills the atlas, from the code: the queue call `0x005C1DF0` (which goes
+to `0x0057FC54`) and the clear call `0x005C1EA4` (to `0x0057FF14`) have
+callers in about 15 functions, a box for the words in each. Only the one
+for Pause and Options, `0x005138EC`, keeps slots with a message and a box.
+The queue's entries are 52 bytes at the queue's `+0x1DC`: the text, its
+scale at `+8`, its place at `+0x10`, its length at `+0x28`. They last for one
+frame, so a save state does not say what the atlas holds. The Battle
+Results read their part with color from the corners and alpha from the
+atlas's blue (0x0C1 operand 6).
+
+Fonts in the game's files, from `kiu-census`: `bin/fnt.bin` in
+`us/stage/a2700.zrc` has letters of 24×27 on 14 A4 sheets of 128×32, and
+`us/00.arc` has the SDK's debug font of 7×7. All other text uses the
+console's shared font. Row 26 of the part table (`0x00D4C400`), past the 25
+chapters, is that stage, the credits. The names it shows at first are no
+text but a picture, 256×256 LA4. No draw in the first 1,500 refreshes with
+names read the stage's font.
+
 Slot 1 on December 6 (Chapter 17) reproduces two copies of the subtitle
 after enabling Dialogue with Subtitles set to Upper. The Score Display
 hook claimed `0x009E9B94`, the native Upper draw called at `0x0060D6E4`.
