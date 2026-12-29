@@ -3,7 +3,8 @@
 use ash::vk;
 use kiu_engine::filter::{FilterPass, Image};
 
-use crate::{create_image_and_view, RenderError, COLOR_FORMAT};
+use crate::ui::ComposedKey;
+use crate::{COLOR_FORMAT, RenderError, create_image_and_view};
 
 /// An image, and the layout it is in at this point of the commands.
 pub(crate) struct Target {
@@ -24,7 +25,12 @@ pub(crate) struct FilterImages {
     copy: Target,
     copied: bool,
     works: Vec<Target>,
+    /// Words that the game put together, again at another size, and how many frames ago each was read last.
+    composed: Vec<(ComposedKey, Target, u32)>,
 }
+
+/// Frames until an image of words that nothing reads goes.
+const IDLE: u32 = 120;
 
 const WHOLE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -116,6 +122,36 @@ impl Target {
         device.cmd_pipeline_barrier(commands, stages, stages, none, &[], &[], &[barrier]);
         self.layout = layout;
     }
+
+    /// Begins a render pass over all of it.
+    unsafe fn begin(
+        &mut self,
+        device: &ash::Device,
+        commands: vk::CommandBuffer,
+        render_pass: vk::RenderPass,
+    ) {
+        self.change(device, commands, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        let [width, height] = self.size;
+        let area = vk::Rect2D {
+            offset: vk::Offset2D::default(),
+            extent: vk::Extent2D { width, height },
+        };
+        let info = vk::RenderPassBeginInfo::default()
+            .render_pass(render_pass)
+            .framebuffer(self.framebuffer)
+            .render_area(area);
+        device.cmd_begin_render_pass(commands, &info, vk::SubpassContents::INLINE);
+        let viewport = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        device.cmd_set_viewport(commands, 0, &[viewport]);
+        device.cmd_set_scissor(commands, 0, &[area]);
+    }
 }
 
 impl FilterImages {
@@ -161,11 +197,15 @@ impl FilterImages {
             copy: Target::new(instance, physical_device, device, render_pass, size)?,
             copied: false,
             works: Vec::new(),
+            composed: Vec::new(),
         })
     }
 
     pub unsafe fn destroy(&self, device: &ash::Device) {
         self.works.iter().for_each(|work| work.destroy(device));
+        self.composed
+            .iter()
+            .for_each(|(_, image, _)| image.destroy(device));
         self.copy.destroy(device);
         // its image is not this one's
         device.destroy_framebuffer(self.picture.framebuffer, None);
@@ -200,6 +240,77 @@ impl FilterImages {
             Image::Picture => Some(self.copy.view),
             Image::Work(work) => Some(self.works.get(work)?.view),
             Image::Texture(_) => None,
+        }
+    }
+
+    /// Has an image for each of these, and gives the ones that are not drawn yet and the ones that are gone, which must
+    /// not be in use.
+    pub unsafe fn compose(
+        &mut self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        wanted: &[(ComposedKey, [u32; 2])],
+    ) -> Result<[Vec<ComposedKey>; 2], RenderError> {
+        let (mut new, mut gone) = (Vec::new(), Vec::new());
+        for (key, _, idle) in &mut self.composed {
+            let is_wanted = wanted.iter().any(|(wanted, _)| wanted == key);
+            *idle = if is_wanted { 0 } else { *idle + 1 };
+        }
+        for &(key, size) in wanted {
+            if self.composed.iter().any(|(known, ..)| *known == key) {
+                continue;
+            }
+            new.push(key);
+            // words that change take the place of those before
+            let mut idle = self.composed.iter_mut().filter(|(.., idle)| *idle > 0);
+            if let Some((old, _, idle)) = idle.find(|(_, image, _)| image.size == size) {
+                gone.push(std::mem::replace(old, key));
+                *idle = 0;
+                continue;
+            }
+            let made = Target::new(instance, physical_device, device, self.render_pass, size)?;
+            self.composed.push((key, made, 0));
+        }
+        self.composed.retain(|(key, image, idle)| {
+            let stays = *idle < IDLE;
+            if !stays {
+                gone.push(*key);
+                image.destroy(device);
+            }
+            stays
+        });
+        Ok([new, gone])
+    }
+
+    pub fn composed_view(&self, key: ComposedKey) -> Option<vk::ImageView> {
+        let mut images = self.composed.iter();
+        Some(images.find(|(known, ..)| *known == key)?.1.view)
+    }
+
+    /// Begins a render pass over all of an image of words.
+    pub unsafe fn begin_composed(
+        &mut self,
+        device: &ash::Device,
+        commands: vk::CommandBuffer,
+        key: ComposedKey,
+    ) {
+        if let Some((_, image, _)) = self.composed.iter_mut().find(|(known, ..)| *known == key) {
+            image.layout = vk::ImageLayout::UNDEFINED;
+            image.begin(device, commands, self.render_pass);
+        }
+    }
+
+    /// Ends it, with the image ready to be read.
+    pub unsafe fn end_composed(
+        &mut self,
+        device: &ash::Device,
+        commands: vk::CommandBuffer,
+        key: ComposedKey,
+    ) {
+        device.cmd_end_render_pass(commands);
+        if let Some((_, image, _)) = self.composed.iter_mut().find(|(known, ..)| *known == key) {
+            image.change(device, commands, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         }
     }
 
@@ -278,27 +389,7 @@ impl FilterImages {
             Image::Work(work) => &mut self.works[work],
             Image::Texture(_) => unreachable!("a filter's targets are checked"),
         };
-        target.change(device, commands, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
-        let [width, height] = target.size;
-        let area = vk::Rect2D {
-            offset: vk::Offset2D::default(),
-            extent: vk::Extent2D { width, height },
-        };
-        let info = vk::RenderPassBeginInfo::default()
-            .render_pass(self.render_pass)
-            .framebuffer(target.framebuffer)
-            .render_area(area);
-        device.cmd_begin_render_pass(commands, &info, vk::SubpassContents::INLINE);
-        let viewport = vk::Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        };
-        device.cmd_set_viewport(commands, 0, &[viewport]);
-        device.cmd_set_scissor(commands, 0, &[area]);
+        target.begin(device, commands, self.render_pass);
     }
 
     unsafe fn copy_picture(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {

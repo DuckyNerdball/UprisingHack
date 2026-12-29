@@ -2,6 +2,7 @@
 //! and it writes nothing. `kiutrace` and the port's native preview use it.
 //! docs/reconstruction/r5-live.md explains it.
 
+pub mod compose;
 pub mod kept;
 pub mod live;
 pub mod overlay;

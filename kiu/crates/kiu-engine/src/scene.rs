@@ -17,6 +17,7 @@ use crate::flare::LensFlare;
 use crate::lighting::DrawEnvironment;
 use crate::overlay::OverlayBatch;
 use crate::surface::{Facts, Overrides, Surface, Told};
+use crate::ui::Content;
 use crate::{
     geometry::{
         Aabb, CoordinateSpace, MaterialKey, MaterialResource, MeshGeometry, ResourceVersion,
@@ -490,7 +491,17 @@ impl SceneSnapshot {
             let filter = view.filter.iter().flat_map(PictureFilter::textures);
             let flare = view.flare.iter().map(|flare| flare.texture);
             let overlays = view.overlays.iter().filter_map(|batch| batch.texture);
-            filter.chain(flare).chain(overlays)
+            let composed = view
+                .overlays
+                .iter()
+                .filter_map(|batch| match &batch.content {
+                    Content::Composed(composition) => Some(composition.textures()),
+                    _ => None,
+                });
+            filter
+                .chain(flare)
+                .chain(overlays)
+                .chain(composed.flatten())
         })
     }
 
@@ -1099,6 +1110,7 @@ mod tests {
         builder.set_flare(Eye::Left, flare).unwrap();
         let mut hud = OverlayBatch {
             after: None,
+            content: Content::default(),
             texture: Some(TextureKey(7)),
             material: made.filter().unwrap(),
             screen: crate::overlay::SCREEN,

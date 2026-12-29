@@ -2,6 +2,7 @@
 //! menus, and all of the bottom screen in battle.
 
 use crate::geometry::{MaterialResource, TextureKey};
+use crate::ui::Content;
 
 /// The game places what it draws over the top screen in the pixels of a picture this wide and
 /// high.
@@ -24,6 +25,8 @@ pub struct ScreenQuad {
 pub struct OverlayBatch {
     /// what the material's first unit reads, if it has one
     pub texture: Option<TextureKey>,
+    /// where that picture comes from
+    pub content: Content,
     pub material: MaterialResource,
     /// The size its pixels are counted in: [`SCREEN`] or [`BOTTOM`].
     pub screen: [f32; 2],
@@ -125,6 +128,7 @@ mod tests {
         let mut batch = OverlayBatch {
             after: None,
             texture: None,
+            content: Content::default(),
             material: Material::decode(|_| 0).unwrap().filter().unwrap(),
             screen: BOTTOM,
             clip: Some([8.0, 196.0, 124.0, 240.0]),

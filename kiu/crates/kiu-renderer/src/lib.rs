@@ -21,9 +21,11 @@ pub mod shader;
 mod shadow;
 mod surface;
 mod translucent;
+mod ui;
 mod window;
 
 use translucent::TranslucentPass;
+use ui::ComposedKey;
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +49,7 @@ use kiu_engine::scene::{
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
 };
 use kiu_engine::surface::{Receiver, Surface};
+use kiu_engine::ui::Composition;
 use thiserror::Error;
 
 pub use gpu_timer::{
@@ -386,21 +389,36 @@ fn inset_overlay_uvs(
     uvs
 }
 
-fn overlay_quad_uvs(
+/// A flat quad's corners, as [`QUAD`] numbers them, in a picture of `target`'s size.
+fn flat_corners(
     quad: &kiu_engine::overlay::ScreenQuad,
     batch: &OverlayBatch,
+    reading: &ui::Reading,
     target: [u32; 2],
-    store: &ResourceStore,
-) -> [[f32; 2]; 4] {
-    let linear_mag = batch.material.texture_units[0]
-        .is_some_and(|b| b.filter.linear_magnify);
-    if !linear_mag {
-        return quad.uvs;
+) -> [ScreenCorner; 4] {
+    let places = quad.places(batch.screen);
+    let uvs = reading.uvs(quad, batch.screen, target);
+    std::array::from_fn(|i| (places[i], [uvs[i]; 3], quad.colors[i]))
+}
+
+/// Adds a batch's corners to the frame's own vertices.
+fn pack_flat(
+    bytes: &mut Vec<u8>,
+    batch: &OverlayBatch,
+    reading: &ui::Reading,
+    target: [u32; 2],
+) -> Shape {
+    let first = bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
+    for quad in &batch.quads {
+        let corners = flat_corners(quad, batch, reading, target);
+        for ([x, y], uvs, color) in QUAD.map(|i| corners[i]) {
+            shader::pack_vertex_le(bytes, [x, y, 0.0], uvs, color);
+        }
     }
-    let Some(tex) = batch.texture.and_then(|key| store.texture(key)) else {
-        return quad.uvs;
-    };
-    inset_overlay_uvs(quad, batch.screen, target, [tex.width(), tex.height()])
+    Shape::Vertices {
+        first,
+        count: (batch.quads.len() * QUAD.len()) as u32,
+    }
 }
 
 /// How a texture that an alpha test cuts is read with several samples a pixel. Leaves have texels that
@@ -495,6 +513,7 @@ fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 
 enum Reads {
     Texture(TextureKey),
     Image(Image),
+    Composed(ComposedKey),
 }
 
 /// One of an Eye's draws, in the game's order.
@@ -548,7 +567,7 @@ type ScreenCorner = ([f32; 2], [[f32; 2]; 3], [f32; 4]);
 type ScreenPass<'a> = (
     &'a FilterPass,
     Vec<[ScreenCorner; 4]>,
-    Option<&'a OverlayBatch>,
+    Option<(&'a OverlayBatch, ui::Reading)>,
 );
 
 struct GpuMesh {
@@ -647,7 +666,7 @@ struct Second {
 
 fn reads_image(key: &DescriptorKey) -> bool {
     key.iter()
-        .any(|(reads, _)| matches!(reads, Some(Reads::Image(_))))
+        .any(|(reads, _)| matches!(reads, Some(Reads::Image(_) | Reads::Composed(_))))
 }
 
 /// What the GPU reads and signals while it draws a picture. The one beside has its own, so that it
@@ -2618,6 +2637,14 @@ impl UnlitRenderer {
             items.extend(draw.map(|draw| Drawn::Mesh(draw, eye_view.surface(place))));
         }
 
+        // The words on screen are put together again for the size of this picture.
+        let is_uploaded = |key| self.uploaded_textures.get(&key).is_some_and(|t| !t.cube);
+        let words = ui::Wanted::of(
+            eye_view.overlays.iter(),
+            [self.width, self.height],
+            is_uploaded,
+        );
+
         // A blended draw that would add a texture it cannot sample is left out. An opaque one stays
         // and hides what is behind it.
         let mut frame_tables = FrameTables::default();
@@ -2637,27 +2664,17 @@ impl UnlitRenderer {
                     if !texture.is_none_or(there) {
                         continue;
                     }
-                    let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
                     let target = [self.width, self.height];
-                    for quad in &batch.quads {
-                        let places = quad.places(batch.screen);
-                        let quad_uvs = overlay_quad_uvs(quad, batch, target, store);
-                        for i in QUAD {
-                            let ([x, y], uvs) = (places[i], [quad_uvs[i]; 3]);
-                            let color = quad.colors[i];
-                            shader::pack_vertex_le(&mut quad_bytes, [x, y, 0.0], uvs, color);
-                        }
-                    }
+                    let reading = ui::Reading::of(batch, target, &words, store);
+                    let shape = pack_flat(&mut quad_bytes, batch, &reading, target);
                     let context = shader::DrawContext {
                         has_tex: [texture.is_some(), false, false],
+                        smoothing: reading.smoothing,
                         ..shader::DrawContext::default()
                     };
                     let material = &batch.material;
-                    let unused = ([WrapMode::Repeat; 2], TextureFilter::default(), false);
                     let packed = shader::pack_gpu_material_le(Some(material), &context);
                     material_bytes.extend_from_slice(&packed);
-                    let sampler = material.texture_units[0]
-                        .map_or(unused, |b| (b.wrap, b.filter, false));
                     planned.push(Planned {
                         pipeline: PipelineKey {
                             cull: CullMode::None,
@@ -2668,19 +2685,12 @@ impl UnlitRenderer {
                             blend: material.blend,
                             pass: TargetPass::Scene,
                         },
-                        descriptors: [
-                            (texture.map(Reads::Texture), sampler),
-                            (None, unused),
-                            (None, unused),
-                        ],
+                        descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
                         blend_constant: material.blend_constant,
                         bone_offset: frame_bones.len() as u32,
                         projection: IDENTITY,
                         clip: batch.clip_in([self.width, self.height]),
-                        shape: Shape::Vertices {
-                            first,
-                            count: (batch.quads.len() * QUAD.len()) as u32,
-                        },
+                        shape,
                         casts_shadow: false,
                         visible_to_rays: false,
                     });
@@ -2697,6 +2707,9 @@ impl UnlitRenderer {
             let own = environment.and_then(|e| e.camera.as_ref());
             let own = own.filter(|_| inspection_camera.is_none());
             let view = own.map_or(active_camera.view, |camera| camera.view);
+            // Scripted menus lay their pages out from meshes seen without perspective. Models have some.
+            let camera = own.map_or(&active_camera.projection, |camera| &camera.projection);
+            let is_page = snapshot.is_menu && kiu_engine::ui::is_flat(camera);
             let projection = own.map_or(proj_col_major, |camera| {
                 shader::transpose_4x4(&to_vulkan(&camera.projection))
             });
@@ -2774,7 +2787,7 @@ impl UnlitRenderer {
                 Some(m) if m.tev.is_some() => std::array::from_fn(|u| match m.texture_units[u] {
                     Some(b) => {
                         let key = b.texture.filter(|k| self.uploaded_textures.contains_key(k));
-                        (key.map(Reads::Texture), (b.wrap, b.filter, true))
+                        (key.map(Reads::Texture), (b.wrap, b.filter, !is_page))
                     }
                     None => unused,
                 }),
@@ -2783,15 +2796,28 @@ impl UnlitRenderer {
                         .albedo_texture
                         .filter(|k| self.uploaded_textures.contains_key(k));
                     let key = key.map(Reads::Texture);
-                    [(key, (m.wrap, TextureFilter::default(), true)), unused, unused]
+                    [
+                        (key, (m.wrap, TextureFilter::default(), !is_page)),
+                        unused,
+                        unused,
+                    ]
                 }
                 None => [unused; 3],
             };
             if self.samples != vk::SampleCountFlags::TYPE_1
+                && !is_page
                 && mat.is_some_and(shader::has_visible_cut)
             {
                 let filter = &mut desc_key[0].1 .1;
                 *filter = filter_for_cut(*filter);
+            }
+            for (reads, (_, filter, _)) in &mut desc_key {
+                if let Some(Reads::Texture(key)) = reads {
+                    let levels = store
+                        .texture(*key)
+                        .map_or(0, |texture| texture.finer_levels());
+                    *filter = ui::with_finer(*filter, levels);
+                }
             }
             let has_tex = match mat {
                 Some(m) if m.tev.is_some() => has_unit(m),
@@ -2838,9 +2864,14 @@ impl UnlitRenderer {
                     is_transparent_floor: is_floor,
                 }
             });
+            let smoothing = match mat.filter(|_| is_page) {
+                Some(mat) => ui::page_smoothing(mat, [self.width, self.height], store),
+                None => Default::default(),
+            };
             let context = shader::DrawContext {
                 samples: self.samples.as_raw(),
                 has_tex,
+                smoothing,
                 environment,
                 view,
                 mesh_has_colors,
@@ -2976,15 +3007,15 @@ impl UnlitRenderer {
         let scene_filter_end = passes.len();
         let target = [self.width, self.height];
         for (batch, pass) in &overlays {
-            let quads = batch.quads.iter().map(|quad| {
-                let places = quad.places(batch.screen);
-                let quad_uvs = overlay_quad_uvs(quad, batch, target, store);
-                std::array::from_fn(|i| (places[i], [quad_uvs[i]; 3], quad.colors[i]))
-            });
-            passes.push((pass, quads.collect(), Some(batch)));
+            let reading = ui::Reading::of(batch, target, &words, store);
+            let quads = batch
+                .quads
+                .iter()
+                .map(|quad| flat_corners(quad, batch, &reading, target));
+            passes.push((pass, quads.collect(), Some((*batch, reading))));
         }
         let filter_bone = frame_bones.len() as u32;
-        if !passes.is_empty() {
+        if !passes.is_empty() || !words.images.is_empty() {
             frame_bones.push(IDENTITY);
         }
         for (pass, quads, limits) in &passes {
@@ -2996,6 +3027,9 @@ impl UnlitRenderer {
             }
             let context = shader::DrawContext {
                 has_tex: pass.sources.map(|source| source.is_some()),
+                smoothing: limits
+                    .as_ref()
+                    .map_or(Default::default(), |(_, reading)| reading.smoothing),
                 ..shader::DrawContext::default()
             };
             let material = &pass.material;
@@ -3007,7 +3041,7 @@ impl UnlitRenderer {
                     depth_test: None,
                     depth_write: false,
                     stencil: None,
-                    color_write: limits.map_or([true; 4], |batch| batch.writes),
+                    color_write: limits.as_ref().map_or([true; 4], |(batch, _)| batch.writes),
                     blend: material.blend,
                     pass: TargetPass::Filter,
                 },
@@ -3020,12 +3054,16 @@ impl UnlitRenderer {
                         Image::Texture(key) => Reads::Texture(key),
                         image => Reads::Image(image),
                     });
-                    (reads, sampler)
+                    match limits {
+                        Some((_, reading)) if unit == 0 => (reading.reads, reading.sampler),
+                        _ => (reads, sampler),
+                    }
                 }),
                 blend_constant: material.blend_constant,
                 bone_offset: filter_bone,
                 projection: IDENTITY,
-                clip: limits.and_then(|batch| batch.clip_in([self.width, self.height])),
+                clip: (limits.as_ref())
+                    .and_then(|(batch, _)| batch.clip_in([self.width, self.height])),
                 shape: Shape::Vertices {
                     first,
                     count: (quads.len() * QUAD.len()) as u32,
@@ -3080,6 +3118,44 @@ impl UnlitRenderer {
             });
         }
 
+        // Drawn only if the images do not have them yet, which is known later.
+        let first_word = planned.len();
+        let mut word_steps = Vec::new();
+        for (key, composition) in &words.images {
+            let size = composition.size.map(|side| side * key.times);
+            let from = planned.len();
+            for step in std::iter::once(&composition.base_step()).chain(&composition.steps) {
+                let reading = ui::Reading::of(step, size, &ui::Wanted::default(), store);
+                let shape = pack_flat(&mut quad_bytes, step, &reading, size);
+                let context = shader::DrawContext {
+                    has_tex: [step.texture.is_some(), false, false],
+                    ..shader::DrawContext::default()
+                };
+                let packed = shader::pack_gpu_material_le(Some(&step.material), &context);
+                material_bytes.extend_from_slice(&packed);
+                planned.push(Planned {
+                    pipeline: PipelineKey {
+                        cull: CullMode::None,
+                        depth_test: None,
+                        depth_write: false,
+                        stencil: None,
+                        color_write: step.writes,
+                        blend: step.material.blend,
+                        pass: TargetPass::Filter,
+                    },
+                    descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
+                    blend_constant: step.material.blend_constant,
+                    bone_offset: filter_bone,
+                    projection: IDENTITY,
+                    clip: step.clip_in(size),
+                    shape,
+                    casts_shadow: false,
+                    visible_to_rays: false,
+                });
+            }
+            word_steps.push((*key, size, from..planned.len()));
+        }
+
         if frame_bones.is_empty() {
             frame_bones.push(IDENTITY);
         }
@@ -3123,10 +3199,11 @@ impl UnlitRenderer {
             self.ensure_quad_buffer(quad_bytes.len())?;
             self.upload_to_host_memory(self.quad_memory, &quad_bytes)?;
         }
-        if !passes.is_empty() {
+        if !passes.is_empty() || !words.images.is_empty() {
             let sizes = eye_view.filter.as_ref().map_or(&[][..], |f| f.sizes());
             self.ensure_filter_images(sizes)?;
         }
+        let new_words = self.ensure_composed(&words)?;
 
         self.frame_cpu.scene_prep_ms = scene_prep_start.elapsed().as_secs_f64() * 1000.0;
         self.frame_cpu.draws_flat = draws_flat;
@@ -3587,6 +3664,23 @@ impl UnlitRenderer {
                 }
             }
             let mut rt_built = false;
+            if let Some(mut images) = self.filter_images.take_if(|_| !new_words.is_empty()) {
+                for (key, size, steps) in word_steps {
+                    if !new_words.contains(&key) {
+                        continue;
+                    }
+                    images.begin_composed(&self.device, self.command_buffer, key);
+                    let mut bound = Bound::default();
+                    for number in steps {
+                        self.record(&planned[number], number, &mut bound);
+                        if planned[number].clip.is_some() {
+                            self.limit(0, 0, size[0], size[1]);
+                        }
+                    }
+                    images.end_composed(&self.device, self.command_buffer, key);
+                }
+                self.filter_images = Some(images);
+            }
             if run_rt {
                 if let Some(timer) = &mut self.gpu_timer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::RtBuild);
@@ -3695,6 +3789,7 @@ impl UnlitRenderer {
 
             let (scene, filter) = planned.split_at(scene_draws);
             let (filter, floors) = filter.split_at(first_floor - scene_draws);
+            let floors = &floors[..first_word - first_floor];
             let mut bound = Bound::default();
             for (number, plan) in scene[..opaque_end].iter().enumerate() {
                 self.record(plan, number, &mut bound);
@@ -4235,6 +4330,31 @@ impl UnlitRenderer {
         Ok(())
     }
 
+    /// Has an image for each of the frame's words, and gives those that are still to be drawn.
+    fn ensure_composed(&mut self, words: &ui::Wanted) -> Result<Vec<ComposedKey>, RenderError> {
+        let Some(images) = &mut self.filter_images else {
+            return Ok(Vec::new());
+        };
+        let of = |(key, made): &(ComposedKey, Arc<Composition>)| {
+            (*key, made.size.map(|side| side * key.times))
+        };
+        let wanted: Vec<_> = words.images.iter().map(of).collect();
+        let (instance, physical_device) = (&self.instance, self.physical_device);
+        // every frame is waited for, so none still uses the old ones
+        let [new, gone] =
+            unsafe { images.compose(instance, physical_device, &self.device, &wanted)? };
+        if !gone.is_empty() {
+            let mut sets = std::mem::take(&mut self.descriptor_cache);
+            self.free_sets_of(&mut sets, |key| {
+                key.iter().any(
+                    |(reads, _)| matches!(reads, Some(Reads::Composed(key)) if gone.contains(key)),
+                )
+            });
+            self.descriptor_cache = sets;
+        }
+        Ok(new)
+    }
+
     fn upload_to_host_memory(
         &self,
         memory: vk::DeviceMemory,
@@ -4427,6 +4547,9 @@ impl UnlitRenderer {
             let t = match (reads, &self.filter_images) {
                 (Some(Reads::Image(image)), Some(images)) if !cube => {
                     return images.view(image).unwrap_or(fallback.view)
+                }
+                (Some(Reads::Composed(key)), Some(images)) if !cube => {
+                    return images.composed_view(key).unwrap_or(fallback.view)
                 }
                 (Some(Reads::Texture(key)), _) => Some(key),
                 _ => None,
@@ -8045,6 +8168,7 @@ mod tests {
             m.texture_units[0] = None;
         });
         let batch = OverlayBatch {
+            content: Default::default(),
             after: None,
             texture: None,
             material: made.material,
@@ -8151,6 +8275,7 @@ mod tests {
             let mut builder = SceneSnapshotBuilder::new(generation, shot, 0);
             builder.set_eye_camera(Eye::Left, camera).unwrap();
             let batch = OverlayBatch {
+                content: Default::default(),
                 after: None,
                 texture: Some(TextureKey(1)),
                 material: pass(Image::Picture, Image::Picture, |_| {}).material,
@@ -8357,6 +8482,7 @@ mod tests {
                 }
             });
             OverlayBatch {
+                content: Default::default(),
                 after: None,
                 texture: texture.map(TextureKey),
                 material: made.material,

@@ -15,6 +15,7 @@ use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
 use kiu_engine::scene::{GpuFenceToken, SceneSnapshot};
 use kiu_engine::sprite::Facing;
 use kiu_engine::surface::{Override, Told};
+use kiu_engine::ui::Composition;
 use kiu_engine::Battle;
 use zakuro_core::FrameOutcome;
 use zakuro_core::aim_mouse::debug_tool::{self, Stage};
@@ -22,6 +23,7 @@ use zakuro_core::services::hid::InputState;
 use zakuro_gpu::pack::Material;
 
 use super::System;
+use super::compose::Composer;
 use super::kept::Kept;
 use super::owners::{self, Owners};
 use super::watch::{Part, enter};
@@ -141,6 +143,8 @@ pub struct Live {
     texels: Kept<Named, Texels>,
     /// what replaces textures by what they are and have, as long as this number of the emulator's is the same
     stand_ins: (u64, HashMap<(Named, u64), StandIn>),
+    /// the images that the game draws itself
+    pub composer: Composer,
     stage: StageObserver,
     /// observed Air <-> Land transitions and loading-screen cuts
     pub transitions: u32,
@@ -163,6 +167,7 @@ impl Live {
             seen: HashMap::new(),
             texels: Kept::default(),
             stand_ins: Default::default(),
+            composer: Composer::default(),
             stage: StageObserver::default(),
             transitions: 0,
             cuts: 0,
@@ -179,6 +184,7 @@ impl Live {
             done_below: None,
             seen: HashMap::new(),
             texels: Kept::default(),
+            composer: Composer::default(),
             stage: StageObserver::default(),
             ..self
         }
@@ -197,12 +203,14 @@ impl Live {
                     self.done = None;
                     self.done_below = None;
                     self.texels = Kept::default();
+                    self.composer = Composer::default();
                     self.seen.clear();
                 }
             }
             StageChange::SceneCut => {
                 self.feed.scene_cut(retire_fence);
                 self.cuts += 1;
+                self.composer = Composer::default();
                 self.done = None;
                 self.done_below = None;
                 self.texels = Kept::default();
@@ -274,6 +282,16 @@ impl Live {
         if !self.feed.has_table(key) {
             self.feed.table(key, words);
         }
+    }
+
+    /// How the game drew the image that these quads read, if that is known.
+    pub fn composed(&mut self, system: &System, frame: u64, texture: &Texture, quads: &[ScreenQuad]) -> Option<Arc<Composition>> {
+        if !self.composer.has(texture.address) || texture.format != 0 || texture.levels() != 1 {
+            return None;
+        }
+        let base = TextureKey(self.texture(system, texture)?);
+        let Live { composer, feed, .. } = self;
+        composer.read(texture.address, [texture.width, texture.height], frame, base, quads, |key| feed.keep(key))
     }
 
     /// Only the paired foreground and shadow reading the active narration
@@ -489,13 +507,13 @@ fn narration(system: &System, uv: [[f32; 2]; 4]) -> Option<zakuro_core::aim_mous
     zakuro_core::aim_mouse::Narration::decode(&data, width, height)
 }
 
-fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, letters, state }: Flat) -> OverlayEvent {
+fn overlay_event(frame: u64, target: u32, Flat { quads, texture, clip, letters, composed, state }: Flat) -> OverlayEvent {
     let quad = |q: ScreenQuad| ScreenQuadEvent { corners: q.corners, uvs: q.uvs, colors: q.colors };
     let (quads, error) = match quads {
         Ok(quads) => (Some(quads.into_iter().map(quad).collect()), None),
         Err(error) => (None, Some(error)),
     };
-    OverlayEvent { frame, target: hex(target), quads, error, texture: texture.map(Hex), clip, letters, state }
+    OverlayEvent { frame, target: hex(target), quads, error, texture: texture.map(Hex), clip, letters, composed, state }
 }
 
 /// Has the probe feed a live scene, if it does not yet.

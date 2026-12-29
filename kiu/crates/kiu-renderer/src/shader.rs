@@ -9,6 +9,8 @@ use naga::back::spv;
 use naga::front::{glsl, wgsl};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
+use crate::ui::Smoothing;
+
 /// Interleaved byte stride of [`pack_skinned_vertices_le`].
 ///
 /// Layout per vertex (little-endian):
@@ -262,6 +264,46 @@ vec2 second_uv(GpuMaterial m, uint mapping, vec4 row0, vec4 row1) {
     return uv / dot(m.second_projector[2], place);
 }
 
+/// How much each of four texels in a row counts, `f` of the way from the second to the third.
+vec4 shares(float f) {
+    return vec4(
+        f * (-0.5 + f * (1.0 - 0.5 * f)),
+        1.0 + f * f * (-2.5 + 1.5 * f),
+        f * (0.5 + f * (2.0 - 1.5 * f)),
+        f * f * (-0.5 + 0.5 * f)
+    );
+}
+
+/// The first texture by a Catmull-Rom curve, which never leaves the range of the four nearest texels, so that it
+/// neither rings nor shows more of what is beside a picture on its sheet than a line would. If alpha is `covered`,
+/// a clear texel's color counts for nothing.
+vec4 smooth_texel(vec2 uv, bool covered) {
+    vec2 size = vec2(textureSize(sampler2D(tex0, samp0), 0));
+    vec2 texels = fwidth(uv) * size;
+    if (max(texels.x, texels.y) >= 1.0) return texture(sampler2D(tex0, samp0), uv);
+    vec2 at = uv * size - 0.5;
+    vec2 first = floor(at);
+    vec4 across = shares(at.x - first.x);
+    vec4 down = shares(at.y - first.y);
+    vec4 sum = vec4(0.0);
+    vec4 least = vec4(1.0);
+    vec4 most = vec4(0.0);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            vec4 texel = textureLod(sampler2D(tex0, samp0), (first + vec2(x, y) - 0.5) / size, 0.0);
+            if (covered) texel.rgb *= texel.a;
+            sum += across[x] * down[y] * texel;
+            if ((x == 1 || x == 2) && (y == 1 || y == 2)) {
+                least = min(least, texel);
+                most = max(most, texel);
+            }
+        }
+    }
+    sum = clamp(sum, least, most);
+    if (covered && sum.a > 0.0) sum.rgb = min(sum.rgb / sum.a, vec3(1.0));
+    return sum;
+}
+
 float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
     float place;
     float entry;
@@ -411,7 +453,8 @@ void main() {
             if (m.mapping.x == 0u || m.mapping.x == 2u) toward = vec3(apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]), 0.0);
             t0 = texture(samplerCube(cube0, samp0), toward);
         } else {
-            t0 = texture(sampler2D(tex0, samp0), apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]));
+            vec2 uv = apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]);
+            t0 = m.tex_matrices[0].w > 1.5 ? smooth_texel(uv, m.tex_matrices[0].w > 2.5) : texture(sampler2D(tex0, samp0), uv);
         }
     }
     if (m.tex_matrices[2].w > 0.5) {
@@ -935,6 +978,8 @@ pub struct DrawContext<'a> {
     pub samples: u32,
     /// which units have a texture on the GPU
     pub has_tex: [bool; 3],
+    /// how the first of them is read
+    pub smoothing: Smoothing,
     pub environment: Option<&'a DrawEnvironment>,
     /// row-major, from the world
     pub view: [f32; 12],
@@ -969,6 +1014,12 @@ pub fn pack_gpu_material_le(
     draw: &DrawContext,
 ) -> [u8; GPU_MATERIAL_BYTES] {
     let has_tex = draw.has_tex;
+    let first_unit = match draw.smoothing {
+        _ if !has_tex[0] => 0.0,
+        Smoothing::Sampler => 1.0,
+        Smoothing::Curve => 2.0,
+        Smoothing::CurveOfCovered => 3.0,
+    };
     let environment = draw.environment;
     let light = environment.and_then(|e| e.light.as_ref());
     let mut out = [0u8; GPU_MATERIAL_BYTES];
@@ -1014,7 +1065,12 @@ pub fn pack_gpu_material_le(
                     write_f32(&mut out, base, tm[0]);
                     write_f32(&mut out, base + 4, tm[1]);
                     write_f32(&mut out, base + 8, tm[2]);
-                    write_f32(&mut out, base + 12, if has_tex[unit] { 1.0 } else { 0.0 });
+                    let has = if has_tex[unit] { 1.0 } else { 0.0 };
+                    write_f32(
+                        &mut out,
+                        base + 12,
+                        if unit == 0 { first_unit } else { has },
+                    );
                     write_f32(&mut out, base + 16, tm[3]);
                     write_f32(&mut out, base + 20, tm[4]);
                     write_f32(&mut out, base + 24, tm[5]);
@@ -1031,7 +1087,7 @@ pub fn pack_gpu_material_le(
         write_f32(&mut out, 32, tm[0]);
         write_f32(&mut out, 36, tm[1]);
         write_f32(&mut out, 40, tm[2]);
-        write_f32(&mut out, 44, if has_tex[0] { 1.0 } else { 0.0 });
+        write_f32(&mut out, 44, first_unit);
         write_f32(&mut out, 48, tm[3]);
         write_f32(&mut out, 52, tm[4]);
         write_f32(&mut out, 56, tm[5]);

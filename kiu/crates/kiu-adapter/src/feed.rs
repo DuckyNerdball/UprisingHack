@@ -18,6 +18,7 @@ use kiu_engine::identity::{
 use kiu_engine::material::{Coordinates, Material, Stencil, Texture};
 use kiu_engine::mesh::{Mesh, Usage};
 use kiu_engine::overlay::{OverlayBatch, ScreenQuad, BOTTOM, SCREEN};
+use kiu_engine::ui::Content;
 use kiu_engine::scene::{
     GpuFenceToken, RenderPassKind, ResourceStore, RetiredResource, SceneInstanceDraw,
     SceneSnapshot, SceneSnapshotBuilder,
@@ -443,15 +444,8 @@ impl Feed {
         is_there
     }
 
-    fn texture_levels(&self, texture: Option<Hex>) -> usize {
-        texture
-            .and_then(|key| self.store.texture(TextureKey(key.0)))
-            .map_or(1, |tex| tex.mip_levels().len())
-    }
-
     pub fn overlay(&mut self, event: OverlayEvent) {
-        let levels = self.texture_levels(event.texture);
-        let result = self.now.effects.overlay_with_levels(event, levels);
+        let result = self.now.effects.overlay(event);
         self.note(result);
     }
 
@@ -473,12 +467,11 @@ impl Feed {
                 made,
             });
         }
-        let levels = self.texture_levels(event.texture);
         let Some(Top { made, .. }) = &mut self.top else {
             return;
         };
         if let Ok(batches) = made {
-            match event.batch(SCREEN, levels) {
+            match event.batch(SCREEN) {
                 Ok(batch) => batches.push(batch),
                 Err(failure) => *made = Err(failure.to_string()),
             }
@@ -502,8 +495,7 @@ impl Feed {
             if feed.tick().is_some() {
                 return feed.overlay(event);
             }
-            let levels = feed.texture_levels(event.texture);
-            match event.batch(BOTTOM, levels) {
+            match event.batch(BOTTOM) {
                 Err(failure) => feed.fail(failure),
                 Ok(batch) => feed.bottom.push(batch),
             }
@@ -635,6 +627,7 @@ impl Feed {
         let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let batch = OverlayBatch {
             texture: Some(key),
+            content: Content::default(),
             material: material.map_err(|e| format!("{e:?}"))?,
             screen: SCREEN,
             clip: None,
@@ -1120,6 +1113,7 @@ mod tests {
     fn flat(screen_part: Option<[f32; 4]>, texture: Option<u64>) -> OverlayEvent {
         OverlayEvent {
             letters: false,
+            composed: None,
             frame: 1,
             target: Hex(0x1800_0000),
             quads: Some(Vec::new()),

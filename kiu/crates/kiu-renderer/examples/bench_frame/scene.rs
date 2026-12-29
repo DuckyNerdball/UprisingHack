@@ -11,7 +11,7 @@ use kiu_engine::identity::{
     AssetKey, Eye, HistoryInvalidation, InstanceId, InstanceMeshKey, MeshKey, MeshPart,
     MotionHistory, SceneGeneration,
 };
-use kiu_engine::overlay::{OverlayBatch, ScreenQuad, SCREEN};
+use kiu_engine::overlay::{OverlayBatch, SCREEN, ScreenQuad};
 use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, RenderPassKind, ResourceStore, SceneInstanceDraw,
     SceneSnapshot, SceneSnapshotBuilder, SnapshotError,
@@ -230,6 +230,7 @@ fn flat(quads: Vec<ScreenQuad>) -> OverlayBatch {
     OverlayBatch {
         after: None,
         texture: None,
+        content: Default::default(),
         material: screen_material(0x0, false, 0, ALPHA, false),
         screen: SCREEN,
         clip: None,
@@ -242,6 +243,7 @@ fn lettered(quads: Vec<ScreenQuad>) -> OverlayBatch {
     OverlayBatch {
         after: None,
         texture: Some(TextureKey(20)),
+        content: kiu_engine::ui::Content::Glyphs,
         material: screen_material(0x30, true, 0, ALPHA, true),
         screen: SCREEN,
         clip: None,

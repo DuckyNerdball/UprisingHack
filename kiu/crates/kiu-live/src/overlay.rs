@@ -2,6 +2,7 @@
 //! docs/reconstruction/r4-effects.md has the layout.
 use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
 
+use crate::compose::Target;
 use crate::resources::viewport;
 use crate::sprites::Input;
 
@@ -26,6 +27,11 @@ pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: 
         let [width, height] = screen;
         if is_projected { [(1.0 - y) * width / 2.0, (1.0 - x) * height / 2.0] } else { [x, y] }
     };
+    quads(inputs, place, colored, uvs)
+}
+
+/// Every six vertices as a quad, with its corners where `place` has them.
+fn quads(inputs: &[Input], place: impl Fn([f32; 4]) -> [f32; 2], colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
     let (quads, rest) = inputs.as_chunks::<6>();
     if !rest.is_empty() {
         return Err(format!("{} vertices", inputs.len()));
@@ -42,6 +48,21 @@ pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: 
         })
     };
     quads.iter().map(quad).collect()
+}
+
+/// The quads of a draw on another image than a screen, with the corners in its pixels, and whether they are letters.
+/// `letters` says if the draw's shader is the one for them.
+pub fn on_image(inputs: &[Input], target: &Target, uniform: impl Fn(u32) -> Option<[f32; 4]>, letters: bool, colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
+    let row = |number| uniform(number).ok_or(format!("uniform {number} was not seen"));
+    let rows = [row(0)?, row(1)?];
+    if !letters {
+        return quads(inputs, |place| target.place(rows, place), colored, uvs);
+    }
+    let mut made = self::letters(inputs, uniform)?;
+    for corner in made.iter_mut().flat_map(|quad| &mut quad.corners) {
+        *corner = target.place(rows.map(turned), [corner[0], corner[1], 0.0, 1.0]);
+    }
+    Ok(made)
 }
 
 /// The left, top, right and bottom of the part of a screen that a draw's viewport covers, which may reach out of it.

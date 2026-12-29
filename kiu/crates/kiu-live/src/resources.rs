@@ -10,17 +10,20 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kiu_adapter::environment::{EnvironmentEvent, FogEvent, Hex, LightEvent, Registers};
 use kiu_adapter::feed::{Camera, Recovered};
-use kiu_engine::geometry::VertexColor;
+use kiu_engine::geometry::{TextureKey, VertexColor};
 use kiu_engine::lighting::{Fog, Light};
 use kiu_engine::material::{Coordinates, Mapping, Material, Texture};
 use kiu_engine::mesh::{Attribute, Component, Constant, Mesh, Skinning, Submesh, Usage};
-use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
+use kiu_engine::overlay::{BOTTOM, OverlayBatch, SCREEN, ScreenQuad};
 use kiu_engine::surface::{Layer, ModelClass, Told};
+use kiu_engine::ui::{Composition, Content};
 
 use super::System;
+use super::compose::Target;
 use super::kept::{Guest, Kept, Reader, Trail, bytes, is_same};
 use super::live::{Live, MeshOwner};
 use super::watch::{Part, enter};
@@ -501,6 +504,7 @@ impl Resources {
                 if is_flat && (is_alone || self.pictures.contains(&target)) {
                     self.overlay(system, frame, list, at, registers, indexed);
                 } else {
+                    self.compose(system, frame, registers, indexed);
                     self.unknown(target, || format!("a draw at {at:08X} without an owner"));
                 }
                 return;
@@ -546,6 +550,49 @@ impl Resources {
         }
     }
 
+    /// A draw on an image that is no picture. Something may read it later.
+    fn compose(&mut self, system: &System, frame: u64, registers: &[u32], indexed: bool) {
+        let size = screen(registers);
+        let target = Target::of(registers).filter(|target| !self.pictures.contains(&target.address));
+        let Some(target) = target.filter(|_| self.live.is_some() && size != SCREEN && size != BOTTOM) else { return };
+        let step = self.step(system, &target, registers, indexed);
+        if let Some(live) = &mut self.live {
+            live.composer.draw(&target, frame, step);
+        }
+    }
+
+    fn step(&mut self, system: &System, target: &Target, registers: &[u32], indexed: bool) -> Option<OverlayBatch> {
+        let units = registers[0x080] & 7;
+        if units > 1 || source(registers).is_some_and(|source| self.drawn.contains(&source)) {
+            return None;
+        }
+        let streams = streams(registers).ok()?;
+        let has = |register, kind| streams.iter().any(|stream| (stream.register, stream.kind) == (register, kind));
+        let colored = has(1, 1);
+        let uvs = if colored { 2 } else { 1 };
+        // the shader for letters makes everything from two numbers
+        let letters = units == 1 && !has(uvs, 3);
+        let inputs = self.inputs(system, registers, indexed).ok()?;
+        let uvs = (units == 1).then_some(uvs as usize);
+        let quads = overlay::on_image(&inputs, target, |number| self.uniform_at(number), letters, colored, uvs).ok()?;
+        let (material, _) = decode(registers);
+        let material = material?;
+        let texture = match material.textures[0] {
+            Some(texture) => Some(TextureKey(self.describe_texture(system, &texture)?)),
+            None => None,
+        };
+        Some(OverlayBatch {
+            texture,
+            content: if letters { Content::Glyphs } else { Content::Image },
+            writes: material.color_write,
+            material: material.filter().ok()?,
+            screen: target.size.map(|side| side as f32),
+            clip: target.clip(),
+            quads,
+            after: None,
+        })
+    }
+
     /// A draw that only the live feed cares to hear of: its picture will lack it.
     fn unknown(&mut self, target: u32, what: impl FnOnce() -> String) {
         if let Some(live) = &mut self.live {
@@ -566,7 +613,7 @@ impl Resources {
         } else {
             None
         };
-        let flat = self.flat(system, registers, indexed, BOTTOM);
+        let flat = self.flat(system, frame, registers, indexed, BOTTOM);
         let Some(live) = &mut self.live else { return };
         match wrong {
             Some(wrong) => live.fail(wrong),
@@ -575,7 +622,7 @@ impl Resources {
     }
 
     /// Read a flat draw on a screen of this size.
-    fn flat(&mut self, system: &System, registers: &[u32], indexed: bool, screen: [f32; 2]) -> Flat {
+    fn flat(&mut self, system: &System, frame: u64, registers: &[u32], indexed: bool, screen: [f32; 2]) -> Flat {
         let units = registers[0x080] & 7;
         let mut letters = false;
         let mut area = screen;
@@ -603,8 +650,13 @@ impl Resources {
         let (material, state) = decode(registers);
         let texture = material.and_then(|material| material.textures[0]);
         let mut quads = quads;
+        let mut composed = None;
         let texture = texture.and_then(|texture| {
             if let (Some(live), Ok(batch)) = (&mut self.live, &mut quads) {
+                composed = live.composed(system, frame, &texture, batch);
+                if let Some(composition) = &composed {
+                    return Some(composition.base.0);
+                }
                 if let Some(key) = live.narration(system, &texture, batch) {
                     return Some(key);
                 }
@@ -615,17 +667,17 @@ impl Resources {
         if let (Ok(quads), true) = (&mut quads, part.is_some() || area != screen) {
             overlay::move_to(quads, part.unwrap_or([0.0, 0.0, screen[0], screen[1]]), area);
         }
-        Flat { quads, texture, clip: overlay::limits(registers, screen), letters, state }
+        Flat { quads, texture, clip: overlay::limits(registers, screen), letters, composed, state }
     }
 
     /// Describe a draw over the finished picture. The game changes some of the textures in place, so the event has the image's
     /// key, or null without a texture.
     fn overlay(&mut self, system: &System, frame: u64, list: u32, at: u32, registers: &[u32], indexed: bool) {
-        let flat = self.flat(system, registers, indexed, SCREEN);
+        let flat = self.flat(system, frame, registers, indexed, SCREEN);
         if let Some(live) = &mut self.live {
             return live.overlay(frame, registers[0x11D] << 3, flat);
         }
-        let Flat { quads: decoded, texture: key, clip, letters, state } = flat;
+        let Flat { quads: decoded, texture: key, clip, letters, state, .. } = flat;
         let clip = clip.map_or("null".into(), |clip| format!("{clip:?}"));
         let key = key.map_or("null".into(), |key| format!("\"{key:016X}\""));
         let quads = decoded.map_or_else(|error| format!("\"error\":\"{error}\""), |quads| format!("\"quads\":{}", overlay::json(&quads)));
@@ -942,6 +994,8 @@ pub struct Flat {
     pub clip: Option<[f32; 4]>,
     /// whether these are the font's letters
     pub letters: bool,
+    /// how the game drew the picture it reads
+    pub composed: Option<Arc<Composition>>,
     pub state: Registers,
 }
 
@@ -1500,7 +1554,7 @@ mod tests {
         let state = [(0x100, 0x100), (0x101, 0x0101 << 16), (0x107, 0xF00)];
         let state = Registers(state.into_iter().collect());
         let mut data = Resources::live(Live::new());
-        let flat = Flat { quads: Ok(vec![quad]), texture: None, clip: None, letters: false, state };
+        let flat = Flat { quads: Ok(vec![quad]), texture: None, clip: None, letters: false, composed: None, state };
         data.live.as_mut().unwrap().overlay(1, PICTURE, flat);
         // the movie's list draws both Eyes, and the menu over it comes in the next one
         data.list_done(&BTreeSet::from([0x1800_0000, PICTURE]));

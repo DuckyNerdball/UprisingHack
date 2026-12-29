@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use kiu_engine::effect::Effect;
 use kiu_engine::filter::{upright, FilterPass, Image, PictureFilter};
@@ -14,6 +15,7 @@ use kiu_engine::material::{Material, Texture};
 use kiu_engine::overlay::{OverlayBatch, ScreenQuad, BOTTOM, SCREEN};
 use kiu_engine::scene::{GpuFenceToken, ResourceStore, SceneSnapshotBuilder};
 use kiu_engine::sprite::{Facing, Sprite, Strip, StripPoint};
+use kiu_engine::ui::{Composition, Content};
 use serde::Deserialize;
 
 use crate::environment::{EnvironmentEvent, Hex, Images, Registers, Tables};
@@ -138,6 +140,9 @@ pub struct OverlayEvent {
     /// Whether these are the font's letters.
     #[serde(default)]
     pub letters: bool,
+    /// How the game drew the picture it reads. Captures lack it.
+    #[serde(skip)]
+    pub composed: Option<Arc<Composition>>,
     pub state: Registers,
 }
 
@@ -161,7 +166,7 @@ impl OverlayEvent {
         self.clip.is_none() && self.quads.iter().flatten().any(hides)
     }
 
-    pub(crate) fn batch(self, screen: [f32; 2], levels: usize) -> Result<OverlayBatch, Failure> {
+    pub fn batch(self, screen: [f32; 2]) -> Result<OverlayBatch, Failure> {
         let missing = || self.error.unwrap_or("an empty overlay".into());
         let quads = self.quads.ok_or_else(missing)?;
         let quads = quads.into_iter().map(|quad| ScreenQuad {
@@ -173,23 +178,15 @@ impl OverlayEvent {
         if self.texture.is_none() && material.textures[0].is_some() {
             return Err("an overlay reads a lost texture".into());
         }
-        let mut made = material.filter().map_err(|e| format!("{e:?}"))?;
-        if self.letters {
-            // Smaller sizes below the native sheet blur letters; a higher-resolution
-            // outline sheet keeps its levels down to the native size with a sharp bias,
-            // matching zakuro-gpu's Filtering::picture.
-            for unit in made.texture_units.iter_mut().flatten() {
-                if levels > 1 {
-                    unit.filter.linear_mipmaps = unit.filter.linear_minify;
-                    unit.filter.levels = [0, (levels - 1) as u8];
-                    unit.filter.bias = -128;
-                } else {
-                    (unit.filter.linear_mipmaps, unit.filter.levels) = (false, [0, 0]);
-                }
-            }
-        }
+        let made = material.filter().map_err(|e| format!("{e:?}"))?;
+        let content = match self.composed {
+            Some(composition) => Content::Composed(composition),
+            None if self.letters => Content::Glyphs,
+            None => Content::Image,
+        };
         Ok(OverlayBatch {
             texture: self.texture.map(|key| TextureKey(key.0)),
+            content,
             writes: material.color_write,
             material: made,
             screen,
@@ -363,16 +360,12 @@ impl Effects {
 
     /// The HUD, its text and fades.
     pub fn overlay(&mut self, event: OverlayEvent) -> Result<(), Failure> {
-        self.overlay_with_levels(event, 1)
-    }
-
-    pub(crate) fn overlay_with_levels(&mut self, event: OverlayEvent, levels: usize) -> Result<(), Failure> {
         let target = event.target.0 as u32;
         let Some((view, _)) = self.pictures.get(&target) else {
             return Ok(());
         };
         let drawn = event.frame;
-        let mut batch = event.batch(if self.below { BOTTOM } else { SCREEN }, levels)?;
+        let mut batch = event.batch(if self.below { BOTTOM } else { SCREEN })?;
         batch.after = self.mesh_draws.get(view).copied();
         let (frame, batches) = self.overlays.entry(*view).or_default();
         if *frame != drawn {
@@ -609,40 +602,24 @@ impl<T: Fn(TextureKey) -> Option<TextureResource>> Laying<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     #[test]
-    fn letter_overlay_uses_sharp_mips_for_high_res_font_sheets() {
-        let mut regs = BTreeMap::new();
-        // Unit 0 enabled (bit 0), linear mag (bit 1) + linear min (bit 2), 256x256 A4
-        regs.insert(0x080, 1);
-        regs.insert(0x082, (256 << 16) | 256);
-        regs.insert(0x083, (1 << 1) | (1 << 2));
-        regs.insert(0x08E, 11); // A4
-        let make = |levels| {
-            OverlayEvent {
-                target: Hex(0x1800_0000),
-                frame: 1,
-                texture: Some(Hex(0x1234)),
-                clip: None,
-                letters: true,
-                quads: Some(vec![ScreenQuadEvent {
-                    corners: [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]],
-                    uvs: [[0.0, 0.0], [0.1, 0.0], [0.0, 0.1], [0.1, 0.1]],
-                    colors: [[1.0; 4]; 4],
-                }]),
-                error: None,
-                state: Registers(regs.clone()),
-            }
-            .batch(SCREEN, levels)
-            .unwrap()
+    fn what_a_batch_shows_follows_how_the_game_drew_it() {
+        let composition = Arc::new(Composition { id: 1, size: [512, 128], base: TextureKey(9), steps: Vec::new() });
+        let event = |letters, composed: Option<&Arc<Composition>>| OverlayEvent {
+            target: Hex(0x1800_0000),
+            frame: 1,
+            texture: Some(Hex(9)),
+            clip: None,
+            letters,
+            composed: composed.cloned(),
+            quads: Some(Vec::new()),
+            error: None,
+            state: Registers([(0x080, 1), (0x082, 512 << 16 | 128), (0x083, 6), (0x08E, 0)].into()),
         };
-        let native = make(1);
-        let nf = native.material.texture_units[0].unwrap().filter;
-        assert_eq!((nf.linear_mipmaps, nf.levels), (false, [0, 0]));
-
-        let outline = make(3);
-        let of = outline.material.texture_units[0].unwrap().filter;
-        assert_eq!((of.linear_mipmaps, of.levels, of.bias), (true, [0, 2], -128));
+        let content = |event: OverlayEvent| event.batch(SCREEN).unwrap().content;
+        assert_eq!(content(event(false, None)), Content::Image);
+        assert_eq!(content(event(true, None)), Content::Glyphs);
+        assert_eq!(content(event(false, Some(&composition))), Content::Composed(composition.clone()));
     }
 }
