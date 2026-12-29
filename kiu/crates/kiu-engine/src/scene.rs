@@ -16,6 +16,7 @@ use crate::filter::PictureFilter;
 use crate::flare::LensFlare;
 use crate::lighting::DrawEnvironment;
 use crate::overlay::OverlayBatch;
+use crate::surface::{Facts, Overrides, Surface, Told};
 use crate::{
     geometry::{
         Aabb, CoordinateSpace, MaterialKey, MaterialResource, MeshGeometry, ResourceVersion,
@@ -379,6 +380,8 @@ pub struct EyeView {
     pub eye: Eye,
     pub camera: CameraSample,
     pub draws: Vec<SceneInstanceDraw>,
+    /// What each of the draws is, in the same order. See [`EyeView::surface`].
+    pub surfaces: Vec<Surface>,
     /// Shadows, sprites and strips, each batch at its place among the draws.
     pub effects: Vec<EffectBatch>,
     /// What to do to the finished picture.
@@ -387,6 +390,13 @@ pub struct EyeView {
     pub flare: Option<LensFlare>,
     /// What to draw over the picture last, in order.
     pub overlays: Vec<OverlayBatch>,
+}
+
+impl EyeView {
+    /// What the draw at this place is.
+    pub fn surface(&self, place: usize) -> Surface {
+        self.surfaces.get(place).copied().unwrap_or(Surface::UNKNOWN)
+    }
 }
 
 /// Resources referenced by a [`SceneSnapshot`] that are not currently resident in a [`ResourceStore`].
@@ -631,6 +641,7 @@ impl SceneSnapshotBuilder {
             eye,
             camera,
             draws: Vec::new(),
+            surfaces: Vec::new(),
             effects: Vec::new(),
             filter: None,
             flare: None,
@@ -719,8 +730,20 @@ impl SceneSnapshotBuilder {
     pub fn push_draw(
         &mut self,
         eye: Eye,
+        draw: SceneInstanceDraw,
+        store: Option<&ResourceStore>,
+    ) -> Result<&mut Self, SnapshotError> {
+        self.push_told_draw(eye, draw, store, None, &Overrides::default())
+    }
+
+    /// The same for a draw of which the game says more than its state shows.
+    pub fn push_told_draw(
+        &mut self,
+        eye: Eye,
         mut draw: SceneInstanceDraw,
         store: Option<&ResourceStore>,
+        told: Option<&Told>,
+        overrides: &Overrides,
     ) -> Result<&mut Self, SnapshotError> {
         if !draw.transform.iter().all(|v| v.is_finite()) {
             return Err(SnapshotError::NonFiniteTransform);
@@ -763,7 +786,27 @@ impl SceneSnapshotBuilder {
         if let Some(mat) = draw.material {
             self.required_materials.insert(mat);
         }
+        let material = store.and_then(|store| store.material(draw.material?));
+        let is_resident = draw.material.is_some() == material.is_some();
+        let surface = match store {
+            Some(store) if is_resident => Surface::classify(
+                &Facts {
+                    told,
+                    mesh: store.mesh(draw.key.mesh),
+                    material,
+                    environment: draw
+                        .environment
+                        .and_then(|index| self.environments.get(index.0 as usize)),
+                    transform: Some(&draw.transform),
+                    is_hidden: draw.pass_kind == RenderPassKind::DepthOnly,
+                    is_blended: draw.pass_kind == RenderPassKind::Translucent,
+                },
+                overrides,
+            ),
+            _ => Surface::UNKNOWN,
+        };
         view.draws.push(draw);
+        view.surfaces.push(surface);
         Ok(self)
     }
 

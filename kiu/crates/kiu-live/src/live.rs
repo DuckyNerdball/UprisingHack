@@ -13,6 +13,7 @@ use kiu_engine::mesh::Mesh;
 use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
 use kiu_engine::scene::{GpuFenceToken, SceneSnapshot};
 use kiu_engine::sprite::Facing;
+use kiu_engine::surface::{Override, Told};
 use kiu_engine::Battle;
 use zakuro_core::FrameOutcome;
 use zakuro_core::aim_mouse::debug_tool::{self, Stage};
@@ -145,6 +146,7 @@ impl Live {
         // Retire the previous generation explicitly at the last completed/in-flight fence
         // so the renderer reclaims old GPU meshes, textures, and descriptors immediately.
         self.feed.restart_at(self.fence);
+        self.feed.overrides = Default::default();
         Live {
             done: None,
             done_below: None,
@@ -274,6 +276,8 @@ impl Live {
         if font_sheet.is_none() && texels.faces == 1 {
             if let Some(refl) = system.gpu.pack_reflectivity(format, texture.width, texture.height, texels.bytes()) {
                 self.pack_reflectivity.insert(key, refl);
+                let own = Override { reflectivity: Some(refl), ..Override::default() };
+                self.feed.overrides.textures.insert(TextureKey(key), own);
             }
         }
         self.seen.insert(named, Some(key));
@@ -295,7 +299,7 @@ impl Live {
         Some(key)
     }
 
-    pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), recovered: Rc<Recovered>, environment: EnvironmentEvent, (camera, clip): (Camera, Option<[f32; 4]>), registers: &[u32]) {
+    pub fn mesh(&mut self, owner: MeshOwner, mesh: (u64, Rc<Mesh>), (recovered, told): (Rc<Recovered>, Rc<Told>), environment: EnvironmentEvent, (camera, clip): (Camera, Option<[f32; 4]>), registers: &[u32]) {
         let target = registers[0x11D] << 3;
         let eye = match owner.eye {
             "left" => Eye::Left,
@@ -331,6 +335,7 @@ impl Live {
             mesh,
             submesh,
             material: (owner.material, recovered),
+            told,
             world,
             offset,
             palette: owner.palette,

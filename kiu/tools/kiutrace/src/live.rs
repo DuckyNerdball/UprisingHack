@@ -90,6 +90,48 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
     Ok(())
 }
 
+/// Prints what each mesh of the frames is taken for, once for all draws that are the same, with tabs between:
+/// `surface`, the place, the screen, the name, the draws, then the properties, each with where it comes from.
+pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, place: &str) -> Result<(), String> {
+    begin(system, probe)?;
+    let (mut found, mut pictures, mut failures) = (BTreeMap::<String, u32>::new(), 0, 0);
+    for _ in 0..frames {
+        let made = refresh(system, probe, input, frame)?;
+        let Some(live) = live(probe) else { continue };
+        for (screen, made) in [("top", made), ("bottom", live.take_below())] {
+            let snapshot = match made {
+                Some(Ok(snapshot)) => snapshot,
+                Some(Err(_)) => {
+                    failures += 1;
+                    continue;
+                }
+                None => continue,
+            };
+            pictures += 1;
+            let screen = if snapshot.is_menu { format!("{screen} menu") } else { screen.into() };
+            let Some(view) = snapshot.eye_view(Eye::Left) else { continue };
+            for (at, draw) in view.draws.iter().enumerate() {
+                let s = view.surface(at);
+                let name = s.material.or(s.model).and_then(|id| live.feed.name(id)).unwrap_or("?");
+                let size = draw.world_bounds.map_or(0.0, |bounds| bounds.extents().into_iter().fold(0.0, f32::max));
+                let line = format!(
+                    "{screen}\t{name}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.3} {:?}\t{}",
+                    s.role.value, s.motion.value, s.layer.value, s.coverage.value, s.substance.value, s.double_sided.value,
+                    s.receives_shadow.value, s.casts_shadow.value, s.reflects.value, s.reflectivity.value, s.reflectivity.origin,
+                    if size > 2000.0 { "far" } else if size > 300.0 { "large" } else { "small" },
+                );
+                *found.entry(line).or_default() += 1;
+            }
+        }
+    }
+    println!("  {place}: {pictures} pictures, {failures} left out, {} kinds of draws", found.len());
+    for (line, count) in found {
+        println!("surface\t{place}\t{count}\t{line}");
+    }
+    probe.resources = None;
+    Ok(())
+}
+
 /// The middle and the 95th percentile.
 pub fn spread(times: &mut [f64]) -> String {
     times.sort_by(f64::total_cmp);

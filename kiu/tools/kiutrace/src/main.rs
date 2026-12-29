@@ -115,6 +115,7 @@
 //!   hud <scale>                   draw the top screen's HUD and reticle at scale, with Zakuro's hook
 //!   cameras <frames>              USA interpreter only: trace camera inputs, CMDL transforms and battle Eye order
 //!   owners <frames>               USA only: trace each GPU draw back to its model, mesh and material as JSON lines
+//!   surfaces <frames> [place]      what kiu-engine takes each mesh in the frames for, one line for each kind of draw
 //!   live <frames> [name]          draw the frames with kiu-renderer from what the game has in memory, each to <name>_<tick>.ppm
 //!   play [frames] [name] [view] [layout]   the same in a window, with sound, keyboard, mouse and controller, once a script. After so many refreshes, if not 0, it
 //!                                 closes and writes what the window had to <name>.ppm. <view> is auto, native or game,
@@ -1237,6 +1238,12 @@ fn main() {
             "live" => {
                 if let Err(error) = live::draw(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).map(|name| out.join(name))) {
                     eprintln!("live stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "surfaces" => {
+                if let Err(error) = live::surfaces(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).copied().unwrap_or("-")) {
+                    eprintln!("surfaces stopped at {frame}: {error}");
                     return;
                 }
             }

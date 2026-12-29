@@ -16,6 +16,7 @@ pub mod overlay;
 pub mod replacement;
 pub mod scene;
 pub mod sprite;
+pub mod surface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Battle {

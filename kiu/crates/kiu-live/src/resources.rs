@@ -18,6 +18,7 @@ use kiu_engine::lighting::{Fog, Light};
 use kiu_engine::material::{Coordinates, Mapping, Material, Texture};
 use kiu_engine::mesh::{Attribute, Component, Constant, Mesh, Skinning, Submesh, Usage};
 use kiu_engine::overlay::{BOTTOM, SCREEN, ScreenQuad};
+use kiu_engine::surface::{Layer, ModelClass, Told};
 
 use super::System;
 use super::kept::{Guest, Kept, Reader, Trail, bytes, is_same};
@@ -29,6 +30,9 @@ use super::owners::{floats, half_float, physical, relative, text, walk, write_re
 
 /// which color channels the pass may write, over every material
 const COLOR_MASK: u32 = 0x00D4_DC60;
+/// the classes of models with meshes, by the vtable in their first word
+const SKELETAL_MODEL: u32 = 0x00D1_4AF4;
+const PLAIN_MODEL: u32 = 0x00D1_5090;
 /// a mesh this large would not fit its 16-bit indices
 const MOST_VERTICES: u32 = 0x1_0000;
 /// where the geometry shader that lays round shadows on the ground starts
@@ -54,6 +58,7 @@ pub struct Resource {
     material: u64,
     /// for the live feed
     recovered: Result<Rc<Recovered>, String>,
+    told: Rc<Told>,
     expected: BTreeMap<usize, Expected>,
     /// expected registers its own commands did not write, an earlier material did
     inherited: Vec<usize>,
@@ -256,7 +261,7 @@ impl Resources {
         let expected = expected(system, material);
         if self.live.is_some() {
             let recovered = recover(system, material, &expected).map(Rc::new);
-            return Resource { mesh: decoded, index_streams, material: 0, recovered, projected: projected(system, material), expected: BTreeMap::new(), inherited: Vec::new() };
+            return Resource { mesh: decoded, index_streams, material: 0, recovered, told: Rc::new(told(system, model, material)), projected: projected(system, material), expected: BTreeMap::new(), inherited: Vec::new() };
         }
         let inherited = expected
             .iter()
@@ -265,7 +270,7 @@ impl Resources {
             .collect();
         let projected = projected(system, material);
         let material = self.describe_material(system, material, &expected);
-        Resource { mesh: decoded, index_streams, material, recovered: Err("not live".into()), expected, inherited, projected }
+        Resource { mesh: decoded, index_streams, material, recovered: Err("not live".into()), told: Rc::default(), expected, inherited, projected }
     }
 
     #[inline]
@@ -447,7 +452,7 @@ impl Resources {
                 for texture in recovered.material.textures.iter().flatten() {
                     live.texture(system, texture);
                 }
-                live.mesh(owner, mesh, recovered, environment, camera, registers);
+                live.mesh(owner, mesh, (recovered, resource.told.clone()), environment, camera, registers);
             }
             Err(error) => live.fail(error),
         }
@@ -1069,6 +1074,23 @@ fn coordinates(system: &System, material: u32) -> Vec<(u32, u32, [f32; 12])> {
 fn flags(system: &System, material: u32) -> u32 {
     let word = |address| system.memory.plain_read32(address).unwrap_or(0);
     word(word(material + 0x2C) + 0x18)
+}
+
+/// What the game itself says of a model and its material, besides how to draw them. The material's kind is a part of the
+/// key it is queued by, and chooses the order.
+fn told(system: &System, model: u32, material: u32) -> Told {
+    let word = |address: u32| system.memory.plain_read32(address);
+    let name = |file: Option<u32>| Some(text(system, relative(system, file? + 0xC))).filter(|name| !name.is_empty());
+    Told {
+        model: name(word(model + 8)),
+        material: name(word(material + 8)),
+        class: match word(model) {
+            Some(SKELETAL_MODEL) => Some(ModelClass::Skeletal),
+            Some(PLAIN_MODEL) => Some(ModelClass::Plain),
+            _ => None,
+        },
+        layer: word(material + 0x2C).and_then(|settings| Layer::from_number(word(settings + 0x20)? & 0xFF)),
+    }
 }
 
 /// The same as a capture's reader makes of a material's event.

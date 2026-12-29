@@ -470,6 +470,7 @@ pub struct MeshGeometry {
     skin_weights: Option<Vec<SkinWeights>>,
     indices: Vec<u32>,
     bounds: Aabb,
+    square_shares: [f32; 3],
     fingerprint: Option<ResourceFingerprint>,
     debug_name: Option<String>,
 }
@@ -575,7 +576,9 @@ impl MeshGeometry {
             }
         }
 
+        let square_shares = crate::surface::square_shares(&desc.positions, &desc.indices);
         Ok(Self {
+            square_shares,
             key: desc.key,
             version: desc.version,
             coordinate_space: desc.coordinate_space,
@@ -703,6 +706,11 @@ impl MeshGeometry {
 
     pub fn bounds(&self) -> Aabb {
         self.bounds
+    }
+
+    /// The share of its area that is square to each of its axes, within about 18 degrees.
+    pub fn square_shares(&self) -> [f32; 3] {
+        self.square_shares
     }
 
     pub fn is_skinned(&self) -> bool {

@@ -22,6 +22,7 @@ use kiu_engine::scene::{
     GpuFenceToken, RenderPassKind, ResourceStore, RetiredResource, SceneInstanceDraw,
     SceneSnapshot, SceneSnapshotBuilder,
 };
+use kiu_engine::surface::{Overrides, StableId, Told};
 use kiu_engine::{Battle, CameraSample};
 
 use crate::effects::{
@@ -99,6 +100,8 @@ pub struct MeshDraw {
     pub submesh: usize,
     /// with its address
     pub material: (u32, Rc<Recovered>),
+    /// what the game says of its model and material
+    pub told: Rc<Told>,
     pub world: [f32; 12],
     /// the camera's place in the world, negated
     pub offset: [f32; 3],
@@ -175,6 +178,10 @@ pub struct Feed {
     /// the pictures so far, and the one that last used each resource
     count: u64,
     used: HashMap<Used, u64>,
+    /// what texture packs say of surfaces
+    pub overrides: Overrides,
+    /// the names behind the identities of the scene's surfaces, for people
+    names: HashMap<StableId, String>,
     /// whether the top screen's picture is a menu's, whose models do not say for which Eye they are
     pub is_menu: bool,
 }
@@ -202,6 +209,8 @@ impl Feed {
             bottom: Vec::new(),
             count: 0,
             used: HashMap::new(),
+            overrides: Overrides::default(),
+            names: HashMap::new(),
             is_menu: false,
         }
     }
@@ -244,6 +253,7 @@ impl Feed {
     fn retire_generation_state(&mut self, old_gen: SceneGeneration, fence: GpuFenceToken) {
         self.store.retire_generation(old_gen, fence);
         self.used.clear();
+        self.names.clear();
         self.parts.clear();
         self.tables = Tables::default();
         self.images = Images::default();
@@ -282,6 +292,23 @@ impl Feed {
     /// Where the picture being drawn is, if it has a mesh.
     pub fn target(&self) -> Option<u32> {
         self.now.draws.first().map(|draw| draw.target)
+    }
+
+    /// The model's name, or the model's and the material's, of a surface since the last change of scene.
+    pub fn name(&self, id: StableId) -> Option<&str> {
+        self.names.get(&id).map(String::as_str)
+    }
+
+    fn remember(&mut self, told: &Told) {
+        let Some(model) = &told.model else { return };
+        self.names
+            .entry(StableId::model(model))
+            .or_insert_with(|| model.clone());
+        if let Some(material) = &told.material {
+            self.names
+                .entry(StableId::material(model, material))
+                .or_insert_with(|| format!("{model}/{material}"));
+        }
     }
 
     /// The tick of the picture being drawn.
@@ -507,6 +534,9 @@ impl Feed {
             Some(reason) => Err(reason.into()),
             None => self.build(tick, &draws, under, fence),
         };
+        for draw in &draws {
+            self.remember(&draw.told);
+        }
         // it may be drawn over again without new meshes
         self.now.effects.forget_before(tick + 1);
         self.advance(fence);
@@ -738,7 +768,7 @@ impl Feed {
                 environment: Some(environment),
             };
             builder
-                .push_draw(eye, instance, Some(store))
+                .push_told_draw(eye, instance, Some(store), Some(&draw.told), &self.overrides)
                 .map_err(|e| format!("{e:?}"))?;
             laying.camera.set(own_camera);
         }
@@ -846,6 +876,7 @@ mod tests {
             mesh: (mesh, triangle()),
             submesh: 0,
             material: (0x0A00_0000 + mesh as u32, material(false)),
+            told: Rc::default(),
             world: identity,
             offset: [0.0; 3],
             palette: Rc::new(vec![identity]),
@@ -863,6 +894,44 @@ mod tests {
     fn finish(feed: &mut Feed) -> Result<SceneSnapshot, String> {
         let made = feed.finish(FENCE).expect("a picture");
         made.map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_draw_has_the_surface_that_the_game_and_a_pack_say() {
+        use kiu_engine::surface::{Layer, Known, ModelClass, Motion, Origin, Override, Role, StableId, Surface};
+        let told = Told {
+            model: Some("ChrGirl00".into()),
+            material: Some("Body".into()),
+            class: Some(ModelClass::Skeletal),
+            layer: Some(Layer::Opaque),
+        };
+        let mut feed = Feed::new(Eye::Left);
+        let own = Override { reflectivity: Some(0.5), ..Override::default() };
+        let body = StableId::material("ChrGirl00", "Body");
+        feed.overrides.materials.insert(body, own);
+        feed.mesh(draw(4, Eye::Left, 1));
+        feed.mesh(MeshDraw { told: Rc::new(told), ..draw(4, Eye::Left, 2) });
+        let made = finish(&mut feed).unwrap();
+        let view = made.eye_view(Eye::Left).unwrap();
+        assert_eq!((view.draws.len(), view.surfaces.len()), (2, 2));
+
+        let nameless = view.surface(0);
+        assert_eq!((nameless.model, nameless.role), (None, Surface::UNKNOWN.role));
+        // the material here writes no depth, so it blocks nothing
+        assert_eq!(nameless.casts_shadow, Known::new(false, Origin::Inferred));
+        let girl = view.surface(1);
+        assert_eq!(girl.role, Known::new(Role::Character, Origin::Label));
+        assert_eq!(girl.layer, Known::new(Layer::Opaque, Origin::Recovered));
+        assert_eq!(girl.motion.value, Motion::Jointed);
+        assert_eq!(girl.reflectivity, Known::new(0.5, Origin::Override));
+        assert_eq!(girl.material, Some(body));
+        assert_eq!(feed.name(body), Some("ChrGirl00/Body"));
+        assert_eq!(view.surface(2), Surface::UNKNOWN);
+
+        // names go with the scene, the pack stays
+        feed.scene_cut(FENCE);
+        assert_eq!(feed.name(body), None);
+        assert_eq!(feed.overrides.materials.len(), 1);
     }
 
     #[test]

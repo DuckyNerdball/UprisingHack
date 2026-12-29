@@ -445,3 +445,11 @@ Extended `a_window_shows_a_second_drawn_picture` on a headless Vulkan window. Wi
 - **The fix.** `surface.rs` in `kiu-renderer` draws such floors into the resolved depth, the normals and the ray tracing data before the effects run. The game's own depth is used for everything drawn later.
 - **What counts as a floor**: a mesh that is not skinned, at least 90% level, alpha-blended without depth writes, and only where its alpha is at least 0.5. See-through walls, slopes and effects do not count.
 - **Checked** on nine saved states with 8 samples and ray tracing, and with one sample and a shadow map. Six are the same as before. The river of Chapter 1's flight now also takes the enemies' shadows.
+
+## One answer to what a draw is, 28 December 2026
+
+`kiu_engine::surface` says of each mesh what it is, whether it casts and receives shadows, and how much it reflects, with where each answer comes from. The adapter gives it the game's own names, model class and queue kind. [surfaces.md](surfaces.md) has the evidence, the fields to read and what is still a guess.
+
+- **Same answers as the renderer's own rules**, for 17,974 draws in all 88 parts of the chapters, 35 menus and the saved states.
+- **Nothing reads it yet.** `kiu-renderer` still uses its own rules, so no picture changes.
+- **Not covered:** stereo, other versions of the game, idols other than those of Pit and Orne, and vehicles in play.

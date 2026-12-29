@@ -4116,3 +4116,28 @@ Material, runtime record with vtable 0x00D1510C:
 - 0x008DF92C writes the scene's lights and fog, before the material.
 - 0x008DF560 writes the matrices of a model without a skeleton to uniform rows
   0 and 3.
+
+## Materials by kind and models by name
+
+USA ARM, 28 December 2026, by disassembly, over all files (`kiu-census
+--surfaces`) and in all 88 parts of the chapters. What it is used for is in
+`docs/reconstruction/surfaces.md`.
+
+- A material's kind is the word at +0x20 of the MTOB behind its settings
+  pointer (+0x2C), next to the flags at +0x18: 0 opaque, 1 translucent,
+  2 subtractive, 3 additive. It is what CGFX calls the translucency kind.
+- 0x00BA67A4 reads it at 0x00BA6B20 and gives its low byte to 0x00BA6484. That
+  chooses the key's maker by it, from the queue's +0x18, +0x1C, +0x24 and +0x20
+  for kinds 0 to 3. A model without materials counts as kind 1.
+- 0x00BA6D70 and 0x00BA6E20 put its low two bits in the key, bits 54 and 55.
+  Bits 45 to 52 are the mesh's priority, the byte at mesh +0x25. Bits 56 and up
+  are the layer, from 0x00BA6484's last argument.
+- The kind is not the blending. Of 31,135 meshes, 578 of kind 1 are solid and
+  465 of kind 0 are not.
+- The model's class is the vtable in its first word: skeletal 0x00D14AF4,
+  plain 0x00D15090.
+- Names: the model's at CMDL +0xC, the material's at +0xC of the MTOB behind
+  material +8. Both are relative.
+- CMDL and MTOB have a count of notes at +0x10 and their dictionary at +0x14.
+  All are empty in the game's files. Those of meshes were not looked at.
+
