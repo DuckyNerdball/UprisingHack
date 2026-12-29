@@ -133,7 +133,8 @@ impl Layered {
     }
 
     /// reads the layered image from offset into out (image is the ROM's bytes), returns how many bytes there were to read
-    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8]) -> usize {
+    /// `ahead` is told where in the image each part of it is, b4 it's copied
+    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8], ahead: impl Fn(usize, usize)) -> usize {
         if offset >= self.size {
             return 0;
         }
@@ -161,6 +162,7 @@ impl Layered {
             match &piece.source {
                 Source::Image(at) => {
                     let start = (at + within) as usize;
+                    ahead(start, dest.len());
                     if let Some(bytes) = image.get(start..start + dest.len()) {
                         dest.copy_from_slice(bytes);
                     }
@@ -431,6 +433,7 @@ fn entries(host: &Path) -> Result<Vec<(PathBuf, String)>, FsError> {
 /// reads a mod's file from at into out, as much of it as there is
 fn read_host(path: &Path, at: u64, out: &mut [u8]) {
     use std::io::{Read, Seek, SeekFrom};
+    let _span = zakuro_common::slow_frames::span(zakuro_common::slow_frames::Kind::File, out.len() as u32, 0);
     let Ok(mut file) = std::fs::File::open(path) else {
         log::warn!("mods: {} can't be read", path.display());
         return;
@@ -475,7 +478,7 @@ mod tests {
     /// the whole layered image, read the way a game reads it
     fn whole(layered: &Layered, image: &[u8]) -> Vec<u8> {
         let mut out = vec![0xAA; layered.len() as usize];
-        assert_eq!(layered.read(image, 0, &mut out), out.len());
+        assert_eq!(layered.read(image, 0, &mut out, |_, _| ()), out.len());
         out
     }
 
@@ -583,7 +586,7 @@ mod tests {
         for start in 0..all.len() {
             for len in [1, 7, 16, 64] {
                 let mut out = vec![0xAA; len];
-                let read = layered.read(&image, start as u64, &mut out);
+                let read = layered.read(&image, start as u64, &mut out, |_, _| ());
                 assert_eq!(&out[..read], &all[start..(start + len).min(all.len())]);
             }
         }
