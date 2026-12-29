@@ -856,6 +856,8 @@ pub struct UnlitRenderer {
     shadow_pass: Option<shadow::ShadowPass>,
     ray_tracing: bool,
     rt_shadows: bool,
+    /// When `true`, forces full-resolution RT sun shadow tracing (reference quality comparison path).
+    rt_shadows_full_res: bool,
     rt_reflections: f32,
     rt_pass: Option<rt::RtPass>,
     /// optional post-processing toggles (all default false for 3DS parity)
@@ -1136,6 +1138,15 @@ impl UnlitRenderer {
         };
         let gpu_timer =
             unsafe { gpu_timer::GpuTimer::new(&instance, physical_device, &device, queue_family) };
+        let rt_shadows_full_res = std::env::var("KIU_NATIVE_RT_SHADOW_FULL_RES")
+            .ok()
+            .is_some_and(|v| {
+                let t = v.trim();
+                !t.is_empty()
+                    && !t.eq_ignore_ascii_case("0")
+                    && !t.eq_ignore_ascii_case("false")
+                    && !t.eq_ignore_ascii_case("no")
+            });
         Ok(Self {
             _entry: entry,
             independent_blend,
@@ -1183,6 +1194,7 @@ impl UnlitRenderer {
             shadow_pass: None,
             ray_tracing,
             rt_shadows: false,
+            rt_shadows_full_res,
             rt_reflections: 0.0,
             rt_pass: None,
             motion_blur: false,
@@ -2109,6 +2121,18 @@ impl UnlitRenderer {
     pub fn set_ray_traced_shadows(&mut self, enabled: bool) -> bool {
         self.rt_shadows = enabled && self.ray_tracing;
         self.rt_shadows
+    }
+
+    /// Forces full-resolution RT shadow tracing instead of half-resolution + bilateral upsampling.
+    /// Defaults to `false` (or `true` when `KIU_NATIVE_RT_SHADOW_FULL_RES=1` is set in the environment).
+    pub fn set_rt_shadows_full_res(&mut self, full_res: bool) -> bool {
+        self.rt_shadows_full_res = full_res;
+        self.rt_shadows_full_res
+    }
+
+    /// Returns whether full-resolution RT shadow tracing is currently forced.
+    pub fn rt_shadows_full_res(&self) -> bool {
+        self.rt_shadows_full_res
     }
 
     pub fn set_ray_traced_reflections(&mut self, strength: f32) -> f32 {
@@ -3865,6 +3889,7 @@ impl UnlitRenderer {
                         d_fmt,
                         [self.width, self.height],
                         want_rt_shadows,
+                        self.rt_shadows_full_res,
                         want_rt_refl,
                     )?;
                 }

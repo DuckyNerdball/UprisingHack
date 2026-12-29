@@ -323,7 +323,7 @@ void main() {
     bool center_skinned = center_mat.g >= 0.5;
 
     vec2 half_coord = v_uv * pc.params.zw;
-    vec2 base_cell = floor(half_coord - 0.5);
+    vec2 base_cell = floor(half_coord);
     float z_sigma = max(0.18, center_z * 0.035);
 
     float sum = 0.0;
@@ -333,9 +333,9 @@ void main() {
 
     // 3x3 bilateral kernel aligned to exact half-res texel centers so depth/normal/material
     // keys match the exact full-res texels traced by the half-res shadow shader.
-    for (int oy = 0; oy <= 2; ++oy) {
-        for (int ox = 0; ox <= 2; ++ox) {
-            vec2 cell = clamp(base_cell + vec2(float(ox) - 0.5, float(oy) - 0.5), vec2(0.0), pc.params.zw - vec2(1.0));
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            vec2 cell = clamp(base_cell + vec2(float(ox), float(oy)), vec2(0.0), pc.params.zw - vec2(1.0));
             vec2 tap_center = cell + vec2(0.5);
             vec2 tap_uv = tap_center * pc.params.xy;
 
@@ -696,6 +696,7 @@ impl ApplyTargets {
         depth_format: vk::Format,
         size: [u32; 2],
         need_shadows: bool,
+        full_res_shadows: bool,
         scene_copy: Option<(vk::Image, vk::ImageView)>,
     ) -> Result<Self, RenderError> {
         let depth_only_view = device.create_image_view(
@@ -722,7 +723,8 @@ impl ApplyTargets {
                 .layers(1),
             None,
         )?;
-        let shadow_half = if need_shadows && size[0] > HALF_RES_SHADOW_MIN_WIDTH {
+        let shadow_half =
+            if need_shadows && !full_res_shadows && size[0] > HALF_RES_SHADOW_MIN_WIDTH {
             let hw = size[0].div_ceil(2).max(1);
             let hh = size[1].div_ceil(2).max(1);
             let (image, memory, view) = create_image_and_view(
@@ -865,6 +867,7 @@ pub(crate) struct RtPass {
     bound_material: vk::ImageView,
     bound_scene_copy: vk::ImageView,
     bound_need_shadows: bool,
+    bound_full_res_shadows: bool,
     bound_need_refl: bool,
 }
 
@@ -1476,6 +1479,7 @@ impl RtPass {
             bound_material: vk::ImageView::null(),
             bound_scene_copy: vk::ImageView::null(),
             bound_need_shadows: false,
+            bound_full_res_shadows: false,
             bound_need_refl: false,
         })
     }
@@ -1523,6 +1527,7 @@ impl RtPass {
         self.bound_material = vk::ImageView::null();
         self.bound_scene_copy = vk::ImageView::null();
         self.bound_need_shadows = false;
+        self.bound_full_res_shadows = false;
         self.bound_need_refl = false;
     }
 
@@ -1540,6 +1545,7 @@ impl RtPass {
         depth_format: vk::Format,
         size: [u32; 2],
         need_shadows: bool,
+        full_res_shadows: bool,
         need_refl: bool,
     ) -> Result<(), RenderError> {
         let scene_copy_view = scene_copy.map_or(vk::ImageView::null(), |(_, v)| v);
@@ -1551,6 +1557,7 @@ impl RtPass {
             || self.bound_material != material_view
             || self.bound_scene_copy != scene_copy_view
             || self.bound_need_shadows != need_shadows
+            || self.bound_full_res_shadows != full_res_shadows
             || self.bound_need_refl != need_refl;
         if !needs {
             return Ok(());
@@ -1568,6 +1575,7 @@ impl RtPass {
             depth_format,
             size,
             need_shadows,
+            full_res_shadows,
             effective_copy,
         )?;
         let depth_info = [vk::DescriptorImageInfo::default()
@@ -1682,6 +1690,7 @@ impl RtPass {
         self.bound_material = material_view;
         self.bound_scene_copy = scene_copy_view;
         self.bound_need_shadows = need_shadows;
+        self.bound_full_res_shadows = full_res_shadows;
         self.bound_need_refl = need_refl;
         Ok(())
     }
@@ -3443,6 +3452,43 @@ mod tests {
         assert!(
             dark >= 200 && bright >= 1000,
             "expected shadowed and lit floor regions at 800x480 (dark={dark}, bright={bright})"
+        );
+
+        // Full-resolution reference toggle disables the half-res target and matches the bilateral upsample closely.
+        assert!(renderer.set_rt_shadows_full_res(true));
+        let full_frame = renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+        let full_apply = renderer
+            .rt_pass
+            .as_ref()
+            .and_then(|rt| rt.apply.as_ref())
+            .expect("full-res apply targets created");
+        assert!(
+            full_apply.shadow_half.is_none(),
+            "full-res reference mode must trace directly without half-res buffer"
+        );
+        let mut diff_sum = 0u64;
+        let mut count = 0u64;
+        for y in 0..480 {
+            for x in 0..800 {
+                let a = i32::from(frame.pixel(x, y)[0]);
+                let b = i32::from(full_frame.pixel(x, y)[0]);
+                diff_sum += (a - b).unsigned_abs() as u64;
+                count += 1;
+            }
+        }
+        let mean_diff = diff_sum as f64 / count as f64;
+        assert!(
+            mean_diff < 2.0,
+            "half-res bilateral RT shadows diverged from full-res reference: mean_diff={mean_diff:.3}"
         );
     }
 }
