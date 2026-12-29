@@ -223,7 +223,12 @@ Battle (Pit's position at 0x14216514), state 1 the Chapter 8 Air Battle.
   stick values and returns bit 0x800 when the lean passes 0.95 and, within
   the last 3 updates, the stick was at rest (under 0.25) or pointed more
   than 45 degrees away, so a quick reversal dashes too. It ages the history
-  by a fixed 1/60 from its caller: it counts updates, not time. A second set
+  by a fixed 1/60 from its caller (`0x00A4198C`, for each pad sample since the
+  last update): it counts updates, not time. The variable step passes the
+  sample's own time at `0x00A41B40` (`set_pad_time`, 29 December). Before, Pit's
+  pad (`0x00EFD2F0`) dashed for a stick moved from rest to full in 34 or 48 ms
+  at 60 and 90 Hz, but not at 120, 144 or 240. The raw pad (`0x00EFD0E4`) goes
+  through the same code with the right time. A second set
   of limits (0.925, 0.35, 2 updates) applies when 0x00B499D8 returns 0
   (unknown switch).
 - 0x00A275BC copies the bit into the global pad at 0x00EFD4AC; 0x00A27674
@@ -413,6 +418,14 @@ docs/research/uncapped-frame-rate.md "Variable step prototype").
 - Acceptance (subtitles, the user's slot 1 of 1 December: Chapter 8, "You've arrived at the Galactic Sea!", UI
   context 0x14151E60): `variable 1`, `watch 0x14154F84 0x60`, `trace 400` clears the line (+4 = 0) after 131 refreshes
   (2.19 s). With `refresh 144` it clears after 312 (2.17 s); without the hook it clears after 131 (0.91 s).
+- Fixed 1/60 and 1/30 literals (29 December): the code loads one in 136 places, 29 of which run in five battles.
+  Nearly all multiply it by a frame count, which is right at any rate. What takes it as the step itself: the pad samples
+  (fixed, see Dash and Dodge), and `0x00A18AA8` in the bottom UI's update, which divides a touch drag's movement by the
+  longer of 1/60 and the step, so the map's fling after a drag is slower above 60 Hz (open). `0x00700BAC` advances
+  something by 1/30 a call and `0x00A41FB0` passes 1/30 on; neither ran in those battles.
+- Whole numbers that go up by one an update: 0x0060A1B0 numbers Pit's input records, 0x00917634 counts an actor's
+  updates, 0x0060E16C counts down from 6 after a dialogue line, so what waits for it ends sooner at high rates (open,
+  not traced further). The others are the update, draw and buffer counts of the frame system.
 - Other update counters: an equal-time diff at 59.83, 90 and 144 Hz (dumps of 0x00D00000 and 0x14000000) shows
   `0x00DBC64C` (a global update count) and one integer a battle actor (around 0x141E8000–0x14247xxx) going up by one
   per update. They need checking for whether anything times by them.

@@ -312,6 +312,7 @@ pub(crate) fn apply_usa(system: &mut System, pc: u32) {
         UPDATES => count_updates(system),
         STEP => set_step(system),
         SECONDS => set_seconds(system),
+        super::dodge::LOCAL_PAD => set_pad_time(system),
         DOPPLER_FACTOR => doppler_factor(system),
         LISTENER_CAP => listener_cap(system),
         ITEM_TIMEOUT => item_timeout(system),
@@ -604,6 +605,26 @@ pub(super) fn set_step(system: &mut System) {
     }
 }
 
+/// where the input manager's frame keeps its object at LOCAL_PAD, and where the object counts the pad samples that came
+/// since the last update.
+const PAD_MANAGER_SLOT: u32 = 0x4C;
+const PAD_SAMPLES: u32 = 0x20C;
+
+/// at LOCAL_PAD, for each pad sample: s0 is the time the sample covers, which ages the last ones. A flick dashes when the
+/// stick left rest up to a 20th of a second before, and repeated presses are timed the same way. The game has a 60th for
+/// each, as the console samples the pad once a vblank. With a vblank a refresh that shrank the 20th to a 48th at 144 Hz.
+fn set_pad_time(system: &mut System) {
+    let Some(step) = system.variable_step.as_ref().map(|state| state.step).filter(|step| *step > 0.0) else { return };
+    if !patched(system) {
+        return;
+    }
+    let slot = system.cpu.regs[13].wrapping_add(PAD_MANAGER_SLOT);
+    let manager = read_word(system, slot);
+    // the vblanks an update covers have a sample each
+    let samples = read_word(system, manager.wrapping_add(PAD_SAMPLES)).clamp(1, 16);
+    system.cpu.vfp.regs[0] = (step / samples as f32 / 60.0).to_bits();
+}
+
 /// at SECONDS: the seconds since the last present are the guest time
 /// between them, not a sixtieth for each host refresh.
 pub(super) fn set_seconds(system: &mut System) {
@@ -792,6 +813,29 @@ mod tests {
         let refresh = crate::kernel::thread::CPU_CLOCK_HZ / 240;
         let step = frames_between(Some(0), refresh);
         assert!((f64::from(step) * CYCLES_PER_FRAME as f64 / refresh as f64 - 1.0).abs() < 1e-5, "{step}");
+    }
+
+    /// a flick's 20th of a second is as long at any refresh rate
+    #[test]
+    fn pad_samples_cover_the_time_between_them() {
+        let mut system = game(|&(_, original, _)| original);
+        system.set_variable_step(true);
+        let (stack, manager) = (0x0810_0000u32, 0x0810_1000u32);
+        system.memory.map(stack, 0x2001_0000, 0x2000, Permission::RW, MemoryState::Private);
+        system.cpu.regs[13] = stack;
+        system.memory.write_bytes(stack + PAD_MANAGER_SLOT, &manager.to_le_bytes());
+        for (step, samples, seconds) in [(1.0, 1, 1.0 / 60.0), (0.5, 1, 1.0 / 120.0), (0.25, 1, 1.0 / 240.0), (2.0, 2, 1.0 / 60.0), (2.0, 1, 1.0 / 30.0), (1.0, 0, 1.0 / 60.0)] {
+            system.variable_step.as_mut().unwrap().step = step;
+            system.memory.write_bytes(manager + PAD_SAMPLES, &u32::to_le_bytes(samples));
+            system.cpu.vfp.regs[0] = 0;
+            apply_usa(&mut system, crate::aim_mouse::dodge::LOCAL_PAD);
+            assert_eq!(f32::from_bits(system.cpu.vfp.regs[0]), seconds, "{samples} in {step} frames");
+        }
+        // the game's own 60th without the variable step
+        system.set_variable_step(false);
+        system.cpu.vfp.regs[0] = 7;
+        apply_usa(&mut system, crate::aim_mouse::dodge::LOCAL_PAD);
+        assert_eq!(system.cpu.vfp.regs[0], 7);
     }
 
     #[test]
