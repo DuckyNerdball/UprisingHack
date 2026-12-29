@@ -294,36 +294,99 @@ pub struct Override {
     pub roughness: Option<f32>,
     pub emissive: Option<f32>,
     pub casts_shadow: Option<bool>,
+    pub visible_to_rays: Option<bool>,
 }
 
-/// Overrides by what they are for. A material's own beats those of its textures.
+impl Override {
+    /// Numbers within 0 to 1, without those that are none.
+    fn sound(self) -> Override {
+        let number = |value: Option<f32>| {
+            value.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, 1.0))
+        };
+        Override {
+            reflectivity: number(self.reflectivity),
+            roughness: number(self.roughness),
+            emissive: number(self.emissive),
+            ..self
+        }
+    }
+
+    /// What this says, and what `lower` says of the rest.
+    fn over(self, lower: Override) -> Override {
+        Override {
+            reflectivity: self.reflectivity.or(lower.reflectivity),
+            roughness: self.roughness.or(lower.roughness),
+            emissive: self.emissive.or(lower.emissive),
+            casts_shadow: self.casts_shadow.or(lower.casts_shadow),
+            visible_to_rays: self.visible_to_rays.or(lower.visible_to_rays),
+        }
+    }
+
+    /// Two textures of one material are equals: the shinier and brighter number counts, and a no beats a yes.
+    fn beside(self, other: Override) -> Override {
+        fn both<T>(a: Option<T>, b: Option<T>, choose: impl Fn(T, T) -> T) -> Option<T> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(choose(a, b)),
+                (a, b) => a.or(b),
+            }
+        }
+        Override {
+            reflectivity: both(self.reflectivity, other.reflectivity, f32::max),
+            roughness: both(self.roughness, other.roughness, f32::min),
+            emissive: both(self.emissive, other.emissive, f32::max),
+            casts_shadow: both(self.casts_shadow, other.casts_shadow, |a, b| a && b),
+            visible_to_rays: both(self.visible_to_rays, other.visible_to_rays, |a, b| a && b),
+        }
+    }
+}
+
+/// The only place where a pack or a player changes what a draw is. Each property is decided by itself, by the first
+/// of these that says something of it:
+///
+/// 1. the material's own entry
+/// 2. the entries of the textures it reads
+/// 3. the game
+///
+/// Which of several packs an entry is from was decided before, by their order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overrides {
-    pub textures: HashMap<TextureKey, Override>,
-    pub materials: HashMap<StableId, Override>,
+    textures: HashMap<TextureKey, Override>,
+    materials: HashMap<StableId, Override>,
 }
 
 impl Overrides {
+    /// Replaces all that was said of a texture. An empty `own` takes it back.
+    pub fn set_texture(&mut self, texture: TextureKey, own: Override) {
+        set(&mut self.textures, texture, own);
+    }
+
+    /// Replaces all that was said of a material. An empty `own` takes it back.
+    pub fn set_material(&mut self, material: StableId, own: Override) {
+        set(&mut self.materials, material, own);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty() && self.materials.is_empty()
+    }
+
     fn of(&self, id: Option<StableId>, material: Option<&MaterialResource>) -> Override {
-        let mut found = Override::default();
-        if !self.textures.is_empty() {
-            for texture in material.into_iter().flat_map(textures) {
-                let Some(new) = self.textures.get(&texture) else { continue };
-                // the strongest of a material's textures counts
-                let most = |a: Option<f32>, b: Option<f32>| a.map_or(b, |a| Some(b.map_or(a, |b| a.max(b))));
-                found.reflectivity = most(found.reflectivity, new.reflectivity);
-                found.roughness = most(found.roughness, new.roughness);
-                found.emissive = most(found.emissive, new.emissive);
-                found.casts_shadow = found.casts_shadow.or(new.casts_shadow);
-            }
+        if self.is_empty() {
+            return Override::default();
         }
-        if let Some(own) = id.and_then(|id| self.materials.get(&id)) {
-            found.reflectivity = own.reflectivity.or(found.reflectivity);
-            found.roughness = own.roughness.or(found.roughness);
-            found.emissive = own.emissive.or(found.emissive);
-            found.casts_shadow = own.casts_shadow.or(found.casts_shadow);
-        }
-        found
+        let read = material.into_iter().flat_map(textures);
+        let of_textures = read.filter_map(|texture| self.textures.get(&texture).copied());
+        let lower = of_textures.reduce(Override::beside).unwrap_or_default();
+        let own = id.and_then(|id| self.materials.get(&id).copied());
+        own.unwrap_or_default().over(lower)
+    }
+}
+
+fn set<K: Eq + std::hash::Hash>(entries: &mut HashMap<K, Override>, key: K, own: Override) {
+    let own = own.sound();
+    if own == Override::default() {
+        entries.remove(&key);
+    } else {
+        entries.insert(key, own);
     }
 }
 
@@ -351,6 +414,8 @@ pub struct Surface {
     pub ambient_occlusion: Known<Receiver>,
     /// It blocks light. How large a caster an effect can use is the effect's own limit.
     pub casts_shadow: Known<bool>,
+    /// Reflections can show it, whether or not it casts a shadow.
+    pub visible_to_rays: Known<bool>,
     pub reflects: Known<Reflects>,
     /// 0 for none to 1 for a mirror
     pub reflectivity: Known<f32>,
@@ -390,6 +455,7 @@ impl Surface {
         receives_shadow: Known::unknown(Receiver::None),
         ambient_occlusion: Known::unknown(Receiver::None),
         casts_shadow: Known::unknown(false),
+        visible_to_rays: Known::unknown(false),
         reflects: Known::unknown(Reflects::Nothing),
         reflectivity: Known::unknown(0.0),
         roughness: Known::unknown(1.0),
@@ -436,7 +502,10 @@ impl Surface {
         };
         (surface.receives_shadow, surface.ambient_occlusion) =
             (Known::inferred(receiver), Known::inferred(receiver));
-        surface.casts_shadow = Known::inferred(receiver == Receiver::Solid && mesh.is_some());
+        // the same rule for now, but nothing may take one of them for the other
+        let is_solid_mesh = receiver == Receiver::Solid && mesh.is_some();
+        surface.casts_shadow = Known::inferred(is_solid_mesh);
+        surface.visible_to_rays = Known::inferred(is_solid_mesh);
 
         surface.reflects = Known::recovered(reflects(material));
         surface.reflectivity = Known::inferred(reflectivity(material, facts.environment));
@@ -466,17 +535,16 @@ impl Surface {
     }
 
     fn apply(&mut self, own: Override) {
-        let number = |property: &mut Known<f32>, value: Option<f32>| {
-            if let Some(value) = value.filter(|value| value.is_finite()) {
-                *property = Known::new(value.clamp(0.0, 1.0), Origin::Override);
+        fn put<T>(property: &mut Known<T>, value: Option<T>) {
+            if let Some(value) = value {
+                *property = Known::new(value, Origin::Override);
             }
-        };
-        number(&mut self.reflectivity, own.reflectivity);
-        number(&mut self.roughness, own.roughness);
-        number(&mut self.emissive, own.emissive);
-        if let Some(casts) = own.casts_shadow {
-            self.casts_shadow = Known::new(casts, Origin::Override);
         }
+        put(&mut self.reflectivity, own.reflectivity);
+        put(&mut self.roughness, own.roughness);
+        put(&mut self.emissive, own.emissive);
+        put(&mut self.casts_shadow, own.casts_shadow);
+        put(&mut self.visible_to_rays, own.visible_to_rays);
     }
 
     pub fn is_skinned(&self) -> bool {
@@ -790,14 +858,14 @@ mod tests {
         let facts = Facts { told: Some(&told), mesh: Some(&mesh), material: Some(&shiny), ..Facts::default() };
         let says = |reflectivity| Override { reflectivity: Some(reflectivity), ..Override::default() };
         let mut overrides = Overrides::default();
-        overrides.textures.insert(TextureKey(9), says(1.0));
+        overrides.set_texture(TextureKey(9), says(1.0));
         assert_eq!(Surface::classify(&facts, &overrides).reflectivity.origin, Origin::Inferred);
-        overrides.textures.insert(TextureKey(5), says(0.0));
+        overrides.set_texture(TextureKey(5), says(0.0));
         assert_eq!(Surface::classify(&facts, &overrides).reflectivity, Known::new(0.0, Origin::Override));
-        overrides.textures.insert(TextureKey(6), says(0.25));
+        overrides.set_texture(TextureKey(6), says(0.25));
         assert_eq!(Surface::classify(&facts, &overrides).reflectivity.value, 0.25);
         let own = Override { reflectivity: Some(7.0), roughness: Some(f32::NAN), casts_shadow: Some(false), ..Override::default() };
-        overrides.materials.insert(StableId::material("ChrPit00", "Body"), own);
+        overrides.set_material(StableId::material("ChrPit00", "Body"), own);
         let made = Surface::classify(&facts, &overrides);
         assert_eq!((made.reflectivity.value, made.casts_shadow.value), (1.0, false));
         assert_eq!(made.roughness, Surface::UNKNOWN.roughness);
@@ -809,5 +877,56 @@ mod tests {
         use crate::material::{Combine, Operation, Source, Stage};
         let pass = Combine { operation: Operation::Replace, sources: [Source::Previous; 3], operands: [0; 3], scale: 1 };
         [Stage { color: pass, alpha: pass, constant: [0; 4], to_buffer: [false; 2] }; 6]
+    }
+
+    #[test]
+    fn each_property_is_decided_by_the_first_that_says_something() {
+        let (mesh, mut paint) = (floor(false), material(AlphaMode::Opaque));
+        paint.tev = Some(crate::geometry::TevState { stages: passing(), buffer_color: [0; 4] });
+        paint.texture_units = [unit(Mapping::Sphere, 5), unit(Mapping::Uv, 6), None];
+        let told = told("ChrPit00", "Body");
+        let facts = Facts { told: Some(&told), mesh: Some(&mesh), material: Some(&paint), ..Facts::default() };
+        let body = StableId::material("ChrPit00", "Body");
+        let mut overrides = Overrides::default();
+        let game = Surface::classify(&facts, &overrides);
+
+        // the shinier of two textures, and a no before a yes, in either order
+        let shiny = Override { reflectivity: Some(0.6), roughness: Some(0.2), casts_shadow: Some(true), ..Override::default() };
+        let matt = Override { reflectivity: Some(0.1), roughness: Some(0.9), casts_shadow: Some(false), ..Override::default() };
+        for [first, second] in [[shiny, matt], [matt, shiny]] {
+            overrides.set_texture(TextureKey(5), first);
+            overrides.set_texture(TextureKey(6), second);
+            let made = Surface::classify(&facts, &overrides);
+            assert_eq!((made.reflectivity.value, made.roughness.value, made.casts_shadow.value), (0.6, 0.2, false));
+            assert_eq!(made.visible_to_rays, game.visible_to_rays);
+        }
+
+        // the material's own entry wins where it says something, and a number that is none says nothing
+        let own = Override { reflectivity: Some(f32::NAN), roughness: Some(7.0), ..Override::default() };
+        overrides.set_material(body, own);
+        let made = Surface::classify(&facts, &overrides);
+        assert_eq!((made.reflectivity.value, made.roughness.value, made.casts_shadow.value), (0.6, 1.0, false));
+
+        // what is taken back leaves nothing behind
+        overrides.set_material(body, Override::default());
+        overrides.set_texture(TextureKey(5), Override::default());
+        overrides.set_texture(TextureKey(6), Override::default());
+        assert!(overrides.is_empty());
+        assert_eq!(Surface::classify(&facts, &overrides), game);
+    }
+
+    #[test]
+    fn shadows_and_rays_are_told_apart() {
+        let (mesh, paint) = (floor(false), material(AlphaMode::Opaque));
+        let told = told("stg_a", "Wall");
+        let facts = Facts { told: Some(&told), mesh: Some(&mesh), material: Some(&paint), ..Facts::default() };
+        for (casts, seen) in [(Some(false), None), (None, Some(false))] {
+            let mut overrides = Overrides::default();
+            let own = Override { casts_shadow: casts, visible_to_rays: seen, ..Override::default() };
+            overrides.set_material(StableId::material("stg_a", "Wall"), own);
+            let made = Surface::classify(&facts, &overrides);
+            assert_eq!((made.casts_shadow.value, made.visible_to_rays.value), (casts.is_none(), seen.is_none()));
+            assert_eq!(made.receives_shadow.value, Receiver::Solid);
+        }
     }
 }

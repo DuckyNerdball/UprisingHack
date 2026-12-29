@@ -340,7 +340,6 @@ unsafe fn copy_depth(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::{ProjectionMode, UnlitRenderer};
     use kiu_engine::{Battle, CameraSample, Shot};
     use kiu_engine::geometry::*;

@@ -773,6 +773,7 @@ impl Feed {
             laying.camera.set(own_camera);
         }
         laying.finish(&mut builder, store)?;
+        builder.classify_effects(store, &self.overrides);
         let snapshot = builder.build().map_err(|e| format!("{e:?}"))?;
         for effect in snapshot
             .eye_view(eye)
@@ -908,7 +909,7 @@ mod tests {
         let mut feed = Feed::new(Eye::Left);
         let own = Override { reflectivity: Some(0.5), ..Override::default() };
         let body = StableId::material("ChrGirl00", "Body");
-        feed.overrides.materials.insert(body, own);
+        feed.overrides.set_material(body, own);
         feed.mesh(draw(4, Eye::Left, 1));
         feed.mesh(MeshDraw { told: Rc::new(told), ..draw(4, Eye::Left, 2) });
         let made = finish(&mut feed).unwrap();
@@ -931,7 +932,7 @@ mod tests {
         // names go with the scene, the pack stays
         feed.scene_cut(FENCE);
         assert_eq!(feed.name(body), None);
-        assert_eq!(feed.overrides.materials.len(), 1);
+        assert!(!feed.overrides.is_empty());
     }
 
     #[test]

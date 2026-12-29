@@ -46,7 +46,7 @@ use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
 };
-use kiu_engine::surface::{Facts, Overrides, Receiver, Surface};
+use kiu_engine::surface::{Receiver, Surface};
 use thiserror::Error;
 
 pub use gpu_timer::{GpuPass, GpuTimings};
@@ -336,9 +336,6 @@ fn last_surface(scene: &[Planned]) -> usize {
     scene.iter().rposition(is_solid).map_or(0, |last| last + 1)
 }
 
-/// Estimates RT reflectivity (`0.0..=1.0`) from the game's own PICA200 material state:
-/// cube/reflection/sphere environment maps and active specular/Fresnel lighting LUTs.
-/// Matte surfaces (stone, dirt, cloth, brick without envmaps or specular) return `0.0`.
 /// Picks the dominant world-space sun direction from opaque draws' directional lights.
 /// Clusters nearby directions (`dot > 0.90`) so a handful of bright rim or prop lights
 /// cannot hijack the stage sun, ignores near-horizontal lights (`y <= 0.25`) and zero-diffuse
@@ -433,6 +430,7 @@ struct Planned {
     clip: Option<[u32; 4]>,
     shape: Shape,
     casts_shadow: bool,
+    visible_to_rays: bool,
 }
 
 enum Shape {
@@ -673,8 +671,6 @@ pub struct UnlitRenderer {
     ray_tracing: bool,
     rt_shadows: bool,
     rt_reflections: f32,
-    /// Per-texture reflectivity overrides from loaded texture packs (`TextureKey` -> `0.0..=1.0`).
-    rt_pack_reflectivity: BTreeMap<TextureKey, f32>,
     rt_pass: Option<rt::RtPass>,
     /// optional post-processing toggles (all default false for 3DS parity)
     motion_blur: bool,
@@ -993,7 +989,6 @@ impl UnlitRenderer {
             ray_tracing,
             rt_shadows: false,
             rt_reflections: 0.0,
-            rt_pack_reflectivity: BTreeMap::new(),
             rt_pass: None,
             motion_blur: false,
             chromatic_aberration: false,
@@ -1761,18 +1756,6 @@ impl UnlitRenderer {
         self.film_grain
     }
 
-    /// Registers a texture-pack reflectivity override (`0.0..=1.0`) for a `TextureKey`.
-    pub fn set_pack_texture_reflectivity(&mut self, key: TextureKey, reflectivity: f32) {
-        if reflectivity.is_finite() {
-            self.rt_pack_reflectivity
-                .insert(key, reflectivity.clamp(0.0, 1.0));
-        }
-    }
-
-    pub fn clear_pack_texture_reflectivity(&mut self) {
-        self.rt_pack_reflectivity.clear();
-    }
-
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -2503,6 +2486,7 @@ impl UnlitRenderer {
                             count: (batch.quads.len() * QUAD.len()) as u32,
                         },
                         casts_shadow: false,
+                        visible_to_rays: false,
                     });
                     frame_bones.push(IDENTITY);
                     continue;
@@ -2645,34 +2629,15 @@ impl UnlitRenderer {
             let is_depth_only = pass_kind == RenderPassKind::DepthOnly;
             let surface = match item {
                 Drawn::Mesh(_, surface) => *surface,
-                // particles and pictures are not in the scene's list
-                _ => Surface::classify(
-                    &Facts {
-                        material: mat,
-                        environment,
-                        is_hidden: is_depth_only,
-                        is_blended: pass_kind == RenderPassKind::Translucent,
-                        ..Facts::default()
-                    },
-                    &Overrides::default(),
-                ),
+                Drawn::Effect(batch) => batch.surface,
+                Drawn::Flat(_) => Surface::UNKNOWN,
             };
             let is_opaque_surface = surface.receives_shadow.value == Receiver::Solid;
             let is_floor = effects_read_depth && surface.receives_shadow.value == Receiver::Floor;
             let surface_data = (encode_rt_meta && (is_opaque_surface || is_floor)).then(|| {
-                let textures = desc_key.iter().filter_map(|(reads, _)| match reads {
-                    Some(Reads::Texture(key)) => self.rt_pack_reflectivity.get(key).copied(),
-                    _ => None,
-                });
-                let reflectivity = if self.rt_reflections > 0.0 {
-                    textures
-                        .reduce(f32::max)
-                        .unwrap_or(surface.reflectivity.value)
-                } else {
-                    0.0
-                };
+                let is_wanted = self.rt_reflections > 0.0;
                 SurfaceClassification {
-                    reflectivity: reflectivity.clamp(0.0, 1.0),
+                    reflectivity: if is_wanted { surface.reflectivity.value } else { 0.0 },
                     is_skinned: surface.is_skinned(),
                     is_transparent_floor: is_floor,
                 }
@@ -2759,6 +2724,7 @@ impl UnlitRenderer {
                     .map(|part| share_in(part, [self.width, self.height])),
                 shape,
                 casts_shadow: surface.casts_shadow.value,
+                visible_to_rays: surface.visible_to_rays.value,
             });
         }
         let scene_draws = planned.len();
@@ -2869,6 +2835,7 @@ impl UnlitRenderer {
                     count: (quads.len() * QUAD.len()) as u32,
                 },
                 casts_shadow: false,
+                visible_to_rays: false,
             });
         }
 
@@ -2893,6 +2860,7 @@ impl UnlitRenderer {
                 projection: floor.projection,
                 clip: floor.clip,
                 casts_shadow: false,
+                visible_to_rays: false,
                 shape: match floor.shape {
                     Shape::Mesh(key) => Shape::Mesh(key),
                     Shape::Vertices { first, count } => Shape::Vertices { first, count },
@@ -3049,11 +3017,14 @@ impl UnlitRenderer {
         } else {
             None
         };
-        let rt_caster_specs: Vec<(MeshKey, bool, u32, [f32; 16])> = if want_rt {
+        let rt_specs: Vec<(MeshKey, bool, u32, [f32; 16], u8)> = if want_rt {
             planned[..scene_draws]
                 .iter()
                 .filter_map(|plan| {
-                    if !plan.casts_shadow {
+                    let shadow = want_rt_shadows && plan.casts_shadow;
+                    let reflection = want_rt_refl && plan.visible_to_rays;
+                    let rays = rt::rays(shadow, reflection);
+                    if rays == 0 {
                         return None;
                     }
                     let Shape::Mesh(mesh_key) = plan.shape else {
@@ -3074,13 +3045,13 @@ impl UnlitRenderer {
                         .get(plan.bone_offset as usize)
                         .copied()
                         .unwrap_or(IDENTITY);
-                    Some((mesh_key, cpu_mesh.is_skinned(), plan.bone_offset, vm))
+                    Some((mesh_key, cpu_mesh.is_skinned(), plan.bone_offset, vm, rays))
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        let run_rt = want_rt && !rt_caster_specs.is_empty();
+        let run_rt = want_rt && !rt_specs.is_empty();
         if run_rt {
             if self.rt_pass.is_none() {
                 self.rt_pass = Some(unsafe {
@@ -3400,15 +3371,16 @@ impl UnlitRenderer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::RtBuild);
                 }
                 if let Some(rt) = &mut self.rt_pass {
-                    let casters: Vec<rt::RtCaster<'_>> = rt_caster_specs
+                    let instances: Vec<rt::RtInstance<'_>> = rt_specs
                         .iter()
-                        .filter_map(|&(mesh_key, skinned, bone_offset, view_model)| {
-                            Some(rt::RtCaster {
+                        .filter_map(|&(mesh_key, skinned, bone_offset, view_model, rays)| {
+                            Some(rt::RtInstance {
                                 mesh_key,
                                 mesh: self.uploaded_meshes.get(&mesh_key)?,
                                 skinned,
                                 bone_offset,
                                 view_model,
+                                rays,
                             })
                         })
                         .collect();
@@ -3419,7 +3391,7 @@ impl UnlitRenderer {
                         self.command_buffer,
                         self.bone_buffer,
                         self.bone_capacity_bytes,
-                        &casters,
+                        &instances,
                     )?;
                 }
                 if let Some(timer) = &mut self.gpu_timer {

@@ -8,6 +8,7 @@ use crate::geometry::MaterialKey;
 use crate::ground::{GroundQuad, GROUND_UVS};
 use crate::scene::EnvironmentIndex;
 use crate::sprite::{Sprite, Strip};
+use crate::surface::Surface;
 
 /// A corner of a quad in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +36,8 @@ pub struct EffectBatch {
     pub effect: Effect,
     /// how many of the Eye's mesh draws come first
     pub after: usize,
+    /// what it is, see [`crate::scene::SceneSnapshotBuilder::classify_effects`]
+    pub surface: Surface,
 }
 
 impl Effect {

@@ -685,9 +685,27 @@ impl SceneSnapshotBuilder {
             environment,
             effect,
             after: view.draws.len(),
+            surface: Surface::UNKNOWN,
         });
         self.required_materials.insert(material);
         Ok(self)
+    }
+
+    /// Decides what each effect is, once their materials are in `store`. Until then they are unknown.
+    pub fn classify_effects(&mut self, store: &ResourceStore, overrides: &Overrides) -> &mut Self {
+        let views = self.left_eye.iter_mut().chain(&mut self.right_eye);
+        for batch in views.flat_map(|view| &mut view.effects) {
+            let Some(material) = store.material(batch.material) else { continue };
+            let environment = batch.environment;
+            let facts = Facts {
+                material: Some(material),
+                environment: environment.and_then(|index| self.environments.get(index.0 as usize)),
+                is_blended: true,
+                ..Facts::default()
+            };
+            batch.surface = Surface::classify(&facts, overrides);
+        }
+        self
     }
 
     /// Sets what is done to the Eye's finished picture.

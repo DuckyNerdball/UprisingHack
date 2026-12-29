@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use kiu_live::watch::{self, Part};
 
-use kiu_engine::geometry::TextureKey;
 use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
@@ -329,9 +328,6 @@ impl NativePreview {
             return Ok(Some(drawn));
         }
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
-        for (key, refl) in live.pack_reflectivity.drain() {
-            self.renderer.set_pack_texture_reflectivity(TextureKey(key), refl);
-        }
         let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
         match drawn {

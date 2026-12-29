@@ -451,5 +451,7 @@ Extended `a_window_shows_a_second_drawn_picture` on a headless Vulkan window. Wi
 `kiu_engine::surface` says of each mesh what it is, whether it casts and receives shadows, and how much it reflects, with where each answer comes from. The adapter gives it the game's own names, model class and queue kind. [surfaces.md](surfaces.md) has the evidence, the fields to read and what is still a guess.
 
 - **Same answers as the renderer's own rules**, for 17,974 draws in all 88 parts of the chapters, 35 menus and the saved states.
-- **Nothing reads it yet.** `kiu-renderer` still uses its own rules, so no picture changes.
+- **The renderer reads it** and has no such rules of its own any more. 300 pictures of nine saved states are the same to the bit as before.
+- **Overrides have one order**: a material's own entry, then its textures', then the game. With a made-up pack in slot 6, reflections change while it is on and are as without it once it is off.
+- **Shadows and reflections are apart.** What casts no shadow can still show in a reflection, and the other way round. No pack or setting uses that yet.
 - **Not covered:** stereo, other versions of the game, idols other than those of Pit and Orne, and vehicles in play.

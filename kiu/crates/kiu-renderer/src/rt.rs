@@ -193,7 +193,7 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
         let angle = (noise + f32(s) * weight) * 6.2831853;
         let rad = disk_r * sqrt((f32(s) + 0.5) * weight);
         let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
-        rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0xFFu, t_min, max_dist, origin, dir));
+        rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
         rayQueryProceed(&rq);
         let hit = rayQueryGetCommittedIntersection(&rq);
         if (hit.kind != 0u) {
@@ -296,7 +296,7 @@ fn main(@location(0) v_uv: vec2<f32>) -> @location(0) vec4<f32> {
     let max_dist = pc.params.y;
 
     var rq: ray_query;
-    rayQueryInitialize(&rq, u_tlas, RayDesc(1u, 0xFFu, 0.08, max_dist, origin, refl_dir));
+    rayQueryInitialize(&rq, u_tlas, RayDesc(1u, 0x02u, 0.08, max_dist, origin, refl_dir));
     rayQueryProceed(&rq);
     let hit = rayQueryGetCommittedIntersection(&rq);
 
@@ -363,14 +363,26 @@ struct RtReflPush {
     params: [f32; 4],
 }
 
+/// Instances that shadow rays hit, as the shadow shader's `RayDesc` has it.
+const SHADOW_RAYS: u8 = 0x01;
+/// Instances that reflection rays hit, as the reflection shader's `RayDesc` has it.
+const REFLECTION_RAYS: u8 = 0x02;
+
+/// The mask of an instance for these rays, 0 if it needs no place in the TLAS.
+pub(crate) fn rays(shadow: bool, reflection: bool) -> u8 {
+    u8::from(shadow) * SHADOW_RAYS | u8::from(reflection) * REFLECTION_RAYS
+}
+
 /// One opaque mesh instance to include in the per-frame TLAS.
-pub(crate) struct RtCaster<'a> {
+pub(crate) struct RtInstance<'a> {
     pub mesh_key: MeshKey,
     pub mesh: &'a GpuMesh,
     pub skinned: bool,
     pub bone_offset: u32,
     /// Column-major 4x4 view-model matrix for rigid meshes (unused for skinned meshes).
     pub view_model: [f32; 16],
+    /// which rays hit it, see [`rays`]
+    pub rays: u8,
 }
 
 struct DeviceBuf {
@@ -1174,7 +1186,7 @@ impl RtPass {
         cmd: vk::CommandBuffer,
         bone_buffer: vk::Buffer,
         bone_capacity_bytes: usize,
-        casters: &[RtCaster<'_>],
+        casters: &[RtInstance<'_>],
     ) -> Result<bool, RenderError> {
         // Previous frame's fence already completed before recording; reclaim per-frame ASes.
         for blas in self.frame_blases.drain(..) {
@@ -1496,7 +1508,7 @@ impl RtPass {
             };
             instances.push(vk::AccelerationStructureInstanceKHR {
                 transform,
-                instance_custom_index_and_mask: vk::Packed24_8::new(0, 0x01),
+                instance_custom_index_and_mask: vk::Packed24_8::new(0, c.rays),
                 instance_shader_binding_table_record_offset_and_flags: vk::Packed24_8::new(
                     0,
                     vk::GeometryInstanceFlagsKHR::TRIANGLE_FACING_CULL_DISABLE.as_raw() as u8,
@@ -1506,11 +1518,11 @@ impl RtPass {
                 },
             });
         }
-        for &(_, addr) in &skinned_addrs {
+        for &(caster, addr) in &skinned_addrs {
             instances.push(vk::AccelerationStructureInstanceKHR {
                 transform: identity,
                 // The shadow shader uses custom data 1 for skinned casters.
-                instance_custom_index_and_mask: vk::Packed24_8::new(1, 0x02),
+                instance_custom_index_and_mask: vk::Packed24_8::new(1, casters[caster].rays),
                 instance_shader_binding_table_record_offset_and_flags: vk::Packed24_8::new(
                     0,
                     vk::GeometryInstanceFlagsKHR::TRIANGLE_FACING_CULL_DISABLE.as_raw() as u8,
@@ -2007,6 +2019,7 @@ impl RtPass {
 mod tests {
     use super::*;
     use crate::{ProjectionMode, UnlitRenderer};
+    use kiu_engine::surface::{Override, Overrides, StableId, Told};
     use kiu_engine::geometry::{
         AlphaMode, BlendState, CoordinateSpace, CullMode, MaterialKey, MaterialResource,
         MeshGeometry, MeshGeometryDesc, ResourceVersion, Topology,
@@ -2043,15 +2056,35 @@ mod tests {
 
     #[test]
     fn rt_shadow_darkens_occluded_floor_and_leaves_lit_floor_bright() {
-        check_shadow(false);
+        check_shadow(false, Override::default(), true);
+    }
+
+    #[test]
+    fn a_shadow_goes_by_what_casts_and_not_by_what_reflections_show() {
+        for skinned in [false, true] {
+            let unseen = Override { visible_to_rays: Some(false), ..Override::default() };
+            check_shadow(skinned, unseen, true);
+            let casts_none = Override { casts_shadow: Some(false), ..Override::default() };
+            check_shadow(skinned, casts_none, false);
+        }
     }
 
     #[test]
     fn skinned_blocker_shadows_skinned_receiver() {
-        check_shadow(true);
+        check_shadow(true, Override::default(), true);
     }
 
-    fn check_shadow(skinned: bool) {
+    /// The overrides for a material that is called `name`, and what the game would say of it.
+    fn only(name: &str, own: Override) -> (Told, Overrides) {
+        let told = Told { model: Some(name.into()), material: Some(name.into()), ..Told::default() };
+        let mut overrides = Overrides::default();
+        overrides.set_material(StableId::material(name, name), own);
+        (told, overrides)
+    }
+
+    /// Whether the blocker, with this said of it, shades the floor below. Reflections are on
+    /// as well, so that both kinds of rays go through the same scene.
+    fn check_shadow(skinned: bool, of_blocker: Override, is_shaded: bool) {
         let Ok(mut renderer) = UnlitRenderer::new(64, 64) else {
             return;
         };
@@ -2159,9 +2192,10 @@ mod tests {
                 0.0, 0.0, 1.0, 0.0,
             ]]).unwrap()
         });
+        let (told, overrides) = only("blocker", of_blocker);
         for (inst, key) in [(1, floor_key), (2, blocker_key)] {
             builder
-                .push_draw(
+                .push_told_draw(
                     Eye::Left,
                     SceneInstanceDraw {
                         key: InstanceMeshKey {
@@ -2179,6 +2213,8 @@ mod tests {
                         environment: None,
                     },
                     Some(&store),
+                    (key == blocker_key).then_some(&told),
+                    &overrides,
                 )
                 .unwrap();
         }
@@ -2198,6 +2234,7 @@ mod tests {
             .unwrap();
 
         assert!(renderer.set_ray_traced_shadows(true));
+        renderer.set_ray_traced_reflections(1.0);
         let with_rt = renderer
             .render_eye_with_mode(
                 &mut store,
@@ -2222,6 +2259,10 @@ mod tests {
                     unchanged_white += 1;
                 }
             }
+        }
+        if !is_shaded {
+            assert_eq!(darkened, 0, "a blocker that casts nothing shades the floor");
+            return;
         }
         assert!(
             darkened > 10 && unchanged_white > 10,
@@ -2320,7 +2361,8 @@ mod tests {
             battle: Battle::Land,
         };
         // what each draw is gets decided here, from the materials of the moment
-        let scene = |store: &ResourceStore| {
+        let scene = |store: &ResourceStore, of_wall: Override| {
+            let (told, overrides) = only("wall", of_wall);
             let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
             let camera = CameraSample {
                 shot,
@@ -2343,7 +2385,7 @@ mod tests {
                 (2, wall_key, MaterialKey(31)),
             ] {
                 builder
-                    .push_draw(
+                    .push_told_draw(
                         Eye::Left,
                         SceneInstanceDraw {
                             key: InstanceMeshKey {
@@ -2361,12 +2403,14 @@ mod tests {
                             environment: None,
                         },
                         Some(store),
+                        (key == wall_key).then_some(&told),
+                        &overrides,
                     )
                     .unwrap();
             }
             builder.build().unwrap()
         };
-        let snapshot = scene(&store);
+        let snapshot = scene(&store, Override::default());
         let sky = [0.1, 0.1, 0.2, 1.0];
 
         renderer.set_ray_traced_reflections(0.0);
@@ -2425,34 +2469,38 @@ mod tests {
             cube: false,
         });
         store.upsert_material(generation, shiny_floor, fence);
-        let snapshot = scene(&store);
-
-        let with_refl = renderer
-            .render_eye_with_mode(
-                &mut store,
-                &snapshot,
-                Eye::Left,
-                sky,
-                ProjectionMode::VulkanStandard,
-                None,
-            )
-            .unwrap();
-
-        let mut reflected_red = 0usize;
-        for y in 0..64 {
-            for x in 0..64 {
-                let a = without.pixel(x, y);
-                let b = with_refl.pixel(x, y);
-                // Dark floor pixels should pick up red reflection from the red wall.
-                if a[0] < 30 && a[2] < 40 && b[0] > a[0] + 25 && b[0] > b[2] + 10 {
-                    reflected_red += 1;
+        // The wall shows whether or not it casts a shadow, and not when rays cannot see it. Shadows
+        // are on as well, so that both kinds of rays go through the same scene.
+        for with_shadows in [false, true] {
+            renderer.set_ray_traced_shadows(with_shadows);
+            for (casts_shadow, visible_to_rays) in [(None, None), (Some(false), None), (None, Some(false))] {
+                let own = Override { casts_shadow, visible_to_rays, ..Override::default() };
+                let snapshot = scene(&store, own);
+                let with_refl = renderer
+                    .render_eye_with_mode(
+                        &mut store,
+                        &snapshot,
+                        Eye::Left,
+                        sky,
+                        ProjectionMode::VulkanStandard,
+                        None,
+                    )
+                    .unwrap();
+                let mut reflected_red = 0usize;
+                for y in 0..64 {
+                    for x in 0..64 {
+                        let a = without.pixel(x, y);
+                        let b = with_refl.pixel(x, y);
+                        // Dark floor pixels should pick up red reflection from the red wall.
+                        if a[0] < 30 && a[2] < 40 && b[0] > a[0] + 25 && b[0] > b[2] + 10 {
+                            reflected_red += 1;
+                        }
+                    }
                 }
+                let is_there = if visible_to_rays.is_none() { reflected_red > 20 } else { reflected_red == 0 };
+                assert!(is_there, "{own:?} with shadows {with_shadows}: {reflected_red} red pixels");
             }
         }
-        assert!(
-            reflected_red > 20,
-            "expected RT reflections to reflect red wall onto dark floor (reflected_red={reflected_red})"
-        );
     }
 
     #[test]

@@ -29,6 +29,7 @@ Each property is a `Known { value, origin }`. Origins are ordered, the least cer
 | `substance` | The last word of the material's name | Label |
 | `receives_shadow`, `ambient_occlusion` | `Solid` if it writes depth unblended, `Floor` if it is a level see-through mesh | Inferred |
 | `casts_shadow` | It is a mesh that writes depth unblended | Inferred |
+| `visible_to_rays` | The same rule. Whether reflections can show it, with or without a shadow | Inferred |
 | `reflects` | Sphere or cube mapping of a texture unit | Recovered |
 | `reflectivity` | Reflection maps and highlights | Inferred |
 | `roughness`, `emissive` | Nothing yet: 1 and 0 | Default |
@@ -58,25 +59,37 @@ cargo run --release -p kiu-census -- kiu/dumps/kiu.cci --surfaces surfaces.tsv
 
 ## For the renderer
 
-| Now in `kiu-renderer` | Read instead |
-| --- | --- |
-| Opaque surface: writes depth and does not blend | `receives_shadow.value == Receiver::Solid` |
-| `is_see_through` with `lies_level` | `receives_shadow.value == Receiver::Floor` |
-| The same for ambient occlusion | `ambient_occlusion.value` |
-| `MeshGeometry::is_skinned` | `surface.is_skinned()`, later `role.value.is_figure()` |
-| `auto_pica_reflectivity` and the packs' values | `reflectivity.value`, overrides are in it |
-| Writes depth, no blending, full color, for casters | `casts_shadow.value` |
+`kiu-renderer` has no rules of its own about materials. It reads:
 
-- **It gives the same answers.** A temporary build of the renderer worked out its own answers beside these for every mesh it drew: solid, floor, skinned, reflectivity (to the bit) and caster. All 17,974 agreed. They came from two moments in each of the 88 parts of the chapters, with both battles, bosses and cutscenes, from 35 menus, and from the saved states. So reading them changes no picture, as long as the limits below stay. Texture packs were tested only with made-up data.
+| For | Property |
+| --- | --- |
+| Surfaces that effects shade, and see-through floors | `receives_shadow.value`, `Solid` or `Floor` |
+| The finer offset of ray-traced shadows on bodies | `is_skinned()`, later `role.value.is_figure()` |
+| Strength of reflections | `reflectivity.value` |
+| Shadow map, and what shadow rays hit | `casts_shadow.value` |
+| What reflection rays hit | `visible_to_rays.value` |
+
+- **Shadow and reflection rays are apart.** Both go through one acceleration structure, in which each instance has a mask with a bit for either. An instance that no active effect needs is left out.
+- **Ambient occlusion** works from the same depth as the shadows, with the same floors in it. So it follows `receives_shadow`, which is equal to `ambient_occlusion` for now. If they ever differ, it needs a depth of its own.
+- **It gives the same answers** as the rules that the renderer had. A temporary build of the renderer worked out its own answers beside these for every mesh it drew: solid, floor, skinned, reflectivity (to the bit) and caster. All 17,974 agreed. They came from two moments in each of the 88 parts of the chapters, with both battles, bosses and cutscenes, from 35 menus, and from the saved states. So reading them changes no picture, as long as the limits below stay. With the renderer reading them, 300 pictures of nine saved states are the same to the bit: ray-traced shadows, reflections, both with ambient occlusion at eight samples, and the shadow map.
 - **It costs** about 0.05 ms for each picture (0.51 to 0.57 ms and 0.56 to 0.60 ms of the adapter's time, in slots 1 and 6).
 - **It is decided when a draw is added** to the snapshot, from the materials and packs of that moment. A material changed later needs a new snapshot, which live play builds for every picture.
 - **What stays with the renderer:** its limits of size for casters (2,000 units for ray tracing, 300 for the shadow map), the least alpha of a floor (0.5), and menus, which no effect touches (`SceneSnapshot::is_menu`).
-- **Particles and flat pictures** have no `Surface` in the view. `Surface::classify` takes a material without a mesh for a particle batch.
+- **Particles** have theirs in `EffectBatch::surface`, which `SceneSnapshotBuilder::classify_effects` sets. Flat pictures are `UNKNOWN`.
 - Keep the reflectivity numbers in the engine. A second copy in the renderer would drift.
 
-## Texture packs
+## Overrides, and which one wins
 
-`Feed::overrides` has an `Override` for each texture (by `TextureKey`, the hash of its content) or material (by `StableId`). A pack's reflectivity goes there already. Of a material's textures the highest value counts, and a material's own entry beats them. Roughness, emission and shadow casting can be given in the same way, but no pack format sets them yet and no effect reads them.
+`Overrides` in `kiu_engine::surface` is the only place where a pack or a setting changes what a draw is. The renderer keeps none. Each property is decided by itself, by the first of these that says something of it:
+
+1. **The material's own entry** (`set_material`, by `StableId`).
+2. **The textures it reads** (`set_texture`, by `TextureKey`, the hash of the content). If several say something, the shinier and brighter number counts: the highest reflectivity and emission, the lowest roughness. For yes or no, a no wins.
+3. **The game**, recovered or inferred.
+
+- **Between packs**, the [mod order](../adr/0010-mod-load-order.md) decides before that. In one pack, `reflectivity` in `pack.json` beats `roughness` there, and both beat the pictures beside the textures.
+- **Numbers** are held within 0 to 1. One that is none says nothing, so the next in line decides.
+- **An empty entry takes back** the one before. Live play sets each texture's entry again whenever it reads the texture, so a pack that is turned off leaves nothing behind.
+- **Used so far:** only reflectivity, of textures. A pack's roughness arrives as reflectivity, 1 less the roughness. No pack format sets material entries yet, or shadows and rays, and no effect reads `roughness` or `emissive`.
 
 ## Looking at it
 

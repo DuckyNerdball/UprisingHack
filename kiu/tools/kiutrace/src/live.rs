@@ -115,9 +115,9 @@ pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, fram
                 let name = s.material.or(s.model).and_then(|id| live.feed.name(id)).unwrap_or("?");
                 let size = draw.world_bounds.map_or(0.0, |bounds| bounds.extents().into_iter().fold(0.0, f32::max));
                 let line = format!(
-                    "{screen}\t{name}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.3} {:?}\t{}",
+                    "{screen}\t{name}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.3} {:?}\t{}",
                     s.role.value, s.motion.value, s.layer.value, s.coverage.value, s.substance.value, s.double_sided.value,
-                    s.receives_shadow.value, s.casts_shadow.value, s.reflects.value, s.reflectivity.value, s.reflectivity.origin,
+                    s.receives_shadow.value, s.casts_shadow.value, s.visible_to_rays.value, s.reflects.value, s.reflectivity.value, s.reflectivity.origin,
                     if size > 2000.0 { "far" } else if size > 300.0 { "large" } else { "small" },
                 );
                 *found.entry(line).or_default() += 1;
