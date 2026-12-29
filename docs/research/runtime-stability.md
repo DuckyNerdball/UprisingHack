@@ -9,7 +9,7 @@ release build. [Slow frames](../slow-frames.md) and [stress testing](../stress-t
 | Cause | Where it showed | Worst frame before | Now |
 | --- | --- | ---: | ---: |
 | The probe took a memory copy for a command list and followed it | one frame of 6.8 s, once, native renderer | 6,815 ms | not seen again |
-| **The driver compiles a native renderer pipeline it has not seen** | a new kind of material, the first time after a renderer or driver change | 80 to 280 ms | **open** |
+| The driver compiles native renderer pipelines it has not seen | a battle's first picture and new kinds of material, the first time after a renderer or driver change | 520 ms | 28 ms |
 | The recompiled library is read from the disk as the game reaches it | the first battle after a boot | 118 ms | 32 ms |
 | The dump is read from the disk as the game asks for it | loading, 180 ms once with a busy disk | 11 ms | 5 ms |
 | Textures decoded a texel at a time, by the emulator and by the probe | scene starts | 62 ms | 37 ms |
@@ -103,6 +103,45 @@ begins once the last picture but one is on screen (`VK_KHR_present_wait`; `ZAKUR
 One picture stays queued, so a frame may still run late once without a gap. This is the port's part, to the
 compositor. A mouse, a real compositor and a display add theirs, which were not measured.
 
+## Native renderer pipelines
+
+With nothing in the driver's cache, as after an update of the port or the driver, the first picture of a battle had to
+wait for all of this:
+
+| Made for the first picture | Time |
+| --- | ---: |
+| Ray-traced shadows and reflections (`RtPass`) | 217 ms, at most 380 |
+| The driver's own shaders for acceleration structures, compiled as the first build is recorded | 130 ms |
+| Ambient occlusion | 46 ms |
+| Color grading with bloom | 41 ms |
+| Pipelines for the materials, some 50 in a scene | up to 35 ms each |
+
+The times are with several cases at once, so they are high. They add up to the freeze all the same.
+
+`ahead.rs` now makes all of it on up to four threads as soon as the renderer opens or its settings change, and the
+emulator's pictures show until it is done. `listed.txt` says which pipelines: the 258 that the materials in the game's
+files ask for (`kiu-census --pipelines`), those seen in all chapters and in menus, and what follows from them by rule.
+`scripts/pipeline_list.py` writes it. A pipeline that isn't listed is still made for the picture that needs it, with
+all others that it lacks at once.
+
+`stress.py run rapid --probing native --seconds 100`, ten warps at 2x with 2x antialiasing, ambient occlusion and
+ray-traced shadows and reflections, 7,000 frames, twice each in opposite order:
+
+| Longest frame | Battle, before | Battle, now | Loading, before | Loading, now |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing in the driver's cache | 234 and 244 ms | 20 and 21 ms | 402 and 397 ms | 22 and 22 ms |
+| All of it in the cache | 21 and 21 ms | 22 and 20 ms | 23 and 23 ms | 25 and 24 ms |
+
+- In the port's window at 6x and 144 Hz, the longest frame of the start of a battle went from 520 to 28 ms.
+- Some 870 pipelines and passes take 1 to 2 s with nothing in the cache, and 0.2 s or less with it.
+- Pictures are the same, byte for byte, in 3,908 pictures of seven saved states.
+- In play that the list was not made from, first 4 of 196 pipelines were missing. They gave two of the rules above.
+  Other chapters, inputs and seeds then used 137 and missed none.
+- The Vulkan validation layers find nothing wrong with the threads, the render passes or what is left at the end.
+
+To repeat it, set `MESA_SHADER_CACHE_DISABLE=true` and the `KIU_NATIVE_` variables. `KIU_NATIVE_AHEAD=0` has `kiutrace`
+make each for the picture that needs it, as before.
+
 ## Long runs
 
 | Run | Frames | Longest | Over 50 ms | Memory, a quarter in to the end |
@@ -124,11 +163,9 @@ in the same seconds as its output. 65 states loaded with nothing else running ha
 
 ## Left to do
 
-- **Native renderer pipelines, the largest stall left.** `get_or_create_pipeline` makes them in the picture that needs
-  them, 20 to 40 ms each while the driver has not cached them, up to nine in one picture. Making them ahead on another
-  thread needs render passes that outlive its work, and a list of the pipelines the game uses that ships with the port.
-  One kept from earlier play would only help from the second visit on, as the driver's cache already does. `KIU_SLOW_FRAMES` shows them as `render` at 11. To repeat it: `MESA_SHADER_CACHE_DISABLE=true` and
-  `stress.py run rapid --probing draw`.
+- A pipeline that the list lacks costs its picture 20 to 60 ms, once. `KIU_SLOW_FRAMES` shows it as `render` at 11.
+- New antialiasing or effects show the emulator's pictures for up to 2 s, the first time.
+- A new image for a texture has the native renderer wait for the other screen's picture, at most one GPU frame.
 - The first frame after a saved state loads takes 30 to 60 ms, as everything is decoded again.
 - The bottom map's fling after a drag is slower above 60 Hz (`0x00A18AA8`), and what waits six updates after a dialogue
   line waits less long (`0x0060E16C`). FINDINGS.md has both.
