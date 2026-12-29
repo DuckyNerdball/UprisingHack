@@ -45,8 +45,9 @@ const COPY: u32 = 0x00168CF0;
 const COPY_TAIL: u32 = 0x00168DD4;
 const CLEAR: u32 = 0x001688E0;
 const REUSED: u32 = 0x00168E8C;
-const KICK: u32 = 0x003D914C;
-const KICK_NEXT: u32 = 0x003D916C;
+/// where 0x003D90B8 gives the GPU a request of type 1, a command list. Type 0, sent at 0x003D914C, copies memory: its
+/// registers are a destination and a source, and what it copies is not commands.
+const KICK: u32 = 0x003D916C;
 
 /// no two lists of a frame are further apart, in the CPU's cycles
 const BETWEEN_LISTS: u64 = 500_000;
@@ -57,7 +58,7 @@ const COMMANDS: u32 = 0x00D4D19C;
 const BOUND_LIST: u32 = 0x00DBC4F8 + 0x9C;
 
 /// the instruction at each site, so another build stops here
-const SITES: [(u32, u32); 32] = [
+const SITES: [(u32, u32); 31] = [
     (SKELETAL_CREATED, 0xE12FFF32),
     (MODEL_CREATED, 0xE580A148),
     (PARTICLES_CREATED, 0xE580A148),
@@ -88,8 +89,7 @@ const SITES: [(u32, u32); 32] = [
     (COPY_TAIL, 0xEB0B8D0D),
     (CLEAR, 0xE59F007C),
     (REUSED, 0xEBFF9316),
-    (KICK, 0xEBF6CB5F),
-    (KICK_NEXT, 0xEBF76433),
+    (KICK, 0xEBF76433),
 ];
 
 /// Instruction boundaries observed by the USA preview.
@@ -106,7 +106,7 @@ fn is_site(address: u32) -> bool {
             | SKELETAL_MESH_SHOWN | SKELETAL_MESH_IN_VIEW | MODEL_MESH_SHOWN | MODEL_MESH_IN_VIEW
             | SUBMIT | PUSH | QUEUE | ELEMENT | ELEMENT_DONE | PARTICLES | PARTICLES_DONE | BONE
             | RIGID | SUBMESH | STREAM | LEFT | RIGHT | EYES_DONE | COPY | COPY_TAIL | CLEAR
-            | REUSED | KICK | KICK_NEXT
+            | REUSED | KICK
     )
 }
 
@@ -389,8 +389,7 @@ impl Owners {
                     self.requests.insert(first.wrapping_add(i * 28), self.eye);
                 }
             }
-            KICK => self.kick(system, frame, r[1], r[0]),
-            KICK_NEXT => self.kick(system, frame, r[0], r[1]),
+            KICK => self.kick(system, frame, r[0], r[1]),
             _ => {}
         }
     }
@@ -652,11 +651,10 @@ impl Owners {
     fn catch_up(&mut self, observation: &mut zakuro_core::Observation<'_>) {
         let system = observation.system();
         let r = &system.cpu.regs;
-        let (start, size) = match r[15] {
-            KICK => (r[1], r[0]),
-            KICK_NEXT => (r[0], r[1]),
-            _ => return,
-        };
+        if r[15] != KICK {
+            return;
+        }
+        let (start, size) = (r[0], r[1]);
         let Some(resources) = &self.resources else { return };
         let _within = enter(Part::Lists);
         let registers = self.registers.clone().unwrap_or_else(|| system.gpu.internal.to_vec());
