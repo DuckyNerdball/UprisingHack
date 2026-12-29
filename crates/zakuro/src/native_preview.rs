@@ -260,9 +260,11 @@ impl NativePreview {
         if frames == 0 { return; }
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0 / frames as f64;
         let part = |p: Part| ms(parts[p as usize]);
+        let gpu = self.renderer.gpu_timings();
+        let gpu_note = gpu.summary_line().unwrap_or_else(|| "GPU timing unavailable".to_owned());
         log::info!(
             target: "zakuro::preview",
-            "frames={frames} ms/frame game={:.3} sites={:.3} models={:.3} materials={:.3} lists={:.3} sync={:.3} textures={:.3} adapter={:.3} fence={:.3} upload={:.3} fresh/reused/fallback top={:?} bottom={:?}",
+            "frames={frames} ms/frame game={:.3} sites={:.3} models={:.3} materials={:.3} lists={:.3} sync={:.3} textures={:.3} adapter={:.3} fence={:.3} upload={:.3} {gpu_note} fresh/reused/fallback top={:?} bottom={:?}",
             part(Part::Game), part(Part::Sites), part(Part::Models), part(Part::Materials),
             part(Part::Lists), part(Part::Sync), part(Part::Textures), part(Part::Adapter),
             ms(waits.fence), ms(waits.upload), routes[0], routes[1]
@@ -346,13 +348,22 @@ impl NativePreview {
         }
     }
 
-    /// which renderer each screen shows, and why not the native one, for the
-    /// Debug window.
-    pub fn routes(&self) -> [String; 2] {
-        [("Top", &self.top), ("Bottom", &self.bottom)].map(|(name, shown)| match shown.picture {
-            Some(_) => format!("{name} screen: native"),
-            None => format!("{name} screen: emulator, {}", shown.reason),
-        })
+    /// which renderer each screen shows, why not the native one, and live GPU
+    /// pass timings (when supported) for the Debug window.
+    pub fn routes(&self) -> Vec<String> {
+        let mut lines: Vec<String> = [("Top", &self.top), ("Bottom", &self.bottom)]
+            .into_iter()
+            .map(|(name, shown)| match shown.picture {
+                Some(_) => format!("{name} screen: native"),
+                None => format!("{name} screen: emulator, {}", shown.reason),
+            })
+            .collect();
+        if self.top.picture.is_some() {
+            if let Some(gpu_line) = self.renderer.gpu_timings().summary_line() {
+                lines.push(gpu_line);
+            }
+        }
+        lines
     }
 }
 
