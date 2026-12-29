@@ -3,6 +3,8 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use zakuro_common::slow_frames;
+
 /// What a refresh spends its time on. Each has only its own time, without what it calls of another.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
@@ -55,10 +57,10 @@ impl Watch {
 /// Counts time for `part` until what it gives is dropped.
 #[must_use]
 pub fn enter(part: Part) -> Within {
-    Within(WATCH.with(|watch| watch.switch(part)))
+    Within(WATCH.with(|watch| watch.switch(part)), slow_frames::span(slow_frames::Kind::Probe, part as u32, 0))
 }
 
-pub struct Within(Part);
+pub struct Within(Part, #[allow(dead_code, reason = "ends when dropped")] slow_frames::Span);
 
 impl Drop for Within {
     fn drop(&mut self) {

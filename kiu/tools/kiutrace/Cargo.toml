@@ -22,6 +22,9 @@ winit = "0.30"
 # its sound output, controllers and bindings
 zakuro = { path = "../../../crates/zakuro" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # a controller for the tests
 sdl3 = "0.22.1"

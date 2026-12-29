@@ -57,6 +57,8 @@
 //!   camdist <scale>               the PC Preference Land Battle camera distance, with Zakuro's hook
 //!   portraits <scale>             draw the portraits on the top screen too at scale, with Zakuro's hook
 //!   narrtop                       draw the narration on the top screen too, with Zakuro's hook
+//!   sample <on|file>              sample where the CPU's time goes from here, until written to out/<file> for
+//!                                 scripts/cpu_profile.py
 //!   pausetop                      draw the pause menu on the top screen too, with Zakuro's hook
 //!   type <text>                   answer the open software keyboard with text and its confirm button
 //!   menutop [0|1]                 draw scripted menus on the top screen (default on)
@@ -163,6 +165,7 @@ mod pacing;
 mod controls;
 mod play;
 mod sample_prompts;
+mod sampling;
 mod timing;
 
 use kiu_live::{owners, resources};
@@ -221,6 +224,7 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stdout)
         .init();
+    zakuro_common::slow_frames::start_from_env();
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
         eprintln!("usage: kiutrace <rom> <script> [out dir]");
@@ -268,6 +272,7 @@ fn main() {
     let mut watches: Vec<(u32, u32)> = Vec::new();
     let mut probe = owners::Owners::default();
     let mut frame: u64 = 0;
+    let mut sampler: Option<sampling::Sampler> = None;
 
     for (number, line) in script.lines().enumerate() {
         let line = line.split('#').next().unwrap().trim();
@@ -279,6 +284,14 @@ fn main() {
         let float = |i: usize| -> f32 { words.get(i).and_then(|w| w.parse().ok()).unwrap_or(0.0) };
         println!("[{frame}] {line}");
         match words[0] {
+            "sample" => match (words.get(1).copied(), sampler.take()) {
+                (Some("on"), _) => match sampling::Sampler::start() {
+                    Ok(started) => sampler = Some(started),
+                    Err(error) => println!("  {error}"),
+                },
+                (Some(name), Some(started)) => sampling::write(&started.stop(), &out.join(name)).expect("write the samples"),
+                _ => println!("  no sampling is on"),
+            },
             "coverage" => {
                 system.coverage = Some(Box::default());
                 let before = (system.interpreted_instructions, system.recompiled_instructions);
@@ -299,6 +312,7 @@ fn main() {
                     system.host_timings = Some(zakuro_core::HostTimings::default());
                 }
                 let start = std::time::Instant::now();
+                let cpu = sampling::thread_seconds();
                 let before = (system.interpreted_instructions, system.recompiled_instructions);
                 for _ in 0..num(1) {
                     if !run_frame(&mut system, input, &mut frame) {
@@ -311,12 +325,13 @@ fn main() {
                     }
                 }
                 let seconds = start.elapsed().as_secs_f64();
+                let cpu = sampling::thread_seconds() - cpu;
                 if words[0] != "run" && num(1) > 0 {
                     let interpreted = system.interpreted_instructions - before.0;
                     let recompiled = system.recompiled_instructions - before.1;
                     println!(
-                        "  {} frames in {seconds:.3}s: {:.2} ms/frame, {:.1} emulated refreshes/s; {interpreted} interpreted, {recompiled} recompiled instructions; GPU {}",
-                        num(1), seconds * 1000.0 / num(1) as f64, num(1) as f64 / seconds, system.gpu.draws_on_gpu()
+                        "  {} frames in {seconds:.3}s: {:.2} ms/frame, {:.3} of it CPU time, {:.1} emulated refreshes/s; {interpreted} interpreted, {recompiled} recompiled instructions; GPU {}",
+                        num(1), seconds * 1000.0 / num(1) as f64, cpu * 1000.0 / num(1) as f64, num(1) as f64 / seconds, system.gpu.draws_on_gpu()
                     );
                 }
                 if words[0] == "timed" {

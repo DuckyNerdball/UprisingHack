@@ -13,6 +13,7 @@ use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
 use kiu_live::owners::{self, Owners};
 use kiu_renderer::{HostDevice, ProjectionMode, RenderError, Sampled, UnlitRenderer};
+use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::{FrameOutcome, System};
 use zakuro_gpu::{GpuScreen, SharedDevice};
@@ -327,6 +328,7 @@ impl NativePreview {
     /// the native picture a screen shows, drawn at `size`, or none when the
     /// emulator's shows. An error is the device's, and ends the preview.
     pub fn picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2]) -> Result<Option<GpuScreen>, String> {
+        let _span = slow_frames::span(slow_frames::Kind::Render, screen as u32, 0);
         let Some(_) = self.timing else { return self.draw_picture(screen, size) };
         let (index, shown) = match screen {
             zakuro_common::Screen::Top => (0, &self.top),

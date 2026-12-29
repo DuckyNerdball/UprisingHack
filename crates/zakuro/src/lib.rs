@@ -42,7 +42,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-use zakuro_common::Screen;
+use zakuro_common::{slow_frames, Screen};
 use zakuro_core::aim_mouse::{CauldronRules, DialogRules, LayerRule, LoadingRules, NavigationLink, PauseRules};
 use zakuro_core::{loader, Config, FrameOutcome, System};
 use zakuro_gpu::{layout, GpuScreen, Overlay, PresentError, RendererKind, ScreenImage, TopSize};
@@ -292,6 +292,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         last_vblank: Instant::now(),
         variable_carry: 0.0,
         repeats_left: 0,
+        slow_frame: 0,
         host_epoch: Instant::now(),
         frame_host: Duration::ZERO,
         older_frame_host: Duration::ZERO,
@@ -358,6 +359,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     };
     app.apply_volume();
 
+    // the window's events and the game's frames both run on this thread
+    slow_frames::start_from_env();
     let event_loop = EventLoop::new().expect("create an event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     if let Err(error) = event_loop.run_app(&mut app) {
@@ -773,6 +776,8 @@ struct App {
     variable_carry: f64,
     /// a refresh lock's refreshes the last game frame is still shown for
     repeats_left: u32,
+    /// the game's frame the slow frame recorder saw last
+    slow_frame: u64,
     /// the host time the picture clock counts from, so a picture in
     /// between can be drawn at the fraction of the way it belongs at.
     host_epoch: Instant,
@@ -3737,8 +3742,28 @@ impl App {
         let now = Instant::now();
         let due = if host_rate || variable { self.next_frame.min(self.next_host) } else { self.next_frame };
         if now < due {
+            let _span = slow_frames::span(slow_frames::Kind::Sleep, 0, 0);
             std::thread::sleep(due - now);
         }
+        self.end_slow_frame(playing);
+    }
+
+    /// ends the frame the slow frame recorder watches, which goes from one of the game's to the next, with what the
+    /// window did between them. A pause isn't one.
+    fn end_slow_frame(&mut self, playing: bool) {
+        if !slow_frames::on() {
+            return;
+        }
+        match self.game.as_mut().filter(|_| playing) {
+            // a step the game didn't run in belongs to the frame after
+            Some(game) if game.frame == self.slow_frame => return,
+            Some(game) => {
+                self.slow_frame = game.frame;
+                slow_frames::end_frame(game.frame, || game.system.slow_frame_context());
+            }
+            None => slow_frames::drop_frame(),
+        }
+        slow_frames::begin_frame();
     }
 
     /// the console's own pace, one picture a console frame, a few skipped
@@ -4753,6 +4778,7 @@ impl App {
     }
 
     fn present(&mut self, event_loop: &ActiveEventLoop, host_rate: bool) {
+        let _span = slow_frames::span(slow_frames::Kind::Present, 0, 0);
         let overlay = self.interface(event_loop);
         let blank = |screen: Screen| ((std::sync::Arc::new(Vec::new()), screen.width(), screen.height()), None);
         // the right eye's picture only while the 3D shows

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ash::vk;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use zakuro_common::slow_frames::{self, Kind};
 
 use super::vulkan_overlay::OverlayPainter;
 use super::{place, GpuScreen, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
@@ -913,12 +914,14 @@ impl Presenter for VulkanPresenter {
         let frame = self.frame;
         let fence = self.in_flight[frame];
         unsafe {
+            let _span = slow_frames::span(Kind::GpuWait, 1, 0);
             self.device
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(vk_fail("waiting for a fence"))?;
         }
 
         let acquired = unsafe {
+            let _span = slow_frames::span(Kind::DisplayWait, 0, 0);
             self.swapchain_device.acquire_next_image(
                 self.swapchain,
                 u64::MAX,
@@ -997,7 +1000,10 @@ impl Presenter for VulkanPresenter {
             .wait_semaphores(&signal)
             .swapchains(&swapchains)
             .image_indices(&indices);
-        let result = unsafe { self.swapchain_device.queue_present(self.queue, &present) };
+        let result = unsafe {
+            let _span = slow_frames::span(Kind::DisplayWait, 1, 0);
+            self.swapchain_device.queue_present(self.queue, &present)
+        };
 
         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
 

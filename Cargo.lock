@@ -1998,6 +1998,7 @@ version = "0.1.0"
 dependencies = [
  "kiu-adapter",
  "kiu-engine",
+ "zakuro-common",
  "zakuro-core",
  "zakuro-gpu",
 ]
@@ -2038,6 +2039,7 @@ dependencies = [
  "kiu-engine",
  "kiu-live",
  "kiu-renderer",
+ "libc",
  "log",
  "png",
  "sdl3",

@@ -8,5 +8,6 @@ publish = false
 [dependencies]
 kiu-adapter = { path = "../kiu-adapter" }
 kiu-engine = { path = "../kiu-engine" }
+zakuro-common.workspace = true
 zakuro-core.workspace = true
 zakuro-gpu.workspace = true

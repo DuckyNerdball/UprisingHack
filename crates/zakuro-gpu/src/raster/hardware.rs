@@ -34,6 +34,7 @@ use crate::device::SharedDevice;
 use crate::shader::glsl::{self, SEMANTICS};
 use crate::shader::{Program, ShaderUnit, Vec4, DESCRIPTOR_SIZE, INPUT_REGISTERS, PROGRAM_SIZE};
 use crate::GpuMemory;
+use zakuro_common::slow_frames::{self, Kind as Doing};
 use hasher::{QuickMap, QuickSet};
 
 mod hasher;
@@ -3518,6 +3519,7 @@ impl Hardware {
         }
         let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
         let started = std::time::Instant::now();
+        let _span = slow_frames::span(Doing::Pipeline, 0, self.pipelines.len() as u32);
         let pipeline = compile_pipeline(
             &self.device,
             self.pipeline_cache,
@@ -3543,6 +3545,7 @@ impl Hardware {
         let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
         let started = std::time::Instant::now();
         let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
+        let _span = slow_frames::span(Doing::Pipeline, 1, self.pipelines.len() as u32);
         let pipeline = compile_pipeline(&self.device, self.pipeline_cache, self.layout, modules, &key, flags, self.dynamic, self.depth_format).ok()?;
         log::debug!(
             target: "zakuro_gpu::pipelines",
@@ -5851,6 +5854,7 @@ impl Hardware {
             self.device.end_command_buffer(self.commands).map_err(vk_error("end a command buffer"))?;
             let buffers = [self.commands];
             let submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
+            let _span = slow_frames::span(Doing::GpuWait, 2, 0);
             self.device.queue_submit(self.queue, &submit, self.fence).map_err(vk_error("submit"))?;
         }
         self.recording = false;
@@ -6070,7 +6074,10 @@ impl Hardware {
         let Some(mut frame) = self.in_flight.pop_front() else { return Ok(()) };
         // safe bc the fence belongs to the batch, and the command buffer only gets reset once the GPU is done w/ it
         unsafe {
-            self.device.wait_for_fences(&[frame.fence], true, u64::MAX).map_err(vk_error("wait for the GPU"))?;
+            {
+                let _span = slow_frames::span(Doing::GpuWait, 0, 0);
+                self.device.wait_for_fences(&[frame.fence], true, u64::MAX).map_err(vk_error("wait for the GPU"))?;
+            }
             self.device.reset_fences(&[frame.fence]).map_err(vk_error("reset a fence"))?;
             self.device
                 .reset_command_buffer(frame.commands, vk::CommandBufferResetFlags::empty())

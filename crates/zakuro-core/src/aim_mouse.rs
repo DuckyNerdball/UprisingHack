@@ -2871,6 +2871,7 @@ impl AimMouse {
 /// where the game has just summed the aim delta, the camera box on the
 /// ground, the HUD's and the reticle's size where they are drawn.
 pub(crate) fn apply(system: &mut System, pc: u32) {
+    let _span = zakuro_common::slow_frames::span(zakuro_common::slow_frames::Kind::Hook, pc, 0);
     let pc = region::usa(system, pc);
     if pause_settings::apply(system, pc) {
         return;

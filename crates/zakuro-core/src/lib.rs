@@ -20,6 +20,7 @@ pub mod replay;
 pub mod room;
 pub mod recompiled;
 pub mod services;
+mod slow_frame_context;
 pub mod state;
 
 pub use services::uds::{SessionState, WirelessRole};
@@ -27,7 +28,7 @@ pub use services::uds::{SessionState, WirelessRole};
 use std::collections::{BTreeMap, BTreeSet};
 
 use zakuro_common::memory_map::*;
-use zakuro_common::ConsoleModel;
+use zakuro_common::{slow_frames, ConsoleModel};
 use zakuro_cpu::{Cpu, Exit};
 use zakuro_fs::Title;
 use zakuro_gpu::{Gpu, GpuMemory, Renderer, SoftwareRenderer};
@@ -791,7 +792,9 @@ impl System {
                 }
                 self.sync_gpu_for_cpu();
                 let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
+                let span = slow_frames::span(slow_frames::Kind::Interpreted, pc, 0);
                 let exit = self.cpu.step(&mut self.memory);
+                drop(span);
                 if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
                     timing.interpreted.record(start);
                 }
@@ -860,7 +863,10 @@ impl System {
         let library = self.recompiled.take()?;
         self.sync_gpu_for_cpu();
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
+        let span = slow_frames::span(slow_frames::Kind::Compiled, self.cpu.regs[15], 0);
         let (ran, stop, event) = library.run_observed(self, budget, deadline, event, limit, observer.as_deref_mut());
+        span.detail(self.cpu.regs[15]);
+        drop(span);
         if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
             timing.compiled.record(start);
         }
@@ -1285,6 +1291,7 @@ impl System {
 
     /// everything between frames, vblank, input, clock
     fn end_frame(&mut self) {
+        let _span = slow_frames::span(slow_frames::Kind::FrameEnd, 0, 0);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         self.idle_interrupted(false);
         self.frames += 1;
@@ -1401,6 +1408,7 @@ impl System {
 
     /// the DSP finishing an audio frame, plays its voices one frame on and interrupts the title, whose sound lib updates once per interrupt
     fn audio_frame(&mut self) {
+        let _span = slow_frames::span(slow_frames::Kind::Audio, 0, 0);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         self.idle_interrupted(false);
         // the whole opening froze till this ran every 4.9 ms, goddamn audio timing
@@ -1464,6 +1472,7 @@ impl System {
     }
 
     pub fn submit_command_list(&mut self, paddr: u32, size: u32) {
+        let _span = slow_frames::span(slow_frames::Kind::GpuCommands, paddr, size);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         let linear_base = self.kernel.linear_base;
         let mut guest = GuestMemory {

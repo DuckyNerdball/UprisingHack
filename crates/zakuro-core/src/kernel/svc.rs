@@ -2,6 +2,7 @@
 
 use zakuro_common::memory_map::*;
 use zakuro_common::result::errors;
+use zakuro_common::slow_frames;
 use zakuro_common::VAddr;
 use zakuro_cpu::Bus;
 
@@ -39,6 +40,7 @@ pub fn in_place(number: u32) -> bool {
 
 /// runs one supervisor call
 pub fn dispatch(system: &mut System, number: u32) {
+    let _span = slow_frames::span(slow_frames::Kind::Syscall, number, 0);
     if log::log_enabled!(log::Level::Trace) {
         let thread = system
             .kernel

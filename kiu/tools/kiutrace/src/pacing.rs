@@ -9,6 +9,7 @@ use kiu_engine::scene::GpuFenceToken;
 pub use kiu_live::watch::{PARTS, start, stop};
 use kiu_renderer::present::fnv1a_64;
 use kiu_renderer::{ProjectionMode, UnlitRenderer, Waits};
+use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::services::hid::InputState;
 
@@ -71,11 +72,15 @@ pub struct Row {
     /// from the first draw call to the last one's return, none if nothing was drawn
     pub draw: Option<Duration>,
     pub waits: Waits,
+    /// a battle was being played, not a menu, loading or a movie
+    pub battle: bool,
+    /// of the parts and the draw, waiting for the emulator's GPU work; none unless slow frames are kept
+    pub gpu_wait: Duration,
 }
 
 impl Table {
     pub fn new(path: PathBuf) -> Table {
-        let text = "refresh,game,sites,models,materials,lists,sync,textures,adapter,behind,interpreted,made,refused,draw,fence,upload,acquire,present\n".into();
+        let text = "refresh,game,sites,models,materials,lists,sync,textures,adapter,behind,interpreted,made,refused,draw,fence,upload,acquire,present,battle,gpu_wait\n".into();
         Table { path, text, rows: 0 }
     }
 
@@ -93,7 +98,7 @@ impl Table {
         for time in [fence, upload, acquire, present] {
             let _ = write!(self.text, ",{:.4}", ms(time));
         }
-        self.text.push('\n');
+        let _ = writeln!(self.text, ",{},{:.4}", u8::from(row.battle), ms(row.gpu_wait));
         self.rows += 1;
     }
 
@@ -181,6 +186,7 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         }
 
         let mut row = Row { interpreted: system.interpreted_instructions, ..Row::default() };
+        slow_frames::begin_frame();
         start();
         let made = if has_probe {
             live::refresh(system, probe, input.hid, frame)?
@@ -197,6 +203,7 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         system.take_audio();
 
         if let Some(live) = live::live(probe).filter(|_| has_probe) {
+            let _span = slow_frames::span(slow_frames::Kind::Render, 0, 0);
             let pictures = [(live.take_below(), BOTTOM), (made, TOP)];
             let drawing = Instant::now();
             for (picture, size) in pictures {
@@ -225,6 +232,9 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
             }
             row.waits = renderer.as_mut().map(UnlitRenderer::take_waits).unwrap_or_default();
         }
+        row.battle = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(system.frames));
+        slow_frames::end_frame(*frame, || system.slow_frame_context());
+        row.gpu_wait = slow_frames::last(slow_frames::Kind::GpuWait);
         table.push(row);
     }
     let seconds = started.elapsed().as_secs_f64();
@@ -277,6 +287,6 @@ mod tests {
         table.push(Row { draw: Some(Duration::from_millis(2)), ..Row::default() });
         table.push(Row::default());
         let columns: Vec<usize> = table.text.lines().map(|line| line.split(',').count()).collect();
-        assert_eq!(columns, [18; 3]);
+        assert_eq!(columns, [20; 3]);
     }
 }
