@@ -108,6 +108,8 @@ Script: [`kiu/scripts/bench_native.py`](../../kiu/scripts/bench_native.py) (unit
 
 ## 5. Phase 4 Optimization Before-and-After Measurements
 
+### 5.1 Pass Coalescing & Zero-Copy Bone Upload (`3e90a968`)
+
 Commit `3e90a968` coalesced consecutive `FilterImages` passes sharing the same target without intermediate dependencies, added `FilterImages::begin_overlays()` to avoid clearing filter work images during overlays, skipped redundant `SHADER_READ_ONLY_OPTIMAL` read-after-read barriers, and eliminated the temporary `Vec<u8>` copy when uploading `frame_bones`.
 
 - **Correctness**: 102/102 `kiu-renderer` unit tests passed; **157/157** captured PPM screenshots across all 7 workloads matched **byte-for-byte** (`0` mismatches).
@@ -121,6 +123,43 @@ Commit `3e90a968` coalesced consecutive `FilterImages` passes sharing the same t
 | `ch1_boss` (top) | 0.177 → **0.117** (-34.2%) | 3.529 → **3.378** (-4.3%) | — |
 | `ch1_transition` (both) | 0.163 → **0.098** (-40.0%) | 2.965 → **2.764** (-6.8%) | 0.979 → **0.885** (-9.6%) |
 | `ch1_results` (both) | 1.159 → **0.934** (-19.4%) | 4.226 → **4.004** (-5.3%) | 0.932 → **0.869** (-6.7%) |
+
+### 5.2 RT Shadow Sampling & Unnecessary Full-Resolution Attachments (`9fdf9280`, `027af8ba`)
+
+#### Full-Resolution Attachment Audit & Savings
+
+| Attachment | Size at 4× (1600×960) | Size at 8× (3200×1920) | Previous Behavior | New Behavior (`9fdf9280` / `027af8ba`) |
+| --- | ---: | ---: | --- | --- |
+| `normal` + MSAA `smooth.normal` (`R8G8B8A8`) | 6.1 MB (1×), 30.7 MB (4× AA), **55.3 MB** (8× AA) | 24.6 MB (1×), 122.9 MB (4× AA), **221.2 MB** (8× AA) | Always allocated, written, and resolved | **Lazy (`with_normal`)** — allocated only when SSAO, shadow maps, or RT are active |
+| `readback_buffer` (host-visible RGBA8) | 6.1 MB top + 4.9 MB bottom | 24.6 MB top + 19.7 MB bottom | Eagerly allocated & zero-filled on startup and every resize | **Lazy (`ensure_readback_buffer`)** — allocated only on `Goes::ToCpu` |
+| `RtPass::scene_copy_image` (`R8G8B8A8`) | 6.1 MB | 24.6 MB | Always allocated with RT, and redundantly copied during RT shadows | **Lazy (`ApplyTargets::refl`)** — allocated & copied only when RT reflections are active |
+| `FilterImages::copy` (`R8G8B8A8`) | 6.1 MB top + 4.9 MB bottom | 24.6 MB top + 19.7 MB bottom | Always allocated even for overlay-only/bottom screen | **Lazy (`ensure_copy`)** — allocated only when a filter pass reads `Image::Picture` |
+| `material_target`, `PostPass::src_image`, `TranslucentPass::seed_image`, `SurfacePass::kept_depth`, `AoPass::ao_image` (half-res) | — | — | Already lazy / conditional on active effects | Verified no unnecessary allocation |
+
+#### RT Shadow Optimizations (`9fdf9280`)
+
+- Removed the unused `copy_color_to_scene` inside `if do_shadows` (eliminating an entire full-res image copy + 2 barriers per frame under RT shadows, and removing a duplicate copy under combined RT).
+- Added half-resolution (`(w+1)/2 × (h+1)/2`, `R8_UNORM`) RT shadow tracing + full-resolution 3×3 depth/normal/skinned-boundary bilateral upsampling & multiplicative composite for output widths `> 640px` (`2×/4×/8×`), keeping direct 1:1 full-res tracing at `<= 640px` (`1×` and unit tests).
+- Skipped 4 redundant neighbor `view_pos()` matrix transforms when smooth normals are valid (using a lightweight linear-Z helper for `edge_jump`).
+- Added deterministic adaptive 4→8 sample refinement on skinned characters: 4 evenly spaced primary rays run first; the 4 interleaved refinement rays run only on penumbra/contact boundaries where primary rays disagree or hit close folds.
+
+#### Verification & RX 6600 Before → After (300 steady frames at 4×)
+
+- **Tests & visual check**: 112/112 `kiu-renderer` unit tests pass (including `half_res_rt_shadow_darkens_occluded_floor_without_allocating_refl_copy` and extended lazy normal/material/readback lifecycle assertions). Side-by-side 4× RT screenshots (`ch1_air`, `ch1_land`, `ch1_boss`) show crisp silhouettes with no haloing (98.3%–98.9% of pixels within 16/255 of full-res reference; mean diff 0.70–1.12/255).
+
+| Case (4× Top Screen) | `opaque` p50 (ms) | `rt_apply` p50 / p95 (ms) | `gpu_top` p50 (ms) | `gpu_top` p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `ch1_land` baseline | 1.64 → **1.57** | — | 2.68 → **2.57** (-4.3%) | 3.08 → **2.92** (-5.3%) |
+| `ch1_land` 4× MSAA | 2.14 → **1.95** (-8.9%) | — | 3.13 → **2.93** (-6.5%) | 3.53 → **3.30** (-6.5%) |
+| `ch1_land` 8× MSAA | 2.83 → **2.52** (-11.0%) | — | 3.82 → **3.55** (-7.0%) | 4.23 → **3.91** (-7.6%) |
+| `ch1_air` baseline | 1.77 → **1.65** (-6.8%) | — | 2.76 → **2.58** (-6.4%) | 3.03 → **2.83** (-6.6%) |
+| `ch1_air` 4× MSAA | 2.14 → **2.00** (-6.5%) | — | 3.10 → **2.94** (-5.2%) | 3.36 → **3.18** (-5.1%) |
+| `ch1_land` RT shadows | 1.50 → **1.41** | 2.46 / 2.84 → **1.16 / 1.46** (-53%) | 5.41 → **4.08** (-24.6%) | 5.97 → **4.43** (-25.7%) |
+| `ch1_land` RT combined | 1.48 → **1.42** | 2.83 / 3.18 → **1.53 / 1.80** (-46%) | 5.68 → **4.43** (-22.1%) | 6.30 → **4.83** (-23.4%) |
+| `ch1_land` max practical | 2.09 → **2.01** | 2.99 / 3.31 → **1.61 / 1.94** (-46%) | 6.93 → **5.49** (-20.7%) | 7.50 → **5.94** (-20.8%) |
+| `ch1_air` RT combined | 1.27 → **1.23** | 1.45 / 2.42 → **0.97 / 1.30** (-33%) | 4.72 → **4.19** (-11.3%) | 6.03 → **4.87** (-19.3%) |
+| `ch1_boss` RT combined | 2.05 → 2.09 | 7.78 / 11.13 → **3.22 / 4.55** (-59%) | 11.78 → **7.26** (-38.4%) | 16.10 → **9.64** (-40.1%) |
+| `ch1_boss` max practical | 2.60 → 2.67 | 7.86 / 11.40 → **3.33 / 4.68** (-58%) | 12.88 → **8.42** (-34.7%) | 17.55 → **10.98** (-37.4%) |
 
 ## 6. Repeatable Regression Workflow
 
