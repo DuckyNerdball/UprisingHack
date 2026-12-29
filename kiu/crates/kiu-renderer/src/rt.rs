@@ -11,16 +11,8 @@ use std::collections::HashMap;
 use ash::vk;
 use kiu_engine::identity::MeshKey;
 
+use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
 use crate::{create_image_and_view, find_memory_type, shader, GpuMesh, RenderError, COLOR_FORMAT};
-
-const FULLSCREEN_VERT_GLSL: &str = r#"#version 450
-layout(location = 0) out vec2 v_uv;
-void main() {
-    vec2 pos = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
-    v_uv = pos * 0.5 + 0.5;
-    gl_Position = vec4(pos, 0.0, 1.0);
-}
-"#;
 
 /// Skins interleaved 108-byte vertices (`SKINNED_VERTEX_STRIDE`) into contiguous `vec3`
 /// view-space positions for dynamic BLAS builds.
@@ -104,7 +96,7 @@ var<immediate> pc: RtShadowPush;
 @group(0) @binding(1) var u_nearest: sampler;
 @group(0) @binding(2) var u_tlas: acceleration_structure;
 @group(0) @binding(4) var u_normal: texture_2d<f32>;
-@group(0) @binding(3) var u_scene: texture_2d<f32>;
+@group(0) @binding(3) var u_material: texture_2d<f32>;
 
 fn view_pos(uv: vec2<f32>, d: f32) -> vec3<f32> {
     let clip = vec4<f32>(uv * 2.0 - vec2<f32>(1.0, 1.0), d, 1.0);
@@ -154,7 +146,8 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
         n = vec3<f32>(0.0, 0.0, 1.0);
     }
 
-    let is_skinned = textureSample(u_scene, u_nearest, v_uv).a >= 0.5;
+    let mat = textureSample(u_material, u_nearest, v_uv);
+    let is_skinned = mat.a > 0.5 && mat.g >= 0.5;
     let sun = normalize(pc.light_dir.xyz);
     let ndotl = dot(n, sun);
     // Avoid a hard terminator on characters, especially with depth fallback.
@@ -237,6 +230,7 @@ var<immediate> pc: RtReflPush;
 @group(0) @binding(1) var u_nearest: sampler;
 @group(0) @binding(2) var u_tlas: acceleration_structure;
 @group(0) @binding(5) var u_normal: texture_2d<f32>;
+@group(0) @binding(6) var u_material: texture_2d<f32>;
 @group(0) @binding(3) var u_scene: texture_2d<f32>;
 @group(0) @binding(4) var u_linear: sampler;
 
@@ -253,8 +247,8 @@ fn main(@location(0) v_uv: vec2<f32>) -> @location(0) vec4<f32> {
     if (center_d >= 0.9999 || center_d <= 0.0001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
-    let raw_a = textureSample(u_scene, u_nearest, v_uv).a;
-    let surf_refl = clamp(select(raw_a / 0.49, (raw_a - 0.51) / 0.49, raw_a >= 0.5), 0.0, 1.0);
+    let mat = textureSample(u_material, u_nearest, v_uv);
+    let surf_refl = select(0.0, mat.r, mat.a > 0.5);
     if (surf_refl <= 0.004) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -585,6 +579,8 @@ pub(crate) struct RtPass {
     apply: Option<ApplyTargets>,
     bound_color: vk::ImageView,
     bound_depth: vk::Image,
+    bound_normal: vk::ImageView,
+    bound_material: vk::ImageView,
 }
 
 impl RtPass {
@@ -600,26 +596,8 @@ impl RtPass {
         let scratch_align =
             u64::from(as_props.min_acceleration_structure_scratch_offset_alignment).max(256);
 
-        let nearest_sampler = device.create_sampler(
-            &vk::SamplerCreateInfo::default()
-                .mag_filter(vk::Filter::NEAREST)
-                .min_filter(vk::Filter::NEAREST)
-                .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-                .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-            None,
-        )?;
-        let linear_sampler = device.create_sampler(
-            &vk::SamplerCreateInfo::default()
-                .mag_filter(vk::Filter::LINEAR)
-                .min_filter(vk::Filter::LINEAR)
-                .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-                .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-            None,
-        )?;
+        let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
+        let linear_sampler = create_clamp_sampler(device, vk::Filter::LINEAR)?;
 
         // Compute skinning pipeline
         let skin_bindings = [
@@ -898,6 +876,11 @@ impl RtPass {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
             vk::DescriptorSetLayoutBinding::default()
+                .binding(6)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .descriptor_count(1)
@@ -1001,7 +984,7 @@ impl RtPass {
                 .pool_sizes(&[
                     vk::DescriptorPoolSize {
                         ty: vk::DescriptorType::SAMPLED_IMAGE,
-                        descriptor_count: 6,
+                        descriptor_count: 8,
                     },
                     vk::DescriptorPoolSize {
                         ty: vk::DescriptorType::SAMPLER,
@@ -1051,6 +1034,8 @@ impl RtPass {
             apply: None,
             bound_color: vk::ImageView::null(),
             bound_depth: vk::Image::null(),
+            bound_normal: vk::ImageView::null(),
+            bound_material: vk::ImageView::null(),
         })
     }
 
@@ -1066,6 +1051,8 @@ impl RtPass {
         }
         self.bound_color = vk::ImageView::null();
         self.bound_depth = vk::Image::null();
+        self.bound_normal = vk::ImageView::null();
+        self.bound_material = vk::ImageView::null();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1077,12 +1064,15 @@ impl RtPass {
         color_view: vk::ImageView,
         depth_image: vk::Image,
         normal_view: vk::ImageView,
+        material_view: vk::ImageView,
         depth_format: vk::Format,
         size: [u32; 2],
     ) -> Result<(), RenderError> {
         let needs = self.apply.as_ref().is_none_or(|t| t.size != size)
             || self.bound_color != color_view
-            || self.bound_depth != depth_image;
+            || self.bound_depth != depth_image
+            || self.bound_normal != normal_view
+            || self.bound_material != material_view;
         if !needs {
             return Ok(());
         }
@@ -1109,6 +1099,9 @@ impl RtPass {
         let normal_info = [vk::DescriptorImageInfo::default()
             .image_view(normal_view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let material_info = [vk::DescriptorImageInfo::default()
+            .image_view(material_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_set(self.apply_set)
@@ -1120,6 +1113,11 @@ impl RtPass {
                 .dst_binding(5)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&normal_info),
+            vk::WriteDescriptorSet::default()
+                .dst_set(self.refl_set)
+                .dst_binding(6)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&material_info),
             vk::WriteDescriptorSet::default()
                 .dst_set(self.apply_set)
                 .dst_binding(0)
@@ -1134,7 +1132,7 @@ impl RtPass {
                 .dst_set(self.apply_set)
                 .dst_binding(3)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .image_info(&scene_info),
+                .image_info(&material_info),
             vk::WriteDescriptorSet::default()
                 .dst_set(self.refl_set)
                 .dst_binding(0)
@@ -1160,6 +1158,8 @@ impl RtPass {
         self.apply = Some(targets);
         self.bound_color = color_view;
         self.bound_depth = depth_image;
+        self.bound_normal = normal_view;
+        self.bound_material = material_view;
         Ok(())
     }
 
@@ -1707,7 +1707,7 @@ impl RtPass {
         depth_already_read_only: bool,
     ) {
         let Some(apply) = &self.apply else { return };
-        let Some(inv_proj) = crate::ao::invert_mat4(proj_col_major) else {
+        let Some(inv_proj) = invert_mat4(proj_col_major) else {
             return;
         };
         let [fw, fh] = apply.size;

@@ -3,18 +3,10 @@
 
 use ash::vk;
 
+use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
 use crate::{create_image_and_view, shader, RenderError, COLOR_FORMAT};
 
 const AO_FORMAT: vk::Format = vk::Format::R8_UNORM;
-
-const FULLSCREEN_VERT_GLSL: &str = r#"#version 450
-layout(location = 0) out vec2 v_uv;
-void main() {
-    vec2 pos = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
-    v_uv = pos * 0.5 + 0.5;
-    gl_Position = vec4(pos, 0.0, 1.0);
-}
-"#;
 
 const AO_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_depth;
@@ -347,20 +339,8 @@ pub(crate) struct AoPass {
 
 impl AoPass {
     pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
-        let make_sampler = |filter: vk::Filter| -> Result<vk::Sampler, RenderError> {
-            Ok(device.create_sampler(
-                &vk::SamplerCreateInfo::default()
-                    .mag_filter(filter)
-                    .min_filter(filter)
-                    .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-                    .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                    .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                    .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-                None,
-            )?)
-        };
-        let nearest_sampler = make_sampler(vk::Filter::NEAREST)?;
-        let linear_sampler = make_sampler(vk::Filter::LINEAR)?;
+        let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
+        let linear_sampler = create_clamp_sampler(device, vk::Filter::LINEAR)?;
 
         let ao_bindings = [
             vk::DescriptorSetLayoutBinding::default()
@@ -972,95 +952,6 @@ impl AoPass {
         device.destroy_sampler(self.linear_sampler, None);
         device.destroy_sampler(self.nearest_sampler, None);
     }
-}
-
-/// General 4×4 matrix inverse (column-major), returning `None` if singular.
-pub(crate) fn invert_mat4(m: &[f32; 16]) -> Option<[f32; 16]> {
-    let mut inv = [0.0f64; 16];
-    let m: [f64; 16] = m.map(f64::from);
-
-    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
-        + m[9] * m[7] * m[14]
-        + m[13] * m[6] * m[11]
-        - m[13] * m[7] * m[10];
-    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]
-        - m[8] * m[7] * m[14]
-        - m[12] * m[6] * m[11]
-        + m[12] * m[7] * m[10];
-    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15]
-        + m[8] * m[7] * m[13]
-        + m[12] * m[5] * m[11]
-        - m[12] * m[7] * m[9];
-    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14]
-        - m[8] * m[6] * m[13]
-        - m[12] * m[5] * m[10]
-        + m[12] * m[6] * m[9];
-
-    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15]
-        - m[9] * m[3] * m[14]
-        - m[13] * m[2] * m[11]
-        + m[13] * m[3] * m[10];
-    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15]
-        + m[8] * m[3] * m[14]
-        + m[12] * m[2] * m[11]
-        - m[12] * m[3] * m[10];
-    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15]
-        - m[8] * m[3] * m[13]
-        - m[12] * m[1] * m[11]
-        + m[12] * m[3] * m[9];
-    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14]
-        + m[8] * m[2] * m[13]
-        + m[12] * m[1] * m[10]
-        - m[12] * m[2] * m[9];
-
-    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15]
-        + m[5] * m[3] * m[14]
-        + m[13] * m[2] * m[7]
-        - m[13] * m[3] * m[6];
-    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15]
-        - m[4] * m[3] * m[14]
-        - m[12] * m[2] * m[7]
-        + m[12] * m[3] * m[6];
-    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15]
-        + m[4] * m[3] * m[13]
-        + m[12] * m[1] * m[7]
-        - m[12] * m[3] * m[5];
-    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14]
-        - m[4] * m[2] * m[13]
-        - m[12] * m[1] * m[6]
-        + m[12] * m[2] * m[5];
-
-    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11]
-        - m[5] * m[3] * m[10]
-        - m[9] * m[2] * m[7]
-        + m[9] * m[3] * m[6];
-    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11]
-        + m[4] * m[3] * m[10]
-        + m[8] * m[2] * m[7]
-        - m[8] * m[3] * m[6];
-    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11]
-        - m[4] * m[3] * m[9]
-        - m[8] * m[1] * m[7]
-        + m[8] * m[3] * m[5];
-    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10]
-        + m[4] * m[2] * m[9]
-        + m[8] * m[1] * m[6]
-        - m[8] * m[2] * m[5];
-
-    let det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-    if !det.is_finite() || det.abs() < 1e-12 {
-        return None;
-    }
-    let inv_det = 1.0 / det;
-    let mut out = [0.0f32; 16];
-    for i in 0..16 {
-        let v = (inv[i] * inv_det) as f32;
-        if !v.is_finite() {
-            return None;
-        }
-        out[i] = v;
-    }
-    Some(out)
 }
 
 #[cfg(test)]

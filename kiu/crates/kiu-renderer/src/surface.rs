@@ -53,10 +53,11 @@ pub(crate) fn lies_level(shares: [f32; 3], up: Option<[f32; 3]>) -> bool {
         .any(|(&share, n)| share >= LEAST_LEVEL_SHARE && n.abs() > 0.95 * length)
 }
 
-/// Draws see-through floors into the resolved depth and normals. See the module.
+/// Draws see-through floors into the resolved depth, normals, and optional material G-buffer. See the module.
 pub(crate) struct SurfacePass {
     pub(crate) render_pass: vk::RenderPass,
-    framebuffer: Option<(vk::Framebuffer, [vk::ImageView; 3])>,
+    pub(crate) with_material: bool,
+    framebuffer: Option<(vk::Framebuffer, [vk::ImageView; 4])>,
     /// the game's own depth while the effects read the floors'
     kept: Option<(SceneImage, [u32; 2])>,
 }
@@ -69,6 +70,7 @@ impl SurfacePass {
     pub(crate) unsafe fn new(
         device: &ash::Device,
         depth_format: vk::Format,
+        with_material: bool,
     ) -> Result<Self, RenderError> {
         let kept = |format, layout| {
             vk::AttachmentDescription::default()
@@ -82,15 +84,31 @@ impl SurfacePass {
                 .final_layout(layout)
         };
         // each is left as the scene's pass leaves it
-        let attachments = [
+        let mut attachments = vec![
             kept(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
             kept(depth_format, vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
             kept(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
         ];
-        let colors = [0, 2].map(|attachment| vk::AttachmentReference {
-            attachment,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        });
+        let mut colors = vec![
+            vk::AttachmentReference {
+                attachment: 0,
+                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            },
+            vk::AttachmentReference {
+                attachment: 2,
+                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            },
+        ];
+        if with_material {
+            attachments.push(kept(
+                crate::material_surface::MATERIAL_FORMAT,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ));
+            colors.push(vk::AttachmentReference {
+                attachment: 3,
+                layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            });
+        }
         let depth = vk::AttachmentReference {
             attachment: 1,
             layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -143,13 +161,14 @@ impl SurfacePass {
         )?;
         Ok(Self {
             render_pass,
+            with_material,
             framebuffer: None,
             kept: None,
         })
     }
 
-    /// Makes what is missing for the picture's `[color, depth, normal]`. `keep` also makes the image
-    /// for [`Self::record_keep`].
+    /// Makes what is missing for the picture's `[color, depth, normal]` and optional `material`.
+    /// `keep` also makes the image for [`Self::record_keep`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn ensure_targets(
         &mut self,
@@ -157,24 +176,36 @@ impl SurfacePass {
         physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         views: [vk::ImageView; 3],
+        material_view: Option<vk::ImageView>,
         depth_format: vk::Format,
         [width, height]: [u32; 2],
         keep: bool,
     ) -> Result<(), RenderError> {
-        if self.framebuffer.is_none_or(|(_, bound)| bound != views) {
+        let key = [
+            views[0],
+            views[1],
+            views[2],
+            material_view.unwrap_or(vk::ImageView::null()),
+        ];
+        if self.framebuffer.is_none_or(|(_, bound)| bound != key) {
             if let Some((old, _)) = self.framebuffer.take() {
                 device.destroy_framebuffer(old, None);
             }
+            let fb_views = if self.with_material {
+                &key[..4]
+            } else {
+                &key[..3]
+            };
             let framebuffer = device.create_framebuffer(
                 &vk::FramebufferCreateInfo::default()
                     .render_pass(self.render_pass)
-                    .attachments(&views)
+                    .attachments(fb_views)
                     .width(width)
                     .height(height)
                     .layers(1),
                 None,
             )?;
-            self.framebuffer = Some((framebuffer, views));
+            self.framebuffer = Some((framebuffer, key));
         }
         if keep && self.kept.is_none_or(|(_, size)| size != [width, height]) {
             if let Some((old, _)) = self.kept.take() {
@@ -243,13 +274,14 @@ impl SurfacePass {
         device: &ash::Device,
         commands: vk::CommandBuffer,
         depth: vk::Image,
+        current_layout: vk::ImageLayout,
     ) {
         let Some(((kept, ..), size)) = self.kept else {
             return;
         };
         let read = vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         let from = (kept, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
-        copy_depth(device, commands, from, depth, read, read, size);
+        copy_depth(device, commands, from, depth, current_layout, read, size);
     }
 
     pub(crate) unsafe fn drop_targets(&mut self, device: &ash::Device) {

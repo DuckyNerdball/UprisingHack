@@ -5,6 +5,7 @@
 use ash::vk;
 use kiu_engine::geometry::Aabb;
 
+use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
 use crate::{create_image_and_view, shader, GpuMesh, RenderError, COLOR_FORMAT};
 
 const SHADOW_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
@@ -34,15 +35,6 @@ void main() {
         }
     }
     gl_Position = pc.light_vp * vec4(view_pos, 1.0);
-}
-"#;
-
-const FULLSCREEN_VERT_GLSL: &str = r#"#version 450
-layout(location = 0) out vec2 v_uv;
-void main() {
-    vec2 pos = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
-    v_uv = pos * 0.5 + 0.5;
-    gl_Position = vec4(pos, 0.0, 1.0);
 }
 "#;
 
@@ -311,16 +303,7 @@ pub(crate) struct ShadowPass {
 
 impl ShadowPass {
     pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
-        let nearest_sampler = device.create_sampler(
-            &vk::SamplerCreateInfo::default()
-                .mag_filter(vk::Filter::NEAREST)
-                .min_filter(vk::Filter::NEAREST)
-                .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-                .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-            None,
-        )?;
+        let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
 
         let depth_bindings = [vk::DescriptorSetLayoutBinding::default()
             .binding(0)
@@ -861,7 +844,7 @@ impl ShadowPass {
         let (Some(map), Some(apply)) = (&self.map, &self.apply) else {
             return;
         };
-        let Some(inv_proj) = crate::ao::invert_mat4(proj_col_major) else {
+        let Some(inv_proj) = invert_mat4(proj_col_major) else {
             return;
         };
         let barriers = [

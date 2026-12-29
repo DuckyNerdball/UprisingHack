@@ -236,7 +236,8 @@ layout(location = 7) in vec3 v_reflection;
 layout(location = 8) in vec3 v_projected;
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec4 out_normal;
-layout(location = 2) out uint out_samples; // becomes the sample mask
+layout(location = 2) out vec4 out_material;
+layout(location = 3) out uint out_samples; // becomes the sample mask
 
 vec2 pick_uv(uint channel) {
     if (channel == 1u) return v_uv1;
@@ -552,15 +553,21 @@ void main() {
         result.rgb = mix(m.fog_color.rgb, result.rgb, share);
         result = whole_bytes(result);
     }
-    if (m.fog_color.w >= 0.0) {
-        result.a = m.fog_color.w;
-    }
     out_color = result;
     // Store the interpolated, skinned view normal. Zero alpha marks missing
     // normals and uncovered samples, without changing the material alpha.
     out_normal = vec4(0.0);
     if (dot(v_normal, v_normal) > 1e-8) {
         out_normal = vec4(normalize(v_normal) * 0.5 + 0.5, 1.0);
+    }
+    // Dedicated material G-buffer (discarded automatically when the render pass
+    // has only 2 color attachments): R=reflectivity, G=is_skinned, B=kind, A=valid.
+    out_material = vec4(0.0);
+    if ((m.fog.w & 4u) != 0u) {
+        float refl = clamp(m.fog_color.w, 0.0, 1.0);
+        float skinned = ((m.fog.w & 1u) != 0u) ? 1.0 : 0.0;
+        float floor_kind = ((m.fog.w & 2u) != 0u) ? 0.5 : 0.0;
+        out_material = vec4(refl, skinned, floor_kind, 1.0);
     }
 }
 "#
@@ -938,8 +945,8 @@ pub struct DrawContext<'a> {
     pub distance_tables: [u32; MOST_SOURCES],
     /// the same for the fog's
     pub fog_table: u32,
-    /// when `Some(r)`, packs per-surface RT reflectivity (0..1) into `out_color.a`
-    pub rt_reflectivity: Option<f32>,
+    /// per-draw surface classification written to the dedicated material G-buffer
+    pub surface: Option<crate::material_surface::SurfaceClassification>,
 }
 
 /// The matrix that undoes a view, which only turns and moves.
@@ -976,7 +983,10 @@ pub fn pack_gpu_material_le(
         for i in 0..4 {
             write_f32(&mut out, i * 4, 1.0);
         }
-        write_f32(&mut out, 924, draw.rt_reflectivity.unwrap_or(-1.0));
+        if let Some(surface) = draw.surface {
+            write_u32(&mut out, 908, surface.pack_flags());
+            write_f32(&mut out, 924, surface.clamped_reflectivity());
+        }
         write_u32(&mut out, 132, 8); // alpha_test disabled
         return out;
     };
@@ -1183,7 +1193,10 @@ pub fn pack_gpu_material_le(
     }
     let cube = m.texture_units[0].is_some_and(|binding| binding.cube);
     write_u32(&mut out, 508, u32::from(cube));
-    write_f32(&mut out, 924, draw.rt_reflectivity.unwrap_or(-1.0));
+    if let Some(surface) = draw.surface {
+        write_u32(&mut out, 908, surface.pack_flags());
+        write_f32(&mut out, 924, surface.clamped_reflectivity());
+    }
 
     out
 }

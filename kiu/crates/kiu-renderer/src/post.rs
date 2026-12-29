@@ -7,16 +7,11 @@
 
 use ash::vk;
 
+use crate::pass_util::{
+    create_clamp_sampler, create_depth_only_view, image_barrier, set_fullscreen_viewport_scissor,
+    COLOR_RANGE, DEPTH_STENCIL_RANGE, FULLSCREEN_VERT_GLSL,
+};
 use crate::{create_image_and_view, shader, RenderError, COLOR_FORMAT};
-
-const FULLSCREEN_VERT_GLSL: &str = r#"#version 450
-layout(location = 0) out vec2 v_uv;
-void main() {
-    vec2 pos = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
-    v_uv = pos * 0.5 + 0.5;
-    gl_Position = vec4(pos, 0.0, 1.0);
-}
-"#;
 
 const POST_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_color;
@@ -160,26 +155,13 @@ impl PostTargets {
             vk::ImageAspectFlags::COLOR,
         )?;
 
-        let depth_only_view = match device.create_image_view(
-            &vk::ImageViewCreateInfo::default()
-                .image(depth_image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(depth_format)
-                .subresource_range(vk::ImageSubresourceRange {
-                    aspect_mask: vk::ImageAspectFlags::DEPTH,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                }),
-            None,
-        ) {
+        let depth_only_view = match create_depth_only_view(device, depth_image, depth_format) {
             Ok(v) => v,
             Err(err) => {
                 device.destroy_image_view(src_view, None);
                 device.destroy_image(src_image, None);
                 device.free_memory(src_memory, None);
-                return Err(RenderError::Vulkan(err));
+                return Err(err);
             }
         };
 
@@ -238,20 +220,8 @@ pub(crate) struct PostPass {
 
 impl PostPass {
     pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
-        let make_sampler = |filter: vk::Filter| -> Result<vk::Sampler, RenderError> {
-            Ok(device.create_sampler(
-                &vk::SamplerCreateInfo::default()
-                    .mag_filter(filter)
-                    .min_filter(filter)
-                    .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-                    .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                    .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                    .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-                None,
-            )?)
-        };
-        let linear_sampler = make_sampler(vk::Filter::LINEAR)?;
-        let nearest_sampler = make_sampler(vk::Filter::NEAREST)?;
+        let linear_sampler = create_clamp_sampler(device, vk::Filter::LINEAR)?;
+        let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
 
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
@@ -531,19 +501,14 @@ impl PostPass {
         let [w, h] = targets.size;
 
         // 1. Prepare src_image for copy destination, and ensure depth is readable.
-        let src_to_dst = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::UNDEFINED)
-            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-            .src_access_mask(vk::AccessFlags::empty())
-            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-            .image(targets.src_image)
-            .subresource_range(vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            });
+        let src_to_dst = image_barrier(
+            targets.src_image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::AccessFlags::empty(),
+            vk::AccessFlags::TRANSFER_WRITE,
+            COLOR_RANGE,
+        );
         if depth_already_read_only {
             device.cmd_pipeline_barrier(
                 cmd,
@@ -556,19 +521,14 @@ impl PostPass {
                 &[src_to_dst],
             );
         } else {
-            let depth_barrier = vk::ImageMemoryBarrier::default()
-                .old_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-                .new_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
-                .src_access_mask(vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE)
-                .dst_access_mask(vk::AccessFlags::SHADER_READ)
-                .image(depth_image)
-                .subresource_range(vk::ImageSubresourceRange {
-                    aspect_mask: vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                });
+            let depth_barrier = image_barrier(
+                depth_image,
+                vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                vk::AccessFlags::SHADER_READ,
+                DEPTH_STENCIL_RANGE,
+            );
             device.cmd_pipeline_barrier(
                 cmd,
                 vk::PipelineStageFlags::LATE_FRAGMENT_TESTS
@@ -611,32 +571,22 @@ impl PostPass {
         );
 
         // 3. Transition src_image -> SHADER_READ_ONLY_OPTIMAL, color_image -> COLOR_ATTACHMENT_OPTIMAL.
-        let src_to_read = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ)
-            .image(targets.src_image)
-            .subresource_range(vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            });
-        let color_to_att = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .src_access_mask(vk::AccessFlags::TRANSFER_READ)
-            .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .image(color_image)
-            .subresource_range(vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            });
+        let src_to_read = image_barrier(
+            targets.src_image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::AccessFlags::TRANSFER_WRITE,
+            vk::AccessFlags::SHADER_READ,
+            COLOR_RANGE,
+        );
+        let color_to_att = image_barrier(
+            color_image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            vk::AccessFlags::TRANSFER_READ,
+            vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            COLOR_RANGE,
+        );
         device.cmd_pipeline_barrier(
             cmd,
             vk::PipelineStageFlags::TRANSFER,
@@ -660,29 +610,7 @@ impl PostPass {
                 },
             });
         device.cmd_begin_render_pass(cmd, &rp_begin, vk::SubpassContents::INLINE);
-        device.cmd_set_viewport(
-            cmd,
-            0,
-            &[vk::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: w as f32,
-                height: h as f32,
-                min_depth: 0.0,
-                max_depth: 1.0,
-            }],
-        );
-        device.cmd_set_scissor(
-            cmd,
-            0,
-            &[vk::Rect2D {
-                offset: vk::Offset2D { x: 0, y: 0 },
-                extent: vk::Extent2D {
-                    width: w,
-                    height: h,
-                },
-            }],
-        );
+        set_fullscreen_viewport_scissor(device, cmd, [w, h]);
         device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
         device.cmd_bind_descriptor_sets(
             cmd,
