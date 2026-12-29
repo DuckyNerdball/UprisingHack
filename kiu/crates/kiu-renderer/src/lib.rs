@@ -9,6 +9,7 @@
 //! PICA-pivoted or standard Vulkan projections.
 
 mod ao;
+mod compiled;
 mod filter;
 pub mod gpu_timer;
 pub mod material_surface;
@@ -5233,10 +5234,10 @@ impl UnlitRenderer {
         if let Some(&module) = self.vert_modules.get(&variant) {
             return Ok(module);
         }
-        let spv = shader::compile_vertex_variant(variant).map_err(RenderError::ShaderCompile)?;
+        let spv = compiled::vertex(variant).map_err(RenderError::ShaderCompile)?;
         let module = unsafe {
             self.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None)?
+                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spv), None)?
         };
         self.vert_modules.insert(variant, module);
         Ok(module)
@@ -5249,10 +5250,10 @@ impl UnlitRenderer {
         if let Some(&module) = self.frag_modules.get(&variant) {
             return Ok(module);
         }
-        let spv = shader::compile_fragment_variant(variant).map_err(RenderError::ShaderCompile)?;
+        let spv = compiled::fragment(variant).map_err(RenderError::ShaderCompile)?;
         let module = unsafe {
             self.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None)?
+                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spv), None)?
         };
         self.frag_modules.insert(variant, module);
         Ok(module)
@@ -5714,6 +5715,7 @@ impl UnlitRenderer {
             &[white],
         )?;
 
+        compiled::start();
         let vert_modules = BTreeMap::new();
         let frag_modules = BTreeMap::new();
 
