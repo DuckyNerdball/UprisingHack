@@ -81,189 +81,221 @@ struct GpuMaterial {
     };
 }
 
-/// Skinned vertex shader reading per-draw bone matrices from `set 0, binding 0`.
-/// It makes the color and reflection coordinates as the game's own vertex shader does.
-pub const SCENE_VERTEX_GLSL: &str = concat!(
-    "#version 450\n",
-    gpu_material!(),
-    r#"
-layout(location = 0) in vec3 in_pos;
-layout(location = 1) in vec2 in_uv0;
-layout(location = 2) in vec2 in_uv1;
-layout(location = 3) in vec2 in_uv2;
-layout(location = 4) in vec4 in_color;
-layout(location = 5) in uvec4 in_joints;
-layout(location = 6) in vec4 in_weights;
-layout(location = 7) in vec3 in_normal;
-layout(location = 8) in vec3 in_tangent;
-
-layout(set = 0, binding = 0) readonly buffer Bones {
-    mat4 mats[];
-} bones;
-
-layout(set = 0, binding = 1) readonly buffer Materials {
-    GpuMaterial mats[];
-} materials;
-
-layout(push_constant) uniform Push {
-    mat4 proj;
-    uvec4 meta; // x = bone_offset, y = material_index
-} pc;
-
-layout(location = 0) out vec2 v_uv0;
-layout(location = 1) out vec2 v_uv1;
-layout(location = 2) out vec2 v_uv2;
-layout(location = 3) out vec4 v_color;
-layout(location = 4) out vec3 v_normal;
-layout(location = 5) out vec4 v_frame;
-layout(location = 6) out vec3 v_view;
-layout(location = 7) out vec3 v_reflection;
-layout(location = 8) out vec3 v_projected;
-
-vec3 unit_or_zero(vec3 v) {
-    float size = dot(v, v);
-    return size > 0.0 ? v / sqrt(size) : vec3(0.0);
+/// Which color/G-buffer attachments a fragment shader writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OutputMask {
+    /// Only `out_color` (`location = 0`). Used for baseline/MSAA, translucent, and filter/overlay passes.
+    ColorOnly,
+    /// `out_color` + `out_normal` (`location = 0, 1`). Used when SSAO or shadow maps are active.
+    ColorNormal,
+    /// `out_color` + `out_normal` + `out_material` (`location = 0, 1, 2`). Used when RT is active.
+    ColorNormalMaterial,
 }
 
-/// The turn from the view's axes to the surface's, as the game's shader has it. The console blends
-/// these between the corners and not the normals, which differs much where a surface faces away.
-vec4 surface_frame(vec3 normal, vec3 tangent) {
-    vec3 b = unit_or_zero(cross(normal, tangent));
-    if (dot(b, b) < 1e-12) {
-        // Without tangents, half a turn around the middle of the view's axis and the normal.
-        // Some meshes have normals of zero, which makes it the axis itself.
-        float s = sqrt(max(0.5 + 0.5 * normal.z, 0.0));
-        return s > 0.0 ? vec4(0.5 * normal.xy / s, s, 0.0) : vec4(1.0, 0.0, 0.0, 0.0);
-    }
-    vec3 t = cross(b, normal);
-    vec4 turn;
-    if (1.0 + t.x + b.y + normal.z > 1.0 / 256.0) {
-        turn = vec4(b.z - normal.y, normal.x - t.z, t.y - b.x, 1.0 + t.x + b.y + normal.z);
-    } else if (t.x > b.y && t.x > normal.z) {
-        turn = vec4(1.0 + t.x - b.y - normal.z, t.y + b.x, t.z + normal.x, b.z - normal.y);
-    } else if (b.y > normal.z) {
-        turn = vec4(t.y + b.x, 1.0 - t.x + b.y - normal.z, b.z + normal.y, normal.x - t.z);
-    } else {
-        turn = vec4(t.z + normal.x, b.z + normal.y, 1.0 - t.x - b.y + normal.z, t.y - b.x);
-    }
-    return normalize(turn);
+/// Alpha test / coverage behavior for a fragment shader.
+/// Keeping `Opaque` free of `discard` and `gl_SampleMask` enables hardware Early-Z / Hi-Z.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AlphaTestMode {
+    /// No alpha test (or always-pass): Early-Z enabled, no `discard`, no `SampleMask`.
+    Opaque,
+    /// Alpha test via `discard`; no `SampleMask` or alpha derivatives.
+    Discard,
+    /// MSAA alpha-to-coverage via `BuiltIn::SampleMask` + `dFdx/dFdy` + `discard`.
+    AlphaToCoverage,
 }
 
-void main() {
-    GpuMaterial m = materials.mats[pc.meta.y];
-    vec4 local = vec4(in_pos, 1.0);
-    vec3 view_pos = vec3(0.0);
-    vec3 normal = vec3(0.0);
-    vec3 tangent = vec3(0.0);
-    for (int i = 0; i < 4; ++i) {
-        float w = in_weights[i];
-        if (w != 0.0) {
-            mat4 bone = bones.mats[pc.meta.x + in_joints[i]];
-            view_pos += w * (bone * local).xyz;
-            normal += w * (bone * vec4(in_normal, 0.0)).xyz;
-            tangent += w * (bone * vec4(in_tangent, 0.0)).xyz;
+/// Bounded specialization path for scene, filter, and overlay shaders.
+/// [`ShaderPath::Full`] preserves the complete generic uber-shader as a correctness fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ShaderPath {
+    /// Flat 2D quad (FilterImages, Flare, Overlays, Composed text): no skinning, lighting, fog, or normals.
+    Flat2D,
+    /// Flat 2D quad with Catmull-Rom / outline smoothing for UI art & text.
+    Flat2DSmooth,
+    /// 3D unlit draw with at most 1 UV-mapped 2D texture: trimmed varyings, no lighting/cube/multi-tex.
+    SceneUnlit,
+    /// Full generic 3D shader (lighting, normal maps, cube/sphere/projected UVs, 3 textures, fog).
+    Full,
+    /// Full generic 3D shader with Catmull-Rom / outline smoothing (menu pages).
+    FullSmooth,
+}
+
+/// Cache key for a compiled specialized fragment shader module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FragVariant {
+    pub path: ShaderPath,
+    pub alpha: AlphaTestMode,
+    pub outputs: OutputMask,
+}
+
+/// Cache key for a compiled specialized vertex shader module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum VertVariant {
+    Flat2D,
+    SceneUnlitColorOnly,
+    SceneUnlitWithNormal,
+    Full,
+}
+
+impl FragVariant {
+    /// The vertex shader variant whose output interface matches this fragment shader.
+    pub fn vertex_variant(self) -> VertVariant {
+        match self.path {
+            ShaderPath::Flat2D | ShaderPath::Flat2DSmooth => VertVariant::Flat2D,
+            ShaderPath::SceneUnlit => match self.outputs {
+                OutputMask::ColorOnly => VertVariant::SceneUnlitColorOnly,
+                OutputMask::ColorNormal | OutputMask::ColorNormalMaterial => {
+                    VertVariant::SceneUnlitWithNormal
+                }
+            },
+            ShaderPath::Full | ShaderPath::FullSmooth => VertVariant::Full,
         }
     }
-    normal = unit_or_zero(normal);
-    tangent = unit_or_zero(tangent);
-    gl_Position = pc.proj * vec4(view_pos, 1.0);
-    v_uv0 = in_uv0;
-    v_uv1 = in_uv1;
-    v_uv2 = in_uv2;
-    v_normal = normal;
-    v_frame = surface_frame(normal, tangent);
-    v_view = -view_pos;
+}
 
-    vec4 color = m.base_color;
-    if (m.vertex.x == 0u) {
-        color *= in_color;
-    } else if (m.vertex.y != 0u || m.vertex.z != 0u) {
-        color.rgb = vec3(0.0);
-        if (m.vertex.y != 0u) {
-            color.a *= in_color.a;
-            color.rgb = m.ground.w * in_color.rgb;
-        }
-        if (m.vertex.z != 0u) {
-            float share = dot(m.up.xyz, normal) * m.up.w + m.up.w;
-            vec3 light = m.ground.rgb + (m.sky.rgb - m.ground.rgb) * share;
-            if (m.vertex.w != 0u) light *= color.a;
-            color.rgb += light * m.base_color.rgb;
-        }
-        color = max(color, vec4(0.0));
+/// Returns the bounded alpha-test shader mode for `mat` under `samples` MSAA.
+pub fn alpha_test_mode(mat: Option<&MaterialResource>, samples: u32) -> AlphaTestMode {
+    let Some(m) = mat else {
+        return AlphaTestMode::Opaque;
+    };
+    match m.alpha_test {
+        None | Some((CompareOp::Always, _)) => AlphaTestMode::Opaque,
+        Some((CompareOp::GreaterEqual, cut)) if cut <= 0.0 => AlphaTestMode::Opaque,
+        Some(_) if samples > 1 && has_visible_cut(m) => AlphaTestMode::AlphaToCoverage,
+        Some(_) => AlphaTestMode::Discard,
     }
-    v_color = color;
+}
 
-    vec3 viewer = unit_or_zero(-view_pos);
-    vec3 mirrored = 2.0 * dot(viewer, normal) * normal - viewer;
-    v_reflection = vec3(dot(m.to_world[0].xyz, mirrored), dot(m.to_world[1].xyz, mirrored), dot(m.to_world[2].xyz, mirrored));
-    vec4 place = vec4(view_pos, 1.0);
-    v_projected = vec3(dot(m.projector[0], place), dot(m.projector[1], place), dot(m.projector[2], place));
+/// Returns the number of active leading TEV stages (`0..=6`) before all remaining stages
+/// become pure `Replace(Previous, op=0, scale=1, to_buffer=false)` no-ops.
+pub fn active_tev_stages(m: &MaterialResource) -> u32 {
+    let Some(tev) = &m.tev else {
+        return 0;
+    };
+    let mut end = 0u32;
+    for (i, st) in tev.stages.iter().enumerate() {
+        let noop_c = st.color.operation == Operation::Replace
+            && st.color.sources[0] == Source::Previous
+            && st.color.operands[0] == 0
+            && st.color.scale == 1
+            && !st.to_buffer[0];
+        let noop_a = st.alpha.operation == Operation::Replace
+            && st.alpha.sources[0] == Source::Previous
+            && st.alpha.operands[0] == 0
+            && st.alpha.scale == 1
+            && !st.to_buffer[1];
+        if !(noop_c && noop_a) {
+            end = (i + 1) as u32;
+        }
+    }
+    end
+}
+
+/// Shared TEV / alpha-test / 8-bit truncation helpers used across specialized fragment shaders.
+macro_rules! tev_helpers {
+    () => {
+        r#"
+/// Cuts a color down to what 8 bits hold, as the emulator does, where Vulkan would take the nearest.
+/// The game's bloom goes through several pictures, and with rounding each would add to it.
+vec4 whole_bytes(vec4 color) {
+    // a hair more, for bytes that came out just short of themselves
+    return floor(clamp(color, vec4(0.0), vec4(1.0)) * 255.0 + vec4(1.0 / 256.0)) / 255.0;
+}
+
+vec4 tev_source(
+    uint code,
+    vec4 primary,
+    vec4 light_primary,
+    vec4 light_secondary,
+    vec4 t0,
+    vec4 t1,
+    vec4 t2,
+    vec4 buf,
+    vec4 constant,
+    vec4 prev
+) {
+    if (code == 0u) return primary;
+    if (code == 1u) return light_primary;
+    if (code == 2u) return light_secondary;
+    if (code == 3u) return t0;
+    if (code == 4u) return t1;
+    if (code == 5u) return t2;
+    if (code == 6u) return vec4(1.0);
+    if (code == 7u) return buf;
+    if (code == 8u) return constant;
+    return prev;
+}
+
+vec3 rgb_operand(vec4 src, uint op) {
+    if (op == 0u) return src.rgb;
+    if (op == 1u) return vec3(1.0) - src.rgb;
+    if (op == 2u) return vec3(src.a);
+    if (op == 3u) return vec3(1.0 - src.a);
+    if (op == 4u) return vec3(src.r);
+    if (op == 5u) return vec3(1.0 - src.r);
+    if (op == 8u) return vec3(src.g);
+    if (op == 9u) return vec3(1.0 - src.g);
+    if (op == 12u) return vec3(src.b);
+    if (op == 13u) return vec3(1.0 - src.b);
+    return src.rgb;
+}
+
+float alpha_operand(vec4 src, uint op) {
+    if (op == 0u) return src.a;
+    if (op == 1u) return 1.0 - src.a;
+    if (op == 2u) return src.r;
+    if (op == 3u) return 1.0 - src.r;
+    if (op == 4u) return src.g;
+    if (op == 5u) return 1.0 - src.g;
+    if (op == 6u) return src.b;
+    if (op == 7u) return 1.0 - src.b;
+    return src.a;
+}
+
+vec3 combine_rgb(uint op, vec3 a, vec3 b, vec3 c) {
+    if (op == 0u) return a;
+    if (op == 1u) return a * b;
+    if (op == 2u) return a + b;
+    if (op == 3u) return a + b - vec3(0.5);
+    if (op == 4u) return a * c + b * (vec3(1.0) - c);
+    if (op == 5u) return a - b;
+    if (op == 6u) return vec3(4.0 * dot(a - vec3(0.5), b - vec3(0.5)));
+    if (op == 8u) return a * b + c;
+    // the sum is clamped before it is multiplied
+    if (op == 9u) return min(a + b, vec3(1.0)) * c;
+    return a;
+}
+
+float combine_alpha(uint op, float a, float b, float c) {
+    if (op == 0u) return a;
+    if (op == 1u) return a * b;
+    if (op == 2u) return a + b;
+    if (op == 3u) return a + b - 0.5;
+    if (op == 4u) return a * c + b * (1.0 - c);
+    if (op == 5u) return a - b;
+    if (op == 8u) return a * b + c;
+    if (op == 9u) return min(a + b, 1.0) * c;
+    return a;
+}
+
+bool alpha_passes(uint op, float a, float ref_val) {
+    if (op == 0u) return false;
+    if (op == 1u || op >= 8u) return true;
+    if (op == 2u) return abs(a - ref_val) < (0.5 / 255.0);
+    if (op == 3u) return abs(a - ref_val) >= (0.5 / 255.0);
+    if (op == 4u) return a < ref_val;
+    if (op == 5u) return a <= ref_val;
+    if (op == 6u) return a > ref_val;
+    return a >= ref_val;
 }
 "#
-);
-
-/// Fragment shader evaluating the PICA200's lighting and six combiner stages, or simple unlit albedo.
-pub const SCENE_FRAGMENT_GLSL: &str = concat!(
-    "#version 450\n",
-    gpu_material!(),
-    r#"
-layout(set = 0, binding = 1) readonly buffer Materials {
-    GpuMaterial mats[];
-} materials;
-
-layout(set = 0, binding = 2) uniform texture2D tex0;
-layout(set = 0, binding = 3) uniform texture2D tex1;
-layout(set = 0, binding = 4) uniform texture2D tex2;
-layout(set = 0, binding = 5) uniform sampler samp0;
-layout(set = 0, binding = 6) uniform sampler samp1;
-layout(set = 0, binding = 7) uniform sampler samp2;
-layout(set = 0, binding = 8) uniform textureCube cube0;
-layout(set = 0, binding = 9) readonly buffer Tables {
-    vec2 entries[];
-} tables;
-
-layout(push_constant) uniform Push {
-    mat4 proj;
-    uvec4 meta;
-} pc;
-
-layout(location = 0) in vec2 v_uv0;
-layout(location = 1) in vec2 v_uv1;
-layout(location = 2) in vec2 v_uv2;
-layout(location = 3) in vec4 v_color;
-layout(location = 4) in vec3 v_normal;
-layout(location = 5) in vec4 v_frame;
-layout(location = 6) in vec3 v_view;
-layout(location = 7) in vec3 v_reflection;
-layout(location = 8) in vec3 v_projected;
-layout(location = 0) out vec4 out_color;
-layout(location = 1) out vec4 out_normal;
-layout(location = 2) out vec4 out_material;
-layout(location = 3) out uint out_samples; // becomes the sample mask
-
-vec2 pick_uv(uint channel) {
-    if (channel == 1u) return v_uv1;
-    if (channel == 2u) return v_uv2;
-    return v_uv0;
+    };
 }
 
-vec2 apply_uv(uint mapping, vec4 row0, vec4 row1) {
-    if (mapping == 1u) return v_reflection.xy;
-    if (mapping == 3u) return v_projected.xy / v_projected.z;
-    vec2 uv = pick_uv(uint(row1.w + 0.5));
-    if (mapping == 2u) uv = v_normal.xy * 0.5 + vec2(0.5);
-    vec3 uv_h = vec3(uv, 1.0);
-    return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
-}
-
-/// The second unit's coordinates, which the third may share.
-vec2 second_uv(GpuMaterial m, uint mapping, vec4 row0, vec4 row1) {
-    if (mapping != 3u) return apply_uv(mapping, row0, row1);
-    vec4 place = vec4(-v_view, 1.0);
-    vec2 uv = vec2(dot(m.second_projector[0], place), dot(m.second_projector[1], place));
-    return uv / dot(m.second_projector[2], place);
-}
-
+/// Shared Catmull-Rom and outline-extraction helpers for UI/menu smoothing variants.
+macro_rules! smooth_helpers {
+    () => {
+        r#"
 #ifdef SMOOTHS
 /// How much each of four texels in a row counts, `f` of the way from the second to the third.
 vec4 shares(float f) {
@@ -361,7 +393,659 @@ vec4 outlined_texel(vec2 uv) {
     return mix(clamp(sum, least, most), mix(least, most, inside), is_edge);
 }
 #endif
+"#
+    };
+}
 
+/// Shared TEV loop body (expects `tev_flags`, `primary`, `light_primary`, `light_secondary`,
+/// `t0`, `t1`, `t2`, `result`, and `materials.mats[pc.meta.y]` in scope).
+macro_rules! eval_tev_stages {
+    () => {
+        r#"
+    if ((tev_flags & 3u) != 0u) {
+        vec4 prev = primary;
+        vec4 buf = vec4(0.0);
+        vec4 next_buf = materials.mats[pc.meta.y].buffer_color;
+        int stage_count = int((tev_flags >> 8) & 0xFu);
+        for (int i = 0; i < stage_count; ++i) {
+            uvec4 cfg = materials.mats[pc.meta.y].stages[i].cfg;
+            vec4 kcol = materials.mats[pc.meta.y].stages[i].constant_color;
+            uint cp = cfg.x;
+            uint csb = cfg.y;
+            uint ap = cfg.z;
+            uint asb = cfg.w;
+
+            uint cop = cp & 0xFu;
+            vec3 ca = rgb_operand(
+                tev_source((cp >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                (cp >> 16) & 0xFu
+            );
+            vec3 cb = vec3(0.0);
+            if (cop != 0u) {
+                cb = rgb_operand(
+                    tev_source((cp >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                    (cp >> 20) & 0xFu
+                );
+            }
+            vec3 cc = vec3(0.0);
+            if (cop == 4u || cop >= 8u) {
+                cc = rgb_operand(
+                    tev_source((cp >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                    (cp >> 24) & 0xFu
+                );
+            }
+
+            float cscale = float(csb & 0xFu);
+            float ascale = float(asb & 0xFu);
+            vec3 out_rgb;
+            float out_a;
+            if (cop == 7u) {
+                float d = 4.0 * dot(ca - vec3(0.5), cb - vec3(0.5));
+                out_rgb = vec3(d);
+                out_a = d;
+            } else {
+                uint aop = ap & 0xFu;
+                float aa = alpha_operand(
+                    tev_source((ap >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                    (ap >> 16) & 0xFu
+                );
+                float ab = 0.0;
+                if (aop != 0u) {
+                    ab = alpha_operand(
+                        tev_source((ap >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                        (ap >> 20) & 0xFu
+                    );
+                }
+                float ac = 0.0;
+                if (aop == 4u || aop >= 8u) {
+                    ac = alpha_operand(
+                        tev_source((ap >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, kcol, prev),
+                        (ap >> 24) & 0xFu
+                    );
+                }
+                out_rgb = combine_rgb(cop, ca, cb, cc);
+                out_a = combine_alpha(aop, aa, ab, ac);
+            }
+            prev = vec4(clamp(out_rgb * cscale, 0.0, 1.0), clamp(out_a * ascale, 0.0, 1.0));
+            buf = next_buf;
+            if (i < 4) {
+                if ((csb & 0x100u) != 0u) next_buf.rgb = prev.rgb;
+                if ((asb & 0x100u) != 0u) next_buf.a = prev.a;
+            }
+        }
+        if ((tev_flags & 1u) != 0u) result.rgb = prev.rgb;
+        if ((tev_flags & 2u) != 0u) result.a = prev.a;
+    }
+"#
+    };
+}
+
+/// Shared alpha-test / sample-mask tail controlled by `ALPHA_TO_COVERAGE` and `ALPHA_DISCARD`.
+/// When neither is defined, emits zero `discard`, zero `out_samples`, and zero derivatives
+/// so hardware Early-Z / Hi-Z stays active.
+macro_rules! eval_alpha_test {
+    () => {
+        r#"
+#ifdef ALPHA_TO_COVERAGE
+    {
+        // how fast the alpha changes from this pixel to the next
+        float slope = length(vec2(dFdx(result.a), dFdy(result.a)));
+        uvec4 fl = materials.mats[pc.meta.y].flags;
+        float cut = uintBitsToFloat(fl.z);
+        uint samples = fl.y >> 8;
+        out_samples = 0xFFFFFFFFu;
+        if (samples > 1u && slope > 0.0) {
+            // The cut goes through the pixel, and the share inside of it is drawn. Next to alphas of
+            // 0 and 1 it moves, so that they stay all out and all in.
+            slope = min(slope, 1.0);
+            float place = clamp(cut, 0.5 * slope, 1.0 - 0.5 * slope);
+            float inside = clamp((result.a - place) / slope + 0.5, 0.0, 1.0);
+            uint covered = uint(floor(inside * float(samples) + 0.5));
+            if (covered == 0u) {
+                discard;
+            }
+            out_samples = (1u << covered) - 1u;
+        } else if (!alpha_passes(fl.y & 0xFu, result.a, cut)) {
+            discard;
+        }
+    }
+#endif
+#ifdef ALPHA_DISCARD
+    {
+        uvec4 fl = materials.mats[pc.meta.y].flags;
+        if (!alpha_passes(fl.y & 0xFu, result.a, uintBitsToFloat(fl.z))) {
+            discard;
+        }
+    }
+#endif
+"#
+    };
+}
+
+/// Lightweight vertex shader for 2D flat quads (FilterImages, Flare, Overlays, Composed text).
+/// Skips bone skinning, material SSBO reads, tangents, frames, reflections, and projections.
+pub const FLAT_VERTEX_GLSL: &str = r#"#version 450
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec2 in_uv0;
+layout(location = 2) in vec2 in_uv1;
+layout(location = 3) in vec2 in_uv2;
+layout(location = 4) in vec4 in_color;
+
+layout(location = 0) out vec2 v_uv0;
+layout(location = 1) out vec2 v_uv1;
+layout(location = 2) out vec2 v_uv2;
+layout(location = 3) out vec4 v_color;
+
+void main() {
+    gl_Position = vec4(in_pos.xy, 0.0, 1.0);
+    v_uv0 = in_uv0;
+    v_uv1 = in_uv1;
+    v_uv2 = in_uv2;
+    v_color = in_color;
+}
+"#;
+
+/// Lightweight fragment shader for 2D flat quads (FilterImages, Flare, Overlays, Composed text).
+/// No lighting, no fog, no cube/sphere/projected UV mapping, no normal/material G-buffer writes.
+pub const FLAT_FRAGMENT_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(set = 0, binding = 2) uniform texture2D tex0;
+layout(set = 0, binding = 3) uniform texture2D tex1;
+layout(set = 0, binding = 4) uniform texture2D tex2;
+layout(set = 0, binding = 5) uniform sampler samp0;
+layout(set = 0, binding = 6) uniform sampler samp1;
+layout(set = 0, binding = 7) uniform sampler samp2;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta;
+} pc;
+
+layout(location = 0) in vec2 v_uv0;
+layout(location = 1) in vec2 v_uv1;
+layout(location = 2) in vec2 v_uv2;
+layout(location = 3) in vec4 v_color;
+layout(location = 0) out vec4 out_color;
+#ifdef ALPHA_TO_COVERAGE
+layout(location = 3) out uint out_samples;
+#endif
+
+vec2 pick_uv(uint channel) {
+    if (channel == 1u) return v_uv1;
+    if (channel == 2u) return v_uv2;
+    return v_uv0;
+}
+
+vec2 apply_flat_uv(vec4 row0, vec4 row1) {
+    vec2 uv = pick_uv(uint(row1.w + 0.5));
+    vec3 uv_h = vec3(uv, 1.0);
+    return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
+}
+"#,
+    smooth_helpers!(),
+    tev_helpers!(),
+    r#"
+void main() {
+    vec4 t0 = vec4(1.0);
+    vec4 t1 = vec4(1.0);
+    vec4 t2 = vec4(1.0);
+    vec4 tm0 = materials.mats[pc.meta.y].tex_matrices[0];
+    if (tm0.w > 0.5) {
+        vec2 uv = apply_flat_uv(tm0, materials.mats[pc.meta.y].tex_matrices[1]);
+        uint way = uint(tm0.w + 0.5);
+        if (way == 1u) t0 = texture(sampler2D(tex0, samp0), uv);
+#ifdef SMOOTHS
+        else if (way == 4u) t0 = outlined_texel(uv);
+        else t0 = smooth_texel(uv, way == 3u);
+#endif
+    }
+    vec4 tm2 = materials.mats[pc.meta.y].tex_matrices[2];
+    if (tm2.w > 0.5) {
+        t1 = texture(sampler2D(tex1, samp1), apply_flat_uv(tm2, materials.mats[pc.meta.y].tex_matrices[3]));
+    }
+    vec4 tm4 = materials.mats[pc.meta.y].tex_matrices[4];
+    if (tm4.w > 0.5) {
+        t2 = texture(sampler2D(tex2, samp2), apply_flat_uv(tm4, materials.mats[pc.meta.y].tex_matrices[5]));
+    }
+
+    vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
+    vec4 result = primary;
+    uint fb = materials.mats[pc.meta.y].flags.w;
+    if (fb == 1u) result *= t0;
+    else if (fb == 2u) result *= t1;
+    else if (fb == 3u) result *= t2;
+
+    uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    vec4 light_primary = vec4(0.0);
+    vec4 light_secondary = vec4(0.0);
+"#,
+    eval_tev_stages!(),
+    r#"
+    result = whole_bytes(result);
+"#,
+    eval_alpha_test!(),
+    r#"
+    out_color = result;
+}
+"#
+);
+
+/// Trimmed vertex shader for 3D unlit draws with at most one UV-mapped 2D texture.
+/// Skips tangent skinning, quaternion frame construction, reflection vectors, and projectors.
+pub const SCENE_UNLIT_VERTEX_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec2 in_uv0;
+layout(location = 4) in vec4 in_color;
+layout(location = 5) in uvec4 in_joints;
+layout(location = 6) in vec4 in_weights;
+layout(location = 7) in vec3 in_normal;
+
+layout(set = 0, binding = 0) readonly buffer Bones {
+    mat4 mats[];
+} bones;
+
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta; // x = bone_offset, y = material_index
+} pc;
+
+layout(location = 0) out vec2 v_uv0;
+layout(location = 1) out vec4 v_color;
+layout(location = 2) out float v_view_z;
+#ifdef OUTPUT_NORMAL
+layout(location = 3) out vec3 v_normal;
+#endif
+
+vec3 unit_or_zero(vec3 v) {
+    float size = dot(v, v);
+    return size > 0.0 ? v / sqrt(size) : vec3(0.0);
+}
+
+void main() {
+    uvec4 vflags = materials.mats[pc.meta.y].vertex;
+    vec4 local = vec4(in_pos, 1.0);
+    vec3 view_pos = vec3(0.0);
+    vec3 normal = vec3(0.0);
+#ifdef OUTPUT_NORMAL
+    bool need_normal = true;
+#else
+    bool need_normal = (vflags.x != 0u && vflags.z != 0u);
+#endif
+    for (int i = 0; i < 4; ++i) {
+        float w = in_weights[i];
+        if (w != 0.0) {
+            mat4 bone = bones.mats[pc.meta.x + in_joints[i]];
+            view_pos += w * (bone * local).xyz;
+            if (need_normal) {
+                normal += w * (bone * vec4(in_normal, 0.0)).xyz;
+            }
+        }
+    }
+    if (need_normal) {
+        normal = unit_or_zero(normal);
+    }
+    gl_Position = pc.proj * vec4(view_pos, 1.0);
+    v_uv0 = in_uv0;
+    v_view_z = view_pos.z;
+#ifdef OUTPUT_NORMAL
+    v_normal = normal;
+#endif
+
+    vec4 base_color = materials.mats[pc.meta.y].base_color;
+    vec4 color = base_color;
+    if (vflags.x == 0u) {
+        color *= in_color;
+    } else if (vflags.y != 0u || vflags.z != 0u) {
+        color.rgb = vec3(0.0);
+        if (vflags.y != 0u) {
+            color.a *= in_color.a;
+            color.rgb = materials.mats[pc.meta.y].ground.w * in_color.rgb;
+        }
+        if (vflags.z != 0u) {
+            vec4 up = materials.mats[pc.meta.y].up;
+            vec3 ground_rgb = materials.mats[pc.meta.y].ground.rgb;
+            vec3 sky_rgb = materials.mats[pc.meta.y].sky.rgb;
+            float share = dot(up.xyz, normal) * up.w + up.w;
+            vec3 light = ground_rgb + (sky_rgb - ground_rgb) * share;
+            if (vflags.w != 0u) light *= color.a;
+            color.rgb += light * base_color.rgb;
+        }
+        color = max(color, vec4(0.0));
+    }
+    v_color = color;
+}
+"#
+);
+
+/// Trimmed fragment shader for 3D unlit draws with at most one UV-mapped 2D texture.
+/// Skips lighting, normal maps, cube/sphere/projected UVs, tex1/tex2, and unused G-buffer writes.
+pub const SCENE_UNLIT_FRAGMENT_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(set = 0, binding = 2) uniform texture2D tex0;
+layout(set = 0, binding = 5) uniform sampler samp0;
+layout(set = 0, binding = 9) readonly buffer Tables {
+    vec2 entries[];
+} tables;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta;
+} pc;
+
+layout(location = 0) in vec2 v_uv0;
+layout(location = 1) in vec4 v_color;
+layout(location = 2) in float v_view_z;
+#ifdef OUTPUT_NORMAL
+layout(location = 3) in vec3 v_normal;
+#endif
+layout(location = 0) out vec4 out_color;
+#ifdef OUTPUT_NORMAL
+layout(location = 1) out vec4 out_normal;
+#endif
+#ifdef OUTPUT_MATERIAL
+layout(location = 2) out vec4 out_material;
+#endif
+#ifdef ALPHA_TO_COVERAGE
+layout(location = 3) out uint out_samples;
+#endif
+"#,
+    tev_helpers!(),
+    r#"
+void main() {
+    vec4 t0 = vec4(1.0);
+    vec4 t1 = vec4(1.0);
+    vec4 t2 = vec4(1.0);
+    vec4 tm0 = materials.mats[pc.meta.y].tex_matrices[0];
+    if (tm0.w > 0.5) {
+        vec4 tm1 = materials.mats[pc.meta.y].tex_matrices[1];
+        vec3 uv_h = vec3(v_uv0, 1.0);
+        vec2 uv = vec2(dot(tm0.xyz, uv_h), dot(tm1.xyz, uv_h));
+        t0 = texture(sampler2D(tex0, samp0), uv);
+    }
+
+    vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
+    vec4 result = primary;
+    uint fb = materials.mats[pc.meta.y].flags.w;
+    if (fb == 1u) result *= t0;
+
+    uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    vec4 light_primary = vec4(0.0);
+    vec4 light_secondary = vec4(0.0);
+"#,
+    eval_tev_stages!(),
+    r#"
+    result = whole_bytes(result);
+"#,
+    eval_alpha_test!(),
+    r#"
+    uvec4 fog_cfg = materials.mats[pc.meta.y].fog;
+    if (fog_cfg.x != 0u) {
+        vec4 fog_depth = materials.mats[pc.meta.y].fog_depth;
+        vec2 z = vec2(v_view_z, 1.0);
+        float depth = clamp(dot(fog_depth.xy, z) / dot(fog_depth.zw, z), 0.0, 1.0);
+        float place = (fog_cfg.z != 0u ? 1.0 - depth : depth) * 128.0;
+        float entry = min(floor(place), 127.0);
+        vec2 found = tables.entries[fog_cfg.y + uint(entry)];
+        float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
+        result.rgb = mix(materials.mats[pc.meta.y].fog_color.rgb, result.rgb, share);
+        result = whole_bytes(result);
+    }
+    out_color = result;
+#ifdef OUTPUT_NORMAL
+    out_normal = vec4(0.0);
+    if (dot(v_normal, v_normal) > 1e-8) {
+        out_normal = vec4(normalize(v_normal) * 0.5 + 0.5, 1.0);
+    }
+#endif
+#ifdef OUTPUT_MATERIAL
+    out_material = vec4(0.0);
+    if ((fog_cfg.w & 4u) != 0u) {
+        float refl = clamp(materials.mats[pc.meta.y].fog_color.w, 0.0, 1.0);
+        float skinned = ((fog_cfg.w & 1u) != 0u) ? 1.0 : 0.0;
+        float floor_kind = ((fog_cfg.w & 2u) != 0u) ? 0.5 : 0.0;
+        out_material = vec4(refl, skinned, floor_kind, 1.0);
+    }
+#endif
+}
+"#
+);
+
+/// Skinned vertex shader reading per-draw bone matrices from `set 0, binding 0`.
+/// It makes the color and reflection coordinates as the game's own vertex shader does.
+pub const SCENE_VERTEX_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec2 in_uv0;
+layout(location = 2) in vec2 in_uv1;
+layout(location = 3) in vec2 in_uv2;
+layout(location = 4) in vec4 in_color;
+layout(location = 5) in uvec4 in_joints;
+layout(location = 6) in vec4 in_weights;
+layout(location = 7) in vec3 in_normal;
+layout(location = 8) in vec3 in_tangent;
+
+layout(set = 0, binding = 0) readonly buffer Bones {
+    mat4 mats[];
+} bones;
+
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta; // x = bone_offset, y = material_index
+} pc;
+
+layout(location = 0) out vec2 v_uv0;
+layout(location = 1) out vec2 v_uv1;
+layout(location = 2) out vec2 v_uv2;
+layout(location = 3) out vec4 v_color;
+layout(location = 4) out vec3 v_normal;
+layout(location = 5) out vec4 v_frame;
+layout(location = 6) out vec3 v_view;
+layout(location = 7) out vec3 v_reflection;
+layout(location = 8) out vec3 v_projected;
+
+vec3 unit_or_zero(vec3 v) {
+    float size = dot(v, v);
+    return size > 0.0 ? v / sqrt(size) : vec3(0.0);
+}
+
+/// The turn from the view's axes to the surface's, as the game's shader has it. The console blends
+/// these between the corners and not the normals, which differs much where a surface faces away.
+vec4 surface_frame(vec3 normal, vec3 tangent) {
+    vec3 b = unit_or_zero(cross(normal, tangent));
+    if (dot(b, b) < 1e-12) {
+        // Without tangents, half a turn around the middle of the view's axis and the normal.
+        // Some meshes have normals of zero, which makes it the axis itself.
+        float s = sqrt(max(0.5 + 0.5 * normal.z, 0.0));
+        return s > 0.0 ? vec4(0.5 * normal.xy / s, s, 0.0) : vec4(1.0, 0.0, 0.0, 0.0);
+    }
+    vec3 t = cross(b, normal);
+    vec4 turn;
+    if (1.0 + t.x + b.y + normal.z > 1.0 / 256.0) {
+        turn = vec4(b.z - normal.y, normal.x - t.z, t.y - b.x, 1.0 + t.x + b.y + normal.z);
+    } else if (t.x > b.y && t.x > normal.z) {
+        turn = vec4(1.0 + t.x - b.y - normal.z, t.y + b.x, t.z + normal.x, b.z - normal.y);
+    } else if (b.y > normal.z) {
+        turn = vec4(t.y + b.x, 1.0 - t.x + b.y - normal.z, b.z + normal.y, normal.x - t.z);
+    } else {
+        turn = vec4(t.z + normal.x, b.z + normal.y, 1.0 - t.x - b.y + normal.z, t.y - b.x);
+    }
+    return normalize(turn);
+}
+
+void main() {
+    vec4 local = vec4(in_pos, 1.0);
+    vec3 view_pos = vec3(0.0);
+    vec3 normal = vec3(0.0);
+    vec3 tangent = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        float w = in_weights[i];
+        if (w != 0.0) {
+            mat4 bone = bones.mats[pc.meta.x + in_joints[i]];
+            view_pos += w * (bone * local).xyz;
+            normal += w * (bone * vec4(in_normal, 0.0)).xyz;
+            tangent += w * (bone * vec4(in_tangent, 0.0)).xyz;
+        }
+    }
+    normal = unit_or_zero(normal);
+    tangent = unit_or_zero(tangent);
+    gl_Position = pc.proj * vec4(view_pos, 1.0);
+    v_uv0 = in_uv0;
+    v_uv1 = in_uv1;
+    v_uv2 = in_uv2;
+    v_normal = normal;
+    v_frame = surface_frame(normal, tangent);
+    v_view = -view_pos;
+
+    vec4 base_color = materials.mats[pc.meta.y].base_color;
+    uvec4 vflags = materials.mats[pc.meta.y].vertex;
+    vec4 color = base_color;
+    if (vflags.x == 0u) {
+        color *= in_color;
+    } else if (vflags.y != 0u || vflags.z != 0u) {
+        color.rgb = vec3(0.0);
+        if (vflags.y != 0u) {
+            color.a *= in_color.a;
+            color.rgb = materials.mats[pc.meta.y].ground.w * in_color.rgb;
+        }
+        if (vflags.z != 0u) {
+            vec4 up = materials.mats[pc.meta.y].up;
+            vec3 ground_rgb = materials.mats[pc.meta.y].ground.rgb;
+            vec3 sky_rgb = materials.mats[pc.meta.y].sky.rgb;
+            float share = dot(up.xyz, normal) * up.w + up.w;
+            vec3 light = ground_rgb + (sky_rgb - ground_rgb) * share;
+            if (vflags.w != 0u) light *= color.a;
+            color.rgb += light * base_color.rgb;
+        }
+        color = max(color, vec4(0.0));
+    }
+    v_color = color;
+
+    uvec4 mapping = materials.mats[pc.meta.y].mapping;
+    if (mapping.w != 0u || mapping.x == 1u || mapping.y == 1u || mapping.z == 1u) {
+        vec3 viewer = unit_or_zero(-view_pos);
+        vec3 mirrored = 2.0 * dot(viewer, normal) * normal - viewer;
+        v_reflection = vec3(
+            dot(materials.mats[pc.meta.y].to_world[0].xyz, mirrored),
+            dot(materials.mats[pc.meta.y].to_world[1].xyz, mirrored),
+            dot(materials.mats[pc.meta.y].to_world[2].xyz, mirrored)
+        );
+    } else {
+        v_reflection = vec3(0.0);
+    }
+    if (mapping.x == 3u) {
+        vec4 place = vec4(view_pos, 1.0);
+        v_projected = vec3(
+            dot(materials.mats[pc.meta.y].projector[0], place),
+            dot(materials.mats[pc.meta.y].projector[1], place),
+            dot(materials.mats[pc.meta.y].projector[2], place)
+        );
+    } else {
+        v_projected = vec3(0.0, 0.0, 1.0);
+    }
+}
+"#
+);
+
+/// Full generic fragment shader evaluating PICA200 lighting, fog, and up to six TEV combiner stages.
+/// Reads fields directly from `materials.mats[pc.meta.y]` (no 1008-byte local copy) and specializes
+/// alpha testing and G-buffer output declarations via preprocessor defines.
+pub const SCENE_FRAGMENT_GLSL: &str = concat!(
+    "#version 450\n",
+    gpu_material!(),
+    r#"
+layout(set = 0, binding = 1) readonly buffer Materials {
+    GpuMaterial mats[];
+} materials;
+
+layout(set = 0, binding = 2) uniform texture2D tex0;
+layout(set = 0, binding = 3) uniform texture2D tex1;
+layout(set = 0, binding = 4) uniform texture2D tex2;
+layout(set = 0, binding = 5) uniform sampler samp0;
+layout(set = 0, binding = 6) uniform sampler samp1;
+layout(set = 0, binding = 7) uniform sampler samp2;
+layout(set = 0, binding = 8) uniform textureCube cube0;
+layout(set = 0, binding = 9) readonly buffer Tables {
+    vec2 entries[];
+} tables;
+
+layout(push_constant) uniform Push {
+    mat4 proj;
+    uvec4 meta;
+} pc;
+
+layout(location = 0) in vec2 v_uv0;
+layout(location = 1) in vec2 v_uv1;
+layout(location = 2) in vec2 v_uv2;
+layout(location = 3) in vec4 v_color;
+layout(location = 4) in vec3 v_normal;
+layout(location = 5) in vec4 v_frame;
+layout(location = 6) in vec3 v_view;
+layout(location = 7) in vec3 v_reflection;
+layout(location = 8) in vec3 v_projected;
+layout(location = 0) out vec4 out_color;
+#ifdef OUTPUT_NORMAL
+layout(location = 1) out vec4 out_normal;
+#endif
+#ifdef OUTPUT_MATERIAL
+layout(location = 2) out vec4 out_material;
+#endif
+#ifdef ALPHA_TO_COVERAGE
+layout(location = 3) out uint out_samples; // becomes the sample mask
+#endif
+
+vec2 pick_uv(uint channel) {
+    if (channel == 1u) return v_uv1;
+    if (channel == 2u) return v_uv2;
+    return v_uv0;
+}
+
+vec2 apply_uv(uint mapping, vec4 row0, vec4 row1) {
+    if (mapping == 1u) return v_reflection.xy;
+    if (mapping == 3u) return v_projected.xy / v_projected.z;
+    vec2 uv = pick_uv(uint(row1.w + 0.5));
+    if (mapping == 2u) uv = v_normal.xy * 0.5 + vec2(0.5);
+    vec3 uv_h = vec3(uv, 1.0);
+    return vec2(dot(row0.xyz, uv_h), dot(row1.xyz, uv_h));
+}
+
+/// The second unit's coordinates, which the third may share.
+vec2 second_uv(uint mapping, vec4 row0, vec4 row1) {
+    if (mapping != 3u) return apply_uv(mapping, row0, row1);
+    vec4 place = vec4(-v_view, 1.0);
+    vec2 uv = vec2(
+        dot(materials.mats[pc.meta.y].second_projector[0], place),
+        dot(materials.mats[pc.meta.y].second_projector[1], place)
+    );
+    return uv / dot(materials.mats[pc.meta.y].second_projector[2], place);
+}
+"#,
+    smooth_helpers!(),
+    r#"
 float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
     float place;
     float entry;
@@ -394,125 +1078,37 @@ vec3 turned(vec4 q, vec3 v) {
 }
 
 /// The surface's normal, turned by the normal map if there is one.
-vec3 surface_normal(GpuMaterial m, vec4 t0, vec4 t1, vec4 t2) {
+vec3 surface_normal(vec4 t0, vec4 t1, vec4 t2) {
     float size = dot(v_frame, v_frame);
     vec4 q = size > 0.0 ? v_frame / sqrt(size) : vec4(0.0, 0.0, 0.0, 1.0);
-    uint unit = uint(m.lookup_scales[1].z + 0.5);
+    vec4 ls1 = materials.mats[pc.meta.y].lookup_scales[1];
+    uint unit = uint(ls1.z + 0.5);
     if (unit == 0u) return turned(q, vec3(0.0, 0.0, 1.0));
     vec3 texel = t0.rgb;
     if (unit == 2u) texel = t1.rgb;
     if (unit == 3u) texel = t2.rgb;
     vec3 bump = texel * 2.0 - vec3(1.0);
-    if (m.lookup_scales[1].w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
+    if (ls1.w > 0.5) bump.z = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy)));
     return turned(q, bump);
 }
-
-/// Cuts a color down to what 8 bits hold, as the emulator does, where Vulkan would take the nearest.
-/// The game's bloom goes through several pictures, and with rounding each would add to it.
-vec4 whole_bytes(vec4 color) {
-    // a hair more, for bytes that came out just short of themselves
-    return floor(clamp(color, vec4(0.0), vec4(1.0)) * 255.0 + vec4(1.0 / 256.0)) / 255.0;
-}
-
-vec4 tev_source(
-    uint code,
-    vec4 primary,
-    vec4 light_primary,
-    vec4 light_secondary,
-    vec4 t0,
-    vec4 t1,
-    vec4 t2,
-    vec4 buf,
-    vec4 constant,
-    vec4 prev
-) {
-    if (code == 0u) return primary;
-    if (code == 1u) return light_primary;
-    if (code == 2u) return light_secondary;
-    if (code == 3u) return t0;
-    if (code == 4u) return t1;
-    if (code == 5u) return t2;
-    if (code == 6u) return vec4(1.0);
-    if (code == 7u) return buf;
-    if (code == 8u) return constant;
-    return prev;
-}
-
-vec3 rgb_operand(vec4 src, uint op) {
-    if (op == 1u) return vec3(1.0) - src.rgb;
-    if (op == 2u) return vec3(src.a);
-    if (op == 3u) return vec3(1.0 - src.a);
-    if (op == 4u) return vec3(src.r);
-    if (op == 5u) return vec3(1.0 - src.r);
-    if (op == 8u) return vec3(src.g);
-    if (op == 9u) return vec3(1.0 - src.g);
-    if (op == 12u) return vec3(src.b);
-    if (op == 13u) return vec3(1.0 - src.b);
-    return src.rgb;
-}
-
-float alpha_operand(vec4 src, uint op) {
-    if (op == 1u) return 1.0 - src.a;
-    if (op == 2u) return src.r;
-    if (op == 3u) return 1.0 - src.r;
-    if (op == 4u) return src.g;
-    if (op == 5u) return 1.0 - src.g;
-    if (op == 6u) return src.b;
-    if (op == 7u) return 1.0 - src.b;
-    return src.a;
-}
-
-vec3 combine_rgb(uint op, vec3 a, vec3 b, vec3 c) {
-    if (op == 0u) return a;
-    if (op == 1u) return a * b;
-    if (op == 2u) return a + b;
-    if (op == 3u) return a + b - vec3(0.5);
-    if (op == 4u) return a * c + b * (vec3(1.0) - c);
-    if (op == 5u) return a - b;
-    if (op == 6u) return vec3(4.0 * dot(a - vec3(0.5), b - vec3(0.5)));
-    if (op == 8u) return a * b + c;
-    // the sum is clamped before it is multiplied
-    if (op == 9u) return min(a + b, vec3(1.0)) * c;
-    return a;
-}
-
-float combine_alpha(uint op, float a, float b, float c) {
-    if (op == 0u) return a;
-    if (op == 1u) return a * b;
-    if (op == 2u) return a + b;
-    if (op == 3u) return a + b - 0.5;
-    if (op == 4u) return a * c + b * (1.0 - c);
-    if (op == 5u) return a - b;
-    if (op == 8u) return a * b + c;
-    if (op == 9u) return min(a + b, 1.0) * c;
-    return a;
-}
-
-bool alpha_passes(uint op, float a, float ref_val) {
-    if (op == 0u) return false;
-    if (op == 1u || op >= 8u) return true;
-    if (op == 2u) return abs(a - ref_val) < (0.5 / 255.0);
-    if (op == 3u) return abs(a - ref_val) >= (0.5 / 255.0);
-    if (op == 4u) return a < ref_val;
-    if (op == 5u) return a <= ref_val;
-    if (op == 6u) return a > ref_val;
-    return a >= ref_val;
-}
-
+"#,
+    tev_helpers!(),
+    r#"
 void main() {
-    GpuMaterial m = materials.mats[pc.meta.y];
     vec4 t0 = vec4(1.0);
     vec4 t1 = vec4(1.0);
     vec4 t2 = vec4(1.0);
-    if (m.tex_matrices[0].w > 0.5) {
-        if (m.mapping.w != 0u) {
+    uvec4 mapping = materials.mats[pc.meta.y].mapping;
+    vec4 tm0 = materials.mats[pc.meta.y].tex_matrices[0];
+    if (tm0.w > 0.5) {
+        if (mapping.w != 0u) {
             vec3 toward = v_reflection;
-            if (m.mapping.x == 3u) toward = v_projected;
-            if (m.mapping.x == 0u || m.mapping.x == 2u) toward = vec3(apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]), 0.0);
+            if (mapping.x == 3u) toward = v_projected;
+            if (mapping.x == 0u || mapping.x == 2u) toward = vec3(apply_uv(mapping.x, tm0, materials.mats[pc.meta.y].tex_matrices[1]), 0.0);
             t0 = texture(samplerCube(cube0, samp0), toward);
         } else {
-            vec2 uv = apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]);
-            uint way = uint(m.tex_matrices[0].w + 0.5);
+            vec2 uv = apply_uv(mapping.x, tm0, materials.mats[pc.meta.y].tex_matrices[1]);
+            uint way = uint(tm0.w + 0.5);
             if (way == 1u) t0 = texture(sampler2D(tex0, samp0), uv);
 #ifdef SMOOTHS
             else if (way == 4u) t0 = outlined_texel(uv);
@@ -520,161 +1116,133 @@ void main() {
 #endif
         }
     }
-    if (m.tex_matrices[2].w > 0.5) {
-        t1 = texture(sampler2D(tex1, samp1), second_uv(m, m.mapping.y, m.tex_matrices[2], m.tex_matrices[3]));
+    vec4 tm2 = materials.mats[pc.meta.y].tex_matrices[2];
+    if (tm2.w > 0.5) {
+        t1 = texture(sampler2D(tex1, samp1), second_uv(mapping.y, tm2, materials.mats[pc.meta.y].tex_matrices[3]));
     }
-    if (m.tex_matrices[4].w > 0.5) {
-        t2 = texture(sampler2D(tex2, samp2), second_uv(m, m.mapping.z, m.tex_matrices[4], m.tex_matrices[5]));
+    vec4 tm4 = materials.mats[pc.meta.y].tex_matrices[4];
+    if (tm4.w > 0.5) {
+        t2 = texture(sampler2D(tex2, samp2), second_uv(mapping.z, tm4, materials.mats[pc.meta.y].tex_matrices[5]));
     }
 
     // what the game's vertex shader hands to the combiners
     vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
     vec4 result = primary;
-    if (m.flags.w == 1u) result *= t0;
-    if (m.flags.w == 2u) result *= t1;
-    if (m.flags.w == 3u) result *= t2;
-    if (m.flags.x != 0u) {
-        // nothing at all with the lights off, not even alpha
-        vec4 light_primary = vec4(0.0);
-        vec4 light_secondary = vec4(0.0);
-        if (m.lights[0].direction.w > 0.5) {
-            light_primary = vec4(m.global_ambient.rgb, 1.0);
-            light_secondary.a = 1.0;
-            vec3 normal = surface_normal(m, t0, t1, t2);
-            vec3 viewer = normalize(v_view);
-            for (int number = 0; number < 2; ++number) {
-                // from the buffer: choosing from the copy in m makes a frame more than half again as slow
-                GpuLight light = materials.mats[pc.meta.y].lights[number];
-                if (light.direction.w < 0.5) break;
-                bool two_sided = light.diffuse.w > 0.5;
-                vec3 toward = light.direction.xyz;
-                vec3 away = light.place.xyz + v_view;
-                float far = length(away);
-                if (light.place.w > 0.5) toward = far > 0.0 ? away / far : vec3(0.0);
-                float strength = 1.0;
-                if (light.ambient.w > 0.5) {
-                    uvec4 table = uvec4(1u, 0u, 1u, floatBitsToUint(light.attenuation.z));
-                    strength = look_up(table, 1.0, min(light.attenuation.x + light.attenuation.y * far, 1.0), false);
-                }
-                vec3 halfway = viewer + toward;
-                float half_size = dot(halfway, halfway);
-                halfway = half_size > 0.0 ? halfway / sqrt(half_size) : vec3(0.0);
-                float facing = dot(toward, normal);
-                facing = two_sided ? abs(facing) : max(facing, 0.0);
-                light_primary.rgb += (light.diffuse.rgb * facing + light.ambient.rgb) * strength;
-                float found[6];
-                for (int i = 0; i < 6; ++i) {
-                    // green and blue take red's without their own
-                    found[i] = i > 3 ? found[3] : 1.0;
-                    if (m.lookups[i].x != 0u) {
-                        float cosine = table_cosine(m.lookups[i].y, normal, viewer, toward, halfway, light.spot.xyz);
-                        found[i] = look_up(m.lookups[i], m.lookup_scales[i / 4][i % 4], cosine, two_sided);
-                    }
-                }
-                // the last light's stays
-                if ((m.lookups[2].x & 1u) != 0u) light_primary.a = found[2];
-                if ((m.lookups[2].x & 2u) != 0u) light_secondary.a = found[2];
-                float geometric = half_size > 0.0 ? min(facing / half_size, 1.0) : 0.0;
-                vec3 first = found[0] * light.specular[0].rgb;
-                vec3 second = found[1] * vec3(found[3], found[4], found[5]) * light.specular[1].rgb;
-                if (light.specular[0].w > 0.5) first *= geometric;
-                if (light.specular[1].w > 0.5) second *= geometric;
-                bool reached = m.global_ambient.w < 0.5 || facing != 0.0;
-                if (reached) light_secondary.rgb += (first + second) * strength;
+    uint fb = materials.mats[pc.meta.y].flags.w;
+    if (fb == 1u) result *= t0;
+    else if (fb == 2u) result *= t1;
+    else if (fb == 3u) result *= t2;
+
+    uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    vec4 light_primary = vec4(0.0);
+    vec4 light_secondary = vec4(0.0);
+    if ((tev_flags & 3u) != 0u && materials.mats[pc.meta.y].lights[0].direction.w > 0.5) {
+        vec4 global_amb = materials.mats[pc.meta.y].global_ambient;
+        light_primary = vec4(global_amb.rgb, 1.0);
+        light_secondary.a = 1.0;
+        vec3 normal = surface_normal(t0, t1, t2);
+        vec3 viewer = normalize(v_view);
+        vec4 ls0 = materials.mats[pc.meta.y].lookup_scales[0];
+        vec4 ls1 = materials.mats[pc.meta.y].lookup_scales[1];
+        uvec4 lk0 = materials.mats[pc.meta.y].lookups[0];
+        uvec4 lk1 = materials.mats[pc.meta.y].lookups[1];
+        uvec4 lk2 = materials.mats[pc.meta.y].lookups[2];
+        uvec4 lk3 = materials.mats[pc.meta.y].lookups[3];
+        uvec4 lk4 = materials.mats[pc.meta.y].lookups[4];
+        uvec4 lk5 = materials.mats[pc.meta.y].lookups[5];
+        for (int number = 0; number < 2; ++number) {
+            vec4 l_dir = materials.mats[pc.meta.y].lights[number].direction;
+            if (l_dir.w < 0.5) break;
+            vec4 l_diff = materials.mats[pc.meta.y].lights[number].diffuse;
+            vec4 l_amb = materials.mats[pc.meta.y].lights[number].ambient;
+            vec4 l_place = materials.mats[pc.meta.y].lights[number].place;
+            bool two_sided = l_diff.w > 0.5;
+            vec3 toward = l_dir.xyz;
+            float far = 0.0;
+            if (l_place.w > 0.5 || l_amb.w > 0.5) {
+                vec3 away = l_place.xyz + v_view;
+                far = length(away);
+                if (l_place.w > 0.5) toward = far > 0.0 ? away / far : vec3(0.0);
             }
-            light_primary = clamp(light_primary, vec4(0.0), vec4(1.0));
-            light_secondary = clamp(light_secondary, vec4(0.0), vec4(1.0));
+            float strength = 1.0;
+            if (l_amb.w > 0.5) {
+                vec4 l_atten = materials.mats[pc.meta.y].lights[number].attenuation;
+                uvec4 table = uvec4(1u, 0u, 1u, floatBitsToUint(l_atten.z));
+                strength = look_up(table, 1.0, min(l_atten.x + l_atten.y * far, 1.0), false);
+            }
+            vec3 halfway = viewer + toward;
+            float half_size = dot(halfway, halfway);
+            halfway = half_size > 0.0 ? halfway / sqrt(half_size) : vec3(0.0);
+            float facing = dot(toward, normal);
+            facing = two_sided ? abs(facing) : max(facing, 0.0);
+            light_primary.rgb += (l_diff.rgb * facing + l_amb.rgb) * strength;
+            vec3 l_spot = materials.mats[pc.meta.y].lights[number].spot.xyz;
+            float f0 = 1.0;
+            if (lk0.x != 0u) f0 = look_up(lk0, ls0.x, table_cosine(lk0.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            float f1 = 1.0;
+            if (lk1.x != 0u) f1 = look_up(lk1, ls0.y, table_cosine(lk1.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            float f2 = 1.0;
+            if (lk2.x != 0u) f2 = look_up(lk2, ls0.z, table_cosine(lk2.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            float f3 = 1.0;
+            if (lk3.x != 0u) f3 = look_up(lk3, ls0.w, table_cosine(lk3.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            float f4 = f3;
+            if (lk4.x != 0u) f4 = look_up(lk4, ls1.x, table_cosine(lk4.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            float f5 = f3;
+            if (lk5.x != 0u) f5 = look_up(lk5, ls1.y, table_cosine(lk5.y, normal, viewer, toward, halfway, l_spot), two_sided);
+            // the last light's stays
+            if ((lk2.x & 1u) != 0u) light_primary.a = f2;
+            if ((lk2.x & 2u) != 0u) light_secondary.a = f2;
+            float geometric = half_size > 0.0 ? min(facing / half_size, 1.0) : 0.0;
+            vec4 l_spec0 = materials.mats[pc.meta.y].lights[number].specular[0];
+            vec4 l_spec1 = materials.mats[pc.meta.y].lights[number].specular[1];
+            vec3 first = f0 * l_spec0.rgb;
+            vec3 second = f1 * vec3(f3, f4, f5) * l_spec1.rgb;
+            if (l_spec0.w > 0.5) first *= geometric;
+            if (l_spec1.w > 0.5) second *= geometric;
+            bool reached = global_amb.w < 0.5 || facing != 0.0;
+            if (reached) light_secondary.rgb += (first + second) * strength;
         }
-        vec4 prev = primary;
-        vec4 buf = vec4(0.0);
-        vec4 next_buf = m.buffer_color;
-
-        for (int i = 0; i < 6; ++i) {
-            TevStage st = m.stages[i];
-            uint cp = st.cfg.x;
-            uint csb = st.cfg.y;
-            uint ap = st.cfg.z;
-            uint asb = st.cfg.w;
-
-            uint cop = cp & 0xFu;
-            vec3 ca = rgb_operand(tev_source((cp >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 16) & 0xFu);
-            vec3 cb = rgb_operand(tev_source((cp >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 20) & 0xFu);
-            vec3 cc = rgb_operand(tev_source((cp >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (cp >> 24) & 0xFu);
-
-            uint aop = ap & 0xFu;
-            float aa = alpha_operand(tev_source((ap >> 4) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 16) & 0xFu);
-            float ab = alpha_operand(tev_source((ap >> 8) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 20) & 0xFu);
-            float ac = alpha_operand(tev_source((ap >> 12) & 0xFu, primary, light_primary, light_secondary, t0, t1, t2, buf, st.constant_color, prev), (ap >> 24) & 0xFu);
-
-            float cscale = float(csb & 0xFu);
-            float ascale = float(asb & 0xFu);
-            vec3 out_rgb;
-            float out_a;
-            if (cop == 7u) {
-                float d = 4.0 * dot(ca - vec3(0.5), cb - vec3(0.5));
-                out_rgb = vec3(d);
-                out_a = d;
-            } else {
-                out_rgb = combine_rgb(cop, ca, cb, cc);
-                out_a = combine_alpha(aop, aa, ab, ac);
-            }
-            prev = vec4(clamp(out_rgb * cscale, 0.0, 1.0), clamp(out_a * ascale, 0.0, 1.0));
-            buf = next_buf;
-            if (i < 4) {
-                if ((csb & 0x100u) != 0u) next_buf.rgb = prev.rgb;
-                if ((asb & 0x100u) != 0u) next_buf.a = prev.a;
-            }
-        }
-        if ((m.flags.x & 1u) != 0u) result.rgb = prev.rgb;
-        if ((m.flags.x & 2u) != 0u) result.a = prev.a;
+        light_primary = clamp(light_primary, vec4(0.0), vec4(1.0));
+        light_secondary = clamp(light_secondary, vec4(0.0), vec4(1.0));
     }
-
+"#,
+    eval_tev_stages!(),
+    r#"
     result = whole_bytes(result);
-    // how fast the alpha changes from this pixel to the next
-    float slope = length(vec2(dFdx(result.a), dFdy(result.a)));
-    float cut = uintBitsToFloat(m.flags.z);
-    uint samples = m.flags.y >> 8;
-    out_samples = 0xFFFFFFFFu;
-    if (samples > 1u && slope > 0.0) {
-        // The cut goes through the pixel, and the share inside of it is drawn. Next to alphas of
-        // 0 and 1 it moves, so that they stay all out and all in.
-        slope = min(slope, 1.0);
-        float place = clamp(cut, 0.5 * slope, 1.0 - 0.5 * slope);
-        float inside = clamp((result.a - place) / slope + 0.5, 0.0, 1.0);
-        uint covered = uint(floor(inside * float(samples) + 0.5));
-        if (covered == 0u) {
-            discard;
-        }
-        out_samples = (1u << covered) - 1u;
-    } else if (!alpha_passes(m.flags.y & 0xFu, result.a, cut)) {
-        discard;
-    }
-    if (m.fog.x != 0u) {
+"#,
+    eval_alpha_test!(),
+    r#"
+    uvec4 fog_cfg = materials.mats[pc.meta.y].fog;
+    if (fog_cfg.x != 0u) {
+        vec4 fog_depth = materials.mats[pc.meta.y].fog_depth;
         vec2 z = vec2(-v_view.z, 1.0);
-        float depth = clamp(dot(m.fog_depth.xy, z) / dot(m.fog_depth.zw, z), 0.0, 1.0);
-        float place = (m.fog.z != 0u ? 1.0 - depth : depth) * 128.0;
+        float depth = clamp(dot(fog_depth.xy, z) / dot(fog_depth.zw, z), 0.0, 1.0);
+        float place = (fog_cfg.z != 0u ? 1.0 - depth : depth) * 128.0;
         float entry = min(floor(place), 127.0);
-        vec2 found = tables.entries[m.fog.y + uint(entry)];
+        vec2 found = tables.entries[fog_cfg.y + uint(entry)];
         float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
-        result.rgb = mix(m.fog_color.rgb, result.rgb, share);
+        result.rgb = mix(materials.mats[pc.meta.y].fog_color.rgb, result.rgb, share);
         result = whole_bytes(result);
     }
     out_color = result;
+#ifdef OUTPUT_NORMAL
     // Store the interpolated, skinned view normal. Zero alpha marks missing
     // normals and uncovered samples, without changing the material alpha.
     out_normal = vec4(0.0);
     if (dot(v_normal, v_normal) > 1e-8) {
         out_normal = vec4(normalize(v_normal) * 0.5 + 0.5, 1.0);
     }
-    // Dedicated material G-buffer (discarded automatically when the render pass
-    // has only 2 color attachments): R=reflectivity, G=is_skinned, B=kind, A=valid.
+#endif
+#ifdef OUTPUT_MATERIAL
+    // Dedicated material G-buffer: R=reflectivity, G=is_skinned, B=kind, A=valid.
     out_material = vec4(0.0);
-    if ((m.fog.w & 4u) != 0u) {
-        float refl = clamp(m.fog_color.w, 0.0, 1.0);
-        float skinned = ((m.fog.w & 1u) != 0u) ? 1.0 : 0.0;
-        float floor_kind = ((m.fog.w & 2u) != 0u) ? 0.5 : 0.0;
+    if ((fog_cfg.w & 4u) != 0u) {
+        float refl = clamp(materials.mats[pc.meta.y].fog_color.w, 0.0, 1.0);
+        float skinned = ((fog_cfg.w & 1u) != 0u) ? 1.0 : 0.0;
+        float floor_kind = ((fog_cfg.w & 2u) != 0u) ? 0.5 : 0.0;
         out_material = vec4(refl, skinned, floor_kind, 1.0);
     }
+#endif
 }
 "#
 );
@@ -721,14 +1289,74 @@ pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<V
     compile_glsl(source, glsl::Options::from(stage))
 }
 
-/// Compiles [`SCENE_FRAGMENT_GLSL`]. Only the one that `smooths` can read the first texture in any [`Smoothing`]. The
-/// registers which that takes cost every pixel of a shader that has it, so the world does without.
+/// Compiles [`SCENE_FRAGMENT_GLSL`] with all generic features enabled (normals, material,
+/// alpha-to-coverage, and optional smoothing). Preserved for tests and callers expecting the
+/// full fallback shader.
 pub fn compile_scene_fragment(smooths: bool) -> Result<Vec<u32>, String> {
+    compile_fragment_variant(FragVariant {
+        path: if smooths {
+            ShaderPath::FullSmooth
+        } else {
+            ShaderPath::Full
+        },
+        alpha: AlphaTestMode::AlphaToCoverage,
+        outputs: OutputMask::ColorNormalMaterial,
+    })
+}
+
+/// Compiles a specialized vertex shader variant into validated SPIR-V 1.0 words.
+pub fn compile_vertex_variant(variant: VertVariant) -> Result<Vec<u32>, String> {
+    let mut options = glsl::Options::from(naga::ShaderStage::Vertex);
+    let source = match variant {
+        VertVariant::Flat2D => FLAT_VERTEX_GLSL,
+        VertVariant::SceneUnlitColorOnly => SCENE_UNLIT_VERTEX_GLSL,
+        VertVariant::SceneUnlitWithNormal => {
+            options.defines.insert("OUTPUT_NORMAL".into(), "1".into());
+            SCENE_UNLIT_VERTEX_GLSL
+        }
+        VertVariant::Full => SCENE_VERTEX_GLSL,
+    };
+    compile_glsl(source, options)
+}
+
+/// Compiles a specialized fragment shader variant into validated SPIR-V 1.0 words.
+pub fn compile_fragment_variant(variant: FragVariant) -> Result<Vec<u32>, String> {
     let mut options = glsl::Options::from(naga::ShaderStage::Fragment);
-    if smooths {
-        options.defines.insert("SMOOTHS".into(), "1".into());
+    match variant.alpha {
+        AlphaTestMode::Opaque => {}
+        AlphaTestMode::Discard => {
+            options.defines.insert("ALPHA_DISCARD".into(), "1".into());
+        }
+        AlphaTestMode::AlphaToCoverage => {
+            options
+                .defines
+                .insert("ALPHA_TO_COVERAGE".into(), "1".into());
+        }
     }
-    compile_glsl(SCENE_FRAGMENT_GLSL, options)
+    match variant.outputs {
+        OutputMask::ColorOnly => {}
+        OutputMask::ColorNormal => {
+            options.defines.insert("OUTPUT_NORMAL".into(), "1".into());
+        }
+        OutputMask::ColorNormalMaterial => {
+            options.defines.insert("OUTPUT_NORMAL".into(), "1".into());
+            options.defines.insert("OUTPUT_MATERIAL".into(), "1".into());
+        }
+    }
+    let source = match variant.path {
+        ShaderPath::Flat2D => FLAT_FRAGMENT_GLSL,
+        ShaderPath::Flat2DSmooth => {
+            options.defines.insert("SMOOTHS".into(), "1".into());
+            FLAT_FRAGMENT_GLSL
+        }
+        ShaderPath::SceneUnlit => SCENE_UNLIT_FRAGMENT_GLSL,
+        ShaderPath::Full => SCENE_FRAGMENT_GLSL,
+        ShaderPath::FullSmooth => {
+            options.defines.insert("SMOOTHS".into(), "1".into());
+            SCENE_FRAGMENT_GLSL
+        }
+    };
+    compile_glsl(source, options)
 }
 
 fn compile_glsl(source: &str, options: glsl::Options) -> Result<Vec<u32>, String> {
@@ -1179,7 +1807,12 @@ pub fn pack_gpu_material_le(
         }
     }
 
-    let channels = u32::from(tev_color) | u32::from(tev_alpha) << 1;
+    let active_stages = if tev_color || tev_alpha {
+        active_tev_stages(m)
+    } else {
+        0
+    };
+    let channels = u32::from(tev_color) | (u32::from(tev_alpha) << 1) | (active_stages << 8);
     write_u32(&mut out, 128, channels);
     let smoothed = if has_visible_cut(m) { draw.samples } else { 0 };
     write_u32(&mut out, 132, alpha_op | smoothed << 8);
@@ -1334,4 +1967,130 @@ pub fn pack_gpu_material_le(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiu_engine::geometry::{AlphaMode, CullMode, MaterialKey, ResourceVersion};
+    use kiu_engine::material::{Combine, Stage};
+
+    #[test]
+    fn all_specialized_shader_variants_compile_to_valid_spirv() {
+        for v in [
+            VertVariant::Flat2D,
+            VertVariant::SceneUnlitColorOnly,
+            VertVariant::SceneUnlitWithNormal,
+            VertVariant::Full,
+        ] {
+            let spv = compile_vertex_variant(v)
+                .unwrap_or_else(|e| panic!("vertex variant {v:?} failed: {e}"));
+            assert!(!spv.is_empty());
+        }
+        let paths = [
+            ShaderPath::Flat2D,
+            ShaderPath::Flat2DSmooth,
+            ShaderPath::SceneUnlit,
+            ShaderPath::Full,
+            ShaderPath::FullSmooth,
+        ];
+        let alphas = [
+            AlphaTestMode::Opaque,
+            AlphaTestMode::Discard,
+            AlphaTestMode::AlphaToCoverage,
+        ];
+        let outputs = [
+            OutputMask::ColorOnly,
+            OutputMask::ColorNormal,
+            OutputMask::ColorNormalMaterial,
+        ];
+        for path in paths {
+            for alpha in alphas {
+                for out in outputs {
+                    if matches!(path, ShaderPath::Flat2D | ShaderPath::Flat2DSmooth)
+                        && out != OutputMask::ColorOnly
+                    {
+                        continue;
+                    }
+                    let fv = FragVariant {
+                        path,
+                        alpha,
+                        outputs: out,
+                    };
+                    let spv = compile_fragment_variant(fv)
+                        .unwrap_or_else(|e| panic!("fragment variant {fv:?} failed: {e}"));
+                    assert!(!spv.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_test_mode_enables_early_z_for_opaque_and_always_pass() {
+        let mut mat = MaterialResource::new(
+            MaterialKey(1),
+            ResourceVersion(1),
+            [1.0; 4],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(alpha_test_mode(None, 4), AlphaTestMode::Opaque);
+        assert_eq!(alpha_test_mode(Some(&mat), 4), AlphaTestMode::Opaque);
+
+        mat.alpha_test = Some((CompareOp::Always, 0.5));
+        assert_eq!(alpha_test_mode(Some(&mat), 4), AlphaTestMode::Opaque);
+
+        mat.alpha_test = Some((CompareOp::GreaterEqual, 0.0));
+        assert_eq!(alpha_test_mode(Some(&mat), 4), AlphaTestMode::Opaque);
+
+        mat.alpha_test = Some((CompareOp::GreaterEqual, 0.5));
+        assert_eq!(alpha_test_mode(Some(&mat), 1), AlphaTestMode::Discard);
+        assert_eq!(alpha_test_mode(Some(&mat), 4), AlphaTestMode::AlphaToCoverage);
+    }
+
+    #[test]
+    fn active_tev_stages_trims_trailing_noop_stages() {
+        let mut mat = MaterialResource::new(
+            MaterialKey(2),
+            ResourceVersion(1),
+            [1.0; 4],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(active_tev_stages(&mat), 0);
+
+        let noop = Stage {
+            color: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            alpha: Combine {
+                operation: Operation::Replace,
+                sources: [Source::Previous; 3],
+                operands: [0; 3],
+                scale: 1,
+            },
+            constant: [0; 4],
+            to_buffer: [false; 2],
+        };
+        let mut stages = [noop; 6];
+        stages[0].color.sources[0] = Source::Texture0;
+        mat.tev = Some(kiu_engine::geometry::TevState {
+            stages,
+            buffer_color: [0; 4],
+        });
+        assert_eq!(active_tev_stages(&mat), 1);
+
+        stages[2].color.operation = Operation::Modulate;
+        mat.tev.as_mut().unwrap().stages = stages;
+        assert_eq!(active_tev_stages(&mat), 3);
+    }
 }

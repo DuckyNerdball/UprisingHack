@@ -287,8 +287,37 @@ struct PipelineKey {
     color_write: [bool; 4],
     blend: BlendState,
     pass: TargetPass,
-    /// whether it can read its texture in another way than the sampler does
+    /// bounded shader specialization path (falls back to `ShaderPath::Full`)
+    path: shader::ShaderPath,
+    /// alpha-test / Early-Z mode (`Opaque` omits `discard` and `SampleMask`)
+    alpha: shader::AlphaTestMode,
+}
+
+fn can_use_flat2d(mat: &MaterialResource) -> bool {
+    mat.base_color == [1.0, 1.0, 1.0, 1.0]
+        && mat.vertex_color.is_none()
+        && !mat.texture_units[0].is_some_and(|u| u.cube)
+        && mat
+            .texture_units
+            .iter()
+            .flatten()
+            .all(|u| u.mapping == Mapping::Uv)
+}
+
+fn can_use_scene_unlit(
+    mat: Option<&MaterialResource>,
+    has_tex: [bool; 3],
+    has_light: bool,
     smooths: bool,
+) -> bool {
+    if has_light || smooths || has_tex[1] || has_tex[2] {
+        return false;
+    }
+    let Some(m) = mat else {
+        return true;
+    };
+    m.texture_units[0]
+        .is_none_or(|u| !u.cube && u.mapping == Mapping::Uv && u.uv_channel == 0)
 }
 
 /// The lighting and fog tables that a frame's draws read, one after another.
@@ -767,9 +796,8 @@ pub struct UnlitRenderer {
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
-    vert_module: vk::ShaderModule,
-    /// for draws that read their texture as its sampler does, and for the others
-    frag_modules: [vk::ShaderModule; 2],
+    vert_modules: BTreeMap<shader::VertVariant, vk::ShaderModule>,
+    frag_modules: BTreeMap<shader::FragVariant, vk::ShaderModule>,
     pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
@@ -1097,7 +1125,7 @@ impl UnlitRenderer {
             descriptor_set_layout: res.descriptor_set_layout,
             descriptor_pool: res.descriptor_pool,
             pipeline_layout: res.pipeline_layout,
-            vert_module: res.vert_module,
+            vert_modules: res.vert_modules,
             frag_modules: res.frag_modules,
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
@@ -2807,6 +2835,14 @@ impl UnlitRenderer {
                     let material = &batch.material;
                     let packed = shader::pack_gpu_material_le(Some(material), &context);
                     material_bytes.extend_from_slice(&packed);
+                    let smooths = reading.smoothing != ui::Smoothing::Sampler;
+                    let flat_ok = !self.with_normal && !self.with_material && can_use_flat2d(material);
+                    let path = match (flat_ok, smooths) {
+                        (true, false) => shader::ShaderPath::Flat2D,
+                        (true, true) => shader::ShaderPath::Flat2DSmooth,
+                        (false, false) => shader::ShaderPath::Full,
+                        (false, true) => shader::ShaderPath::FullSmooth,
+                    };
                     planned.push(Planned {
                         pipeline: PipelineKey {
                             cull: CullMode::None,
@@ -2816,7 +2852,8 @@ impl UnlitRenderer {
                             color_write: batch.writes,
                             blend: material.blend,
                             pass: TargetPass::Scene,
-                            smooths: reading.smoothing != ui::Smoothing::Sampler,
+                            path,
+                            alpha: shader::alpha_test_mode(Some(material), 1),
                         },
                         descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
                         blend_constant: material.blend_constant,
@@ -3033,6 +3070,16 @@ impl UnlitRenderer {
                 floors.push((planned.len(), shader::pack_gpu_material_le(Some(&solid), &context)));
             }
 
+            let smooths = smoothing != ui::Smoothing::Sampler;
+            let has_light = light.is_some_and(|l| !l.sources.is_empty());
+            let path = if smooths {
+                shader::ShaderPath::FullSmooth
+            } else if can_use_scene_unlit(mat, has_tex, has_light, smooths) {
+                shader::ShaderPath::SceneUnlit
+            } else {
+                shader::ShaderPath::Full
+            };
+            let alpha = shader::alpha_test_mode(mat, self.samples.as_raw());
             let (pipe_key, blend_const) = match mat {
                 Some(m) => {
                     let blend = if is_depth_only {
@@ -3049,7 +3096,8 @@ impl UnlitRenderer {
                             color_write: [!is_depth_only; 4],
                             blend,
                             pass: TargetPass::Scene,
-                            smooths: smoothing != ui::Smoothing::Sampler,
+                            path,
+                            alpha,
                         },
                         m.blend_constant,
                     )
@@ -3069,7 +3117,8 @@ impl UnlitRenderer {
                                 BlendState::OPAQUE
                             },
                             pass: TargetPass::Scene,
-                            smooths: false,
+                            path,
+                            alpha: shader::AlphaTestMode::Opaque,
                         },
                         [0.0; 4],
                     )
@@ -3170,6 +3219,14 @@ impl UnlitRenderer {
             let material = &pass.material;
             material_bytes
                 .extend_from_slice(&shader::pack_gpu_material_le(Some(material), &context));
+            let smooths = context.smoothing != ui::Smoothing::Sampler;
+            let flat_ok = can_use_flat2d(material);
+            let path = match (flat_ok, smooths) {
+                (true, false) => shader::ShaderPath::Flat2D,
+                (true, true) => shader::ShaderPath::Flat2DSmooth,
+                (false, false) => shader::ShaderPath::Full,
+                (false, true) => shader::ShaderPath::FullSmooth,
+            };
             planned.push(Planned {
                 pipeline: PipelineKey {
                     cull: CullMode::None,
@@ -3179,7 +3236,8 @@ impl UnlitRenderer {
                     color_write: limits.as_ref().map_or([true; 4], |(batch, _)| batch.writes),
                     blend: material.blend,
                     pass: TargetPass::Filter,
-                    smooths: context.smoothing != ui::Smoothing::Sampler,
+                    path,
+                    alpha: shader::alpha_test_mode(Some(material), 1),
                 },
                 descriptors: std::array::from_fn(|unit| {
                     let sampler = material.texture_units[unit]
@@ -3222,6 +3280,7 @@ impl UnlitRenderer {
                     color_write: [false, false, false, false],
                     blend: BlendState::OPAQUE,
                     pass: TargetPass::Surface,
+                    alpha: shader::AlphaTestMode::Discard,
                     ..floor.pipeline
                 },
                 descriptors: floor.descriptors,
@@ -3270,6 +3329,14 @@ impl UnlitRenderer {
                 };
                 let packed = shader::pack_gpu_material_le(Some(&step.material), &context);
                 material_bytes.extend_from_slice(&packed);
+                let smooths = context.smoothing != ui::Smoothing::Sampler;
+                let flat_ok = can_use_flat2d(&step.material);
+                let path = match (flat_ok, smooths) {
+                    (true, false) => shader::ShaderPath::Flat2D,
+                    (true, true) => shader::ShaderPath::Flat2DSmooth,
+                    (false, false) => shader::ShaderPath::Full,
+                    (false, true) => shader::ShaderPath::FullSmooth,
+                };
                 planned.push(Planned {
                     pipeline: PipelineKey {
                         cull: CullMode::None,
@@ -3279,7 +3346,8 @@ impl UnlitRenderer {
                         color_write: step.writes,
                         blend: step.material.blend,
                         pass: TargetPass::Filter,
-                        smooths: context.smoothing != ui::Smoothing::Sampler,
+                        path,
+                        alpha: shader::alpha_test_mode(Some(&step.material), 1),
                     },
                     descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
                     blend_constant: step.material.blend_constant,
@@ -4830,6 +4898,38 @@ impl UnlitRenderer {
         Ok(set)
     }
 
+    fn get_or_create_vert_module(
+        &mut self,
+        variant: shader::VertVariant,
+    ) -> Result<vk::ShaderModule, RenderError> {
+        if let Some(&module) = self.vert_modules.get(&variant) {
+            return Ok(module);
+        }
+        let spv = shader::compile_vertex_variant(variant).map_err(RenderError::ShaderCompile)?;
+        let module = unsafe {
+            self.device
+                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None)?
+        };
+        self.vert_modules.insert(variant, module);
+        Ok(module)
+    }
+
+    fn get_or_create_frag_module(
+        &mut self,
+        variant: shader::FragVariant,
+    ) -> Result<vk::ShaderModule, RenderError> {
+        if let Some(&module) = self.frag_modules.get(&variant) {
+            return Ok(module);
+        }
+        let spv = shader::compile_fragment_variant(variant).map_err(RenderError::ShaderCompile)?;
+        let module = unsafe {
+            self.device
+                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None)?
+        };
+        self.frag_modules.insert(variant, module);
+        Ok(module)
+    }
+
     fn get_or_create_pipeline(&mut self, key: PipelineKey) -> Result<vk::Pipeline, RenderError> {
         if let Some(&pipe) = self.pipelines.get(&key) {
             self.frame_cpu.pipeline_hits += 1;
@@ -4851,14 +4951,41 @@ impl UnlitRenderer {
             },
             TargetPass::Scene => (self.render_pass, self.samples),
         };
+        let outputs = match key.pass {
+            TargetPass::Filter | TargetPass::Translucent => shader::OutputMask::ColorOnly,
+            TargetPass::Surface => {
+                if self.with_material {
+                    shader::OutputMask::ColorNormalMaterial
+                } else {
+                    shader::OutputMask::ColorNormal
+                }
+            }
+            TargetPass::Scene => {
+                if self.with_material {
+                    shader::OutputMask::ColorNormalMaterial
+                } else if self.with_normal {
+                    shader::OutputMask::ColorNormal
+                } else {
+                    shader::OutputMask::ColorOnly
+                }
+            }
+        };
+        let frag_variant = shader::FragVariant {
+            path: key.path,
+            alpha: key.alpha,
+            outputs,
+        };
+        let vert_variant = frag_variant.vertex_variant();
+        let vert_module = self.get_or_create_vert_module(vert_variant)?;
+        let frag_module = self.get_or_create_frag_module(frag_variant)?;
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::VERTEX)
-                .module(self.vert_module)
+                .module(vert_module)
                 .name(c"main"),
             vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(self.frag_modules[usize::from(key.smooths)])
+                .module(frag_module)
                 .name(c"main"),
         ];
         let bindings = [vk::VertexInputBindingDescription {
@@ -4866,7 +4993,7 @@ impl UnlitRenderer {
             stride: shader::SKINNED_VERTEX_STRIDE,
             input_rate: vk::VertexInputRate::VERTEX,
         }];
-        let attrs = [
+        let attrs_full = [
             vk::VertexInputAttributeDescription {
                 location: 0,
                 binding: 0,
@@ -4922,9 +5049,23 @@ impl UnlitRenderer {
                 offset: 96,
             },
         ];
+        let attrs_unlit = [
+            attrs_full[0],
+            attrs_full[1],
+            attrs_full[4],
+            attrs_full[5],
+            attrs_full[6],
+            attrs_full[7],
+        ];
+        let attrs: &[vk::VertexInputAttributeDescription] = match vert_variant {
+            shader::VertVariant::Flat2D => &attrs_full[..5],
+            shader::VertVariant::SceneUnlitColorOnly
+            | shader::VertVariant::SceneUnlitWithNormal => &attrs_unlit,
+            shader::VertVariant::Full => &attrs_full,
+        };
         let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
             .vertex_binding_descriptions(&bindings)
-            .vertex_attribute_descriptions(&attrs);
+            .vertex_attribute_descriptions(attrs);
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
             .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
         let viewport_state = vk::PipelineViewportStateCreateInfo::default()
@@ -5228,20 +5369,8 @@ impl UnlitRenderer {
             &[white],
         )?;
 
-        let vert_spv =
-            shader::compile_glsl_to_spirv(shader::SCENE_VERTEX_GLSL, naga::ShaderStage::Vertex)
-                .map_err(RenderError::ShaderCompile)?;
-        let frag_spv = shader::compile_scene_fragment(false).map_err(RenderError::ShaderCompile)?;
-        let smoothing_spv =
-            shader::compile_scene_fragment(true).map_err(RenderError::ShaderCompile)?;
-        let vert_module = device
-            .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert_spv), None)?;
-        let frag_module = device
-            .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag_spv), None)?;
-        let smoothing_module = device.create_shader_module(
-            &vk::ShaderModuleCreateInfo::default().code(&smoothing_spv),
-            None,
-        )?;
+        let vert_modules = BTreeMap::new();
+        let frag_modules = BTreeMap::new();
 
         let set_layouts = [descriptor_set_layout];
         let push_ranges = [vk::PushConstantRange {
@@ -5274,8 +5403,8 @@ impl UnlitRenderer {
             descriptor_set_layout,
             descriptor_pool,
             pipeline_layout,
-            vert_module,
-            frag_modules: [frag_module, smoothing_module],
+            vert_modules,
+            frag_modules,
             bone_buffer,
             bone_memory,
             bone_capacity_bytes,
@@ -5342,8 +5471,10 @@ impl Drop for UnlitRenderer {
             for &pipe in self.pipelines.values() {
                 self.device.destroy_pipeline(pipe, None);
             }
-            self.device.destroy_shader_module(self.vert_module, None);
-            for module in self.frag_modules {
+            for &module in self.vert_modules.values() {
+                self.device.destroy_shader_module(module, None);
+            }
+            for &module in self.frag_modules.values() {
                 self.device.destroy_shader_module(module, None);
             }
             if let Some(second) = self.second.take() {
@@ -5411,9 +5542,8 @@ struct RendererResources {
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
-    vert_module: vk::ShaderModule,
-    /// for draws that read their texture as its sampler does, and for the others
-    frag_modules: [vk::ShaderModule; 2],
+    vert_modules: BTreeMap<shader::VertVariant, vk::ShaderModule>,
+    frag_modules: BTreeMap<shader::FragVariant, vk::ShaderModule>,
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
