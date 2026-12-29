@@ -41,9 +41,9 @@ One line of JSON with `"event":"slow"`:
 | `gpu_commands` | the list's physical address | bytes |
 | `pipeline` | 0 compiled, 1 looked up | pipelines before it |
 | `gpu_transfer` | 0 copy, 2 fill, 3 display transfer, 4 texture copy | the request's third word |
-| `gpu_wait` | 0 for the renderer's work, 1 for the presenter's, 2 handing work over | |
+| `gpu_wait` | 0 for the renderer's work, 1 for the presenter's, 2 handing work over, 3 for the native renderer's last picture | |
 | `probe` | `kiu_live::watch::Part`: 1 sites, 2 models, 3 materials, 4 lists, 5 sync, 6 textures, 7 adapter | |
-| `render` | the screen | |
+| `render` | the screen, or inside one 10 for new meshes and textures and 11 for pipelines (hex) | how many were new, for 10 and 11 |
 | `present`, `sleep` | | |
 | `display_wait` | 0 for an image, 1 to queue it | |
 | `other` | the rest: the scheduler and the frontend | |

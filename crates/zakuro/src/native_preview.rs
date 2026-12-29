@@ -12,7 +12,7 @@ use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
 use kiu_live::owners::{self, Owners};
-use kiu_renderer::{HostDevice, ProjectionMode, RenderError, Sampled, UnlitRenderer};
+use kiu_renderer::{HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer};
 use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::{FrameOutcome, System};
@@ -60,6 +60,14 @@ impl Shown {
             None => {}
         }
     }
+}
+
+/// tells the slow frame recorder what the picture just drawn waited for and made
+fn credit_stages(cpu: &RendererCpuTimings) {
+    let time = |ms: f64| Duration::from_secs_f64(ms.max(0.0) / 1000.0);
+    slow_frames::credit(slow_frames::Kind::GpuWait, 3, 0, time(cpu.fence_wait_ms));
+    slow_frames::credit(slow_frames::Kind::Render, slow_frames::UPLOAD, cpu.meshes_uploaded + cpu.textures_uploaded, time(cpu.resource_upload_ms));
+    slow_frames::credit(slow_frames::Kind::Render, slow_frames::PIPELINES, cpu.pipeline_misses, time(cpu.pipelines_ms));
 }
 
 /// Totals for the same interval as the frontend FPS log.
@@ -355,6 +363,7 @@ impl NativePreview {
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
         let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
+        credit_stages(&self.renderer.last_cpu_timings());
         match drawn {
             Ok(view) => {
                 let drawn = GpuScreen::whole(view, size);

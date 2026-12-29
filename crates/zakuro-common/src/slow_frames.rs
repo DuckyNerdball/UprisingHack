@@ -45,11 +45,12 @@ pub enum Kind {
     Pipeline,
     /// a copy, fill or transfer the game asked the GPU for: its number, bytes
     GpuTransfer,
-    /// waiting for the host GPU: 0 for the renderer's work, 1 for the presenter's, 2 to hand it work
+    /// waiting for the host GPU: 0 for the renderer's work, 1 for the presenter's, 2 to hand it work, 3 for the
+    /// native renderer's last picture
     GpuWait,
     /// the native renderer's probe, its `watch::Part`
     Probe,
-    /// making and submitting a picture
+    /// making and submitting a picture: the screen, or `UPLOAD` or `PIPELINES` inside one
     Render,
     /// handing the pictures to the display
     Present,
@@ -58,6 +59,11 @@ pub enum Kind {
     /// waiting for the frame's time on purpose
     Sleep,
 }
+
+/// `Kind::Render`: new meshes and textures on their way to the GPU; the detail is how many
+pub const UPLOAD: u32 = 0x10;
+/// `Kind::Render`: finding and making the picture's pipelines; the detail is how many were made
+pub const PIPELINES: u32 = 0x11;
 
 pub const KINDS: usize = Kind::Sleep as usize + 1;
 const NAMES: [&str; KINDS] = [
@@ -206,6 +212,27 @@ impl Drop for Span {
             close(self.depth);
         }
     }
+}
+
+/// Counts time that work inside the open span measured by itself, and that just ended, as `kind`.
+#[inline]
+pub fn credit(kind: Kind, at: u32, detail: u32, time: Duration) {
+    if on() && time != Duration::ZERO {
+        credit_open(kind, at, detail, time);
+    }
+}
+
+#[cold]
+fn credit_open(kind: Kind, at: u32, detail: u32, time: Duration) {
+    RECORDER.with_borrow_mut(|recorder| {
+        let Some(recorder) = recorder.as_mut().filter(|recorder| !recorder.open.is_empty()) else { return };
+        let now = Instant::now();
+        // never more than the span around it has left
+        let left = recorder.open.last().map_or(Duration::ZERO, |open| (now - open.since).saturating_sub(open.inside));
+        let time = time.min(left);
+        recorder.open.push(Open { kind, at, detail, since: now - time, inside: Duration::ZERO });
+        recorder.close(now);
+    });
 }
 
 fn publish(open: Option<&Open>) {
@@ -466,6 +493,18 @@ mod tests {
 
         let out = Shared::default();
         start(Duration::from_millis(20), Box::new(out.clone()));
+        // time credited to a kind leaves the span around it, and is never more than that had
+        begin_frame();
+        {
+            let _picture = span(Kind::Render, 0, 0);
+            std::thread::sleep(Duration::from_millis(5));
+            credit(Kind::GpuWait, 3, 0, Duration::from_millis(3));
+            credit(Kind::Render, PIPELINES, 1, Duration::from_secs(9));
+        }
+        assert!(!end_frame(0, || unreachable!()));
+        let waited = last(Kind::GpuWait);
+        assert!((Duration::from_micros(2900)..=Duration::from_millis(3)).contains(&waited), "{waited:?}");
+        assert!(last(Kind::Render) < Duration::from_secs(1));
         // a quick frame, and one that only slept
         begin_frame();
         assert!(!end_frame(1, || unreachable!()));

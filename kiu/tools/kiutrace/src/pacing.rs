@@ -224,6 +224,11 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
                 renderer.resize(size[0], size[1]).map_err(|error| error.to_string())?;
                 let drawn = renderer.render_eye_with_mode(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, None);
                 let drawn = std::hint::black_box(drawn.map_err(|error| error.to_string())?);
+                let cpu = renderer.last_cpu_timings();
+                let time = |ms: f64| Duration::from_secs_f64(ms.max(0.0) / 1000.0);
+                slow_frames::credit(slow_frames::Kind::GpuWait, 3, 0, time(cpu.fence_wait_ms));
+                slow_frames::credit(slow_frames::Kind::Render, slow_frames::UPLOAD, cpu.meshes_uploaded + cpu.textures_uploaded, time(cpu.resource_upload_ms));
+                slow_frames::credit(slow_frames::Kind::Render, slow_frames::PIPELINES, cpu.pipeline_misses, time(cpu.pipelines_ms));
                 if checks {
                     println!("  picture {}x{} of refresh {}: {:016X}", size[0], size[1], table.rows, fnv1a_64(&drawn.rgba8));
                 }
