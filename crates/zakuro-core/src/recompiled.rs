@@ -471,6 +471,21 @@ unsafe extern "C" fn hook(ctx: *mut Context, address: u32) {
 
 static HOST: Host = Host { read8, read16, read32, write8, write16, write32, interpret, lookup, svc, hook };
 
+/// has a thread read a library's file once, so the host holds its code before the game gets there
+/// it's 320 MB, and the first launch after a boot took every new piece of it from the disk in the middle of a frame,
+/// 100 ms in the worst one on an NVMe. nothing waits for the thread, or uses what it reads
+fn read_through(path: std::path::PathBuf) -> Option<std::thread::JoinHandle<u64>> {
+    let read = move || {
+        let Ok(mut file) = std::fs::File::open(path) else { return 0 };
+        let (mut piece, mut total) = (vec![0; 1 << 20], 0);
+        while let Ok(read @ 1..) = std::io::Read::read(&mut file, &mut piece) {
+            total += read as u64;
+        }
+        total
+    };
+    std::thread::Builder::new().name("library read".into()).spawn(read).ok()
+}
+
 fn load(ctx: &Context, cpu: &mut Cpu) {
     cpu.regs = ctx.r;
     cpu.cpsr.n = ctx.n != 0;
@@ -500,7 +515,9 @@ fn store(cpu: &Cpu, ctx: &mut Context) {
 impl Library {
     /// a lib 3dsrecomp built
     pub fn open(path: &Path) -> Result<Library, String> {
-        recomp_abi::Library::open(path).map(Library::new)
+        let library = recomp_abi::Library::open(path).map(Library::new)?;
+        read_through(path.to_owned());
+        Ok(library)
     }
 
     /// the code linked into the program
@@ -1304,6 +1321,15 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_is_read_to_its_end_and_a_missing_one_is_no_error() {
+        let path = std::env::temp_dir().join(format!("read-through-{}", std::process::id()));
+        std::fs::write(&path, vec![7; (2 << 20) + 5]).unwrap();
+        assert_eq!(read_through(path.clone()).unwrap().join().unwrap(), (2 << 20) + 5);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read_through(path).unwrap().join().unwrap(), 0);
+    }
 
     /// a lib that won't open has nothing to run, recompiling fixes it
     #[test]
