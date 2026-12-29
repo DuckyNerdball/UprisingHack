@@ -104,7 +104,7 @@ After the filter and the flare, the game draws quads flat over the picture: the 
 - Corners are in pixels of a 400 by 240 screen, from the upper left. The vertex shader (entry `0`) only applies a fixed projection. Colors are bytes, and the uvs are used as they are. Four corners make the triangles 0 1 2 and 1 3 2.
 - The wash has no colors in its vertices. It is white there, and its material makes the gray. The start of Chapter 6 has a picture without colors, whose uvs are then the second input and not the third.
 - Each batch has its own texture and material. There is no depth test, and batches are drawn in order. The game writes subtitles into one texture in place, so the event names the image and not only its address.
-- The live renderer matches the active narration rectangle against both subtitle quads. It rasterizes the text at five times the guest dimensions with the host font, reuses the resulting texture by text and size, and retains the original placement, colors, clipping and fade. Other atlas regions, unknown control sequences and missing glyphs use the original image.
+- The game composes words into an image and shows parts of it. The live renderer follows those draws and does them again at the size of its picture. [ui-rendering.md](ui-rendering.md) explains it. Dialogue composed before it watched is drawn anew from the active line with the host's font.
 - The two Eyes have their own corners. The probe describes both.
 - A draw may be clipped to a part of the screen (registers `065` to `067`) and may write only some of the color channels (`107`). Both are in the batch. Captures from before 27 December 2026 lack the clip.
 - The probe refuses other projections, several texture units and triangles that are not quads. None of the captures has them.
@@ -161,7 +161,7 @@ Menus draw models on both screens with the same code as battles, so their owners
 
 ## Not done
 
-- **The HUD's logic.** The game still positions and times each batch. The native subtitle image uses the active message and the game's line breaks. The original atlas compositor has not been reconstructed.
+- **The HUD's logic.** The game still positions and times each batch, and decides where each letter goes. Only the draws that compose words are known, not the code behind them.
 - **Particle simulation.** Particles are taken as the game has them each frame. How it moves them was not looked at.
 - **Larger pictures.** Work images keep the game's sizes. At more than 400 by 240 the first shrink would skip pixels and may shimmer.
 - **Fades** of the whole screen by scripts. No capture has one, so it is not known if they are overlays like slot 9's wash.

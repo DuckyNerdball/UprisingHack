@@ -492,6 +492,16 @@ did not change the stored line. A white RGB image with glyph coverage
 only in alpha drew a solid rectangle. Replicating coverage across all
 channels restored both the shadow and foreground.
 
+The GPU composes that atlas, 28 December 2026, from the registers of its
+draws. They go to 0x181A8000 as a 512×128 RGBA8 target (0x11D holds the
+address >> 3, 0x11E the size, 0x117 the format) and only when the words
+change. First comes a quad without a texture, blended One and Zero, which
+clears the line's part. Then come batches of up to 16 letters from the
+shared font's A4 sheets, with the shader loading screens use for letters.
+They write red only (0x107). The subtitle's two quads later show that part,
+once for the shadow and once for the face. Doing the draws again on a larger
+target gives the same places, breaks and spacing.
+
 Slot 1 on December 6 (Chapter 17) reproduces two copies of the subtitle
 after enabling Dialogue with Subtitles set to Upper. The Score Display
 hook claimed `0x009E9B94`, the native Upper draw called at `0x0060D6E4`.

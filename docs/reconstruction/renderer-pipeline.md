@@ -17,7 +17,7 @@ Architecture reference for the modular Vulkan rendering pipeline in `kiu/crates/
 | Transparency & particles | `translucent.rs` (`TranslucentPass`) | Post-effect scene pass (`LOAD` color & depth). Under MSAA, seeds MSAA color from the composited 1x buffer via fullscreen copy (`TranslucentMsaaSeed`), tests against preserved MSAA depth, and resolves back to 1x `color_image`. |
 | Game filters & lens flare | `filter.rs` (`FilterImages`) | PICA200 `PictureFilter` passes (bloom, glow, screen-space flares). |
 | Post-processing | `post.rs` (`PostPass`) | Single fullscreen pass for optional camera-velocity motion blur (`f64` `prev_vp * inv(curr_vp)`), radial chromatic aberration, and animated triangular film grain. Runs after game filters and before 2D HUD overlays. |
-| HUD & overlay composition | `lib.rs`, `filter.rs` | 2D overlays drawn last at native output resolution with UV inset (`inset_overlay_uvs`) so HUD/reticles/text stay crisp. |
+| Text & flat pictures | `ui.rs`, `filter.rs`, `lib.rs` | Chooses the source, filter and curve for each `UiKind` apart from the world's settings, and composes the game's text again at the output's resolution. 2D overlays are drawn last at that resolution, with a UV inset (`inset_overlay_uvs`). See [ui-rendering.md](ui-rendering.md). |
 | Final presentation | `window.rs`, `present.rs`, `lib.rs` | Blit to swapchain (`ToWindow`), transition to `GENERAL` for host presenter (`ToShaders`), or readback (`ToReadback`). |
 | Shared pass utilities & layout tracking | `pass_util.rs` | Shared `FULLSCREEN_VERT_GLSL`, clamp samplers, depth-only views, viewport/scissor setup, `invert_mat4`, barrier builder, and `FrameLayoutState`. |
 | GPU performance instrumentation | `gpu_timer.rs` (`GpuTimer`) | Vulkan timestamp query pool measuring 13 pipeline stages + total GPU frame time, read back after fence completion with zero extra stalls. Exposed in the F7 Debug window and `KIU_PREVIEW_TIMING=1` logs. |
@@ -27,6 +27,7 @@ Architecture reference for the modular Vulkan rendering pipeline in `kiu/crates/
 Every frame tracks live resolved-image layouts explicitly through `pass_util::FrameLayoutState`:
 
 1. **Texture Uploads** (`GpuPass::Upload`) — staged `UNDEFINED -> TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL`.
+   - Then text whose words or size are new is composed into its own images (`FilterImages::begin_composed`). It has no timer of its own and counts only toward the total.
 2. **RT Acceleration Structure Build** (`GpuPass::RtBuild`, if RT active) — compute skinning + BLAS/TLAS build.
 3. **Shadow Map Depth Pass** (`GpuPass::ShadowMap`, if shadow maps active) — renders casters into `D32_SFLOAT` shadow map.
 4. **Main Opaque Scene Pass** (`GpuPass::Opaque`) — clears and draws `scene[..opaque_end]`. Ends with:

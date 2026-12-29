@@ -1,5 +1,13 @@
 # Reconstruction progress
 
+## R5 text and flat pictures, 28 December 2026
+
+All text the game composes itself, not only dialogue, is now composed again at the picture's size, and flat art is read by a better curve. Texture packs and Dynamic Input Textures work in the native renderer. The world's anisotropy, LOD bias and cutouts no longer reach the pages of Scripted Menus. [ui-rendering.md](ui-rendering.md) has the causes, the rules, the comparisons and the limits.
+
+- At 1× both battle screens compared are the same as before, byte for byte. At 4× nothing outside of flat draws changed.
+- Art still has one texel for each console pixel, which only a pack can improve.
+- Not checked: other languages, Battle Results with words composed while watched, and a pack with a font of its own.
+
 ## R5 battle subtitle clarity, 28 December 2026
 
 Compared the same two ticks from each Chapter 1 checkpoint 2, 3, 4, 5 and 8 before and after replacing the active narration image. At 1600×960 only the subtitle rows changed. The high-resolution mask retained line breaks, fading foreground and drop shadow. Chapter 18 Land Battle also showed sharp one- and two-line dialogue after a local `debugwarp 17 0` with `narrtop`. The initial hand close-up and other languages remain unverified. For a visual check use Upper subtitles in the native preview at 4× or higher. Check a fade, a change of speaker and a two-line message. The shared-font sheet replacement and the narration image have separate paths.
