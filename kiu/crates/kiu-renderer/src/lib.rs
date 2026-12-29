@@ -138,6 +138,91 @@ pub struct Waits {
     pub present: std::time::Duration,
 }
 
+/// Per-frame CPU stage breakdown and cache/draw counters for one [`UnlitRenderer`] draw call.
+/// Clearly separates CPU execution from CPU waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RendererCpuTimings {
+    // --- CPU execution stages (ms) ---
+    /// Mesh & texture lookup, mip generation, staging buffer packing, and descriptor invalidation.
+    pub resource_upload_ms: f64,
+    /// Scene traversal, bone/skinning composition, material/table/quad packing & SSBO uploads.
+    pub scene_prep_ms: f64,
+    /// Descriptor set lookup, allocation, and updates.
+    pub descriptors_ms: f64,
+    /// Graphics pipeline cache lookup and creation.
+    pub pipelines_ms: f64,
+    /// RT acceleration structure instance gathering and target preparation.
+    pub rt_prep_ms: f64,
+    /// Vulkan command buffer recording (all passes).
+    pub cmd_record_ms: f64,
+    /// `vkQueueSubmit` call overhead (non-windowed submit).
+    pub submit_ms: f64,
+
+    // --- CPU waiting stages (ms) ---
+    /// `vkWaitForFences` waiting for prior frame completion.
+    pub fence_wait_ms: f64,
+    /// `vkAcquireNextImageKHR` waiting for a swapchain image.
+    pub acquire_wait_ms: f64,
+    /// `vkQueueSubmit` + `vkQueuePresentKHR` waiting on swapchain presentation.
+    pub present_wait_ms: f64,
+
+    // --- Per-frame draw, upload, and cache counters ---
+    pub draws_total: u32,
+    pub draws_opaque: u32,
+    pub draws_translucent: u32,
+    pub draws_flat: u32,
+    pub draws_filter: u32,
+    pub draws_overlay: u32,
+    pub meshes_uploaded: u32,
+    pub textures_uploaded: u32,
+    pub descriptor_hits: u32,
+    pub descriptor_misses: u32,
+    pub pipeline_hits: u32,
+    pub pipeline_misses: u32,
+    pub rt_instances: u32,
+}
+
+impl RendererCpuTimings {
+    /// Total renderer CPU execution time (excluding waits), in milliseconds.
+    pub fn cpu_exec_ms(&self) -> f64 {
+        self.resource_upload_ms
+            + self.scene_prep_ms
+            + self.descriptors_ms
+            + self.pipelines_ms
+            + self.rt_prep_ms
+            + self.cmd_record_ms
+            + self.submit_ms
+    }
+
+    /// Total renderer CPU waiting time (fence + acquire + present), in milliseconds.
+    pub fn cpu_wait_ms(&self) -> f64 {
+        self.fence_wait_ms + self.acquire_wait_ms + self.present_wait_ms
+    }
+
+    /// Compact one-line summary for the F7 Debug window.
+    pub fn summary_line(&self) -> String {
+        let mut line = format!(
+            "R-CPU {:.2} ms (prep {:.2}, rec {:.2}, up {:.2}) | wait {:.2} ms | draws {} opq/{} trn/{} flat/{} hud",
+            self.cpu_exec_ms(),
+            self.scene_prep_ms,
+            self.cmd_record_ms,
+            self.resource_upload_ms,
+            self.cpu_wait_ms(),
+            self.draws_opaque,
+            self.draws_translucent,
+            self.draws_flat,
+            self.draws_overlay,
+        );
+        if self.pipeline_misses > 0 || self.descriptor_misses > 0 {
+            line.push_str(&format!(
+                " | miss p:{} d:{}",
+                self.pipeline_misses, self.descriptor_misses
+            ));
+        }
+        line
+    }
+}
+
 /// CPU readback of one rendered offscreen frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderedFrame {
@@ -725,6 +810,11 @@ pub struct UnlitRenderer {
     uploaded_textures: BTreeMap<TextureKey, GpuTexture>,
     descriptor_cache: BTreeMap<DescriptorKey, vk::DescriptorSet>,
     waits: Waits,
+    /// Per-frame CPU stage timings and counters (active during `draw_eye`).
+    frame_cpu: RendererCpuTimings,
+    last_cpu_timings: RendererCpuTimings,
+    smoothed_cpu_timings: RendererCpuTimings,
+    has_cpu_sample: bool,
 }
 
 impl UnlitRenderer {
@@ -1036,6 +1126,10 @@ impl UnlitRenderer {
             uploaded_textures: BTreeMap::new(),
             descriptor_cache: BTreeMap::new(),
             waits: Waits::default(),
+            frame_cpu: RendererCpuTimings::default(),
+            last_cpu_timings: RendererCpuTimings::default(),
+            smoothed_cpu_timings: RendererCpuTimings::default(),
+            has_cpu_sample: false,
         })
     }
 
@@ -1091,6 +1185,34 @@ impl UnlitRenderer {
     /// What the CPU waited for since the last call. The times do not overlap.
     pub fn take_waits(&mut self) -> Waits {
         std::mem::take(&mut self.waits)
+    }
+
+    /// Unsmoothed renderer CPU stage timings and cache counters from the last primary draw.
+    pub fn last_cpu_timings(&self) -> RendererCpuTimings {
+        self.last_cpu_timings
+    }
+
+    /// Smoothed renderer CPU stage timings from primary draws.
+    pub fn smoothed_cpu_timings(&self) -> RendererCpuTimings {
+        self.smoothed_cpu_timings
+    }
+
+    /// Human-readable Vulkan API and driver version string for benchmark metadata.
+    pub fn driver_info(&self) -> String {
+        let props = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+        };
+        let api_major = vk::api_version_major(props.api_version);
+        let api_minor = vk::api_version_minor(props.api_version);
+        let api_patch = vk::api_version_patch(props.api_version);
+        let drv_major = vk::api_version_major(props.driver_version);
+        let drv_minor = vk::api_version_minor(props.driver_version);
+        let drv_patch = vk::api_version_patch(props.driver_version);
+        format!(
+            "Vulkan {api_major}.{api_minor}.{api_patch} (driver {drv_major}.{drv_minor}.{drv_patch}, vendor 0x{:04x}, device 0x{:04x})",
+            props.vendor_id, props.device_id
+        )
     }
 
     /// Smoothed per-pass GPU timings from Vulkan timestamp queries (empty with `supported = false` if unsupported).
@@ -2034,6 +2156,33 @@ impl UnlitRenderer {
         )
     }
 
+    /// Renders `eye` of `snapshot` offscreen without PCIe/CPU readback, waits for GPU completion
+    /// so timestamp queries are immediately available, and returns draw counts.
+    pub fn render_eye_headless(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+    ) -> Result<(usize, usize, usize), RenderError> {
+        let drawn = self.draw_eye(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            None,
+            Goes::Nowhere,
+        )?;
+        let fence_before = self.waits.fence;
+        self.finish()?;
+        let wait_ms = (self.waits.fence - fence_before).as_secs_f64() * 1000.0;
+        self.last_cpu_timings.fence_wait_ms += wait_ms;
+        self.reclaim_retired(store);
+        Ok((drawn.draws_submitted, drawn.draws_skipped, drawn.filter_passes))
+    }
+
     /// Renders `eye` of `snapshot` into the offscreen target and reads back RGBA8 pixels.
     pub fn render_eye_with_mode(
         &mut self,
@@ -2053,7 +2202,10 @@ impl UnlitRenderer {
             inspection_camera,
             Goes::ToCpu,
         )?;
+        let fence_before = self.waits.fence;
         self.finish()?;
+        let wait_ms = (self.waits.fence - fence_before).as_secs_f64() * 1000.0;
+        self.last_cpu_timings.fence_wait_ms += wait_ms;
         self.reclaim_retired(store);
 
         let byte_len = (self.width as usize) * (self.height as usize) * 4;
@@ -2148,10 +2300,14 @@ impl UnlitRenderer {
                 }
             }
         }
+        self.frame_cpu = RendererCpuTimings::default();
+        let fence_before = self.waits.fence;
         self.finish_own()?;
+        self.frame_cpu.fence_wait_ms += (self.waits.fence - fence_before).as_secs_f64() * 1000.0;
 
         // Upload missing or bumped-version meshes.
         let uploading = std::time::Instant::now();
+        let mut meshes_uploaded = 0u32;
         for &mesh_key in &snapshot.required_meshes {
             let mesh = store
                 .mesh(mesh_key)
@@ -2161,6 +2317,7 @@ impl UnlitRenderer {
                 .get(&mesh_key)
                 .is_none_or(|gpu| gpu.version != mesh.version());
             if needs_upload {
+                meshes_uploaded += 1;
                 let vb_bytes = shader::pack_skinned_vertices_le(mesh);
                 let ib_bytes = mesh.pack_triangle_indices_le();
                 let vertex_count = mesh.positions().len() as u32;
@@ -2385,7 +2542,13 @@ impl UnlitRenderer {
             self.invalidate_descriptor_sets_for(&replaced_textures);
             self.replaced_textures.append(&mut replaced_textures);
         }
-        self.waits.upload += uploading.elapsed();
+        let textures_uploaded = pending_uploads.len() as u32;
+        let upload_elapsed = uploading.elapsed();
+        self.waits.upload += upload_elapsed;
+        self.frame_cpu.resource_upload_ms = upload_elapsed.as_secs_f64() * 1000.0;
+        self.frame_cpu.meshes_uploaded = meshes_uploaded;
+        self.frame_cpu.textures_uploaded = textures_uploaded;
+        let scene_prep_start = std::time::Instant::now();
 
         let (active_camera, active_mode) = match inspection_camera {
             Some(cam) => (
@@ -2458,6 +2621,7 @@ impl UnlitRenderer {
         // A blended draw that would add a texture it cannot sample is left out. An opaque one stays
         // and hides what is behind it.
         let mut frame_tables = FrameTables::default();
+        let mut draws_flat = 0u32;
         for item in &items {
             let (material, environment, pass_kind) = match item {
                 Drawn::Mesh(draw, _) => (draw.material, draw.environment, draw.pass_kind),
@@ -2467,6 +2631,7 @@ impl UnlitRenderer {
                     RenderPassKind::Translucent,
                 ),
                 Drawn::Flat(batch) => {
+                    draws_flat += 1;
                     let texture = batch.texture;
                     let there = |key| self.uploaded_textures.get(&key).is_some_and(|t| !t.cube);
                     if !texture.is_none_or(there) {
@@ -2953,10 +3118,17 @@ impl UnlitRenderer {
             self.ensure_filter_images(sizes)?;
         }
 
+        self.frame_cpu.scene_prep_ms = scene_prep_start.elapsed().as_secs_f64() * 1000.0;
+        self.frame_cpu.draws_flat = draws_flat;
+
         // Pre-create all needed pipelines and descriptor sets before recording.
         for plan in &planned {
+            let t0 = std::time::Instant::now();
             self.get_or_create_pipeline(plan.pipeline)?;
+            self.frame_cpu.pipelines_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            let t1 = std::time::Instant::now();
             self.get_or_create_descriptor_set(plan.descriptors)?;
+            self.frame_cpu.descriptors_ms += t1.elapsed().as_secs_f64() * 1000.0;
         }
 
         // The last thing that may find nothing to do, so that no image is taken in vain.
@@ -2965,7 +3137,9 @@ impl UnlitRenderer {
                 let (instance, physical) = (&self.instance, self.physical_device);
                 let started = std::time::Instant::now();
                 let image = unsafe { window.acquire(instance, physical, &self.device)? };
-                self.waits.acquire += started.elapsed();
+                let acq_elapsed = started.elapsed();
+                self.waits.acquire += acq_elapsed;
+                self.frame_cpu.acquire_wait_ms += acq_elapsed.as_secs_f64() * 1000.0;
                 match image {
                     Some(image) => Some(image),
                     None => return Ok(DrawnFrame::NOT_SHOWN),
@@ -3048,6 +3222,7 @@ impl UnlitRenderer {
         } else {
             None
         };
+        let rt_prep_start = std::time::Instant::now();
         let rt_specs: Vec<(MeshKey, bool, u32, [f32; 16], u8)> = if want_rt {
             planned[..scene_draws]
                 .iter()
@@ -3106,6 +3281,10 @@ impl UnlitRenderer {
                     )?;
                 }
             }
+        }
+        if want_rt {
+            self.frame_cpu.rt_prep_ms += rt_prep_start.elapsed().as_secs_f64() * 1000.0;
+            self.frame_cpu.rt_instances = rt_specs.len() as u32;
         }
         let shadow_caster_specs: Vec<(MeshKey, u32)> = if let Some(light_vp) = &shadow_vp {
             planned[..scene_draws]
@@ -3315,6 +3494,7 @@ impl UnlitRenderer {
         }
 
         let mut draws_submitted = 0usize;
+        let cmd_record_start = std::time::Instant::now();
         unsafe {
             self.device
                 .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())?;
@@ -3742,6 +3922,7 @@ impl UnlitRenderer {
                 timer.end_frame(&self.device, self.command_buffer);
             }
             self.device.end_command_buffer(self.command_buffer)?;
+            self.frame_cpu.cmd_record_ms = cmd_record_start.elapsed().as_secs_f64() * 1000.0;
             match (&mut self.window, image) {
                 (Some(window), Some(image)) => {
                     let started = std::time::Instant::now();
@@ -3758,20 +3939,64 @@ impl UnlitRenderer {
                             timer.mark_submitted();
                         }
                     }
-                    self.waits.present += started.elapsed();
+                    let pres_elapsed = started.elapsed();
+                    self.waits.present += pres_elapsed;
+                    self.frame_cpu.present_wait_ms += pres_elapsed.as_secs_f64() * 1000.0;
                 }
                 _ => {
+                    let sub_start = std::time::Instant::now();
                     let cmd_bufs = [self.command_buffer];
                     self.device.queue_submit(
                         self.queue,
                         &[vk::SubmitInfo::default().command_buffers(&cmd_bufs)],
                         self.fence,
                     )?;
+                    self.frame_cpu.submit_ms = sub_start.elapsed().as_secs_f64() * 1000.0;
                     self.under_way = true;
                     if let Some(timer) = &mut self.gpu_timer {
                         timer.mark_submitted();
                     }
                 }
+            }
+        }
+
+        self.frame_cpu.draws_total = draws_submitted as u32;
+        self.frame_cpu.draws_opaque = opaque_end as u32;
+        self.frame_cpu.draws_translucent = scene_draws.saturating_sub(opaque_end) as u32;
+        self.frame_cpu.draws_filter = scene_filter_end as u32;
+        self.frame_cpu.draws_overlay = passes.len().saturating_sub(scene_filter_end) as u32;
+        if !self.in_beside {
+            self.last_cpu_timings = self.frame_cpu;
+            if !self.has_cpu_sample {
+                self.smoothed_cpu_timings = self.frame_cpu;
+                self.has_cpu_sample = true;
+            } else {
+                const ALPHA: f64 = 0.15;
+                let s = &mut self.smoothed_cpu_timings;
+                let c = &self.frame_cpu;
+                s.resource_upload_ms = s.resource_upload_ms * (1.0 - ALPHA) + c.resource_upload_ms * ALPHA;
+                s.scene_prep_ms = s.scene_prep_ms * (1.0 - ALPHA) + c.scene_prep_ms * ALPHA;
+                s.descriptors_ms = s.descriptors_ms * (1.0 - ALPHA) + c.descriptors_ms * ALPHA;
+                s.pipelines_ms = s.pipelines_ms * (1.0 - ALPHA) + c.pipelines_ms * ALPHA;
+                s.rt_prep_ms = s.rt_prep_ms * (1.0 - ALPHA) + c.rt_prep_ms * ALPHA;
+                s.cmd_record_ms = s.cmd_record_ms * (1.0 - ALPHA) + c.cmd_record_ms * ALPHA;
+                s.submit_ms = s.submit_ms * (1.0 - ALPHA) + c.submit_ms * ALPHA;
+                s.fence_wait_ms = s.fence_wait_ms * (1.0 - ALPHA) + c.fence_wait_ms * ALPHA;
+                s.acquire_wait_ms = s.acquire_wait_ms * (1.0 - ALPHA) + c.acquire_wait_ms * ALPHA;
+                s.present_wait_ms = s.present_wait_ms * (1.0 - ALPHA) + c.present_wait_ms * ALPHA;
+                s.draws_total = c.draws_total;
+                s.draws_opaque = c.draws_opaque;
+                s.draws_translucent = c.draws_translucent;
+                s.draws_flat = c.draws_flat;
+                s.draws_filter = c.draws_filter;
+                s.draws_overlay = c.draws_overlay;
+                s.meshes_uploaded = c.meshes_uploaded;
+                s.textures_uploaded = c.textures_uploaded;
+                s.descriptor_hits = c.descriptor_hits;
+                s.descriptor_misses = c.descriptor_misses;
+                s.pipeline_hits = c.pipeline_hits;
+                s.pipeline_misses = c.pipeline_misses;
+                s.rt_instances = c.rt_instances;
             }
         }
 
@@ -4156,8 +4381,10 @@ impl UnlitRenderer {
         key: DescriptorKey,
     ) -> Result<vk::DescriptorSet, RenderError> {
         if let Some(&set) = self.descriptor_cache.get(&key) {
+            self.frame_cpu.descriptor_hits += 1;
             return Ok(set);
         }
+        self.frame_cpu.descriptor_misses += 1;
         let s0 = self.get_or_create_sampler(key[0].1)?;
         let s1 = self.get_or_create_sampler(key[1].1)?;
         let s2 = self.get_or_create_sampler(key[2].1)?;
@@ -4301,8 +4528,10 @@ impl UnlitRenderer {
 
     fn get_or_create_pipeline(&mut self, key: PipelineKey) -> Result<vk::Pipeline, RenderError> {
         if let Some(&pipe) = self.pipelines.get(&key) {
+            self.frame_cpu.pipeline_hits += 1;
             return Ok(pipe);
         }
+        self.frame_cpu.pipeline_misses += 1;
         let (render_pass, samples) = match key.pass {
             TargetPass::Filter => match &self.filter_images {
                 Some(images) => (images.render_pass, vk::SampleCountFlags::TYPE_1),

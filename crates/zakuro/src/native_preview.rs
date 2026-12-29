@@ -260,14 +260,37 @@ impl NativePreview {
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0 / frames as f64;
         let part = |p: Part| ms(parts[p as usize]);
         let gpu = self.renderer.gpu_timings();
+        let gpu_beside = self.renderer.beside_gpu_timings();
+        let rcpu = self.renderer.smoothed_cpu_timings();
         let gpu_note = gpu.summary_line().unwrap_or_else(|| "GPU timing unavailable".to_owned());
         log::info!(
             target: "zakuro::preview",
-            "frames={frames} ms/frame game={:.3} sites={:.3} models={:.3} materials={:.3} lists={:.3} sync={:.3} textures={:.3} adapter={:.3} fence={:.3} upload={:.3} {gpu_note} fresh/reused/fallback top={:?} bottom={:?}",
+            "frames={frames} ms/frame game={:.3} sites={:.3} models={:.3} materials={:.3} lists={:.3} sync={:.3} textures={:.3} adapter={:.3} rcpu_exec={:.3} (up={:.3} prep={:.3} desc={:.3} pipe={:.3} rt={:.3} rec={:.3} sub={:.3}) fence={:.3} upload={:.3} {gpu_note} fresh/reused/fallback top={:?} bottom={:?}",
             part(Part::Game), part(Part::Sites), part(Part::Models), part(Part::Materials),
             part(Part::Lists), part(Part::Sync), part(Part::Textures), part(Part::Adapter),
+            rcpu.cpu_exec_ms(), rcpu.resource_upload_ms, rcpu.scene_prep_ms, rcpu.descriptors_ms,
+            rcpu.pipelines_ms, rcpu.rt_prep_ms, rcpu.cmd_record_ms, rcpu.submit_ms,
             ms(waits.fence), ms(waits.upload), routes[0], routes[1]
         );
+        if let Ok(path) = std::env::var("KIU_PREVIEW_BENCH_JSON") {
+            if !path.is_empty() {
+                use std::io::Write as _;
+                let line = format!(
+                    "{{\"frames\":{},\"game_ms\":{:.4},\"sites_ms\":{:.4},\"models_ms\":{:.4},\"materials_ms\":{:.4},\"lists_ms\":{:.4},\"sync_ms\":{:.4},\"textures_ms\":{:.4},\"adapter_ms\":{:.4},\"rcpu_exec_ms\":{:.4},\"rcpu_wait_ms\":{:.4},\"fence_ms\":{:.4},\"upload_ms\":{:.4},\"gpu_top_ms\":{:.4},\"gpu_bottom_ms\":{:.4},\"top_routes\":{:?},\"bottom_routes\":{:?},\"draws_opaque\":{},\"draws_translucent\":{},\"draws_flat\":{},\"draws_overlay\":{}}}\n",
+                    frames,
+                    part(Part::Game), part(Part::Sites), part(Part::Models), part(Part::Materials),
+                    part(Part::Lists), part(Part::Sync), part(Part::Textures), part(Part::Adapter),
+                    rcpu.cpu_exec_ms(), rcpu.cpu_wait_ms(), ms(waits.fence), ms(waits.upload),
+                    if gpu.supported { gpu.total_ms } else { 0.0 },
+                    if gpu_beside.supported { gpu_beside.total_ms } else { 0.0 },
+                    routes[0], routes[1],
+                    rcpu.draws_opaque, rcpu.draws_translucent, rcpu.draws_flat, rcpu.draws_overlay,
+                );
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                    let _ = file.write_all(line.as_bytes());
+                }
+            }
+        }
     }
 
     fn observe_frame(&mut self, system: &mut System, frame: u64) -> FrameOutcome {
@@ -357,6 +380,13 @@ impl NativePreview {
         if self.top.picture.is_some() {
             if let Some(gpu_line) = self.renderer.gpu_timings().summary_line() {
                 lines.push(gpu_line);
+            }
+            lines.push(self.renderer.smoothed_cpu_timings().summary_line());
+            let beside_gpu = self.renderer.beside_gpu_timings();
+            if self.bottom.picture.is_some() && beside_gpu.supported && beside_gpu.sample_seq > 0 {
+                if let Some(bline) = beside_gpu.summary_line() {
+                    lines.push(format!("Bottom {bline}"));
+                }
             }
         }
         lines

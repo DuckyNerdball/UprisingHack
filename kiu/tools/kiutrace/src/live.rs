@@ -1,78 +1,312 @@
 //! Draws what kiu-live's probe makes of the running game, without a window.
 //! docs/reconstruction/r5-live.md explains it.
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kiu_engine::identity::Eye;
 pub use kiu_live::live::*;
-use kiu_renderer::{GpuStatsAccumulator, GpuTimings, ProjectionMode, UnlitRenderer};
+use kiu_live::watch::{self, Part, PARTS};
+use kiu_renderer::{
+    DurationStats, GpuStatsAccumulator, GpuSummary, GpuTimings, ProjectionMode,
+    RendererCpuTimings, UnlitRenderer,
+};
 use zakuro_core::services::hid::InputState;
 
-use super::System;
 use super::owners::Owners;
+use super::System;
 
 /// every picture so far had something drawn all over
 pub const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-/// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
-pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, name: Option<PathBuf>) -> Result<(), String> {
-    begin(system, probe)?;
-    let scale = std::env::var("KIU_NATIVE_SCALE").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).max(1);
-    let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
-    let mut renderer = UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
-    let env_bool = |key: &str| matches!(std::env::var(key).ok().as_deref(), Some("1" | "true" | "TRUE" | "on" | "ON"));
-    if let Some(af) = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()) {
-        renderer.set_max_anisotropy(af).map_err(|error| error.to_string())?;
+/// Per-frame timing sample collected by `kiutrace live`.
+#[derive(Clone, Copy, Default)]
+struct FrameSample {
+    refresh_index: u32,
+    frame_total_ms: f64,
+    parts_ms: [f64; PARTS],
+    top_drawn: bool,
+    bottom_drawn: bool,
+    top_cpu: RendererCpuTimings,
+    bottom_cpu: RendererCpuTimings,
+    top_draw_wall_ms: f64,
+    bottom_draw_wall_ms: f64,
+    top_gpu: GpuTimings,
+    bottom_gpu: GpuTimings,
+}
+
+impl FrameSample {
+    fn cpu_exec_ms(&self) -> f64 {
+        let probe_and_game: f64 = self.parts_ms.iter().sum();
+        probe_and_game + self.top_cpu.cpu_exec_ms() + self.bottom_cpu.cpu_exec_ms()
     }
-    if let Some(bias) = std::env::var("KIU_NATIVE_LOD_BIAS").ok().and_then(|v| v.parse::<f32>().ok()) {
-        renderer.set_mip_lod_bias(bias).map_err(|error| error.to_string())?;
+
+    fn cpu_wait_ms(&self) -> f64 {
+        self.top_cpu.cpu_wait_ms() + self.bottom_cpu.cpu_wait_ms()
     }
-    if let Some(aa) = std::env::var("KIU_NATIVE_AA").ok().and_then(|v| v.parse::<u32>().ok()) {
-        renderer.set_anti_aliasing(aa).map_err(|error| error.to_string())?;
-    }
-    if let Some(ao) = std::env::var("KIU_NATIVE_AO").ok().and_then(|v| v.parse::<f32>().ok()) {
-        renderer.set_ambient_occlusion(ao);
-    }
-    match std::env::var("KIU_NATIVE_SHADOWS").ok().as_deref() {
-        Some("rt" | "RT") => {
-            renderer.set_ray_traced_shadows(true);
-            renderer.set_shadow_resolution(0);
-        }
-        Some(v) => {
-            if let Ok(res) = v.parse::<u32>() {
-                renderer.set_ray_traced_shadows(false);
-                renderer.set_shadow_resolution(res);
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
             }
+            c => out.push(c),
         }
-        None => {}
     }
-    if let Some(refl) = std::env::var("KIU_NATIVE_RT_REFL").ok().and_then(|v| v.parse::<f32>().ok()) {
-        renderer.set_ray_traced_reflections(refl);
+    out.push('"');
+    out
+}
+
+fn duration_stats_json(s: &DurationStats) -> String {
+    format!(
+        "{{\"samples\":{},\"zeros\":{},\"mean_ms\":{:.4},\"p50_ms\":{:.4},\"p95_ms\":{:.4},\"p99_ms\":{:.4},\"max_ms\":{:.4}}}",
+        s.sample_count, s.zero_count, s.mean_ms, s.p50_ms, s.p95_ms, s.p99_ms, s.max_ms
+    )
+}
+
+fn gpu_summary_json(summary: &GpuSummary) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{{\"total_frames\":{},\"valid_frames\":{},\"duplicate_frames_skipped\":{},\"overlapping_frames\":{},\"max_overlap_ms\":{:.4},\"total\":{},\"passes\":{{",
+        summary.total_frames,
+        summary.valid_frames,
+        summary.duplicate_frames_skipped,
+        summary.overlapping_frames,
+        summary.max_overlap_ms,
+        duration_stats_json(&summary.total),
+    );
+    for (i, ps) in summary.passes.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{}:{{\"active_frames\":{},\"sample_count\":{},\"zero_count\":{},\"inactive\":{},\"measured_zero\":{},\"mean_ms\":{:.4},\"p50_ms\":{:.4},\"p95_ms\":{:.4},\"p99_ms\":{:.4},\"max_ms\":{:.4}}}",
+            json_escape(ps.pass.name()),
+            ps.active_frames,
+            ps.sample_count,
+            ps.zero_count,
+            ps.is_inactive(),
+            ps.is_measured_zero(),
+            ps.mean_ms,
+            ps.p50_ms,
+            ps.p95_ms,
+            ps.p99_ms,
+            ps.max_ms,
+        );
     }
-    if env_bool("KIU_NATIVE_MOTION_BLUR") {
-        renderer.set_motion_blur(true);
+    out.push_str("}}");
+    out
+}
+
+fn stddev(samples: &[f64], mean: f64) -> f64 {
+    if samples.len() < 2 {
+        return 0.0;
     }
-    if env_bool("KIU_NATIVE_CHROMATIC_ABERRATION") {
-        renderer.set_chromatic_aberration(true);
+    let var = samples.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / samples.len() as f64;
+    var.sqrt()
+}
+
+fn print_gpu_summary(label: &str, summary: &GpuSummary, warmup_skipped: usize) {
+    if summary.valid_frames == 0 {
+        return;
     }
-    if env_bool("KIU_NATIVE_FILM_GRAIN") {
-        renderer.set_film_grain(true);
+    let t = summary.total;
+    println!(
+        "  GPU {label} ({} frames, {} warmup skipped, {} dup skipped): mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms{}",
+        summary.valid_frames,
+        warmup_skipped,
+        summary.duplicate_frames_skipped,
+        t.mean_ms,
+        t.p50_ms,
+        t.p95_ms,
+        t.p99_ms,
+        t.max_ms,
+        if summary.overlapping_frames > 0 {
+            format!(
+                " [overlap: {} frames, max {:.3} ms]",
+                summary.overlapping_frames, summary.max_overlap_ms
+            )
+        } else {
+            String::new()
+        },
+    );
+    for ps in &summary.passes {
+        if ps.is_inactive() {
+            continue;
+        }
+        if ps.is_measured_zero() {
+            println!(
+                "    pass {:<12} active={}/{} samples={} [measured 0.000 ms]",
+                ps.pass.name(),
+                ps.active_frames,
+                summary.total_frames,
+                ps.sample_count,
+            );
+        } else {
+            println!(
+                "    pass {:<12} active={}/{} samples={} mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms",
+                ps.pass.name(),
+                ps.active_frames,
+                summary.total_frames,
+                ps.sample_count,
+                ps.mean_ms,
+                ps.p50_ms,
+                ps.p95_ms,
+                ps.p99_ms,
+                ps.max_ms,
+            );
+        }
     }
+}
+
+/// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
+pub fn draw(
+    system: &mut System,
+    probe: &mut Owners,
+    input: InputState,
+    frames: u32,
+    frame: &mut u64,
+    name: Option<PathBuf>,
+) -> Result<(), String> {
+    begin(system, probe)?;
+    let scale = std::env::var("KIU_NATIVE_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
+    let force_readback = std::env::var("KIU_NATIVE_READBACK").as_deref() == Ok("1");
+    let do_readback = name.is_some() || force_readback;
+
+    let mut renderer =
+        UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
+    let env_bool = |key: &str| {
+        matches!(
+            std::env::var(key).ok().as_deref(),
+            Some("1" | "true" | "TRUE" | "on" | "ON")
+        )
+    };
+    let active_af = if let Some(af) = std::env::var("KIU_NATIVE_AF")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        renderer
+            .set_max_anisotropy(af)
+            .map_err(|error| error.to_string())?
+    } else {
+        1.0
+    };
+    let active_lod = if let Some(lod) = std::env::var("KIU_NATIVE_LOD_BIAS")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        renderer
+            .set_mip_lod_bias(lod)
+            .map_err(|error| error.to_string())?
+    } else {
+        0.0
+    };
+    let active_aa = if let Some(aa) = std::env::var("KIU_NATIVE_AA")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    {
+        renderer
+            .set_anti_aliasing(aa)
+            .map_err(|error| error.to_string())?
+    } else {
+        1
+    };
+    let active_ao = if let Some(ao) = std::env::var("KIU_NATIVE_AO")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        renderer.set_ambient_occlusion(ao)
+    } else {
+        0.0
+    };
+    let (active_rt_shadows, active_shadow_res) =
+        match std::env::var("KIU_NATIVE_SHADOWS").ok().as_deref() {
+            Some("rt" | "RT") => (
+                renderer.set_ray_traced_shadows(true),
+                renderer.set_shadow_resolution(0),
+            ),
+            Some(v) => {
+                if let Ok(res) = v.parse::<u32>() {
+                    (
+                        renderer.set_ray_traced_shadows(false),
+                        renderer.set_shadow_resolution(res),
+                    )
+                } else {
+                    (false, 0)
+                }
+            }
+            None => (false, 0),
+        };
+    let active_rt_refl = if let Some(refl) = std::env::var("KIU_NATIVE_RT_REFL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        renderer.set_ray_traced_reflections(refl)
+    } else {
+        0.0
+    };
+    let active_mb = if env_bool("KIU_NATIVE_MOTION_BLUR") {
+        renderer.set_motion_blur(true)
+    } else {
+        false
+    };
+    let active_ca = if env_bool("KIU_NATIVE_CHROMATIC_ABERRATION") {
+        renderer.set_chromatic_aberration(true)
+    } else {
+        false
+    };
+    let active_grain = if env_bool("KIU_NATIVE_FILM_GRAIN") {
+        renderer.set_film_grain(true)
+    } else {
+        false
+    };
+
     let mut total_reclaimed = 0usize;
     if let Some(live) = live(probe) {
-        // Any prior headless renderer was dropped before this command, so drain its retirements
-        // and sync fence tracking to the new renderer.
         total_reclaimed += live.feed.store.reclaim_completed(live.fence).len();
         live.fence = renderer.last_fence();
     }
-    let (mut drawn, mut below_drawn, mut failures) = (0, 0, BTreeMap::<String, u32>::new());
-    let (mut ran, mut drew, mut gpu_samples) = (Vec::new(), Vec::new(), Vec::<GpuTimings>::new());
-    for _ in 0..frames {
-        let started = Instant::now();
+    let (mut drawn, mut below_drawn, mut failures) = (0u32, 0u32, BTreeMap::<String, u32>::new());
+    let mut ran = Vec::with_capacity(frames as usize);
+    let mut drew = Vec::with_capacity(frames as usize);
+    let mut samples = Vec::with_capacity(frames as usize);
+
+    for refresh_index in 0..frames {
+        let frame_start = Instant::now();
+        watch::start();
         let made = refresh(system, probe, input, frame)?;
-        ran.push(started.elapsed().as_secs_f64() * 1000.0);
-        let Some(live) = live(probe) else { continue };
+        let parts = watch::stop();
+        let ran_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+        ran.push(ran_ms);
+
+        let mut sample = FrameSample {
+            refresh_index,
+            parts_ms: parts.map(|d: Duration| d.as_secs_f64() * 1000.0),
+            ..FrameSample::default()
+        };
+
+        let Some(live) = live(probe) else {
+            sample.frame_total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+            samples.push(sample);
+            continue;
+        };
         let below = live.take_below();
         for (screen, made) in [("", made), ("bottom_", below)] {
             let is_top = screen.is_empty();
@@ -88,94 +322,158 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
                 None => continue,
             };
             total_reclaimed += renderer.reclaim_retired(&mut live.feed.store);
-            renderer.resize((if is_top { 400 } else { 320 }) * scale, 240 * scale).map_err(|error| error.to_string())?;
-            let started = Instant::now();
-            let picture = renderer
-                .render_eye_with_mode(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, None)
+            renderer
+                .resize((if is_top { 400 } else { 320 }) * scale, 240 * scale)
                 .map_err(|error| error.to_string())?;
-            live.fence = renderer.last_fence();
-            if is_top {
-                drew.push(started.elapsed().as_secs_f64() * 1000.0);
-                let gpu = renderer.last_gpu_timings();
-                if gpu.supported {
-                    gpu_samples.push(gpu);
+            let draw_start = Instant::now();
+            if do_readback {
+                let picture = renderer
+                    .render_eye_with_mode(
+                        &mut live.feed.store,
+                        &snapshot,
+                        Eye::Left,
+                        CLEAR,
+                        ProjectionMode::PicaPivoted,
+                        None,
+                    )
+                    .map_err(|error| error.to_string())?;
+                if let Some(name) = &name {
+                    let is_flat = snapshot
+                        .eye_view(Eye::Left)
+                        .is_none_or(|view| view.draws.is_empty());
+                    let (kind, number) = match (is_top, is_flat) {
+                        (true, false) => ("", snapshot.tick),
+                        (true, true) => ("flat_", *frame),
+                        _ => (screen, *frame),
+                    };
+                    let file = format!("{}_{kind}{number}.ppm", name.display());
+                    picture
+                        .write_ppm(file.as_ref())
+                        .map_err(|error| error.to_string())?;
                 }
+            } else {
+                renderer
+                    .render_eye_headless(
+                        &mut live.feed.store,
+                        &snapshot,
+                        Eye::Left,
+                        CLEAR,
+                        ProjectionMode::PicaPivoted,
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            let draw_wall_ms = draw_start.elapsed().as_secs_f64() * 1000.0;
+            live.fence = renderer.last_fence();
+            let cpu = renderer.last_cpu_timings();
+            let gpu = renderer.last_gpu_timings();
+            if is_top {
+                drew.push(draw_wall_ms);
+                sample.top_drawn = true;
+                sample.top_cpu = cpu;
+                sample.top_draw_wall_ms = draw_wall_ms;
+                sample.top_gpu = gpu;
                 drawn += 1;
             } else {
+                sample.bottom_drawn = true;
+                sample.bottom_cpu = cpu;
+                sample.bottom_draw_wall_ms = draw_wall_ms;
+                sample.bottom_gpu = gpu;
                 below_drawn += 1;
             }
-            if let Some(name) = &name {
-                // the refresh that ended with it
-                let is_flat = snapshot.eye_view(Eye::Left).is_none_or(|view| view.draws.is_empty());
-                let (kind, number) = match (is_top, is_flat) {
-                    (true, false) => ("", snapshot.tick),
-                    (true, true) => ("flat_", *frame),
-                    _ => (screen, *frame),
-                };
-                let file = format!("{}_{kind}{number}.ppm", name.display());
-                picture.write_ppm(file.as_ref()).map_err(|error| error.to_string())?;
-            }
         }
+        sample.frame_total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+        samples.push(sample);
     }
+
     let (transitions, cuts, pending) = live(probe).map_or((0, 0, 0), |live| {
         total_reclaimed += renderer.reclaim_retired(&mut live.feed.store);
-        (live.transitions, live.cuts, live.feed.store.pending_retirement_count())
+        (
+            live.transitions,
+            live.cuts,
+            live.feed.store.pending_retirement_count(),
+        )
     });
-    println!("  {below_drawn} pictures of the bottom screen");
-    println!("  {drawn} pictures drawn live in {frames} refreshes, the game took {}, drawing {}", spread(&mut ran), spread(&mut drew));
-    if !gpu_samples.is_empty() {
-        let skip = if gpu_samples.len() > 6 { 3 } else { 0 };
-        let mut acc = GpuStatsAccumulator::new();
-        for &sample in &gpu_samples[skip..] {
-            acc.push(sample);
-        }
-        let summary = acc.summarize();
-        if summary.valid_frames > 0 {
-            let t = summary.total;
-            println!(
-                "  GPU total ({} frames, {} warmup skipped, {} dup skipped): mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms{}",
-                summary.valid_frames,
-                skip,
-                summary.duplicate_frames_skipped,
-                t.mean_ms,
-                t.p50_ms,
-                t.p95_ms,
-                t.p99_ms,
-                t.max_ms,
-                if summary.overlapping_frames > 0 {
-                    format!(" [overlap: {} frames, max {:.3} ms]", summary.overlapping_frames, summary.max_overlap_ms)
-                } else {
-                    String::new()
-                },
-            );
-            for ps in &summary.passes {
-                if ps.is_inactive() {
-                    continue;
-                }
-                if ps.is_measured_zero() {
-                    println!(
-                        "    pass {:<12} active={}/{} samples={} [measured 0.000 ms]",
-                        ps.pass.name(),
-                        ps.active_frames,
-                        summary.total_frames,
-                        ps.sample_count,
-                    );
-                } else {
-                    println!(
-                        "    pass {:<12} active={}/{} samples={} mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms",
-                        ps.pass.name(),
-                        ps.active_frames,
-                        summary.total_frames,
-                        ps.sample_count,
-                        ps.mean_ms,
-                        ps.p50_ms,
-                        ps.p95_ms,
-                        ps.p99_ms,
-                        ps.max_ms,
-                    );
-                }
+
+    // Separate warmup from steady-state measurements.
+    let warmup = std::env::var("KIU_BENCH_WARMUP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| {
+            if samples.len() >= 60 {
+                (samples.len() / 10).min(30)
+            } else if samples.len() > 6 {
+                3
+            } else {
+                0
             }
+        })
+        .min(samples.len().saturating_sub(1));
+    let steady = &samples[warmup..];
+
+    let mut top_gpu_acc = GpuStatsAccumulator::new();
+    let mut bottom_gpu_acc = GpuStatsAccumulator::new();
+    for s in steady {
+        if s.top_drawn {
+            top_gpu_acc.push(s.top_gpu);
         }
+        if s.bottom_drawn {
+            bottom_gpu_acc.push(s.bottom_gpu);
+        }
+    }
+    let top_gpu_summary = top_gpu_acc.summarize();
+    let bottom_gpu_summary = bottom_gpu_acc.summarize();
+
+    let frame_totals: Vec<f64> = steady.iter().map(|s| s.frame_total_ms).collect();
+    let frame_stats = DurationStats::from_samples(&frame_totals);
+    let frame_stddev = stddev(&frame_totals, frame_stats.mean_ms);
+    let cpu_exec_vals: Vec<f64> = steady.iter().map(FrameSample::cpu_exec_ms).collect();
+    let cpu_wait_vals: Vec<f64> = steady.iter().map(FrameSample::cpu_wait_ms).collect();
+    let cpu_exec_stats = DurationStats::from_samples(&cpu_exec_vals);
+    let cpu_wait_stats = DurationStats::from_samples(&cpu_wait_vals);
+
+    let top_steady: Vec<&FrameSample> = steady.iter().filter(|s| s.top_drawn).collect();
+    let rcpu_stats = |f: fn(&RendererCpuTimings) -> f64| -> DurationStats {
+        let vals: Vec<f64> = top_steady.iter().map(|s| f(&s.top_cpu)).collect();
+        DurationStats::from_samples(&vals)
+    };
+    let part_stats = |p: Part| -> DurationStats {
+        let vals: Vec<f64> = steady.iter().map(|s| s.parts_ms[p as usize]).collect();
+        DurationStats::from_samples(&vals)
+    };
+
+    let bound_class = if top_gpu_summary.valid_frames > 0
+        && top_gpu_summary.total.p50_ms > cpu_exec_stats.p50_ms * 1.15
+    {
+        "gpu_bound"
+    } else if cpu_exec_stats.p50_ms > top_gpu_summary.total.p50_ms * 1.15 {
+        "cpu_bound"
+    } else {
+        "balanced"
+    };
+
+    println!("  {below_drawn} pictures of the bottom screen");
+    println!(
+        "  {drawn} pictures drawn live in {frames} refreshes, the game took {}, drawing {}",
+        spread(&mut ran),
+        spread(&mut drew)
+    );
+    println!(
+        "  Frame ({} steady, {} warmup): mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} stddev={:.3} ms | CPU exec p50={:.3} ms | CPU wait p50={:.3} ms | {}",
+        steady.len(),
+        warmup,
+        frame_stats.mean_ms,
+        frame_stats.p50_ms,
+        frame_stats.p95_ms,
+        frame_stats.p99_ms,
+        frame_stats.max_ms,
+        frame_stddev,
+        cpu_exec_stats.p50_ms,
+        cpu_wait_stats.p50_ms,
+        bound_class,
+    );
+    print_gpu_summary("top", &top_gpu_summary, warmup);
+    if !top_only {
+        print_gpu_summary("bottom", &bottom_gpu_summary, warmup);
     }
     println!(
         "  on the GPU: {} meshes, {} textures, {} descriptors; transitions={transitions}, cuts={cuts}, reclaimed={total_reclaimed}, pending={pending}",
@@ -183,9 +481,197 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
         renderer.uploaded_texture_count(),
         renderer.descriptor_set_count(),
     );
-    for (failure, count) in failures {
+    for (failure, count) in &failures {
         println!("  {count} pictures left out: {failure}");
     }
+
+    // Machine-readable JSON benchmark report if KIU_BENCH_JSON is set.
+    if let Ok(json_path) = std::env::var("KIU_BENCH_JSON") {
+        if !json_path.is_empty() {
+            let workload = std::env::var("KIU_BENCH_WORKLOAD").unwrap_or_else(|_| "unknown".into());
+            let stutter_16 = frame_totals.iter().filter(|&&ms| ms > 16.6667).count();
+            let stutter_25 = frame_totals.iter().filter(|&&ms| ms > 25.0).count();
+            let stutter_33 = frame_totals.iter().filter(|&&ms| ms > 33.3333).count();
+            let mean_fps = if frame_stats.mean_ms > 0.0 {
+                1000.0 / frame_stats.mean_ms
+            } else {
+                0.0
+            };
+            let p50_fps = if frame_stats.p50_ms > 0.0 {
+                1000.0 / frame_stats.p50_ms
+            } else {
+                0.0
+            };
+            let p95_low_fps = if frame_stats.p95_ms > 0.0 {
+                1000.0 / frame_stats.p95_ms
+            } else {
+                0.0
+            };
+            let avg_u32 = |f: fn(&RendererCpuTimings) -> u32| -> f64 {
+                if top_steady.is_empty() {
+                    0.0
+                } else {
+                    top_steady.iter().map(|s| f64::from(f(&s.top_cpu))).sum::<f64>()
+                        / top_steady.len() as f64
+                }
+            };
+            let sum_u32 = |f: fn(&RendererCpuTimings) -> u32| -> u64 {
+                top_steady.iter().map(|s| u64::from(f(&s.top_cpu))).sum()
+            };
+            let max_u32 = |f: fn(&RendererCpuTimings) -> u32| -> u32 {
+                top_steady.iter().map(|s| f(&s.top_cpu)).max().unwrap_or(0)
+            };
+
+            let mut j = String::with_capacity(4096);
+            j.push_str("{\n");
+            let _ = writeln!(j, "  \"schema_version\": 1,");
+            let _ = writeln!(j, "  \"metadata\": {{");
+            let _ = writeln!(j, "    \"workload\": {},", json_escape(&workload));
+            let _ = writeln!(j, "    \"device\": {},", json_escape(renderer.device_name()));
+            let _ = writeln!(j, "    \"driver\": {},", json_escape(&renderer.driver_info()));
+            let _ = writeln!(j, "    \"scale\": {scale},");
+            let _ = writeln!(j, "    \"top_resolution\": [{}, {}],", 400 * scale, 240 * scale);
+            let _ = writeln!(j, "    \"bottom_resolution\": [{}, {}],", 320 * scale, 240 * scale);
+            let _ = writeln!(j, "    \"top_only\": {top_only},");
+            let _ = writeln!(j, "    \"headless\": true,");
+            let _ = writeln!(j, "    \"readback\": {do_readback},");
+            let _ = writeln!(j, "    \"total_refreshes\": {frames},");
+            let _ = writeln!(j, "    \"warmup_refreshes\": {warmup},");
+            let _ = writeln!(j, "    \"measured_refreshes\": {},", steady.len());
+            let _ = writeln!(j, "    \"top_drawn\": {drawn},");
+            let _ = writeln!(j, "    \"bottom_drawn\": {below_drawn},");
+            let _ = writeln!(j, "    \"settings\": {{");
+            let _ = writeln!(j, "      \"af\": {active_af:.1},");
+            let _ = writeln!(j, "      \"lod_bias\": {active_lod:.2},");
+            let _ = writeln!(j, "      \"aa\": {active_aa},");
+            let _ = writeln!(j, "      \"ao\": {active_ao:.2},");
+            let _ = writeln!(j, "      \"shadow_resolution\": {active_shadow_res},");
+            let _ = writeln!(j, "      \"rt_shadows\": {active_rt_shadows},");
+            let _ = writeln!(j, "      \"rt_reflections\": {active_rt_refl:.2},");
+            let _ = writeln!(j, "      \"motion_blur\": {active_mb},");
+            let _ = writeln!(j, "      \"chromatic_aberration\": {active_ca},");
+            let _ = writeln!(j, "      \"film_grain\": {active_grain}");
+            let _ = writeln!(j, "    }}");
+            let _ = writeln!(j, "  }},");
+            let _ = writeln!(j, "  \"frame_pacing\": {{");
+            let _ = writeln!(j, "    \"end_to_end\": {},", duration_stats_json(&frame_stats));
+            let _ = writeln!(j, "    \"stddev_ms\": {frame_stddev:.4},");
+            let _ = writeln!(j, "    \"mean_fps\": {mean_fps:.2},");
+            let _ = writeln!(j, "    \"p50_fps\": {p50_fps:.2},");
+            let _ = writeln!(j, "    \"p95_low_fps\": {p95_low_fps:.2},");
+            let _ = writeln!(j, "    \"over_16_67ms\": {stutter_16},");
+            let _ = writeln!(j, "    \"over_25ms\": {stutter_25},");
+            let _ = writeln!(j, "    \"over_33_33ms\": {stutter_33},");
+            let _ = writeln!(j, "    \"bottleneck\": {}", json_escape(bound_class));
+            let _ = writeln!(j, "  }},");
+            let _ = writeln!(j, "  \"cpu_execution\": {{");
+            let _ = writeln!(j, "    \"total\": {},", duration_stats_json(&cpu_exec_stats));
+            let _ = writeln!(j, "    \"game\": {},", duration_stats_json(&part_stats(Part::Game)));
+            let _ = writeln!(j, "    \"sites\": {},", duration_stats_json(&part_stats(Part::Sites)));
+            let _ = writeln!(j, "    \"models\": {},", duration_stats_json(&part_stats(Part::Models)));
+            let _ = writeln!(j, "    \"materials\": {},", duration_stats_json(&part_stats(Part::Materials)));
+            let _ = writeln!(j, "    \"lists\": {},", duration_stats_json(&part_stats(Part::Lists)));
+            let _ = writeln!(j, "    \"sync\": {},", duration_stats_json(&part_stats(Part::Sync)));
+            let _ = writeln!(j, "    \"textures\": {},", duration_stats_json(&part_stats(Part::Textures)));
+            let _ = writeln!(j, "    \"adapter\": {},", duration_stats_json(&part_stats(Part::Adapter)));
+            let _ = writeln!(j, "    \"renderer_resource_upload\": {},", duration_stats_json(&rcpu_stats(|c| c.resource_upload_ms)));
+            let _ = writeln!(j, "    \"renderer_scene_prep\": {},", duration_stats_json(&rcpu_stats(|c| c.scene_prep_ms)));
+            let _ = writeln!(j, "    \"renderer_descriptors\": {},", duration_stats_json(&rcpu_stats(|c| c.descriptors_ms)));
+            let _ = writeln!(j, "    \"renderer_pipelines\": {},", duration_stats_json(&rcpu_stats(|c| c.pipelines_ms)));
+            let _ = writeln!(j, "    \"renderer_rt_prep\": {},", duration_stats_json(&rcpu_stats(|c| c.rt_prep_ms)));
+            let _ = writeln!(j, "    \"renderer_cmd_record\": {},", duration_stats_json(&rcpu_stats(|c| c.cmd_record_ms)));
+            let _ = writeln!(j, "    \"renderer_submit\": {}", duration_stats_json(&rcpu_stats(|c| c.submit_ms)));
+            let _ = writeln!(j, "  }},");
+            let _ = writeln!(j, "  \"cpu_waiting\": {{");
+            let _ = writeln!(j, "    \"total\": {},", duration_stats_json(&cpu_wait_stats));
+            let _ = writeln!(j, "    \"fence_wait\": {},", duration_stats_json(&rcpu_stats(|c| c.fence_wait_ms)));
+            let _ = writeln!(j, "    \"acquire_wait\": {},", duration_stats_json(&rcpu_stats(|c| c.acquire_wait_ms)));
+            let _ = writeln!(j, "    \"present_wait\": {}", duration_stats_json(&rcpu_stats(|c| c.present_wait_ms)));
+            let _ = writeln!(j, "  }},");
+            let _ = writeln!(j, "  \"gpu_top\": {},", gpu_summary_json(&top_gpu_summary));
+            let _ = writeln!(j, "  \"gpu_bottom\": {},", gpu_summary_json(&bottom_gpu_summary));
+            let _ = writeln!(j, "  \"workload_counters\": {{");
+            let _ = writeln!(j, "    \"draws_total_mean\": {:.2},", avg_u32(|c| c.draws_total));
+            let _ = writeln!(j, "    \"draws_total_max\": {},", max_u32(|c| c.draws_total));
+            let _ = writeln!(j, "    \"draws_opaque_mean\": {:.2},", avg_u32(|c| c.draws_opaque));
+            let _ = writeln!(j, "    \"draws_translucent_mean\": {:.2},", avg_u32(|c| c.draws_translucent));
+            let _ = writeln!(j, "    \"draws_flat_mean\": {:.2},", avg_u32(|c| c.draws_flat));
+            let _ = writeln!(j, "    \"draws_filter_mean\": {:.2},", avg_u32(|c| c.draws_filter));
+            let _ = writeln!(j, "    \"draws_overlay_mean\": {:.2},", avg_u32(|c| c.draws_overlay));
+            let _ = writeln!(j, "    \"rt_instances_mean\": {:.2},", avg_u32(|c| c.rt_instances));
+            let _ = writeln!(j, "    \"meshes_uploaded_steady\": {},", sum_u32(|c| c.meshes_uploaded));
+            let _ = writeln!(j, "    \"textures_uploaded_steady\": {},", sum_u32(|c| c.textures_uploaded));
+            let _ = writeln!(j, "    \"descriptor_hits_steady\": {},", sum_u32(|c| c.descriptor_hits));
+            let _ = writeln!(j, "    \"descriptor_misses_steady\": {},", sum_u32(|c| c.descriptor_misses));
+            let _ = writeln!(j, "    \"pipeline_hits_steady\": {},", sum_u32(|c| c.pipeline_hits));
+            let _ = writeln!(j, "    \"pipeline_misses_steady\": {},", sum_u32(|c| c.pipeline_misses));
+            let _ = writeln!(j, "    \"gpu_resident_meshes\": {},", renderer.uploaded_mesh_count());
+            let _ = writeln!(j, "    \"gpu_resident_textures\": {},", renderer.uploaded_texture_count());
+            let _ = writeln!(j, "    \"gpu_descriptor_sets\": {},", renderer.descriptor_set_count());
+            let _ = writeln!(j, "    \"transitions\": {transitions},");
+            let _ = writeln!(j, "    \"cuts\": {cuts},");
+            let _ = writeln!(j, "    \"reclaimed\": {total_reclaimed},");
+            let _ = writeln!(j, "    \"pending_retirements\": {pending}");
+            let _ = writeln!(j, "  }}");
+            j.push_str("}\n");
+
+            if let Some(parent) = std::path::Path::new(&json_path).parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+            }
+            std::fs::write(&json_path, j)
+                .map_err(|e| format!("writing KIU_BENCH_JSON {json_path}: {e}"))?;
+        }
+    }
+
+    // Per-frame CSV output if KIU_BENCH_CSV is set.
+    if let Ok(csv_path) = std::env::var("KIU_BENCH_CSV") {
+        if !csv_path.is_empty() {
+            let mut csv = String::with_capacity(samples.len() * 180);
+            csv.push_str("refresh,warmup,frame_total_ms,cpu_exec_ms,cpu_wait_ms,game_ms,lists_ms,textures_ms,adapter_ms,rcpu_upload_ms,rcpu_prep_ms,rcpu_desc_ms,rcpu_pipe_ms,rcpu_rt_ms,rcpu_rec_ms,rcpu_sub_ms,fence_wait_ms,top_gpu_ms,top_opaque_ms,top_overlays_ms,bottom_gpu_ms,draws_opaque,draws_trn,draws_flat,draws_hud\n");
+            for (idx, s) in samples.iter().enumerate() {
+                let is_warmup = u8::from(idx < warmup);
+                let _ = writeln!(
+                    csv,
+                    "{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{},{},{}",
+                    s.refresh_index,
+                    is_warmup,
+                    s.frame_total_ms,
+                    s.cpu_exec_ms(),
+                    s.cpu_wait_ms(),
+                    s.parts_ms[Part::Game as usize],
+                    s.parts_ms[Part::Lists as usize],
+                    s.parts_ms[Part::Textures as usize],
+                    s.parts_ms[Part::Adapter as usize],
+                    s.top_cpu.resource_upload_ms,
+                    s.top_cpu.scene_prep_ms,
+                    s.top_cpu.descriptors_ms,
+                    s.top_cpu.pipelines_ms,
+                    s.top_cpu.rt_prep_ms,
+                    s.top_cpu.cmd_record_ms,
+                    s.top_cpu.submit_ms,
+                    s.top_cpu.fence_wait_ms,
+                    if s.top_drawn && s.top_gpu.supported { s.top_gpu.total_ms } else { 0.0 },
+                    if s.top_drawn { s.top_gpu.pass_ms(kiu_renderer::GpuPass::Opaque) } else { 0.0 },
+                    if s.top_drawn { s.top_gpu.pass_ms(kiu_renderer::GpuPass::Overlays) } else { 0.0 },
+                    if s.bottom_drawn && s.bottom_gpu.supported { s.bottom_gpu.total_ms } else { 0.0 },
+                    s.top_cpu.draws_opaque,
+                    s.top_cpu.draws_translucent,
+                    s.top_cpu.draws_flat,
+                    s.top_cpu.draws_overlay,
+                );
+            }
+            if let Some(parent) = std::path::Path::new(&csv_path).parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+            }
+            std::fs::write(&csv_path, csv)
+                .map_err(|e| format!("writing KIU_BENCH_CSV {csv_path}: {e}"))?;
+        }
+    }
+
     // the renderer and what it uploaded go together
     probe.resources = None;
     Ok(())
@@ -193,7 +679,14 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
 
 /// Prints what each mesh of the frames is taken for, once for all draws that are the same, with tabs between:
 /// `surface`, the place, the screen, the name, the draws, then the properties, each with where it comes from.
-pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, place: &str) -> Result<(), String> {
+pub fn surfaces(
+    system: &mut System,
+    probe: &mut Owners,
+    input: InputState,
+    frames: u32,
+    frame: &mut u64,
+    place: &str,
+) -> Result<(), String> {
     begin(system, probe)?;
     let (mut found, mut pictures, mut failures) = (BTreeMap::<String, u32>::new(), 0, 0);
     for _ in 0..frames {
@@ -209,23 +702,54 @@ pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, fram
                 None => continue,
             };
             pictures += 1;
-            let screen = if snapshot.is_menu { format!("{screen} menu") } else { screen.into() };
-            let Some(view) = snapshot.eye_view(Eye::Left) else { continue };
+            let screen = if snapshot.is_menu {
+                format!("{screen} menu")
+            } else {
+                screen.into()
+            };
+            let Some(view) = snapshot.eye_view(Eye::Left) else {
+                continue;
+            };
             for (at, draw) in view.draws.iter().enumerate() {
                 let s = view.surface(at);
-                let name = s.material.or(s.model).and_then(|id| live.feed.name(id)).unwrap_or("?");
-                let size = draw.world_bounds.map_or(0.0, |bounds| bounds.extents().into_iter().fold(0.0, f32::max));
+                let name = s
+                    .material
+                    .or(s.model)
+                    .and_then(|id| live.feed.name(id))
+                    .unwrap_or("?");
+                let size = draw
+                    .world_bounds
+                    .map_or(0.0, |bounds| bounds.extents().into_iter().fold(0.0, f32::max));
                 let line = format!(
                     "{screen}\t{name}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.3} {:?}\t{}",
-                    s.role.value, s.motion.value, s.layer.value, s.coverage.value, s.substance.value, s.double_sided.value,
-                    s.receives_shadow.value, s.casts_shadow.value, s.visible_to_rays.value, s.reflects.value, s.reflectivity.value, s.reflectivity.origin,
-                    if size > 2000.0 { "far" } else if size > 300.0 { "large" } else { "small" },
+                    s.role.value,
+                    s.motion.value,
+                    s.layer.value,
+                    s.coverage.value,
+                    s.substance.value,
+                    s.double_sided.value,
+                    s.receives_shadow.value,
+                    s.casts_shadow.value,
+                    s.visible_to_rays.value,
+                    s.reflects.value,
+                    s.reflectivity.value,
+                    s.reflectivity.origin,
+                    if size > 2000.0 {
+                        "far"
+                    } else if size > 300.0 {
+                        "large"
+                    } else {
+                        "small"
+                    },
                 );
                 *found.entry(line).or_default() += 1;
             }
         }
     }
-    println!("  {place}: {pictures} pictures, {failures} left out, {} kinds of draws", found.len());
+    println!(
+        "  {place}: {pictures} pictures, {failures} left out, {} kinds of draws",
+        found.len()
+    );
     for (line, count) in found {
         println!("surface\t{place}\t{count}\t{line}");
     }
@@ -233,35 +757,57 @@ pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, fram
     Ok(())
 }
 
-/// Prints what each flat draw of the frames reads and how, once for all that are the same, with tabs between:
-/// `overlay`, the place, the draws, the screen, the picture and its sizes, the texels for each of the console's pixels,
-/// the filter, the blending, the quads and where they are.
-pub fn overlays(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, place: &str) -> Result<(), String> {
+/// Prints the overlay batches drawn across `frames` refreshes.
+pub fn overlays(
+    system: &mut System,
+    probe: &mut Owners,
+    input: InputState,
+    frames: u32,
+    frame: &mut u64,
+    place: &str,
+) -> Result<(), String> {
     begin(system, probe)?;
-    let mut found = BTreeMap::<String, u32>::new();
+    let (mut found, mut pictures, mut failures) = (BTreeMap::<String, u32>::new(), 0, 0);
     for _ in 0..frames {
         let made = refresh(system, probe, input, frame)?;
         let Some(live) = live(probe) else { continue };
         for (screen, made) in [("top", made), ("bottom", live.take_below())] {
-            let Some(Ok(snapshot)) = made else { continue };
-            let Some(view) = snapshot.eye_view(Eye::Left) else { continue };
+            let snapshot = match made {
+                Some(Ok(snapshot)) => snapshot,
+                Some(Err(_)) => {
+                    failures += 1;
+                    continue;
+                }
+                None => continue,
+            };
+            pictures += 1;
+            let screen = if snapshot.is_menu {
+                format!("{screen} menu")
+            } else {
+                screen.into()
+            };
+            let Some(view) = snapshot.eye_view(Eye::Left) else {
+                continue;
+            };
             for batch in &view.overlays {
-                let texture = batch.texture.and_then(|key| live.feed.store.texture(key));
-                let size = texture.map_or([0; 2], |t| [t.width(), t.height()]);
-                let unit = batch.material.texture_units[0];
-                let filter = unit.map_or("-".into(), |u| format!("{}/{} mips={} {:?} bias={} {:?}", if u.filter.linear_magnify { "linear" } else { "nearest" }, if u.filter.linear_minify { "linear" } else { "nearest" }, u.filter.linear_mipmaps, u.filter.levels, u.filter.bias, u.wrap));
-                let quad = &batch.quads[0];
-                let across = |points: &[[f32; 2]; 4], to: usize, by: [f32; 2]| ((points[to][0] - points[0][0]) * by[0]).hypot((points[to][1] - points[0][1]) * by[1]);
-                let ratio = [1, 2].map(|to| across(&quad.uvs, to, size.map(|v| v as f32)) / across(&quad.corners, to, [1.0; 2]));
+                let tex = batch
+                    .texture
+                    .and_then(|k| live.feed.store.texture(k))
+                    .map_or_else(|| "none".to_owned(), |t| format!("{}x{}", t.width(), t.height()));
                 let line = format!(
-                    "{screen}\t{:?}\t{:016X} {}x{} levels={}\t{:.2}x{:.2}\t{filter}\t{:?}\tquads={} at {:.2?} uv {:.4?} color {:.2?}",
-                    0, batch.texture.map_or(0, |key| key.0), size[0], size[1], texture.map_or(0, |t| t.mip_levels().len()),
-                    ratio[0], ratio[1], batch.material.blend, batch.quads.len(), [quad.corners[0], quad.corners[3]], [quad.uvs[0], quad.uvs[3]], quad.colors[0],
+                    "{screen}\ttex={tex}\tquads={}\tafter={:?}\tblend={}",
+                    batch.quads.len(),
+                    batch.after,
+                    batch.material.blend.enabled,
                 );
                 *found.entry(line).or_default() += 1;
             }
         }
     }
+    println!(
+        "  {place}: {pictures} pictures, {failures} left out, {} kinds of overlays",
+        found.len()
+    );
     for (line, count) in found {
         println!("overlay\t{place}\t{count}\t{line}");
     }
@@ -272,6 +818,11 @@ pub fn overlays(system: &mut System, probe: &mut Owners, input: InputState, fram
 /// The middle and the 95th percentile.
 pub fn spread(times: &mut [f64]) -> String {
     times.sort_by(f64::total_cmp);
-    let at = |share: f64| times.get(((times.len() as f64 * share).ceil() as usize).max(1) - 1).copied().unwrap_or(f64::NAN);
+    let at = |share: f64| {
+        times
+            .get(((times.len() as f64 * share).ceil() as usize).max(1) - 1)
+            .copied()
+            .unwrap_or(f64::NAN)
+    };
     format!("{:.2} ms (95th percentile {:.2})", at(0.5), at(0.95))
 }
