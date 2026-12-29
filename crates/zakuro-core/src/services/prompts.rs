@@ -241,18 +241,26 @@ pub(super) fn codes() -> impl Iterator<Item = u16> {
     SYMBOLS.iter().map(|&(code, _)| code)
 }
 
-/// a symbol's cell, rows of SIZE alpha from 0 to 15, and the columns it
-/// draws in.
+/// a symbol's cell, rows of SIZE alpha from 0 to 15, and how many columns
+/// to draw, from the cell's first, which is where the pen is.
 pub(super) struct Drawn {
     pub alpha: Box<[u8]>,
-    pub left: i8,
     pub width: u8,
 }
 
 /// draws the symbol for character code, with font for its text, or the
 /// bitmap font where the host has none.
 pub(super) fn draw(code: u16, prompts: &Prompts, font: Option<&FontRef>) -> Drawn {
-    let mut canvas = Canvas::default();
+    drawn(code, prompts, font, SIZE).finish()
+}
+
+/// the same symbol with the cell size pixels square, as alpha from 0 to 255.
+pub(super) fn draw_larger(code: u16, prompts: &Prompts, font: Option<&FontRef>, size: usize) -> Vec<u8> {
+    drawn(code, prompts, font, size).bytes()
+}
+
+fn drawn(code: u16, prompts: &Prompts, font: Option<&FontRef>, size: usize) -> Canvas {
+    let mut canvas = Canvas::sized(size);
     let text = Text { font };
     match SYMBOLS.iter().find(|(symbol, _)| *symbol == code).map(|(_, symbol)| symbol) {
         Some(Symbol::Input(input)) => draw_label(&mut canvas, &text, prompts.get(*input)),
@@ -260,7 +268,7 @@ pub(super) fn draw(code: u16, prompts: &Prompts, font: Option<&FontRef>) -> Draw
         Some(Symbol::Raised(characters)) => text.draw(&mut canvas, characters, Area::new(0.0, 1.0, 14.0, 10.0), 12.0, Ink::Lit),
         None => {}
     }
-    canvas.finish()
+    canvas
 }
 
 /// a label drawn size pixels square, as alpha from 0 to 255, rows from the
@@ -268,7 +276,7 @@ pub(super) fn draw(code: u16, prompts: &Prompts, font: Option<&FontRef>) -> Draw
 pub fn render(label: &Label, size: usize, font: Option<&FontRef>) -> Vec<u8> {
     let mut canvas = Canvas::sized(size.max(1));
     draw_label(&mut canvas, &Text { font }, label);
-    canvas.coverage.iter().map(|&coverage| (coverage * 255.0).round() as u8).collect()
+    canvas.bytes()
 }
 
 /// text alone, as big as fits a cell size pixels square, as alpha from 0 to
@@ -276,7 +284,7 @@ pub fn render(label: &Label, size: usize, font: Option<&FontRef>) -> Vec<u8> {
 pub fn render_text(characters: &str, size: usize, font: Option<&FontRef>) -> Vec<u8> {
     let mut canvas = Canvas::sized(size.max(1));
     Text { font }.draw(&mut canvas, characters, Area::new(1.5, 1.5, 21.0, 21.0), 24.0, Ink::Lit);
-    canvas.coverage.iter().map(|&coverage| (coverage * 255.0).round() as u8).collect()
+    canvas.bytes()
 }
 
 fn draw_label(canvas: &mut Canvas, text: &Text, label: &Label) {
@@ -457,14 +465,15 @@ impl Canvas {
         };
     }
 
-    /// the cell as 4-bit alpha, and the columns something is drawn in.
+    fn bytes(&self) -> Vec<u8> {
+        self.coverage.iter().map(|&coverage| (coverage * 255.0).round() as u8).collect()
+    }
+
+    /// the cell as 4-bit alpha, and the columns up to the last drawn in.
     fn finish(self) -> Drawn {
         let alpha: Box<[u8]> = self.coverage.iter().map(|&coverage| (coverage * 15.0).round() as u8).collect();
-        let lit = |x: usize| (0..SIZE).any(|y| alpha[y * SIZE + x] != 0);
-        match ((0..SIZE).find(|&x| lit(x)), (0..SIZE).rfind(|&x| lit(x))) {
-            (Some(first), Some(last)) => Drawn { left: first as i8, width: (last + 1 - first) as u8, alpha },
-            _ => Drawn { alpha, left: 0, width: 0 },
-        }
+        let last = (0..SIZE).rfind(|&x| (0..SIZE).any(|y| alpha[y * SIZE + x] != 0));
+        Drawn { alpha, width: last.map_or(0, |last| last as u8 + 1) }
     }
 }
 

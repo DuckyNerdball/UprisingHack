@@ -146,12 +146,12 @@ fn shared_font(system: &mut System) -> Option<(u32, u32)> {
 fn set_outline_sheets(system: &mut System, font: Option<(u32, Vec<u8>)>) {
     let sheets = font.filter(|_| system.gpu.draws_on_gpu()
         && system.title.as_ref().is_some_and(|title| crate::aim_mouse::kid_icarus(title.program_id())))
-        .and_then(|(address, data)| super::shared_font::outline_sheets(address, data));
+        .and_then(|(address, data)| super::shared_font::outline_sheets(address, data, &system.prompts));
     system.gpu.set_font_sheets(sheets);
 }
 
-/// draws the button symbols of a mapped stand-in font again, for the
-/// prompts the frontend just gave.
+/// draws a mapped stand-in font again, for the prompts the frontend just
+/// gave or after a save state brought its own.
 pub fn redraw_shared_font(system: &mut System) {
     let font = (|| {
         let (_, handle) = system.services.apt.shared_font?;
@@ -159,10 +159,9 @@ pub fn redraw_shared_font(system: &mut System) {
         let KObject::SharedMemory(block) = system.kernel.objects.get(object)? else { return None; };
         // The GPU reads the linear address even when the guest maps the block elsewhere.
         let address = block.address;
-        let base = block.mapped_at.unwrap_or(address);
-        let data = super::shared_font::redraw(&mut system.memory, base, block.paddr, &system.prompts);
+        let data = super::shared_font::redraw(&mut system.memory, block.paddr, &system.prompts);
         if data.is_none() {
-            log::debug!("the shared font is a dump or laid out otherwise, its button symbols stay");
+            log::debug!("the shared font is a dump, it stays as it is");
         }
         data.map(|data| (address, data))
     })();

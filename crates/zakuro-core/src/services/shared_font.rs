@@ -84,40 +84,122 @@ pub fn build(base: u32, prompts: &Prompts) -> Vec<u8> {
     }
 }
 
-/// draws the stand-in, mapped at base and paddr, over again for prompts,
-/// in place, so the button symbols a title shows change while it runs. a
-/// dumped font, or a stand-in laid out otherwise, as an older save state's
-/// may be, stays as it is: a title keeps pointers into its sections. one
-/// drawn at another size has its sections in the same places, so it's redrawn.
-pub fn redraw(memory: &mut crate::memory::Memory, base: u32, paddr: u32, prompts: &Prompts) -> Option<Vec<u8>> {
-    let data = build(base, prompts);
-    // the headers, the sections' places and sizes, end before the sheets
-    let mut headers = [0u8; 0x100];
-    if !memory.read_physical(paddr, &mut headers) || !same_layout(&headers, &data) {
+/// draws the stand-in at paddr over again for prompts, in place, so the
+/// button symbols a title shows change while it runs, and with the host's
+/// font, so one from a save state another computer made gets this one's
+/// letters. each char keeps its glyph and the sections their places, as a
+/// title keeps pointers into them. a dumped font stays as it is.
+pub fn redraw(memory: &mut crate::memory::Memory, paddr: u32, prompts: &Prompts) -> Option<Vec<u8>> {
+    let mut head = [0u8; 12];
+    if !memory.read_physical(paddr, &mut head) {
         return None;
     }
+    let size = get32(&head, 8)?.checked_add(FONT_OFFSET).filter(|size| (SHEET_OFFSET..=2 * BLOCK_LIMIT).contains(size))?;
+    let mut data = vec![0; size as usize];
+    if !memory.read_physical(paddr, &mut data) {
+        return None;
+    }
+    redraw_block(&mut data, host_face(), &symbols(prompts, host_font()))?;
     memory.write_physical(paddr, &data).then_some(data)
 }
 
-/// whether two blocks' headers differ in nothing but how big the glyphs are in their cells
-fn same_layout(headers: &[u8], other: &[u8]) -> bool {
-    const FINF: usize = (FONT_OFFSET + CFNT_SIZE) as usize;
-    const TGLP: usize = FINF + FINF_SIZE as usize;
-    // the default advance and the ascent, then the baseline and the widest advance
-    const SIZES: [usize; 4] = [FINF + 14, FINF + 30, TGLP + 10, TGLP + 11];
-    headers.iter().zip(other).enumerate().all(|(at, (a, b))| a == b || SIZES.contains(&at))
+/// draws the glyphs of a stand-in's block that face or symbols has, and
+/// leaves it the others. none if the block isn't a stand-in's.
+fn redraw_block(data: &mut [u8], face: Option<&Face>, symbols: &[Glyph]) -> Option<()> {
+    let layout = Layout::of(data)?;
+    let of = |glyphs: &[Glyph], code| glyphs.binary_search_by_key(&code, |glyph| glyph.code).ok();
+    for (index, &code) in layout.codes.iter().enumerate() {
+        let Some(code) = code else { continue };
+        let letter = || face.and_then(|face| Some(&face.glyphs[of(&face.glyphs, code)?]));
+        let Some(glyph) = of(symbols, code).map(|at| &symbols[at]).or_else(letter) else { continue };
+        let sheet = SHEET_OFFSET as usize + index / CELLS_PER_SHEET * SHEET_SIZE as usize;
+        let cell = (index % CELLS_PER_SHEET) as u16;
+        let sheet = &mut data[sheet..][..SHEET_SIZE as usize];
+        clear_cell(sheet, cell);
+        draw_glyph(sheet, cell, glyph);
+        data[layout.widths + index * 3..][..3].copy_from_slice(&[glyph.left as u8, glyph.width, glyph.advance]);
+    }
+    if let Some(face) = face {
+        data[FINF as usize + 14] = face.advance;
+        data[FINF as usize + 30] = face.baseline;
+        data[TGLP as usize + 10] = face.baseline;
+        let widest = data[layout.widths..][..layout.codes.len() * 3].iter().skip(2).step_by(3).max();
+        data[TGLP as usize + 11] = widest.map_or(CELL_WIDTH, |&widest| widest.max(CELL_WIDTH));
+    }
+    Some(())
+}
+
+const FINF: u32 = FONT_OFFSET + CFNT_SIZE;
+const TGLP: u32 = FINF + FINF_SIZE;
+
+/// what a stand-in's block holds, whichever computer made it
+struct Layout {
+    /// the char of each glyph, in the order of their cells
+    codes: Vec<Option<u16>>,
+    /// where the glyphs' widths start in the block
+    widths: usize,
+}
+
+impl Layout {
+    /// none for a block that write didn't make, such as a console's own
+    fn of(data: &[u8]) -> Option<Layout> {
+        let magic = |at: u32, magic: &[u8; 4]| data.get(at as usize..at as usize + 4) == Some(magic);
+        let is_block = magic(FONT_OFFSET, b"CFNU") && magic(FINF, b"FINF") && magic(TGLP, b"TGLP");
+        // the ptrs are absolute, for wherever the block is mapped
+        let base = get32(data, FINF + 16)?.checked_sub(TGLP + SECTION_BODY)?;
+        let sizes = [SHEET_FORMAT_A4, COLUMNS, ROWS, SHEET_WIDTH, SHEET_HEIGHT];
+        let is_written = sizes.iter().enumerate().all(|(n, &size)| get16(data, TGLP + 18 + n as u32 * 2) == Some(size))
+            && data.get(TGLP as usize + 8..TGLP as usize + 10) == Some(&[CELL_WIDTH, CELL_HEIGHT])
+            && get32(data, TGLP + 12) == Some(SHEET_SIZE)
+            && get32(data, TGLP + 28) == Some(base.checked_add(SHEET_OFFSET)?);
+        if !is_block || !is_written {
+            return None;
+        }
+        let section = |pointer: u32| pointer.checked_sub(base)?.checked_sub(SECTION_BODY);
+        let widths = section(get32(data, FINF + 20)?)?;
+        let count = usize::from(get16(data, widths + 10)?) + 1;
+        let sheets = count.div_ceil(CELLS_PER_SHEET) as u32;
+        let widths = widths as usize + 0x10;
+        if !magic(widths as u32 - 0x10, b"CWDH") || data.len() < widths + count * 3 || (widths as u32) < SHEET_OFFSET + sheets * SHEET_SIZE {
+            return None;
+        }
+        let mut codes = vec![None; count];
+        let mut put = |glyph: usize, code: u16| {
+            if let Some(slot) = codes.get_mut(glyph) {
+                *slot = Some(code);
+            }
+        };
+        let mut next = get32(data, FINF + 24)?;
+        for _ in 0..0x1000 {
+            if next == 0 {
+                break;
+            }
+            let map = section(next)?;
+            let [begin, end, method] = [8, 10, 12].map(|field| get16(data, map + field));
+            match method? {
+                0 => {
+                    let first = get16(data, map + 20)?;
+                    (begin?..=end?).enumerate().for_each(|(n, code)| put(usize::from(first) + n, code));
+                }
+                2 => {
+                    for n in 0..u32::from(get16(data, map + 20)?) {
+                        put(get16(data, map + 24 + n * 4)?.into(), get16(data, map + 22 + n * 4)?);
+                    }
+                }
+                _ => return None,
+            }
+            next = get32(data, map + 16)?;
+        }
+        Some(Layout { codes, widths })
+    }
 }
 
 /// Host copies of the stand-in's sheets use the guest's existing cell grid,
 /// so the game keeps its metrics and its pointers when it loads a state.
-pub(super) fn outline_sheets(base: u32, native: Vec<u8>) -> Option<Box<FontSheets>> {
-    let face = host_face()?;
-    let fonts = host_fonts();
-    let mut glyphs: Vec<_> = face.glyphs.iter().map(|glyph| (glyph.code, Some(glyph)))
-        .chain(prompts::codes().map(|code| (code, None))).collect();
-    glyphs.sort_unstable_by_key(|&(code, _)| code);
-    let native = Arc::new(native);
-    let glyphs: Arc<[_]> = glyphs.into();
+pub(super) fn outline_sheets(base: u32, native: Vec<u8>, prompts: &Prompts) -> Option<Box<FontSheets>> {
+    host_face()?;
+    let glyphs: Arc<[_]> = Layout::of(&native)?.codes.into();
+    let (native, prompts, fonts) = (Arc::new(native), Arc::new(prompts.clone()), host_fonts());
     let (width, height) = (u32::from(SHEET_WIDTH), u32::from(SHEET_HEIGHT));
     Some(Box::new(move |addr, format, w, h, bytes| {
         if format != TextureFormat::A4 || (w, h) != (width, height) {
@@ -139,58 +221,75 @@ pub(super) fn outline_sheets(base: u32, native: Vec<u8>) -> Option<Box<FontSheet
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         ("shared font outlines", sheet, bytes).hash(&mut hash);
-        let (glyphs, native, fonts) = (glyphs.clone(), native.clone(), fonts.clone());
+        let (glyphs, native, fonts, prompts) = (glyphs.clone(), native.clone(), fonts.clone(), prompts.clone());
         Some(Material::generated(hash.finish(), width * OUTLINE_SCALE, height * OUTLINE_SCALE, move || {
             let glyphs = &glyphs[first..(first + CELLS_PER_SHEET).min(glyphs.len())];
-            outline_sheet(&fonts, FIT, glyphs, &native[range.clone()])
+            outline_sheet(&fonts, FIT, glyphs, &native[range.clone()], &prompts)
         }))
     }))
 }
 
-fn outline_sheet(fonts: &[ab_glyph::FontRef<'_>], fit: Fit, glyphs: &[(u16, Option<&Glyph>)], native: &[u8]) -> Vec<u8> {
+/// a sheet OUTLINE_SCALE times as large, for the chars its cells hold.
+fn outline_sheet(fonts: &[ab_glyph::FontRef<'_>], fit: Fit, glyphs: &[Option<u16>], native: &[u8], prompts: &Prompts) -> Vec<u8> {
     use ab_glyph::{point, Font, PxScale};
     let scale = OUTLINE_SCALE as usize;
     let width = SHEET_WIDTH as usize * scale;
+    let cell_size = CELL_WIDTH as usize * scale;
     let mut rgba = vec![0; width * SHEET_HEIGHT as usize * scale * 4];
-    for (cell, &(code, glyph)) in glyphs.iter().enumerate() {
-        let [cell_x, cell_y] = cell_origin(cell as u16).map(usize::from);
-        let alpha_at = |x: usize, y: usize| ((cell_y * scale + y) * width + cell_x * scale + x) * 4 + 3;
-        let outline = glyph.and_then(|glyph| {
-            let character = char::from_u32(u32::from(code))?;
-            // the font rasterize took it from, the first that has it
-            let (font, id) = fonts.iter().map(|font| (font, font.glyph_id(character))).find(|(_, id)| id.0 != 0)?;
-            let per_unit = fit.em * OUTLINE_SCALE as f32 / font.units_per_em()?;
-            let size = PxScale::from(font.height_unscaled() * per_unit);
-            let origin = point(-f32::from(glyph.left) * OUTLINE_SCALE as f32, f32::from(fit.baseline) * OUTLINE_SCALE as f32);
-            Some((font.outline_glyph(id.with_scale_and_position(size, origin))?, usize::from(glyph.width) * scale))
-        });
-        if let Some((outline, glyph_width)) = outline {
-            let bounds = outline.px_bounds();
-            outline.draw(|x, y, coverage| {
-                let x = (bounds.min.x as i32 + x as i32) as usize;
-                let y = (bounds.min.y as i32 + y as i32) as usize;
-                if x < glyph_width && y < CELL_HEIGHT as usize * scale {
-                    rgba[alpha_at(x, y)] = (coverage * 255.0).round() as u8;
-                }
-            });
-        } else {
-            // The binding symbols are already drawn into the native sheet.
-            for y in 0..CELL_HEIGHT as usize {
-                for x in 0..CELL_WIDTH as usize {
-                    let texel = morton_index((cell_x + x) as u32, (cell_y + y) as u32, u32::from(SHEET_WIDTH));
-                    let alpha = ((native[texel as usize / 2] >> ((texel % 2) * 4)) & 0xF) * 17;
-                    if alpha != 0 {
-                        for dy in 0..scale {
-                            for dx in 0..scale {
-                                rgba[alpha_at(x * scale + dx, y * scale + dy)] = alpha;
-                            }
-                        }
-                    }
-                }
-            }
+    for (cell, &code) in glyphs.iter().enumerate() {
+        let origin = cell_origin(cell as u16).map(|side| usize::from(side) * scale);
+        let mut put = |x: usize, y: usize, alpha: u8| rgba[((origin[1] + y) * width + origin[0] + x) * 4 + 3] = alpha;
+        if let Some(code) = code.filter(|code| prompts::codes().any(|symbol| symbol == *code)) {
+            let symbol = prompts::draw_larger(code, prompts, fonts.first(), cell_size);
+            symbol.iter().enumerate().for_each(|(at, &alpha)| put(at % cell_size, at / cell_size, alpha));
+            continue;
         }
+        // the font rasterize took it from, the first that has it
+        let character = code.and_then(|code| char::from_u32(code.into()));
+        let found = character.and_then(|character| fonts.iter().map(|font| (font, font.glyph_id(character))).find(|(_, id)| id.0 != 0));
+        let Some((font, id)) = found else {
+            // a char from another computer's font that this one's lacks
+            enlarge_cell(native, cell as u16, scale, put);
+            continue;
+        };
+        let Some(per_em) = font.units_per_em() else { continue };
+        let em = fit.em * OUTLINE_SCALE as f32 / per_em;
+        let size = PxScale::from(font.height_unscaled() * em);
+        // where rasterize put it: its image starts at the cell's first column
+        let unit = PxScale::from(font.height_unscaled() * fit.em / per_em);
+        let baseline = f32::from(fit.baseline);
+        let Some(small) = font.outline_glyph(id.with_scale_and_position(unit, point(0.0, baseline))).map(|glyph| glyph.px_bounds()) else { continue };
+        let left = small.min.x.clamp(-128.0, 127.0);
+        let glyph_width = (small.max.x - small.min.x).clamp(0.0, f32::from(CELL_WIDTH)) as usize * scale;
+        let place = point(-left * OUTLINE_SCALE as f32, baseline * OUTLINE_SCALE as f32);
+        let Some(outline) = font.outline_glyph(id.with_scale_and_position(size, place)) else { continue };
+        let bounds = outline.px_bounds();
+        outline.draw(|x, y, coverage| {
+            let x = (bounds.min.x as i32 + x as i32) as usize;
+            let y = (bounds.min.y as i32 + y as i32) as usize;
+            if x < glyph_width && y < cell_size {
+                put(x, y, (coverage * 255.0).round() as u8);
+            }
+        });
     }
     rgba
+}
+
+/// a cell scale times as large, between its pixels in a straight line.
+fn enlarge_cell(sheet: &[u8], cell: u16, scale: usize, mut put: impl FnMut(usize, usize, u8)) {
+    let pixels = cell_alpha(sheet, cell);
+    let side = CELL_WIDTH as usize;
+    let at = |place: usize| {
+        let place = ((place as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, side as f32 - 1.0);
+        (place as usize, (place as usize + 1).min(side - 1), place.fract())
+    };
+    for y in 0..side * scale {
+        for x in 0..side * scale {
+            let ((left, right, across), (top, bottom, down)) = (at(x), at(y));
+            let row = |y: usize| f32::from(pixels[y * side + left]) * (1.0 - across) + f32::from(pixels[y * side + right]) * across;
+            put(x, y, ((row(top) * (1.0 - down) + row(bottom) * down) * 17.0).round() as u8);
+        }
+    }
 }
 
 /// the console's symbols, the way prompts has them, their text in font.
@@ -198,7 +297,7 @@ fn symbols(prompts: &Prompts, font: Option<ab_glyph::FontRef>) -> Vec<Glyph> {
     prompts::codes()
         .map(|code| {
             let drawn = prompts::draw(code, prompts, font.as_ref());
-            Glyph { code, alpha: drawn.alpha, left: drawn.left, width: drawn.width, advance: prompts::ADVANCE }
+            Glyph { code, alpha: drawn.alpha, left: 0, width: drawn.width, advance: prompts::ADVANCE }
         })
         .collect()
 }
@@ -385,6 +484,21 @@ fn draw_glyph(sheet: &mut [u8], cell: u16, glyph: &Glyph) {
             sheet[texel as usize / 2] |= (alpha & 0xF) << if texel.is_multiple_of(2) { 0 } else { 4 };
         }
     }
+}
+
+/// the texel of each pixel of a cell, its rows from the top
+fn cell_texels(cell: u16) -> impl Iterator<Item = usize> {
+    let [cell_x, cell_y] = cell_origin(cell).map(u32::from);
+    let rows = 0..u32::from(CELL_HEIGHT);
+    rows.flat_map(move |y| (0..u32::from(CELL_WIDTH)).map(move |x| morton_index(cell_x + x, cell_y + y, SHEET_WIDTH.into()) as usize))
+}
+
+fn cell_alpha(sheet: &[u8], cell: u16) -> Vec<u8> {
+    cell_texels(cell).map(|texel| sheet[texel / 2] >> (texel % 2 * 4) & 0xF).collect()
+}
+
+fn clear_cell(sheet: &mut [u8], cell: u16) {
+    cell_texels(cell).for_each(|texel| sheet[texel / 2] &= if texel % 2 == 0 { 0xF0 } else { 0x0F });
 }
 
 fn cell_origin(cell: u16) -> [u16; 2] {
@@ -665,6 +779,14 @@ fn put16(out: &mut [u8], at: u32, value: u16) {
     out[at as usize..at as usize + 2].copy_from_slice(&value.to_le_bytes());
 }
 
+fn get32(data: &[u8], at: u32) -> Option<u32> {
+    Some(u32::from_le_bytes(data.get(at as usize..)?.get(..4)?.try_into().ok()?))
+}
+
+fn get16(data: &[u8], at: u32) -> Option<u16> {
+    Some(u16::from_le_bytes(data.get(at as usize..)?.get(..2)?.try_into().ok()?))
+}
+
 const fn align_up(value: u32, align: u32) -> u32 {
     value.div_ceil(align) * align
 }
@@ -682,8 +804,6 @@ mod tests {
     }
 
     const BASE: u32 = 0x1800_0000;
-    const FINF: u32 = FONT_OFFSET + 0x14;
-
     /// the glyph a char has, the way a title's font library finds it
     /// down the maps from FINF's first, a direct one counting from its first glyph, a scanned one searched
     fn glyph_of(font: &[u8], code: u16) -> Option<u16> {
@@ -880,22 +1000,89 @@ mod tests {
         }
     }
 
-    /// a state saved when the glyphs were another size still gets the font
-    /// redrawn, one whose sections are elsewhere doesn't.
+    /// a state saved when the glyphs were another size gets the same font as
+    /// one saved now
     #[test]
-    fn a_font_of_another_size_has_the_same_layout() {
+    fn a_font_of_another_size_is_redrawn() {
         let Some((_, data)) = host_font_files().first() else {
             eprintln!("no font for Japanese on this host");
             return;
         };
         let symbols = symbols(&Prompts::default(), None);
         let block = |fit| write(BASE, &rasterize(data, fit).expect("the host font has Japanese"), &symbols);
-        let (old, new) = (block(Fit { em: 22.0, baseline: 20 }), block(FIT));
-        assert_eq!(old.len(), new.len());
-        assert_ne!(old[..0x100], new[..0x100]);
-        assert!(same_layout(&old[..0x100], &new));
-        let moved = write(BASE + 0x1000, &rasterize(data, FIT).unwrap(), &symbols);
-        assert!(!same_layout(&moved[..0x100], &new));
+        let (mut old, new) = (block(Fit { em: 22.0, baseline: 20 }), block(FIT));
+        assert_ne!(old, new);
+        redraw_block(&mut old, rasterize(data, FIT).as_ref(), &symbols).unwrap();
+        assert!(old == new);
+    }
+
+    /// a state from a computer with another font has other chars in other
+    /// cells. each stays where the title finds it, with this one's image, and
+    /// one that only the other font has keeps its own
+    #[test]
+    fn another_computers_font_is_redrawn_in_its_places() {
+        let mut theirs = face_of(&[0x20, 0x41, 0x42, 0x3042, 0x4E00, 0x4E03]);
+        theirs.glyphs.iter_mut().for_each(|glyph| glyph.alpha.fill(3));
+        let mut data = write(BASE, &theirs, &symbols(&Prompts::default(), None));
+        let before = data.clone();
+        let ours = face_of(&[0x20, 0x41, 0x43, 0x44, 0x3042, 0x4E03]);
+        redraw_block(&mut data, Some(&ours), &symbols(&Prompts::default(), None)).unwrap();
+        let widths = get32(&data, FINF + 20).unwrap() - BASE - SECTION_BODY + 0x10;
+        for code in [0x41, 0x3042, 0x4E03] {
+            let glyph = glyph_of(&data, code).unwrap();
+            assert_eq!(Some(glyph), glyph_of(&before, code));
+            assert_eq!(pixel(&data, glyph, code % 24, code % 24), 9);
+            assert_eq!(pixel(&data, glyph, code % 24, (code + 1) % 24), 0, "nothing of the old image");
+            assert_eq!(data[(widths + u32::from(glyph) * 3 + 2) as usize], (code % 23) as u8);
+        }
+        for code in [0x42, 0x4E00] {
+            let glyph = glyph_of(&data, code).unwrap();
+            assert_eq!((pixel(&data, glyph, 0, 0), pixel(&data, glyph, 23, 23)), (3, 3));
+        }
+        assert_eq!((glyph_of(&data, 0x43), data.len()), (None, before.len()));
+        // without a font here the letters stay theirs
+        let mut data = before.clone();
+        redraw_block(&mut data, None, &symbols(&Prompts::default(), None)).unwrap();
+        assert!(data == before);
+    }
+
+    /// a font dumped from a console, or anything else, is left alone
+    #[test]
+    fn only_a_stand_in_is_redrawn() {
+        let block = write(BASE, &face_of(&[0x20, 0x41]), &[]);
+        assert!(Layout::of(&block).is_some());
+        // the magic, a cell's width, the sheets' format and size, their place, and a map's kind
+        let map = get32(&block, FINF + 24).unwrap() - BASE - SECTION_BODY;
+        for at in [FONT_OFFSET, TGLP + 8, TGLP + 18, TGLP + 24, TGLP + 28, map + 12] {
+            let mut other = block.clone();
+            other[at as usize] ^= 1;
+            assert!(Layout::of(&other).is_none(), "0x{at:X}");
+        }
+        for length in [0, 0x90, 0x100, block.len() / 2, block.len() - 4] {
+            assert!(Layout::of(&block[..length]).is_none(), "{length} bytes");
+        }
+    }
+
+    /// a button is drawn at the outlines' own size, with all of it inside
+    /// what the title draws of its cell
+    #[test]
+    fn button_symbols_are_drawn_at_the_size_of_the_outlines() {
+        let prompts = Prompts::default();
+        for glyph in symbols(&prompts, None) {
+            let lit = |x: usize| (0..24).any(|y| glyph.alpha[y * 24 + x] != 0);
+            // the bitmap font has no card suits, so there is nothing of those
+            let width = (0..24).rfind(|&x| lit(x)).map_or(0, |last| last + 1);
+            assert_eq!((glyph.left, usize::from(glyph.width)), (0, width), "{:04X}", glyph.code);
+        }
+        let native = write(BASE, &face_of(&[0x41]), &symbols(&prompts, None));
+        let sheet = &native[SHEET_OFFSET as usize..][..SHEET_SIZE as usize];
+        let larger = outline_sheet(&[], FIT, &[Some(0x41), Some(0xE000)], sheet, &prompts);
+        let row = |x: usize| larger[((4 + 48) * 1024 + (26 * 4) + x) * 4 + 3];
+        // the ring's edge falls between the native cell's pixels: 11 of them from the middle
+        assert!((0..96).any(|x| row(x) == 255) && row(0) == 0 && row(3) == 0 && row(4) > 200, "{:?}", (0..12).map(row).collect::<Vec<_>>());
+        // the letter no font here has is enlarged
+        let letter = (0..96).flat_map(|y| (0..96).map(move |x| (x, y))).map(|(x, y)| larger[((4 + y) * 1024 + 4 + x) * 4 + 3]).max();
+        assert!(letter.unwrap() > 100);
     }
 
     /// Android's stand-in: the bundled font's letters, the host's for the
@@ -925,20 +1112,21 @@ mod tests {
             && bundled.glyph_id(char::from_u32(glyph.code.into()).unwrap()).0 == 0).expect("a kanji only the host has");
         let mut native = vec![0; SHEET_SIZE as usize];
         draw_glyph(&mut native, 0, kanji);
-        let glyphs = [(kanji.code, Some(kanji))];
-        let both = outline_sheet(&[bundled, host.clone()], FIT, &glyphs, &native);
-        assert!(both == outline_sheet(&[host], FIT, &glyphs, &native), "the host's outline, not the bundled font's box");
+        let (glyphs, prompts) = ([Some(kanji.code)], Prompts::default());
+        let both = outline_sheet(&[bundled, host.clone()], FIT, &glyphs, &native, &prompts);
+        assert!(both == outline_sheet(&[host], FIT, &glyphs, &native, &prompts), "the host's outline, not the bundled font's box");
     }
 
     #[test]
-    fn the_outline_sheet_refines_letters_and_keeps_the_binding_symbols() {
+    fn the_outline_sheet_refines_letters_and_symbols() {
         let (Some(face), Some(font)) = (host_face(), host_font()) else { return };
         let letter = face.glyphs.iter().find(|glyph| glyph.code == u16::from(b'A')).expect("A glyph");
-        let button = &symbols(&Prompts::default(), Some(font.clone()))[0];
+        let prompts = Prompts::default();
+        let button = &symbols(&prompts, Some(font.clone()))[0];
         let mut native = vec![0; SHEET_SIZE as usize];
         draw_glyph(&mut native, 0, letter);
         draw_glyph(&mut native, 1, button);
-        let rgba = outline_sheet(&[font], FIT, &[(letter.code, Some(letter)), (button.code, None)], &native);
+        let rgba = outline_sheet(&[font], FIT, &[Some(letter.code), Some(button.code)], &native, &prompts);
         let scale = OUTLINE_SCALE as usize;
         let width = SHEET_WIDTH as usize * scale;
         let alpha = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];
@@ -947,18 +1135,25 @@ mod tests {
             (0..usize::from(letter.width) * scale).any(|x| alpha(letter_x + x, letter_y + y) % 17 != 0)),
             "the outline has coverage between native A4 levels");
         let [button_x, button_y] = cell_origin(1).map(|at| usize::from(at) * scale);
-        for y in 0..CELL_HEIGHT as usize * scale {
-            for x in 0..CELL_WIDTH as usize * scale {
-                assert_eq!(alpha(button_x + x, button_y + y), button.alpha[(y / scale) * CELL_WIDTH as usize + x / scale] * 17);
+        let mut between = 0;
+        for y in 0..CELL_HEIGHT as usize {
+            for x in 0..CELL_WIDTH as usize {
+                let part = |n: usize| f32::from(alpha(button_x + x * scale + n % scale, button_y + y * scale + n / scale));
+                let parts = scale * scale;
+                let mean = (0..parts).map(part).sum::<f32>() / parts as f32;
+                let coarse = f32::from(button.alpha[y * CELL_WIDTH as usize + x]) * 17.0;
+                assert!((mean - coarse).abs() < 40.0, "the same picture at {x}, {y}: {mean} for {coarse}");
+                between += usize::from((0..parts).any(|n| part(n) != part(0)));
             }
         }
+        assert!(between > 40, "edges inside {between} of the coarse pixels");
     }
 
     #[test]
     fn outline_replacements_require_native_font_bytes_at_the_right_address() {
         let Some(face) = host_face() else { return };
         let native = write(BASE, face, &symbols(&Prompts::default(), host_font()));
-        let sheets = outline_sheets(BASE, native.clone()).expect("outline sheets");
+        let sheets = outline_sheets(BASE, native.clone(), &Prompts::default()).expect("outline sheets");
         let address = BASE + SHEET_OFFSET;
         let mut bytes = native[SHEET_OFFSET as usize..(SHEET_OFFSET + SHEET_SIZE) as usize].to_vec();
         let lookup = |addr, data: &[u8]| sheets(addr, TextureFormat::A4, SHEET_WIDTH.into(), SHEET_HEIGHT.into(), data);
