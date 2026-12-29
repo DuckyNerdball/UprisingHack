@@ -8,7 +8,7 @@ use kiu_engine::identity::Eye;
 use kiu_engine::scene::GpuFenceToken;
 pub use kiu_live::watch::{PARTS, start, stop};
 use kiu_renderer::present::fnv1a_64;
-use kiu_renderer::{ProjectionMode, UnlitRenderer, Waits};
+use kiu_renderer::{ProjectionMode, Sampled, UnlitRenderer, Waits};
 use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::services::hid::InputState;
@@ -23,6 +23,8 @@ const MOST_BEHIND: Duration = Duration::from_millis(100);
 /// what the window of `play` opens with, and so what its two screens are drawn at
 const TOP: [u32; 2] = [800, 480];
 const BOTTOM: [u32; 2] = [640, 480];
+/// the stages of drawing are printed when it takes longer
+const SLOW_DRAWING: Duration = Duration::from_millis(20);
 
 /// When the game's refreshes are due. The game's clock sets the pace, not the display's.
 pub struct Clock {
@@ -118,6 +120,8 @@ pub enum Probing {
     Probe,
     /// both screens are drawn too
     Draw,
+    /// they are drawn as the game's window has them drawn, with the effects `KIU_NATIVE_` variables ask for
+    Native,
 }
 
 impl Probing {
@@ -127,6 +131,7 @@ impl Probing {
             "sites" => Probing::Sites,
             "probe" => Probing::Probe,
             "draw" => Probing::Draw,
+            "native" => Probing::Native,
             _ => return None,
         })
     }
@@ -149,19 +154,37 @@ pub fn steer(system: &mut System, input: &FrameInputEvaluation) {
 }
 
 /// Runs refreshes at the console's pace without a window, and writes what each took to `path`.
-/// `sequence` starts over whenever it ends. `checks` prints a digest of each picture drawn instead of keeping the pace.
+/// `sequence` starts over whenever it ends. `checks` doesn't keep the pace, and prints a digest of each picture that
+/// [`Probing::Draw`] draws. `kept` has the renderer of [`Probing::Native`], which goes on from one run to the next.
 #[allow(clippy::too_many_arguments)]
-pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame: &mut u64, refreshes: u32, probing: Probing, path: &Path, sequence: &InputSequence, checks: bool) -> Result<(), String> {
-    let has_probe = matches!(probing, Probing::Probe | Probing::Draw);
+pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame: &mut u64, refreshes: u32, probing: Probing, path: &Path, sequence: &InputSequence, checks: bool, kept: &mut Option<UnlitRenderer>) -> Result<(), String> {
+    let has_probe = matches!(probing, Probing::Probe | Probing::Draw | Probing::Native);
     match probing {
         Probing::Off => {}
         Probing::Sites => owners::check(system)?,
-        Probing::Probe | Probing::Draw => live::begin(system, probe)?,
+        Probing::Probe | Probing::Draw | Probing::Native => live::begin(system, probe)?,
     }
     let mut renderer = match probing {
         Probing::Draw => Some(UnlitRenderer::new(TOP[0], TOP[1]).map_err(|error| error.to_string())?),
+        Probing::Native if kept.is_none() => {
+            let mut made = UnlitRenderer::new(400, 240).map_err(|error| error.to_string())?;
+            live::configure(&mut made)?;
+            // as the window has it by the time a battle starts, or without, as a picture that finds none made
+            if std::env::var("KIU_NATIVE_AHEAD").as_deref() != Ok("0") {
+                let began = Instant::now();
+                made.make_pipelines_ahead();
+                let count = made.pipelines_left();
+                while made.pipelines_left() > 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                println!("  {count} pipelines and passes made ahead in {:.2}s", began.elapsed().as_secs_f64());
+            }
+            Some(made)
+        }
+        Probing::Native => kept.take(),
         _ => None,
     };
+    let scale = if matches!(probing, Probing::Native) { std::env::var("KIU_NATIVE_SCALE").ok().and_then(|scale| scale.parse::<u32>().ok()).unwrap_or(1).max(1) } else { 1 };
     let mut table = Table::new(path.to_path_buf());
     let tick = system.cycles_per_frame() as f64 / CPU_CLOCK_HZ as f64;
     // a second of rest after the last input
@@ -221,16 +244,27 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
                     live.fence = GpuFenceToken(live.fence.0 + 1);
                     continue;
                 };
-                renderer.resize(size[0], size[1]).map_err(|error| error.to_string())?;
-                let drawn = renderer.render_eye_with_mode(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, None);
-                let drawn = std::hint::black_box(drawn.map_err(|error| error.to_string())?);
+                let digest = if matches!(probing, Probing::Native) {
+                    let (sampled, width) = if size == TOP { (Sampled::Own, 400) } else { (Sampled::Beside, 320) };
+                    let drawn = renderer.draw_for_shaders(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, [width * scale, 240 * scale]);
+                    drawn.map_err(|error| error.to_string())?;
+                    None
+                } else {
+                    renderer.resize(size[0], size[1]).map_err(|error| error.to_string())?;
+                    let drawn = renderer.render_eye_with_mode(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, None);
+                    let drawn = std::hint::black_box(drawn.map_err(|error| error.to_string())?);
+                    checks.then(|| fnv1a_64(&drawn.rgba8))
+                };
                 let cpu = renderer.last_cpu_timings();
                 let time = |ms: f64| Duration::from_secs_f64(ms.max(0.0) / 1000.0);
                 slow_frames::credit(slow_frames::Kind::GpuWait, 3, 0, time(cpu.fence_wait_ms));
                 slow_frames::credit(slow_frames::Kind::Render, slow_frames::UPLOAD, cpu.meshes_uploaded + cpu.textures_uploaded, time(cpu.resource_upload_ms));
                 slow_frames::credit(slow_frames::Kind::Render, slow_frames::PIPELINES, cpu.pipeline_misses, time(cpu.pipelines_ms));
-                if checks {
-                    println!("  picture {}x{} of refresh {}: {:016X}", size[0], size[1], table.rows, fnv1a_64(&drawn.rgba8));
+                if let Some(digest) = digest {
+                    println!("  picture {}x{} of refresh {}: {digest:016X}", size[0], size[1], table.rows);
+                }
+                if drawing.elapsed() > SLOW_DRAWING {
+                    println!("  slow drawing at refresh {}, {:.1} ms so far: {cpu:?}", table.rows, drawing.elapsed().as_secs_f64() * 1000.0);
                 }
                 live.fence = renderer.last_fence();
                 row.draw = Some(drawing.elapsed());
@@ -242,6 +276,9 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         super::sampling::frame_done(slow);
         row.gpu_wait = slow_frames::last(slow_frames::Kind::GpuWait);
         table.push(row);
+    }
+    if matches!(probing, Probing::Native) {
+        *kept = renderer;
     }
     let seconds = started.elapsed().as_secs_f64();
     println!("  {refreshes} refreshes in {seconds:.2}s, {} late, held back {:.0} ms", clock.late, clock.slipped.as_secs_f64() * 1000.0);

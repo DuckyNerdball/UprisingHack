@@ -125,7 +125,7 @@
 //!   play [frames] [name] [view] [layout]   the same in a window, with sound, keyboard, mouse and controller, once a script. After so many refreshes, if not 0, it
 //!                                 closes and writes what the window had to <name>.ppm. <view> is auto, native or game,
 //!                                 and <layout> where the bottom screen is: below, right, corner or hidden
-//!   pace <frames> <off|sites|probe|draw> <file> [seq=<path>] [check]   run at the console's pace and write what each refresh spent on
+//!   pace <frames> <off|sites|probe|draw|native> <file> [seq=<path>] [check]   run at the console's pace and write what each refresh spent on
 //!                                 the game, probe, adapter and Vulkan to out/<file>, with none, the functions, all of the
 //!                                 live probe, or also the drawing. One a script: what the probe has interpreted stays so.
 //!                                 With check, print a digest of each picture drawn, and do not keep the pace.
@@ -274,6 +274,8 @@ fn main() {
     let mut input = InputState::default();
     let mut watches: Vec<(u32, u32)> = Vec::new();
     let mut probe = owners::Owners::default();
+    // what `pace … native` draws with, from one line of the script to the next
+    let mut kept_renderer = None;
     let mut frame: u64 = 0;
     let mut sampler: Option<sampling::Sampler> = None;
 
@@ -555,7 +557,12 @@ fn main() {
                     }
                 }
                 // A restore can return to the same cycle with different owners.
-                probe = owners::Owners::default();
+                if kept_renderer.is_some() {
+                    // as the window does, so that it isn't given new models under old keys
+                    probe.interrupted();
+                } else {
+                    probe = owners::Owners::default();
+                }
             }
             "scan" => scan(&mut system),
             "peek" => {
@@ -1288,11 +1295,11 @@ fn main() {
             }
             "pace" => {
                 let (Some(probing), Some(file)) = (words.get(2).and_then(|name| pacing::Probing::named(name)), words.get(3)) else {
-                    eprintln!("line {}: pace <frames> <off|sites|probe|draw> <file> [seq=<path>]", number + 1);
+                    eprintln!("line {}: pace <frames> <off|sites|probe|draw|native> <file> [seq=<path>]", number + 1);
                     return;
                 };
                 let sequence = read_sequence(words.iter().find_map(|word| word.strip_prefix("seq=")));
-                if let Err(error) = pacing::measure(&mut system, &mut probe, input, &mut frame, num(1), probing, &out.join(file), &sequence, words.contains(&"check")) {
+                if let Err(error) = pacing::measure(&mut system, &mut probe, input, &mut frame, num(1), probing, &out.join(file), &sequence, words.contains(&"check"), &mut kept_renderer) {
                     eprintln!("pace stopped at {frame}: {error}");
                     return;
                 }

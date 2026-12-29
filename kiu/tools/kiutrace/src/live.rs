@@ -171,27 +171,22 @@ fn print_gpu_summary(label: &str, summary: &GpuSummary, warmup_skipped: usize) {
     }
 }
 
-/// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
-pub fn draw(
-    system: &mut System,
-    probe: &mut Owners,
-    input: InputState,
-    frames: u32,
-    frame: &mut u64,
-    name: Option<PathBuf>,
-) -> Result<(), String> {
-    begin(system, probe)?;
-    let scale = std::env::var("KIU_NATIVE_SCALE")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
-    let force_readback = std::env::var("KIU_NATIVE_READBACK").as_deref() == Ok("1");
-    let do_readback = name.is_some() || force_readback;
+/// What the renderer was set to, which is what was asked for as far as the device has it.
+pub struct Effects {
+    active_af: f32,
+    active_lod: f32,
+    active_aa: u32,
+    active_ao: f32,
+    active_rt_shadows: bool,
+    active_shadow_res: u32,
+    active_rt_refl: f32,
+    active_mb: bool,
+    active_ca: bool,
+    active_grain: bool,
+}
 
-    let mut renderer =
-        UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
+/// Sets the renderer to what the `KIU_NATIVE_` variables ask for. Without them it draws as the console does.
+pub fn configure(renderer: &mut UnlitRenderer) -> Result<Effects, String> {
     let env_bool = |key: &str| {
         matches!(
             std::env::var(key).ok().as_deref(),
@@ -277,6 +272,31 @@ pub fn draw(
     } else {
         false
     };
+    Ok(Effects { active_af, active_lod, active_aa, active_ao, active_rt_shadows, active_shadow_res, active_rt_refl, active_mb, active_ca, active_grain })
+}
+
+/// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
+pub fn draw(
+    system: &mut System,
+    probe: &mut Owners,
+    input: InputState,
+    frames: u32,
+    frame: &mut u64,
+    name: Option<PathBuf>,
+) -> Result<(), String> {
+    begin(system, probe)?;
+    let scale = std::env::var("KIU_NATIVE_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
+    let force_readback = std::env::var("KIU_NATIVE_READBACK").as_deref() == Ok("1");
+    let do_readback = name.is_some() || force_readback;
+
+    let mut renderer =
+        UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
+    let Effects { active_af, active_lod, active_aa, active_ao, active_rt_shadows, active_shadow_res, active_rt_refl, active_mb, active_ca, active_grain } = configure(&mut renderer)?;
 
     let mut total_reclaimed = 0usize;
     if let Some(live) = live(probe) {

@@ -56,6 +56,20 @@ def sequence(seed: int, seconds: float) -> str:
     return "\n".join(lines) + "\n"
 
 
+def presses(seed: int, seconds: float) -> str:
+    """Input that goes through menus: one button at a time, sometimes a touch."""
+    chance = random.Random(seed)
+    lines, at = [], 0.3
+    while at < seconds:
+        if chance.random() < 0.15:
+            lines.append(f"{at:.2f} 0.10 touch {chance.randrange(320)} {chance.randrange(240)}")
+        else:
+            # more goes on than back
+            lines.append(f"{at:.2f} 0.10 hold {chance.choice(['A', 'A', 'A', 'B', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'L', 'R'])}")
+        at += chance.uniform(0.35, 0.8)
+    return "\n".join(lines) + "\n"
+
+
 @dataclass
 class Case:
     """One process: a kiutrace script and the input files it names."""
@@ -93,6 +107,15 @@ def combat(setup: Setup) -> list[Case]:
     for i, state in enumerate(setup.saved()):
         lines = setup.begin(state) + [f"pace {setup.frames(setup.seconds)} {setup.probing} combat-{state.stem}.csv seq={{dir}}/play.seq check"]
         cases.append(Case(f"combat-{state.stem}", lines, {"play.seq": sequence(setup.seed + i, 60)}))
+    return cases
+
+
+def menus(setup: Setup) -> list[Case]:
+    """goes through menus from each saved state, which should be in one, with random buttons and touches"""
+    cases = []
+    for i, state in enumerate(setup.saved()):
+        lines = setup.begin(state) + [f"pace {setup.frames(setup.seconds)} {setup.probing} menus-{state.stem}.csv seq={{dir}}/menu.seq check"]
+        cases.append(Case(f"menus-{state.stem}", lines, {"menu.seq": presses(setup.seed + i, 60)}))
     return cases
 
 
@@ -151,7 +174,7 @@ def rates(setup: Setup) -> list[Case]:
     return cases
 
 
-SCENARIOS = {case.__name__: case for case in (combat, warps, rapid, reloads, pauses, rates)}
+SCENARIOS = {case.__name__: case for case in (combat, warps, rapid, reloads, pauses, menus, rates)}
 
 
 def percentile(ordered: list[float], part: float) -> float:
@@ -350,7 +373,7 @@ def main() -> int:
     run.add_argument("--seed", type=int, default=1)
     run.add_argument("--scale", type=int, default=1)
     run.add_argument("--slow", type=float, default=16.67, help="ms a frame may take before it is recorded")
-    run.add_argument("--probing", choices=("off", "sites", "probe", "draw"), default="probe")
+    run.add_argument("--probing", choices=("off", "sites", "probe", "draw", "native"), default="probe")
     run.add_argument("--jobs", type=int, default=1, help="processes at once; more than one makes the times less exact")
     run.add_argument("--cache", type=Path, help="keep compiled pipelines here between runs; without it every case starts with none")
     run.add_argument("--sample", choices=("slow", "all"), help="sample what the slow frames ran, or all, for cpu_profile.py")

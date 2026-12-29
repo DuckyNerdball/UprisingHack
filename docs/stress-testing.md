@@ -18,6 +18,7 @@ python3 scripts/stress.py compare trace/stress/<before> trace/stress/<after>
 | `rapid` | warps every 10 seconds, in a shuffled order, in one process |
 | `reloads` | loads the states one after another every 2 seconds, in one process |
 | `pauses` | opens and closes the pause menu |
+| `menus` | goes through menus from each saved state, which should be in one, with random buttons and touches |
 | `rates` | plays a state at 30 to 240 Hz, and with the rate changing twice a second |
 
 The first state must be in a battle, as warps start there. `--seconds` is the game's time for each part of a scenario.
@@ -36,6 +37,9 @@ Invincibility and full health are on, so a run doesn't end early. A quick check 
 - Memory `a -> b` goes from a quarter of the way in to the end. A leak keeps growing in a longer run.
 - The exit code is 1 if a case crashed, hung or stopped.
 
+- `--probing native` draws as the game's window does. `KIU_NATIVE_SCALE`, `_AA`, `_AO`, `_SHADOWS` (`rt` or a size),
+  `_RT_REFL`, `_AF` and `_LOD_BIAS` set the effects, which are off without them. Drawing over 20 ms is in `run.log` by
+  stage.
 - `memory.csv` in each case's folder has the memory twice a second.
 - `--sample slow` or `--sample all` samples which functions the CPU time went to, for `cpu_profile.py`.
 - **Compile nothing meanwhile.** A build on all cores made frames of 100 to 200 ms that were not the game's.
