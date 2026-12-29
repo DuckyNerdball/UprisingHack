@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use kiu_engine::identity::Eye;
 pub use kiu_live::live::*;
-use kiu_renderer::{ProjectionMode, UnlitRenderer};
+use kiu_renderer::{GpuPass, GpuTimings, ProjectionMode, UnlitRenderer};
 use zakuro_core::services::hid::InputState;
 
 use super::System;
@@ -15,10 +15,47 @@ use super::owners::Owners;
 /// every picture so far had something drawn all over
 pub const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-/// Draws each picture of both screens at the console's size without a window, and counts those that could not be made.
+/// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
 pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, name: Option<PathBuf>) -> Result<(), String> {
     begin(system, probe)?;
-    let mut renderer = UnlitRenderer::new(400, 240).map_err(|error| error.to_string())?;
+    let scale = std::env::var("KIU_NATIVE_SCALE").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).max(1);
+    let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
+    let mut renderer = UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
+    let env_bool = |key: &str| matches!(std::env::var(key).ok().as_deref(), Some("1" | "true" | "TRUE" | "on" | "ON"));
+    if let Some(af) = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()) {
+        renderer.set_max_anisotropy(af).map_err(|error| error.to_string())?;
+    }
+    if let Some(aa) = std::env::var("KIU_NATIVE_AA").ok().and_then(|v| v.parse::<u32>().ok()) {
+        renderer.set_anti_aliasing(aa).map_err(|error| error.to_string())?;
+    }
+    if let Some(ao) = std::env::var("KIU_NATIVE_AO").ok().and_then(|v| v.parse::<f32>().ok()) {
+        renderer.set_ambient_occlusion(ao);
+    }
+    match std::env::var("KIU_NATIVE_SHADOWS").ok().as_deref() {
+        Some("rt" | "RT") => {
+            renderer.set_ray_traced_shadows(true);
+            renderer.set_shadow_resolution(0);
+        }
+        Some(v) => {
+            if let Ok(res) = v.parse::<u32>() {
+                renderer.set_ray_traced_shadows(false);
+                renderer.set_shadow_resolution(res);
+            }
+        }
+        None => {}
+    }
+    if let Some(refl) = std::env::var("KIU_NATIVE_RT_REFL").ok().and_then(|v| v.parse::<f32>().ok()) {
+        renderer.set_ray_traced_reflections(refl);
+    }
+    if env_bool("KIU_NATIVE_MOTION_BLUR") {
+        renderer.set_motion_blur(true);
+    }
+    if env_bool("KIU_NATIVE_CHROMATIC_ABERRATION") {
+        renderer.set_chromatic_aberration(true);
+    }
+    if env_bool("KIU_NATIVE_FILM_GRAIN") {
+        renderer.set_film_grain(true);
+    }
     let mut total_reclaimed = 0usize;
     if let Some(live) = live(probe) {
         // Any prior headless renderer was dropped before this command, so drain its retirements
@@ -27,7 +64,7 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
         live.fence = renderer.last_fence();
     }
     let (mut drawn, mut below_drawn, mut failures) = (0, 0, BTreeMap::<String, u32>::new());
-    let (mut ran, mut drew) = (Vec::new(), Vec::new());
+    let (mut ran, mut drew, mut gpu_samples) = (Vec::new(), Vec::new(), Vec::<GpuTimings>::new());
     for _ in 0..frames {
         let started = Instant::now();
         let made = refresh(system, probe, input, frame)?;
@@ -35,6 +72,10 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
         let Some(live) = live(probe) else { continue };
         let below = live.take_below();
         for (screen, made) in [("", made), ("bottom_", below)] {
+            let is_top = screen.is_empty();
+            if !is_top && top_only {
+                continue;
+            }
             let snapshot = match made {
                 Some(Ok(snapshot)) => snapshot,
                 Some(Err(error)) => {
@@ -43,9 +84,8 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
                 }
                 None => continue,
             };
-            let is_top = screen.is_empty();
             total_reclaimed += renderer.reclaim_retired(&mut live.feed.store);
-            renderer.resize(if is_top { 400 } else { 320 }, 240).map_err(|error| error.to_string())?;
+            renderer.resize((if is_top { 400 } else { 320 }) * scale, 240 * scale).map_err(|error| error.to_string())?;
             let started = Instant::now();
             let picture = renderer
                 .render_eye_with_mode(&mut live.feed.store, &snapshot, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, None)
@@ -53,6 +93,10 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
             live.fence = renderer.last_fence();
             if is_top {
                 drew.push(started.elapsed().as_secs_f64() * 1000.0);
+                let gpu = renderer.last_gpu_timings();
+                if gpu.supported {
+                    gpu_samples.push(gpu);
+                }
                 drawn += 1;
             } else {
                 below_drawn += 1;
@@ -76,6 +120,21 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
     });
     println!("  {below_drawn} pictures of the bottom screen");
     println!("  {drawn} pictures drawn live in {frames} refreshes, the game took {}, drawing {}", spread(&mut ran), spread(&mut drew));
+    if !gpu_samples.is_empty() {
+        let skip = if gpu_samples.len() > 6 { 3 } else { 0 };
+        let steady = &gpu_samples[skip..];
+        let mut totals: Vec<f64> = steady.iter().map(|t| t.total_ms).collect();
+        let mut pass_parts = Vec::new();
+        for pass in GpuPass::ALL {
+            let mut vals: Vec<f64> = steady.iter().map(|t| t.pass_ms(pass)).collect();
+            vals.sort_by(f64::total_cmp);
+            let p50 = vals[vals.len() / 2];
+            if p50 >= 0.005 {
+                pass_parts.push(format!("{}={:.2}", pass.short_name(), p50));
+            }
+        }
+        println!("  GPU {} ({})", spread(&mut totals), pass_parts.join(", "));
+    }
     println!(
         "  on the GPU: {} meshes, {} textures, {} descriptors; transitions={transitions}, cuts={cuts}, reclaimed={total_reclaimed}, pending={pending}",
         renderer.uploaded_mesh_count(),
