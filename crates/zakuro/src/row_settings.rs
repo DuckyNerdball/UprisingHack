@@ -296,6 +296,7 @@ mod tests {
         let names = |hz| rates(hz).into_iter().map(|rate| rate_name(rate, hz)).collect::<Vec<_>>();
         assert_eq!(names(144.0), ["144 FPS", "72 FPS", "48 FPS", "Max 90", "Max 120", "Max 165", "Max 240", "Uncapped"]);
         assert_eq!(names(60.0)[..3], ["60 FPS", "30 FPS", "Max 90"]);
+        assert_eq!(names(360.0)[..3], ["180 FPS", "120 FPS", "Max 90"]);
     }
 
     /// a game with a filter of its own changes that one, not everyone's

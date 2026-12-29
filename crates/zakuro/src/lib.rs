@@ -922,7 +922,14 @@ fn display_hz(step: Duration) -> f64 {
 }
 
 /// the shortest guest frame the variable step runs, 1/480 s: a refresh can't be shorter than the guest needs to present
+/// only a frame that started early comes near it, next_start keeps them a 240th apart
 const VARIABLE_SHORTEST_CYCLES: u64 = zakuro_core::kernel::thread::CPU_CLOCK_HZ / 480;
+
+/// when the variable step's next frame may start: at `due`, but never sooner than the shortest update after the last
+/// one began, or a display that takes every picture ran the game fast in scenes the machine draws quicker than that
+fn next_start(due: Instant, began: Instant, now: Instant) -> Instant {
+    due.max(now).max(began + Duration::from_secs_f64(1.0 / settings::FASTEST_FPS))
+}
 
 /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
 const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
@@ -3918,10 +3925,10 @@ impl App {
             }
             // the next on the cap's schedule, or at once when this one ran past it: waiting a whole step more
             // idled ~7 ms after every late frame at 144 Hz
-            (None, Some(hz)) => (self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz))).max(Instant::now()),
-            // Uncapped, or a lock without a presenter that waits: as soon as the last is done
+            (None, Some(hz)) => next_start(self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz)), self.last_vblank, Instant::now()),
+            // Uncapped, or a lock without a presenter that waits: as soon as the last is done, 240 times a second at most
             // a lock without one keeps the lock's rate on a timer, a picture every n refreshes' time
-            (None, None) => (self.next_host + self.display_step * refreshes.unwrap_or(0)).max(Instant::now()),
+            (None, None) => next_start(self.next_host + self.display_step * refreshes.unwrap_or(0), self.last_vblank, Instant::now()),
         };
         self.next_frame = self.next_host;
     }
@@ -5834,6 +5841,20 @@ mod tests {
 
     /// fast forward shows the title's own frames only, never a picture
     /// drawn in between, whether the mode was on or off.
+    /// an update covers at least a 240th of a second, so frames any closer ran the game fast
+    #[test]
+    fn frames_start_no_closer_than_the_shortest_update() {
+        let began = Instant::now();
+        let ms = Duration::from_millis;
+        let shortest = Duration::from_secs_f64(1.0 / settings::FASTEST_FPS);
+        // Uncapped, a scene drawn in a millisecond, and one that took longer than an update
+        assert_eq!(next_start(began, began, began + ms(1)), began + shortest);
+        assert_eq!(next_start(began, began, began + ms(9)), began + ms(9));
+        // a cap's schedule, on time and catching up after a late frame
+        assert_eq!(next_start(began + ms(8), began, began + ms(1)), began + ms(8));
+        assert_eq!(next_start(began - ms(2), began, began + ms(1)), began + shortest);
+    }
+
     #[test]
     fn a_lock_never_runs_the_game_faster_than_the_display() {
         // read as 60 Hz, the display at 144: each frame is the time it took, not a 60th

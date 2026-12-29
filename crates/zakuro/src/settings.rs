@@ -64,6 +64,13 @@ impl Presentation {
 /// display's every 2nd refresh
 const LOCK_SLOWEST_FPS: f64 = 29.9;
 
+/// the most frames a second the game runs: an update never moves it by less than a 240th of a second, so more of them
+/// than that ran the game too fast, half again as fast on a 360 Hz display
+pub const FASTEST_FPS: f64 = 240.0;
+
+/// a 240 Hz display may refresh, or be read, a little faster
+const DISPLAY_SLACK: f64 = 1.02;
+
 /// how often the game updates and shows a picture in High Refresh Mode by a
 /// variable step, Kid Icarus's. A lock runs one game
 /// frame every one, two or three refreshes of the display, which is smooth
@@ -107,7 +114,9 @@ impl FrameRate {
         // a lock past 30 fps reads as the one that runs
         match self.refreshes_at(display_hz) {
             Some(1) => format!("Every refresh, {display_hz:.0} fps"),
-            Some(n) => format!("Every {} refresh, {:.0} fps", if n == 2 { "2nd" } else { "3rd" }, display_hz / f64::from(n)),
+            Some(2) => format!("Every 2nd refresh, {:.0} fps", display_hz / 2.0),
+            Some(3) => format!("Every 3rd refresh, {:.0} fps", display_hz / 3.0),
+            Some(n) => format!("Every {n}th refresh, {:.0} fps", display_hz / f64::from(n)),
             None => match self.cap() {
                 Some(hz) => format!("Up to {hz} fps, needs VRR"),
                 None => "Uncapped, needs VRR".to_owned(),
@@ -128,18 +137,25 @@ impl FrameRate {
     /// the refreshes a lock shows each game frame for on a display of this
     /// rate: the fewest it runs is 30 fps, the longest step the game takes
     /// (two console frames), so a lock past it (every 3rd refresh at 60 Hz,
-    /// 20 fps) shows a frame each refresh it can instead of slowing the game
+    /// 20 fps) shows a frame each refresh it can instead of slowing the game,
+    /// and the most is FASTEST_FPS, so every refresh at 360 Hz is every 2nd
     pub fn refreshes_at(self, display_hz: f64) -> Option<u32> {
         self.refreshes().map(|n| {
             let most = (display_hz / LOCK_SLOWEST_FPS).floor().max(1.0) as u32;
-            n.min(most)
+            let fewest = (display_hz / (FASTEST_FPS * DISPLAY_SLACK)).ceil().max(1.0) as u32;
+            n.min(most).max(fewest)
         })
     }
 
-    /// whether it runs as labeled on a display of this rate: a cap or
-    /// Uncapped always, a lock if it keeps to at least 30 fps
+    /// whether to offer it on a display of this rate: a cap or Uncapped
+    /// always, a lock if it keeps to 30 to 240 fps and Every refresh, the
+    /// fastest the display allows, isn't already the same
     pub fn fits(self, display_hz: f64) -> bool {
-        self.refreshes().is_none_or(|n| self.refreshes_at(display_hz) == Some(n))
+        let runs = self.refreshes_at(display_hz);
+        match self {
+            FrameRate::EveryRefresh => true,
+            _ => self.refreshes().is_none_or(|n| runs == Some(n) && FrameRate::EveryRefresh.refreshes_at(display_hz) != runs),
+        }
     }
 
     /// the most frames a second, for a cap
@@ -1286,6 +1302,21 @@ mod tests {
         assert!(!FrameRate::Every3rdRefresh.fits(60.0));
         assert!(FrameRate::Cap240.fits(60.0));
         assert_eq!(FrameRate::Uncapped.refreshes_at(60.0), None);
+    }
+
+    /// past 240 updates a second the game ran fast
+    #[test]
+    fn a_refresh_lock_never_runs_past_240_fps() {
+        for hz in [24.0, 59.94, 60.0, 144.0, 239.76, 240.0, 240.1, 280.0, 360.0, 480.0, 500.0, 1000.0] {
+            for rate in [FrameRate::EveryRefresh, FrameRate::Every2ndRefresh, FrameRate::Every3rdRefresh] {
+                let fps = hz / f64::from(rate.refreshes_at(hz).unwrap());
+                assert!(fps <= FASTEST_FPS * DISPLAY_SLACK, "{rate:?} at {hz} Hz runs {fps} fps");
+            }
+        }
+        assert_eq!(FrameRate::EveryRefresh.refreshes_at(240.1), Some(1));
+        assert_eq!(FrameRate::EveryRefresh.name(360.0), "Every 2nd refresh, 180 fps");
+        // offered once
+        assert_eq!(FrameRate::ALL[..3].iter().map(|rate| rate.fits(360.0)).collect::<Vec<_>>(), [true, false, true]);
     }
 
     #[test]

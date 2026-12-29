@@ -66,6 +66,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- The game no longer runs too fast above 240 updates a second, as it did with Every refresh on displays faster than 240 Hz and with Uncapped in light scenes: half again as fast on a 360 Hz display. It now updates 240 times a second at most.
+- Chapters load with shorter stutters when the game file isn't in the computer's memory yet, and new scenes start with shorter ones.
 - Battle subtitles and other text the game prepares in advance stay sharp at high resolutions in the native renderer.
 - Text from a save state made on another computer now uses this computer's font, so it is as sharp as the rest.
 - Text in a font dumped from a 3DS has sharp edges at high resolutions in the native renderer.

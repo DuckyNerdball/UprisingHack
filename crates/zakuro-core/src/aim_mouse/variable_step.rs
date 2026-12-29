@@ -103,11 +103,13 @@ pub(crate) const PLACES: [u32; 14] = [
 /// the literal the step is loaded from, 1.0 with the 60 FPS patch.
 const STEP_FRAMES: u32 = 0x0082_8E30;
 const PATCHED_STEP: f32 = 1.0;
-/// the step's bounds in console frames. Under a quarter, at past 240 a
-/// second, the game is untested; past two, under 30 a second, an update
+/// the step's bounds in console frames. The frontend runs up to 240 updates a
+/// second, a little more on a display that refreshes slightly faster, and
+/// each of those keeps its own length. Shorter ones are untested and would
+/// run the game fast; past two, under 30 a second, an update
 /// covers more than the game ever stepped and it slows down instead, as it
 /// would on the console.
-const SHORTEST: f32 = 0.25;
+const SHORTEST: f32 = 0.24;
 const LONGEST: f32 = 2.0;
 
 /// the 60 FPS patch, `kiu/scripts/make_60fps_ips.py`'s words (see it for
@@ -782,6 +784,14 @@ mod tests {
     fn the_step_stays_in_the_games_range() {
         assert_eq!(frames_between(Some(0), CYCLES_PER_FRAME * 5), LONGEST);
         assert_eq!(frames_between(Some(0), CYCLES_PER_FRAME / 10), SHORTEST);
+    }
+
+    /// a quarter was a little long for a 240th of a second, and the game ran as much fast
+    #[test]
+    fn a_step_at_240_hz_is_as_long_as_its_refresh() {
+        let refresh = crate::kernel::thread::CPU_CLOCK_HZ / 240;
+        let step = frames_between(Some(0), refresh);
+        assert!((f64::from(step) * CYCLES_PER_FRAME as f64 / refresh as f64 - 1.0).abs() < 1e-5, "{step}");
     }
 
     #[test]
