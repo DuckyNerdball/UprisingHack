@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use kiu_engine::identity::Eye;
 pub use kiu_live::live::*;
-use kiu_renderer::{GpuPass, GpuTimings, ProjectionMode, UnlitRenderer};
+use kiu_renderer::{GpuStatsAccumulator, GpuTimings, ProjectionMode, UnlitRenderer};
 use zakuro_core::services::hid::InputState;
 
 use super::System;
@@ -24,6 +24,9 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
     let env_bool = |key: &str| matches!(std::env::var(key).ok().as_deref(), Some("1" | "true" | "TRUE" | "on" | "ON"));
     if let Some(af) = std::env::var("KIU_NATIVE_AF").ok().and_then(|v| v.parse::<f32>().ok()) {
         renderer.set_max_anisotropy(af).map_err(|error| error.to_string())?;
+    }
+    if let Some(bias) = std::env::var("KIU_NATIVE_LOD_BIAS").ok().and_then(|v| v.parse::<f32>().ok()) {
+        renderer.set_mip_lod_bias(bias).map_err(|error| error.to_string())?;
     }
     if let Some(aa) = std::env::var("KIU_NATIVE_AA").ok().and_then(|v| v.parse::<u32>().ok()) {
         renderer.set_anti_aliasing(aa).map_err(|error| error.to_string())?;
@@ -122,18 +125,57 @@ pub fn draw(system: &mut System, probe: &mut Owners, input: InputState, frames: 
     println!("  {drawn} pictures drawn live in {frames} refreshes, the game took {}, drawing {}", spread(&mut ran), spread(&mut drew));
     if !gpu_samples.is_empty() {
         let skip = if gpu_samples.len() > 6 { 3 } else { 0 };
-        let steady = &gpu_samples[skip..];
-        let mut totals: Vec<f64> = steady.iter().map(|t| t.total_ms).collect();
-        let mut pass_parts = Vec::new();
-        for pass in GpuPass::ALL {
-            let mut vals: Vec<f64> = steady.iter().map(|t| t.pass_ms(pass)).collect();
-            vals.sort_by(f64::total_cmp);
-            let p50 = vals[vals.len() / 2];
-            if p50 >= 0.005 {
-                pass_parts.push(format!("{}={:.2}", pass.short_name(), p50));
+        let mut acc = GpuStatsAccumulator::new();
+        for &sample in &gpu_samples[skip..] {
+            acc.push(sample);
+        }
+        let summary = acc.summarize();
+        if summary.valid_frames > 0 {
+            let t = summary.total;
+            println!(
+                "  GPU total ({} frames, {} warmup skipped, {} dup skipped): mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms{}",
+                summary.valid_frames,
+                skip,
+                summary.duplicate_frames_skipped,
+                t.mean_ms,
+                t.p50_ms,
+                t.p95_ms,
+                t.p99_ms,
+                t.max_ms,
+                if summary.overlapping_frames > 0 {
+                    format!(" [overlap: {} frames, max {:.3} ms]", summary.overlapping_frames, summary.max_overlap_ms)
+                } else {
+                    String::new()
+                },
+            );
+            for ps in &summary.passes {
+                if ps.is_inactive() {
+                    continue;
+                }
+                if ps.is_measured_zero() {
+                    println!(
+                        "    pass {:<12} active={}/{} samples={} [measured 0.000 ms]",
+                        ps.pass.name(),
+                        ps.active_frames,
+                        summary.total_frames,
+                        ps.sample_count,
+                    );
+                } else {
+                    println!(
+                        "    pass {:<12} active={}/{} samples={} mean={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms",
+                        ps.pass.name(),
+                        ps.active_frames,
+                        summary.total_frames,
+                        ps.sample_count,
+                        ps.mean_ms,
+                        ps.p50_ms,
+                        ps.p95_ms,
+                        ps.p99_ms,
+                        ps.max_ms,
+                    );
+                }
             }
         }
-        println!("  GPU {} ({})", spread(&mut totals), pass_parts.join(", "));
     }
     println!(
         "  on the GPU: {} meshes, {} textures, {} descriptors; transitions={transitions}, cuts={cuts}, reclaimed={total_reclaimed}, pending={pending}",
@@ -186,6 +228,42 @@ pub fn surfaces(system: &mut System, probe: &mut Owners, input: InputState, fram
     println!("  {place}: {pictures} pictures, {failures} left out, {} kinds of draws", found.len());
     for (line, count) in found {
         println!("surface\t{place}\t{count}\t{line}");
+    }
+    probe.resources = None;
+    Ok(())
+}
+
+/// Prints what each flat draw of the frames reads and how, once for all that are the same, with tabs between:
+/// `overlay`, the place, the draws, the screen, the picture and its sizes, the texels for each of the console's pixels,
+/// the filter, the blending, the quads and where they are.
+pub fn overlays(system: &mut System, probe: &mut Owners, input: InputState, frames: u32, frame: &mut u64, place: &str) -> Result<(), String> {
+    begin(system, probe)?;
+    let mut found = BTreeMap::<String, u32>::new();
+    for _ in 0..frames {
+        let made = refresh(system, probe, input, frame)?;
+        let Some(live) = live(probe) else { continue };
+        for (screen, made) in [("top", made), ("bottom", live.take_below())] {
+            let Some(Ok(snapshot)) = made else { continue };
+            let Some(view) = snapshot.eye_view(Eye::Left) else { continue };
+            for batch in &view.overlays {
+                let texture = batch.texture.and_then(|key| live.feed.store.texture(key));
+                let size = texture.map_or([0; 2], |t| [t.width(), t.height()]);
+                let unit = batch.material.texture_units[0];
+                let filter = unit.map_or("-".into(), |u| format!("{}/{} mips={} {:?} bias={} {:?}", if u.filter.linear_magnify { "linear" } else { "nearest" }, if u.filter.linear_minify { "linear" } else { "nearest" }, u.filter.linear_mipmaps, u.filter.levels, u.filter.bias, u.wrap));
+                let quad = &batch.quads[0];
+                let across = |points: &[[f32; 2]; 4], to: usize, by: [f32; 2]| ((points[to][0] - points[0][0]) * by[0]).hypot((points[to][1] - points[0][1]) * by[1]);
+                let ratio = [1, 2].map(|to| across(&quad.uvs, to, size.map(|v| v as f32)) / across(&quad.corners, to, [1.0; 2]));
+                let line = format!(
+                    "{screen}\t{:?}\t{:016X} {}x{} levels={}\t{:.2}x{:.2}\t{filter}\t{:?}\tquads={} at {:.2?} uv {:.4?} color {:.2?}",
+                    0, batch.texture.map_or(0, |key| key.0), size[0], size[1], texture.map_or(0, |t| t.mip_levels().len()),
+                    ratio[0], ratio[1], batch.material.blend, batch.quads.len(), [quad.corners[0], quad.corners[3]], [quad.uvs[0], quad.uvs[3]], quad.colors[0],
+                );
+                *found.entry(line).or_default() += 1;
+            }
+        }
+    }
+    for (line, count) in found {
+        println!("overlay\t{place}\t{count}\t{line}");
     }
     probe.resources = None;
     Ok(())

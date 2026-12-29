@@ -49,7 +49,9 @@ use kiu_engine::scene::{
 use kiu_engine::surface::{Receiver, Surface};
 use thiserror::Error;
 
-pub use gpu_timer::{GpuPass, GpuTimings};
+pub use gpu_timer::{
+    DurationStats, GpuPass, GpuStatsAccumulator, GpuSummary, GpuTimings, PassStats,
+};
 pub use material_surface::SurfaceClassification;
 pub use window::{Place, PresentedFrame, WindowOptions, WindowPicture, WindowTarget};
 
@@ -586,11 +588,16 @@ struct Work {
     staging_capacity_bytes: usize,
     /// they name the buffers above and the images drawn to
     descriptor_cache: BTreeMap<DescriptorKey, vk::DescriptorSet>,
+    /// Independent timestamp query pool for the secondary (bottom) screen.
+    gpu_timer: Option<gpu_timer::GpuTimer>,
 }
 
 impl Work {
     /// Nothing may be under way. The command buffer and the sets go with their pools.
     unsafe fn destroy(&self, device: &ash::Device) {
+        if let Some(timer) = &self.gpu_timer {
+            timer.destroy(device);
+        }
         for (buffer, memory) in [
             (self.bone_buffer, self.bone_memory),
             (self.material_buffer, self.material_memory),
@@ -1053,12 +1060,17 @@ impl UnlitRenderer {
 
     /// Waits for the picture beside, if it is under way.
     fn finish_beside(&mut self) -> Result<(), RenderError> {
-        if let Some((fence, under_way)) = self.second_work.as_ref().map(|w| (w.fence, w.under_way))
-        {
-            self.wait_for(fence, under_way)?;
+        let was_under_way = self.second_work.as_ref().is_some_and(|w| w.under_way);
+        if let Some(fence) = self.second_work.as_ref().map(|w| w.fence) {
+            self.wait_for(fence, was_under_way)?;
         }
         if let Some(work) = &mut self.second_work {
             work.under_way = false;
+            if was_under_way {
+                if let Some(timer) = &mut work.gpu_timer {
+                    unsafe { timer.collect(&self.device) };
+                }
+            }
         }
         Ok(())
     }
@@ -1092,6 +1104,22 @@ impl UnlitRenderer {
     pub fn last_gpu_timings(&self) -> GpuTimings {
         self.gpu_timer
             .as_ref()
+            .map_or_else(GpuTimings::default, gpu_timer::GpuTimer::last)
+    }
+
+    /// Smoothed per-pass GPU timings for the secondary (bottom) screen, if active.
+    pub fn beside_gpu_timings(&self) -> GpuTimings {
+        self.second_work
+            .as_ref()
+            .and_then(|w| w.gpu_timer.as_ref())
+            .map_or_else(GpuTimings::default, gpu_timer::GpuTimer::smoothed)
+    }
+
+    /// Unsmoothed per-pass GPU timings for the most recently completed secondary (bottom) screen frame.
+    pub fn last_beside_gpu_timings(&self) -> GpuTimings {
+        self.second_work
+            .as_ref()
+            .and_then(|w| w.gpu_timer.as_ref())
             .map_or_else(GpuTimings::default, gpu_timer::GpuTimer::last)
     }
 
@@ -1268,7 +1296,6 @@ impl UnlitRenderer {
         let saved_mb = std::mem::replace(&mut self.motion_blur, false);
         let saved_ca = std::mem::replace(&mut self.chromatic_aberration, false);
         let saved_grain = std::mem::replace(&mut self.film_grain, false);
-        let saved_timer = self.gpu_timer.take();
         self.in_beside = true;
         let drawn = self.draw_eye(
             store,
@@ -1280,7 +1307,6 @@ impl UnlitRenderer {
             goes,
         );
         self.in_beside = false;
-        self.gpu_timer = saved_timer;
         self.ao_strength = saved_ao;
         self.shadow_resolution = saved_shadows;
         self.rt_shadows = saved_rt;
@@ -1333,6 +1359,10 @@ impl UnlitRenderer {
             staging_memory: vk::DeviceMemory::null(),
             staging_capacity_bytes: 0,
             descriptor_cache: BTreeMap::new(),
+            gpu_timer: self
+                .gpu_timer
+                .as_ref()
+                .and_then(|t| t.clone_pool(&self.device)),
         };
         let mut make = || -> Result<(), RenderError> {
             // not every picture has tables, and the sets name them always
@@ -1406,6 +1436,7 @@ impl UnlitRenderer {
             &mut work.staging_capacity_bytes,
         );
         swap(&mut self.descriptor_cache, &mut work.descriptor_cache);
+        swap(&mut self.gpu_timer, &mut work.gpu_timer);
     }
 
     pub fn device_name(&self) -> &str {
@@ -3722,6 +3753,11 @@ impl UnlitRenderer {
                         image,
                         &mut self.under_way,
                     )?;
+                    if self.under_way {
+                        if let Some(timer) = &mut self.gpu_timer {
+                            timer.mark_submitted();
+                        }
+                    }
                     self.waits.present += started.elapsed();
                 }
                 _ => {
@@ -3732,6 +3768,9 @@ impl UnlitRenderer {
                         self.fence,
                     )?;
                     self.under_way = true;
+                    if let Some(timer) = &mut self.gpu_timer {
+                        timer.mark_submitted();
+                    }
                 }
             }
         }
