@@ -1030,15 +1030,15 @@ impl Texels {
 
     /// Rows from the bottom up, as texture coordinates count, and the biggest size first.
     pub fn pixels(&self, texture: &Texture) -> Vec<u8> {
-        use zakuro_gpu::texture::{TextureFormat, sample_texel};
+        use zakuro_gpu::texture::{TextureFormat, decode};
         let format = TextureFormat::from_raw(u32::from(texture.format));
         let mut pixels = Vec::new();
         for face in self.data.chunks(self.data.len() / self.faces) {
             let mut at = 0;
             for level in 0..texture.levels() {
                 let (width, height) = (texture.width >> level, texture.height >> level);
-                for (y, x) in (0..height).rev().flat_map(|y| (0..width).map(move |x| (y, x))) {
-                    pixels.extend(sample_texel(&face[at..], format, width, x, y));
+                for row in decode(&face[at..], format, width, height).chunks(width.max(1) as usize).rev() {
+                    pixels.extend_from_slice(row.as_flattened());
                 }
                 at += level_bytes(texture, level) as usize;
             }

@@ -1826,10 +1826,7 @@ impl TextureCache {
         let data = data.get(..size)?;
         // only what is put together from the texture's own texels needs them
         let texels: Vec<[u8; 4]> = match &self.dynamic {
-            Some(_) => (0..height)
-                .flat_map(|y| (0..width).map(move |x| (x, y)))
-                .map(|(x, y)| crate::texture::sample_texel(data, format, width, x, y))
-                .collect(),
+            Some(_) => crate::texture::decode(data, format, width, height),
             None => Vec::new(),
         };
         let mut rows = Vec::new();
@@ -1950,12 +1947,7 @@ impl TextureCache {
             }
         }
         let texels: Arc<[[u8; 4]]> = texture_levels(format, width, height, levels)
-            .flat_map(|level| {
-                let data = &data[level.bytes..];
-                (0..level.height)
-                    .flat_map(move |y| (0..level.width).map(move |x| (x, y)))
-                    .map(move |(x, y)| crate::texture::sample_texel(data, format, level.width, x, y))
-            })
+            .flat_map(|level| crate::texture::decode(&data[level.bytes..], format, level.width, level.height))
             .collect();
         let count = texels.len();
         if self.texels + count > CACHED_TEXELS {

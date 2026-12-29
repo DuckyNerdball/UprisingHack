@@ -321,10 +321,7 @@ pub fn export_name(data: &[u8], format: TextureFormat, width: u32, height: u32) 
 /// gives the file written
 pub fn export(dir: &Path, data: &[u8], format: TextureFormat, width: u32, height: u32, scale: u32, upright: bool) -> Result<PathBuf, String> {
     let name = export_name(data, format, width, height).ok_or_else(|| format!("a {format:?} texture has no pack name"))?;
-    let texels: Vec<[u8; 4]> = (0..height)
-        .flat_map(|y| (0..width).map(move |x| (x, y)))
-        .map(|(x, y)| crate::texture::sample_texel(data, format, width, x, y))
-        .collect();
+    let texels = crate::texture::decode(data, format, width, height);
     let path = dir.join(name);
     write_scaled(&path, &texels, width, height, scale, upright)?;
     Ok(path)
