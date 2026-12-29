@@ -130,6 +130,20 @@ impl StandIn {
     }
 }
 
+/// Has the feed keep a material's picture in place of the texture of this key and size, and gives the picture's key.
+/// None while it is still being read from a file.
+fn stand_in(feed: &mut Feed, native: TextureKey, material: &Arc<Material>, size: [u32; 2]) -> Option<TextureKey> {
+    let key = TextureKey(native.0 ^ material.hash());
+    let make = || {
+        let picture = material.picture(LARGEST)?;
+        material.release();
+        let times = (picture.width / size[0]).min(picture.height / size[1]);
+        let levels = (times.max(1).ilog2() as usize + 1).min(picture.levels.len());
+        Some(([picture.width, picture.height], levels, flip_picture_levels(&picture, levels)))
+    };
+    feed.stand_in(key, make).then_some(key)
+}
+
 pub struct Live {
     pub feed: Feed,
     /// what the renderer drew last, set before the game runs on
@@ -143,6 +157,8 @@ pub struct Live {
     texels: Kept<Named, Texels>,
     /// what replaces textures by what they are and have, as long as this number of the emulator's is the same
     stand_ins: (u64, HashMap<(Named, u64), StandIn>),
+    /// what stands in for a texture by its key, with its size, while that is still being read from a file
+    late: HashMap<TextureKey, (Arc<Material>, [u32; 2])>,
     /// the images that the game draws itself
     pub composer: Composer,
     stage: StageObserver,
@@ -167,6 +183,7 @@ impl Live {
             seen: HashMap::new(),
             texels: Kept::default(),
             stand_ins: Default::default(),
+            late: HashMap::new(),
             composer: Composer::default(),
             stage: StageObserver::default(),
             transitions: 0,
@@ -290,7 +307,14 @@ impl Live {
             return None;
         }
         let base = TextureKey(self.texture(system, texture)?);
-        let Live { composer, feed, .. } = self;
+        let Live { composer, feed, late, .. } = self;
+        late.retain(|&native, (material, size)| {
+            if !composer.reads(native) {
+                return true;
+            }
+            let picture = stand_in(feed, native, material, *size);
+            picture.inspect(|&picture| composer.replace(native, picture)).is_none()
+        });
         composer.read(texture.address, [texture.width, texture.height], frame, base, quads, |key| feed.keep(key))
     }
 
@@ -332,21 +356,21 @@ impl Live {
         };
         if self.stand_ins.0 != system.gpu.replacements() || self.stand_ins.1.len() > MOST_STAND_INS {
             self.stand_ins = (system.gpu.replacements(), HashMap::new());
+            self.late.clear();
         }
         let found = self.stand_ins.1.entry((named, texels.key)).or_insert_with(|| StandIn::find(system, texture, texels));
         // one that is still being read from a file comes in a later list
+        let native = TextureKey(texels.key);
+        let size = [texture.width, texture.height];
         let picture = found.picture.as_ref().and_then(|material| {
-            let key = TextureKey(texels.key ^ material.hash());
-            let make = || {
-                let picture = material.picture(LARGEST)?;
-                material.release();
-                let times = (picture.width / texture.width).min(picture.height / texture.height);
-                let levels = (times.max(1).ilog2() as usize + 1).min(picture.levels.len());
-                Some(([picture.width, picture.height], levels, flip_picture_levels(&picture, levels)))
+            let picture = stand_in(&mut self.feed, native, material, size);
+            match picture {
+                None => self.late.insert(native, (material.clone(), size)),
+                Some(_) => self.late.remove(&native),
             };
-            self.feed.stand_in(key, make).then_some(key)
+            picture
         });
-        let key = picture.unwrap_or(TextureKey(texels.key));
+        let key = picture.unwrap_or(native);
         if texels.faces == 1 {
             // none takes back what a pack said that is off by now
             let reflectivity = found.reflectivity;

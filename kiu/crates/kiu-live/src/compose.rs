@@ -87,6 +87,21 @@ impl Composer {
         self.images.contains_key(&address)
     }
 
+    /// Whether any of the images was made from this texture.
+    pub fn reads(&self, texture: TextureKey) -> bool {
+        let mut steps = self.images.values().flat_map(|image| &image.steps);
+        steps.any(|step| step.texture == Some(texture))
+    }
+
+    /// Has the draws that read a texture read another in its place, which shows the same.
+    pub fn replace(&mut self, old: TextureKey, new: TextureKey) {
+        for image in self.images.values_mut() {
+            for step in image.steps.iter_mut().filter(|step| step.texture == Some(old)) {
+                (step.texture, image.made) = (Some(new), None);
+            }
+        }
+    }
+
     /// The game draws on an image. What cannot be read leaves nothing of it known.
     pub fn draw(&mut self, target: &Target, frame: u64, step: Option<OverlayBatch>) {
         let Some(step) = step else {
@@ -279,6 +294,22 @@ mod tests {
         // long unread, but drawn on since
         drawn(&mut composer, 40, BOX);
         assert!(read(&mut composer, 90, 53, BOX).is_some());
+    }
+
+    #[test]
+    fn words_get_a_finer_sheet_that_comes_late() {
+        let mut composer = Composer::default();
+        drawn(&mut composer, 1, BOX);
+        let before = read(&mut composer, 1, 50, BOX).unwrap();
+        assert!(composer.reads(TextureKey(7)));
+        composer.replace(TextureKey(7), TextureKey(8));
+        assert!(!composer.reads(TextureKey(7)));
+        let after = read(&mut composer, 2, 50, BOX).unwrap();
+        assert_eq!(after.textures().collect::<Vec<_>>(), [TextureKey(50), TextureKey(8)]);
+        assert_ne!(after.id, before.id);
+        // another sheet's leaves it as it is
+        composer.replace(TextureKey(7), TextureKey(9));
+        assert!(Arc::ptr_eq(&after, &read(&mut composer, 3, 50, BOX).unwrap()));
     }
 
     #[test]
