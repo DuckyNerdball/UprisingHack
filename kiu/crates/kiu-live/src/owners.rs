@@ -110,6 +110,11 @@ fn is_site(address: u32) -> bool {
     )
 }
 
+/// The command list the game gives the GPU here, its address and size in bytes.
+fn list_given(registers: &[u32; 16]) -> Option<(u32, u32)> {
+    (registers[15] == KICK).then_some((registers[0], registers[1]))
+}
+
 /// Has the game stop at each site. An error leaves the game as it was.
 pub fn check(system: &mut System) -> Result<(), String> {
     if system.title.as_ref().map(|title| title.program_id()) != Some(0x0004000000030100) {
@@ -389,7 +394,11 @@ impl Owners {
                     self.requests.insert(first.wrapping_add(i * 28), self.eye);
                 }
             }
-            KICK => self.kick(system, frame, r[0], r[1]),
+            KICK => {
+                if let Some((start, size)) = list_given(r) {
+                    self.kick(system, frame, start, size);
+                }
+            }
             _ => {}
         }
     }
@@ -650,11 +659,7 @@ impl Owners {
     /// The host GPU may hold what a texture is made of, such as text, until something asks for it.
     fn catch_up(&mut self, observation: &mut zakuro_core::Observation<'_>) {
         let system = observation.system();
-        let r = &system.cpu.regs;
-        if r[15] != KICK {
-            return;
-        }
-        let (start, size) = (r[0], r[1]);
+        let Some((start, size)) = list_given(&system.cpu.regs) else { return };
         let Some(resources) = &self.resources else { return };
         let _within = enter(Part::Lists);
         let registers = self.registers.clone().unwrap_or_else(|| system.gpu.internal.to_vec());
@@ -982,6 +987,18 @@ mod tests {
     #[test]
     fn the_probe_looks_at_each_of_its_sites() {
         assert!(SITES.iter().all(|&(site, _)| is_site(site) && !is_site(site + 2)));
+    }
+
+    /// The probe once took the memory copy at 0x003D914C for a list. Its size was then the copy's source, a VRAM
+    /// address, and loads froze for up to seconds while hundreds of megabytes were read as commands.
+    #[test]
+    fn a_memory_copy_is_not_a_list() {
+        let mut registers = [0; 16];
+        (registers[0], registers[1], registers[2]) = (0x1400_0000, 0x1F00_0000, 0x4000);
+        registers[15] = 0x003D_914C;
+        assert!(!is_site(registers[15]) && list_given(&registers).is_none());
+        registers[15] = KICK;
+        assert_eq!(list_given(&registers), Some((0x1400_0000, 0x1F00_0000)));
     }
 
     #[test]
