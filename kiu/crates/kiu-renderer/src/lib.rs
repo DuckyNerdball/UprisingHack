@@ -748,7 +748,9 @@ pub struct UnlitRenderer {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
-    normal: SceneImage,
+    /// Lazily allocated smooth-normal G-buffer (`R8G8B8A8_UNORM`); `None` when no effect reads it.
+    normal: Option<SceneImage>,
+    with_normal: bool,
     /// Lazily allocated dedicated material G-buffer (`R8G8B8A8_UNORM`); `None` when no effect reads it.
     material_target: Option<SceneImage>,
     with_material: bool,
@@ -1077,7 +1079,8 @@ impl UnlitRenderer {
             color_image: res.color_image,
             color_memory: res.color_memory,
             color_view: res.color_view,
-            normal: res.normal,
+            normal: None,
+            with_normal: false,
             material_target: None,
             with_material: false,
             in_beside: false,
@@ -1377,10 +1380,11 @@ impl UnlitRenderer {
         goes: Goes,
     ) -> Result<vk::Image, RenderError> {
         self.finish()?;
-        let mut second = match self
-            .second
-            .take_if(|second| second.size == size && second.targets.material.is_some() == self.with_material)
-        {
+        let mut second = match self.second.take_if(|second| {
+            second.size == size
+                && second.targets.normal.is_some() == self.with_normal
+                && second.targets.material.is_some() == self.with_material
+        }) {
             Some(second) => second,
             None => {
                 let targets = unsafe {
@@ -1390,6 +1394,7 @@ impl UnlitRenderer {
                         &self.device,
                         self.render_pass,
                         self.samples,
+                        self.with_normal,
                         self.with_material,
                         size[0],
                         size[1],
@@ -1651,33 +1656,41 @@ impl UnlitRenderer {
         if samples == self.samples {
             return Ok(samples.as_raw());
         }
-        self.rebuild_scene_pass(samples, self.with_material)?;
+        self.rebuild_scene_pass(samples, self.with_normal, self.with_material)?;
         Ok(self.samples.as_raw())
     }
 
-    /// Lazily allocates or frees the dedicated material G-buffer and rebuilds the scene
-    /// render pass + framebuffers when `with_material` changes. Zero memory is allocated
-    /// while `with_material` is `false`.
-    fn ensure_material_target(&mut self, with_material: bool) -> Result<(), RenderError> {
-        if with_material == self.with_material {
+    /// Lazily allocates or frees the smooth-normal and material G-buffers and rebuilds the scene
+    /// render pass + framebuffers when attachment requirements change. Zero G-buffer memory is
+    /// allocated while no screen-space effect reads them.
+    fn ensure_scene_attachments(
+        &mut self,
+        with_normal: bool,
+        with_material: bool,
+    ) -> Result<(), RenderError> {
+        let with_normal = with_normal || with_material;
+        if with_normal == self.with_normal && with_material == self.with_material {
             return Ok(());
         }
-        self.rebuild_scene_pass(self.samples, with_material)
+        self.rebuild_scene_pass(self.samples, with_normal, with_material)
     }
 
     fn rebuild_scene_pass(
         &mut self,
         samples: vk::SampleCountFlags,
+        with_normal: bool,
         with_material: bool,
     ) -> Result<(), RenderError> {
+        let with_normal = with_normal || with_material;
         self.finish()?;
         unsafe {
             self.device.device_wait_idle()?;
             // all of the new is made before any of the old goes, so an error leaves the renderer as it was
             let format = depth_format(&self.instance, self.physical_device);
-            let render_pass = create_scene_pass(&self.device, format, samples, with_material)?;
-            let make_mat = |w: u32, h: u32| -> Result<Option<SceneImage>, RenderError> {
-                if !with_material {
+            let render_pass =
+                create_scene_pass(&self.device, format, samples, with_normal, with_material)?;
+            let make_aux = |need: bool, fmt: vk::Format, w: u32, h: u32| -> Result<Option<SceneImage>, RenderError> {
+                if !need {
                     return Ok(None);
                 }
                 Ok(Some(create_image_and_view(
@@ -1688,14 +1701,14 @@ impl UnlitRenderer {
                     h,
                     1,
                     1,
-                    material_surface::MATERIAL_FORMAT,
+                    fmt,
                     vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
                     vk::ImageAspectFlags::COLOR,
                 )?))
             };
-            let new_own_mat = if with_material && self.material_target.is_none() {
-                match make_mat(self.width, self.height) {
-                    Ok(m) => m,
+            let new_own_norm = if with_normal && self.normal.is_none() {
+                match make_aux(true, COLOR_FORMAT, self.width, self.height) {
+                    Ok(n) => n,
                     Err(error) => {
                         self.device.destroy_render_pass(render_pass, None);
                         return Err(error);
@@ -1704,12 +1717,31 @@ impl UnlitRenderer {
             } else {
                 None
             };
+            let new_own_mat = if with_material && self.material_target.is_none() {
+                match make_aux(true, material_surface::MATERIAL_FORMAT, self.width, self.height) {
+                    Ok(m) => m,
+                    Err(error) => {
+                        if let Some(n) = new_own_norm {
+                            destroy_scene_image(&self.device, n);
+                        }
+                        self.device.destroy_render_pass(render_pass, None);
+                        return Err(error);
+                    }
+                }
+            } else {
+                None
+            };
+            let own_norm_view = if with_normal {
+                new_own_norm.or(self.normal).map(|n| n.2)
+            } else {
+                None
+            };
             let own_mat_view = if with_material {
                 new_own_mat.or(self.material_target).map(|m| m.2)
             } else {
                 None
             };
-            let framebuffer = |views, mat_view, size| {
+            let framebuffer = |views, norm_view, mat_view, size| {
                 create_scene_framebuffer(
                     &self.instance,
                     self.physical_device,
@@ -1717,12 +1749,14 @@ impl UnlitRenderer {
                     render_pass,
                     samples,
                     views,
+                    norm_view,
                     mat_view,
                     size,
                 )
             };
             let own = match framebuffer(
-                [self.color_view, self.depth_view, self.normal.2],
+                [self.color_view, self.depth_view],
+                own_norm_view,
                 own_mat_view,
                 [self.width, self.height],
             ) {
@@ -1731,15 +1765,19 @@ impl UnlitRenderer {
                     if let Some(m) = new_own_mat {
                         destroy_scene_image(&self.device, m);
                     }
+                    if let Some(n) = new_own_norm {
+                        destroy_scene_image(&self.device, n);
+                    }
                     self.device.destroy_render_pass(render_pass, None);
                     return Err(error);
                 }
             };
+            let mut new_beside_norm = None;
             let mut new_beside_mat = None;
             let beside = if let Some(second) = self.second.as_ref() {
-                if with_material && second.targets.material.is_none() {
-                    match make_mat(second.size[0], second.size[1]) {
-                        Ok(m) => new_beside_mat = m,
+                if with_normal && second.targets.normal.is_none() {
+                    match make_aux(true, COLOR_FORMAT, second.size[0], second.size[1]) {
+                        Ok(n) => new_beside_norm = n,
                         Err(error) => {
                             self.device.destroy_framebuffer(own.0, None);
                             if let Some(smooth) = own.1 {
@@ -1748,19 +1786,55 @@ impl UnlitRenderer {
                             if let Some(m) = new_own_mat {
                                 destroy_scene_image(&self.device, m);
                             }
+                            if let Some(n) = new_own_norm {
+                                destroy_scene_image(&self.device, n);
+                            }
+                            self.device.destroy_render_pass(render_pass, None);
+                            return Err(error);
+                        }
+                    }
+                }
+                if with_material && second.targets.material.is_none() {
+                    match make_aux(
+                        true,
+                        material_surface::MATERIAL_FORMAT,
+                        second.size[0],
+                        second.size[1],
+                    ) {
+                        Ok(m) => new_beside_mat = m,
+                        Err(error) => {
+                            if let Some(n) = new_beside_norm {
+                                destroy_scene_image(&self.device, n);
+                            }
+                            self.device.destroy_framebuffer(own.0, None);
+                            if let Some(smooth) = own.1 {
+                                smooth.destroy(&self.device);
+                            }
+                            if let Some(m) = new_own_mat {
+                                destroy_scene_image(&self.device, m);
+                            }
+                            if let Some(n) = new_own_norm {
+                                destroy_scene_image(&self.device, n);
+                            }
                             self.device.destroy_render_pass(render_pass, None);
                             return Err(error);
                         }
                     }
                 }
                 let targets = &second.targets;
+                let norm_view = if with_normal {
+                    new_beside_norm.or(targets.normal).map(|n| n.2)
+                } else {
+                    None
+                };
                 let mat_view = if with_material {
                     new_beside_mat.or(targets.material).map(|m| m.2)
                 } else {
                     None
                 };
                 match framebuffer(
-                    [targets.color_view, targets.depth_view, targets.normal.2],
+                    [targets.color_view, targets.depth_view],
+                    norm_view,
                     mat_view,
                     second.size,
                 ) {
@@ -1769,12 +1843,18 @@ impl UnlitRenderer {
                         if let Some(m) = new_beside_mat {
                             destroy_scene_image(&self.device, m);
                         }
+                        if let Some(n) = new_beside_norm {
+                            destroy_scene_image(&self.device, n);
+                        }
                         self.device.destroy_framebuffer(own.0, None);
                         if let Some(smooth) = own.1 {
                             smooth.destroy(&self.device);
                         }
                         if let Some(m) = new_own_mat {
                             destroy_scene_image(&self.device, m);
+                        }
+                        if let Some(n) = new_own_norm {
+                            destroy_scene_image(&self.device, n);
                         }
                         self.device.destroy_render_pass(render_pass, None);
                         return Err(error);
@@ -1787,6 +1867,13 @@ impl UnlitRenderer {
                 std::mem::replace(&mut self.framebuffer, own.0),
                 std::mem::replace(&mut self.smooth, own.1),
             )];
+            if !with_normal {
+                if let Some(n) = self.normal.take() {
+                    destroy_scene_image(&self.device, n);
+                }
+            } else if let Some(n) = new_own_norm {
+                self.normal = Some(n);
+            }
             if !with_material {
                 if let Some(m) = self.material_target.take() {
                     destroy_scene_image(&self.device, m);
@@ -1799,6 +1886,13 @@ impl UnlitRenderer {
                     std::mem::replace(&mut second.targets.framebuffer, made.0),
                     std::mem::replace(&mut second.targets.smooth, made.1),
                 ));
+                if !with_normal {
+                    if let Some(n) = second.targets.normal.take() {
+                        destroy_scene_image(&self.device, n);
+                    }
+                } else if let Some(n) = new_beside_norm {
+                    second.targets.normal = Some(n);
+                }
                 if !with_material {
                     if let Some(m) = second.targets.material.take() {
                         destroy_scene_image(&self.device, m);
@@ -1825,10 +1919,17 @@ impl UnlitRenderer {
             if let Some(rt) = &mut self.rt_pass {
                 rt.drop_apply_targets(&self.device);
             }
+            if let Some(ao) = &mut self.ao_pass {
+                ao.drop_targets(&self.device);
+            }
+            if let Some(sh) = &mut self.shadow_pass {
+                sh.drop_apply_targets(&self.device);
+            }
             self.device.destroy_render_pass(self.render_pass, None);
             self.render_pass = render_pass;
         }
         self.samples = samples;
+        self.with_normal = with_normal;
         self.with_material = with_material;
         Ok(())
     }
@@ -1968,6 +2069,7 @@ impl UnlitRenderer {
                 &self.device,
                 self.render_pass,
                 self.samples,
+                self.with_normal,
                 self.with_material,
                 width,
                 height,
@@ -1985,8 +2087,10 @@ impl UnlitRenderer {
             if let Some(images) = self.filter_images.take() {
                 images.destroy(&self.device);
             }
-            self.device.destroy_buffer(self.readback_buffer, None);
-            self.device.free_memory(self.readback_memory, None);
+            if self.readback_buffer != vk::Buffer::null() {
+                self.device.destroy_buffer(self.readback_buffer, None);
+                self.device.free_memory(self.readback_memory, None);
+            }
             self.device.destroy_framebuffer(self.framebuffer, None);
             if let Some(smooth) = self.smooth.take() {
                 smooth.destroy(&self.device);
@@ -1994,7 +2098,9 @@ impl UnlitRenderer {
             if let Some(mat) = self.material_target.take() {
                 destroy_scene_image(&self.device, mat);
             }
-            destroy_scene_image(&self.device, self.normal);
+            if let Some(norm) = self.normal.take() {
+                destroy_scene_image(&self.device, norm);
+            }
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -2202,6 +2308,27 @@ impl UnlitRenderer {
         Ok((drawn.draws_submitted, drawn.draws_skipped, drawn.filter_passes))
     }
 
+    /// Lazily allocates the host-visible readback buffer only when CPU readback is actually requested.
+    fn ensure_readback_buffer(&mut self) -> Result<(), RenderError> {
+        if self.readback_buffer != vk::Buffer::null() {
+            return Ok(());
+        }
+        let readback_len = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(RenderError::InvalidDimensions)?;
+        let (buf, mem) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            &vec![0u8; readback_len],
+        )?;
+        self.readback_buffer = buf;
+        self.readback_memory = mem;
+        Ok(())
+    }
+
     /// Renders `eye` of `snapshot` into the offscreen target and reads back RGBA8 pixels.
     pub fn render_eye_with_mode(
         &mut self,
@@ -2212,6 +2339,7 @@ impl UnlitRenderer {
         projection_mode: ProjectionMode,
         inspection_camera: Option<&InspectionCamera>,
     ) -> Result<RenderedFrame, RenderError> {
+        self.ensure_readback_buffer()?;
         let drawn = self.draw_eye(
             store,
             snapshot,
@@ -2604,9 +2732,10 @@ impl UnlitRenderer {
             && self.ray_tracing
             && !snapshot.is_menu;
         if !self.in_beside {
-            self.ensure_material_target(
-                (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing,
-            )?;
+            let need_material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
+            let need_normal =
+                need_material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
+            self.ensure_scene_attachments(need_normal, need_material)?;
         }
         // Without blending of its own, the normals' attachment cannot be written alone.
         let effects_read_depth = (encode_rt_meta
@@ -3201,7 +3330,10 @@ impl UnlitRenderer {
         }
         if !passes.is_empty() || !words.images.is_empty() {
             let sizes = eye_view.filter.as_ref().map_or(&[][..], |f| f.sizes());
-            self.ensure_filter_images(sizes)?;
+            let needs_copy = passes
+                .iter()
+                .any(|(pass, ..)| pass.sources.iter().flatten().any(|s| *s == Image::Picture));
+            self.ensure_filter_images(sizes, needs_copy)?;
         }
         let new_words = self.ensure_composed(&words)?;
 
@@ -3249,6 +3381,7 @@ impl UnlitRenderer {
                 },
             },
             // Normals at attachment 2 (1x) or 4 (MSAA); material at 3 (1x) or 6 (MSAA).
+            vk::ClearValue::default(),
             vk::ClearValue::default(),
             vk::ClearValue::default(),
             vk::ClearValue::default(),
@@ -3353,7 +3486,8 @@ impl UnlitRenderer {
             }
             if let Some(rt) = &mut self.rt_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
-                let mat_view = self.material_target.map_or(self.normal.2, |m| m.2);
+                let norm_view = self.normal.expect("normal target active for RT").2;
+                let mat_view = self.material_target.map_or(norm_view, |m| m.2);
                 unsafe {
                     rt.ensure_apply_targets(
                         &self.instance,
@@ -3361,7 +3495,7 @@ impl UnlitRenderer {
                         &self.device,
                         self.color_view,
                         self.depth_image,
-                        self.normal.2,
+                        norm_view,
                         mat_view,
                         d_fmt,
                         [self.width, self.height],
@@ -3418,6 +3552,7 @@ impl UnlitRenderer {
             }
             if let Some(shadow) = &mut self.shadow_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
+                let norm_view = self.normal.expect("normal target active for shadows").2;
                 unsafe {
                     shadow.ensure_resources(
                         &self.instance,
@@ -3428,7 +3563,7 @@ impl UnlitRenderer {
                         self.bone_capacity_bytes,
                         self.color_view,
                         self.depth_image,
-                        self.normal.2,
+                        norm_view,
                         d_fmt,
                         [self.width, self.height],
                     )?;
@@ -3443,6 +3578,7 @@ impl UnlitRenderer {
             }
             if let Some(ao) = &mut self.ao_pass {
                 let d_fmt = depth_format(&self.instance, self.physical_device);
+                let norm_view = self.normal.expect("normal target active for AO").2;
                 unsafe {
                     ao.ensure_targets(
                         &self.instance,
@@ -3450,7 +3586,7 @@ impl UnlitRenderer {
                         &self.device,
                         self.color_view,
                         self.depth_image,
-                        self.normal.2,
+                        norm_view,
                         d_fmt,
                         [self.width, self.height],
                     )?;
@@ -3568,12 +3704,13 @@ impl UnlitRenderer {
         let keep_depth = split_translucent && self.samples == vk::SampleCountFlags::TYPE_1;
         if let Some(surface) = self.surface_pass.as_mut().filter(|_| run_floors) {
             let format = depth_format(&self.instance, self.physical_device);
+            let norm_view = self.normal.expect("normal target active for surface pass").2;
             unsafe {
                 surface.ensure_targets(
                     &self.instance,
                     self.physical_device,
                     &self.device,
-                    [self.color_view, self.depth_view, self.normal.2],
+                    [self.color_view, self.depth_view, norm_view],
                     self.material_target.map(|m| m.2),
                     format,
                     [self.width, self.height],
@@ -3743,11 +3880,10 @@ impl UnlitRenderer {
             if let Some(timer) = &mut self.gpu_timer {
                 timer.begin_pass(&self.device, self.command_buffer, GpuPass::Opaque);
             }
-            let clear_count = match (self.smooth.is_some(), self.with_material) {
-                (false, false) => 3,
-                (false, true) => 4,
-                (true, false) => 5,
-                (true, true) => 7,
+            let clear_count = if self.smooth.is_some() {
+                4 + 2 * usize::from(self.with_normal) + 2 * usize::from(self.with_material)
+            } else {
+                2 + usize::from(self.with_normal) + usize::from(self.with_material)
             };
             let rp_begin = vk::RenderPassBeginInfo::default()
                 .render_pass(self.render_pass)
@@ -4308,13 +4444,15 @@ impl UnlitRenderer {
         Ok(())
     }
 
-    fn ensure_filter_images(&mut self, sizes: &[[u32; 2]]) -> Result<(), RenderError> {
+    fn ensure_filter_images(
+        &mut self,
+        sizes: &[[u32; 2]],
+        needs_picture_copy: bool,
+    ) -> Result<(), RenderError> {
         let (instance, physical_device) = (&self.instance, self.physical_device);
         if self.filter_images.is_none() {
             self.filter_images = Some(unsafe {
                 filter::FilterImages::new(
-                    instance,
-                    physical_device,
                     &self.device,
                     self.color_image,
                     self.color_view,
@@ -4325,6 +4463,9 @@ impl UnlitRenderer {
         let Some(images) = &mut self.filter_images else {
             return Ok(());
         };
+        if needs_picture_copy {
+            unsafe { images.ensure_copy(instance, physical_device, &self.device)? };
+        }
         // every frame is waited for, so none still uses the old ones
         if unsafe { images.resize(instance, physical_device, &self.device, sizes)? } {
             self.invalidate_image_sets();
@@ -4838,7 +4979,10 @@ impl UnlitRenderer {
         };
         let attachments = [color_attachment, normal_attachment, normal_attachment];
         let count = match key.pass {
-            TargetPass::Scene | TargetPass::Surface => {
+            TargetPass::Scene => {
+                1 + usize::from(self.with_normal) + usize::from(self.with_material)
+            }
+            TargetPass::Surface => {
                 if self.with_material {
                     3
                 } else {
@@ -4901,7 +5045,7 @@ impl UnlitRenderer {
 
         let samples = vk::SampleCountFlags::TYPE_1;
         let depth = depth_format(instance, physical_device);
-        let render_pass = create_scene_pass(device, depth, samples, false)?;
+        let render_pass = create_scene_pass(device, depth, samples, false, false)?;
 
         let targets = create_render_targets(
             instance,
@@ -4910,13 +5054,13 @@ impl UnlitRenderer {
             render_pass,
             vk::SampleCountFlags::TYPE_1,
             false,
+            false,
             width,
             height,
         )?;
         let color_image = targets.color_image;
         let color_memory = targets.color_memory;
         let color_view = targets.color_view;
-        let normal = targets.normal;
         let depth_image = targets.depth_image;
         let depth_memory = targets.depth_memory;
         let depth_view = targets.depth_view;
@@ -5107,7 +5251,6 @@ impl UnlitRenderer {
             color_image,
             color_memory,
             color_view,
-            normal,
             depth_image,
             depth_memory,
             depth_view,
@@ -5204,8 +5347,10 @@ impl Drop for UnlitRenderer {
                 .destroy_descriptor_pool(self.descriptor_pool, None);
             self.device
                 .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
-            self.device.destroy_buffer(self.readback_buffer, None);
-            self.device.free_memory(self.readback_memory, None);
+            if self.readback_buffer != vk::Buffer::null() {
+                self.device.destroy_buffer(self.readback_buffer, None);
+                self.device.free_memory(self.readback_memory, None);
+            }
             self.device.destroy_framebuffer(self.framebuffer, None);
             if let Some(smooth) = self.smooth.take() {
                 smooth.destroy(&self.device);
@@ -5213,7 +5358,9 @@ impl Drop for UnlitRenderer {
             if let Some(mat) = self.material_target.take() {
                 destroy_scene_image(&self.device, mat);
             }
-            destroy_scene_image(&self.device, self.normal);
+            if let Some(norm) = self.normal.take() {
+                destroy_scene_image(&self.device, norm);
+            }
             self.device.destroy_image_view(self.depth_view, None);
             self.device.destroy_image(self.depth_image, None);
             self.device.free_memory(self.depth_memory, None);
@@ -5239,7 +5386,6 @@ struct RendererResources {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
-    normal: SceneImage,
     depth_image: vk::Image,
     depth_memory: vk::DeviceMemory,
     depth_view: vk::ImageView,
@@ -5459,14 +5605,17 @@ unsafe fn destroy_scene_image(device: &ash::Device, (image, memory, view): Scene
 pub(crate) struct Smooth {
     pub(crate) color: SceneImage,
     pub(crate) depth: SceneImage,
-    pub(crate) normal: SceneImage,
+    pub(crate) normal: Option<SceneImage>,
     pub(crate) material: Option<SceneImage>,
 }
 
 impl Smooth {
     unsafe fn destroy(&self, device: &ash::Device) {
-        for image in [self.color, self.depth, self.normal] {
+        for image in [self.color, self.depth] {
             destroy_scene_image(device, image);
+        }
+        if let Some(normal) = self.normal {
+            destroy_scene_image(device, normal);
         }
         if let Some(material) = self.material {
             destroy_scene_image(device, material);
@@ -5482,7 +5631,8 @@ unsafe fn create_scene_framebuffer(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     samples: vk::SampleCountFlags,
-    [color_view, depth_view, normal_view]: [vk::ImageView; 3],
+    [color_view, depth_view]: [vk::ImageView; 2],
+    normal_view: Option<vk::ImageView>,
     material_view: Option<vk::ImageView>,
     [width, height]: [u32; 2],
 ) -> Result<(vk::Framebuffer, Option<Smooth>), RenderError> {
@@ -5521,17 +5671,21 @@ unsafe fn create_scene_framebuffer(
                 return Err(error);
             }
         };
-        let normal = match image(
-            COLOR_FORMAT,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
-            vk::ImageAspectFlags::COLOR,
-        ) {
-            Ok(normal) => normal,
-            Err(error) => {
-                destroy_scene_image(device, color);
-                destroy_scene_image(device, depth);
-                return Err(error);
+        let normal = if normal_view.is_some() {
+            match image(
+                COLOR_FORMAT,
+                vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                vk::ImageAspectFlags::COLOR,
+            ) {
+                Ok(normal) => Some(normal),
+                Err(error) => {
+                    destroy_scene_image(device, color);
+                    destroy_scene_image(device, depth);
+                    return Err(error);
+                }
             }
+        } else {
+            None
         };
         let material = if material_view.is_some() {
             match image(
@@ -5543,7 +5697,9 @@ unsafe fn create_scene_framebuffer(
                 Err(error) => {
                     destroy_scene_image(device, color);
                     destroy_scene_image(device, depth);
-                    destroy_scene_image(device, normal);
+                    if let Some(n) = normal {
+                        destroy_scene_image(device, n);
+                    }
                     return Err(error);
                 }
             }
@@ -5558,16 +5714,15 @@ unsafe fn create_scene_framebuffer(
         })
     };
     let mut views = match &smooth {
-        Some(smooth) => vec![
-            smooth.color.2,
-            smooth.depth.2,
-            color_view,
-            depth_view,
-            smooth.normal.2,
-            normal_view,
-        ],
-        None => vec![color_view, depth_view, normal_view],
+        Some(smooth) => vec![smooth.color.2, smooth.depth.2, color_view, depth_view],
+        None => vec![color_view, depth_view],
     };
+    if let Some(norm_view) = normal_view {
+        if let Some(smooth) = &smooth {
+            views.push(smooth.normal.expect("smooth normal").2);
+        }
+        views.push(norm_view);
+    }
     if let Some(mat_view) = material_view {
         if let Some(smooth) = &smooth {
             views.push(smooth.material.expect("smooth material").2);
@@ -5597,10 +5752,12 @@ unsafe fn create_scene_pass(
     device: &ash::Device,
     depth_format: vk::Format,
     samples: vk::SampleCountFlags,
+    with_normal: bool,
     with_material: bool,
 ) -> Result<vk::RenderPass, RenderError> {
+    let with_normal = with_normal || with_material;
     if samples != vk::SampleCountFlags::TYPE_1 {
-        return create_smooth_pass(device, depth_format, samples, with_material);
+        return create_smooth_pass(device, depth_format, samples, with_normal, with_material);
     }
     let mut attachments = vec![
         vk::AttachmentDescription::default()
@@ -5621,25 +5778,29 @@ unsafe fn create_scene_pass(
             .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
             .initial_layout(vk::ImageLayout::UNDEFINED)
             .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-        vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
-            .samples(samples)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
     ];
-    let mut color_ref = vec![
-        vk::AttachmentReference {
-            attachment: 0,
+    let mut color_ref = vec![vk::AttachmentReference {
+        attachment: 0,
+        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    }];
+    if with_normal {
+        let idx = attachments.len() as u32;
+        attachments.push(
+            vk::AttachmentDescription::default()
+                .format(COLOR_FORMAT)
+                .samples(samples)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+        );
+        color_ref.push(vk::AttachmentReference {
+            attachment: idx,
             layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        },
-        vk::AttachmentReference {
-            attachment: 2,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        },
-    ];
+        });
+    }
     if with_material {
+        let idx = attachments.len() as u32;
         attachments.push(
             vk::AttachmentDescription::default()
                 .format(material_surface::MATERIAL_FORMAT)
@@ -5650,7 +5811,7 @@ unsafe fn create_scene_pass(
                 .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
         );
         color_ref.push(vk::AttachmentReference {
-            attachment: 3,
+            attachment: idx,
             layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
         });
     }
@@ -5708,8 +5869,10 @@ unsafe fn create_smooth_pass(
     device: &ash::Device,
     depth_format: vk::Format,
     samples: vk::SampleCountFlags,
+    with_normal: bool,
     with_material: bool,
 ) -> Result<vk::RenderPass, RenderError> {
+    let with_normal = with_normal || with_material;
     use vk::{AccessFlags as Access, PipelineStageFlags as Stage};
     const COLOR: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
     const DEPTH: vk::ImageLayout = vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -5749,8 +5912,6 @@ unsafe fn create_smooth_pass(
         drawn_depth,
         merged(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         merged(depth_format, DEPTH),
-        drawn(COLOR_FORMAT, COLOR),
-        merged(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
     ];
     let reference = |attachment, layout, aspect| {
         vk::AttachmentReference2::default()
@@ -5759,22 +5920,26 @@ unsafe fn create_smooth_pass(
             .aspect_mask(aspect)
     };
     let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
-    let mut color = vec![
-        reference(0, COLOR, vk::ImageAspectFlags::COLOR),
-        reference(4, COLOR, vk::ImageAspectFlags::COLOR),
-    ];
-    let mut color_merged = vec![
-        reference(2, COLOR, vk::ImageAspectFlags::COLOR),
-        reference(5, COLOR, vk::ImageAspectFlags::COLOR),
-    ];
+    let mut color = vec![reference(0, COLOR, vk::ImageAspectFlags::COLOR)];
+    let mut color_merged = vec![reference(2, COLOR, vk::ImageAspectFlags::COLOR)];
+    if with_normal {
+        let drawn_idx = attachments.len() as u32;
+        attachments.push(drawn(COLOR_FORMAT, COLOR));
+        let merged_idx = attachments.len() as u32;
+        attachments.push(merged(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL));
+        color.push(reference(drawn_idx, COLOR, vk::ImageAspectFlags::COLOR));
+        color_merged.push(reference(merged_idx, COLOR, vk::ImageAspectFlags::COLOR));
+    }
     if with_material {
+        let drawn_idx = attachments.len() as u32;
         attachments.push(drawn(material_surface::MATERIAL_FORMAT, COLOR));
+        let merged_idx = attachments.len() as u32;
         attachments.push(merged(
             material_surface::MATERIAL_FORMAT,
             vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         ));
-        color.push(reference(6, COLOR, vk::ImageAspectFlags::COLOR));
-        color_merged.push(reference(7, COLOR, vk::ImageAspectFlags::COLOR));
+        color.push(reference(drawn_idx, COLOR, vk::ImageAspectFlags::COLOR));
+        color_merged.push(reference(merged_idx, COLOR, vk::ImageAspectFlags::COLOR));
     }
     let depth = reference(1, DEPTH, both);
     let depth_merged = reference(3, DEPTH, both);
@@ -5847,7 +6012,7 @@ struct RenderTargets {
     color_image: vk::Image,
     color_memory: vk::DeviceMemory,
     color_view: vk::ImageView,
-    normal: SceneImage,
+    normal: Option<SceneImage>,
     material: Option<SceneImage>,
     depth_image: vk::Image,
     depth_memory: vk::DeviceMemory,
@@ -5869,8 +6034,10 @@ impl Second {
 
 impl RenderTargets {
     unsafe fn destroy(&self, device: &ash::Device) {
-        device.destroy_buffer(self.readback_buffer, None);
-        device.free_memory(self.readback_memory, None);
+        if self.readback_buffer != vk::Buffer::null() {
+            device.destroy_buffer(self.readback_buffer, None);
+            device.free_memory(self.readback_memory, None);
+        }
         device.destroy_framebuffer(self.framebuffer, None);
         if let Some(smooth) = &self.smooth {
             smooth.destroy(device);
@@ -5878,7 +6045,9 @@ impl RenderTargets {
         if let Some(material) = self.material {
             destroy_scene_image(device, material);
         }
-        destroy_scene_image(device, self.normal);
+        if let Some(norm) = self.normal {
+            destroy_scene_image(device, norm);
+        }
         device.destroy_image_view(self.depth_view, None);
         device.destroy_image(self.depth_image, None);
         device.free_memory(self.depth_memory, None);
@@ -5929,11 +6098,13 @@ unsafe fn create_render_targets(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     samples: vk::SampleCountFlags,
+    with_normal: bool,
     with_material: bool,
     width: u32,
     height: u32,
 ) -> Result<RenderTargets, RenderError> {
-    let readback_len = (width as usize)
+    let with_normal = with_normal || with_material;
+    (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or(RenderError::InvalidDimensions)?;
@@ -5975,17 +6146,28 @@ unsafe fn create_render_targets(
             return Err(err);
         }
     };
-    let normal = match create_image_and_view(
-        instance, physical_device, device, width, height, 1, 1, COLOR_FORMAT,
-        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
-        vk::ImageAspectFlags::COLOR,
-    ) {
-        Ok(image) => image,
-        Err(err) => {
-            destroy_scene_image(device, (depth_image, depth_memory, depth_view));
-            destroy_scene_image(device, (color_image, color_memory, color_view));
-            return Err(err);
+    let normal = if with_normal {
+        match create_image_and_view(
+            instance,
+            physical_device,
+            device,
+            width,
+            height,
+            1,
+            1,
+            COLOR_FORMAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+        ) {
+            Ok(image) => Some(image),
+            Err(err) => {
+                destroy_scene_image(device, (depth_image, depth_memory, depth_view));
+                destroy_scene_image(device, (color_image, color_memory, color_view));
+                return Err(err);
+            }
         }
+    } else {
+        None
     };
     let material = if with_material {
         match create_image_and_view(
@@ -6002,7 +6184,9 @@ unsafe fn create_render_targets(
         ) {
             Ok(image) => Some(image),
             Err(err) => {
-                destroy_scene_image(device, normal);
+                if let Some(norm) = normal {
+                    destroy_scene_image(device, norm);
+                }
                 destroy_scene_image(device, (depth_image, depth_memory, depth_view));
                 destroy_scene_image(device, (color_image, color_memory, color_view));
                 return Err(err);
@@ -6017,7 +6201,8 @@ unsafe fn create_render_targets(
         device,
         render_pass,
         samples,
-        [color_view, depth_view, normal.2],
+        [color_view, depth_view],
+        normal.map(|n| n.2),
         material.map(|m| m.2),
         [width, height],
     ) {
@@ -6026,7 +6211,9 @@ unsafe fn create_render_targets(
             if let Some(mat) = material {
                 destroy_scene_image(device, mat);
             }
-            destroy_scene_image(device, normal);
+            if let Some(norm) = normal {
+                destroy_scene_image(device, norm);
+            }
             device.destroy_image_view(depth_view, None);
             device.destroy_image(depth_image, None);
             device.free_memory(depth_memory, None);
@@ -6036,32 +6223,7 @@ unsafe fn create_render_targets(
             return Err(err);
         }
     };
-    let (readback_buffer, readback_memory) = match create_host_buffer(
-        instance,
-        physical_device,
-        device,
-        vk::BufferUsageFlags::TRANSFER_DST,
-        &vec![0u8; readback_len],
-    ) {
-        Ok(pair) => pair,
-        Err(err) => {
-            device.destroy_framebuffer(framebuffer, None);
-            if let Some(smooth) = &smooth {
-                smooth.destroy(device);
-            }
-            if let Some(mat) = material {
-                destroy_scene_image(device, mat);
-            }
-            destroy_scene_image(device, normal);
-            device.destroy_image_view(depth_view, None);
-            device.destroy_image(depth_image, None);
-            device.free_memory(depth_memory, None);
-            device.destroy_image_view(color_view, None);
-            device.destroy_image(color_image, None);
-            device.free_memory(color_memory, None);
-            return Err(err);
-        }
-    };
+    // Readback buffer is allocated lazily in `ensure_readback_buffer` only when `Goes::ToCpu` runs.
     Ok(RenderTargets {
         color_image,
         color_memory,
@@ -6073,8 +6235,8 @@ unsafe fn create_render_targets(
         depth_view,
         framebuffer,
         smooth,
-        readback_buffer,
-        readback_memory,
+        readback_buffer: vk::Buffer::null(),
+        readback_memory: vk::DeviceMemory::null(),
     })
 }
 
@@ -8110,6 +8272,7 @@ mod tests {
                         Sampled::Own => renderer.color_image,
                         Sampled::Beside => renderer.second.as_ref().unwrap().targets.color_image,
                     };
+                    renderer.ensure_readback_buffer().unwrap();
                     read_for_shaders(&renderer, image, renderer.readback_buffer);
                     let pixels = unsafe {
                         let (memory, flags) =

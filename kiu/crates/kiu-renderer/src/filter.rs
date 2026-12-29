@@ -21,8 +21,8 @@ pub(crate) struct FilterImages {
     pub render_pass: vk::RenderPass,
     /// The frame's color image, which the renderer owns.
     picture: Target,
-    /// Passes read the picture from here, since they cannot read what they draw to.
-    copy: Target,
+    /// Lazily allocated copy of `picture` when a filter pass reads `Image::Picture`.
+    copy: Option<Target>,
     copied: bool,
     works: Vec<Target>,
     /// Words that the game put together, again at another size, and how many frames ago each was read last.
@@ -156,8 +156,6 @@ impl Target {
 
 impl FilterImages {
     pub unsafe fn new(
-        instance: &ash::Instance,
-        physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         picture: vk::Image,
         picture_view: vk::ImageView,
@@ -194,11 +192,30 @@ impl FilterImages {
                 framebuffer: framebuffer(device, render_pass, picture_view, size)?,
                 layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             },
-            copy: Target::new(instance, physical_device, device, render_pass, size)?,
+            copy: None,
             copied: false,
             works: Vec::new(),
             composed: Vec::new(),
         })
+    }
+
+    /// Lazily allocates the full-resolution picture copy target only when a filter pass reads `Image::Picture`.
+    pub unsafe fn ensure_copy(
+        &mut self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+    ) -> Result<(), RenderError> {
+        if self.copy.is_none() {
+            self.copy = Some(Target::new(
+                instance,
+                physical_device,
+                device,
+                self.render_pass,
+                self.picture.size,
+            )?);
+        }
+        Ok(())
     }
 
     pub unsafe fn destroy(&self, device: &ash::Device) {
@@ -206,7 +223,9 @@ impl FilterImages {
         self.composed
             .iter()
             .for_each(|(_, image, _)| image.destroy(device));
-        self.copy.destroy(device);
+        if let Some(copy) = &self.copy {
+            copy.destroy(device);
+        }
         // its image is not this one's
         device.destroy_framebuffer(self.picture.framebuffer, None);
         device.destroy_render_pass(self.render_pass, None);
@@ -237,7 +256,7 @@ impl FilterImages {
     /// What a pass reads. A texture is not here.
     pub fn view(&self, image: Image) -> Option<vk::ImageView> {
         match image {
-            Image::Picture => Some(self.copy.view),
+            Image::Picture => self.copy.as_ref().map(|c| c.view),
             Image::Work(work) => Some(self.works.get(work)?.view),
             Image::Texture(_) => None,
         }
@@ -393,13 +412,16 @@ impl FilterImages {
     }
 
     unsafe fn copy_picture(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {
+        let Some(copy) = &mut self.copy else {
+            return;
+        };
         let [from, to] = [
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             vk::ImageLayout::TRANSFER_DST_OPTIMAL,
         ];
         self.picture.change(device, commands, from);
-        self.copy.layout = vk::ImageLayout::UNDEFINED;
-        self.copy.change(device, commands, to);
+        copy.layout = vk::ImageLayout::UNDEFINED;
+        copy.change(device, commands, to);
         let layers = vk::ImageSubresourceLayers {
             aspect_mask: vk::ImageAspectFlags::COLOR,
             mip_level: 0,
@@ -415,10 +437,10 @@ impl FilterImages {
                 height,
                 depth: 1,
             });
-        let (picture, copy) = (self.picture.image, self.copy.image);
-        device.cmd_copy_image(commands, picture, from, copy, to, &[region]);
+        let (picture, copy_img) = (self.picture.image, copy.image);
+        device.cmd_copy_image(commands, picture, from, copy_img, to, &[region]);
         let layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-        self.copy.change(device, commands, layout);
+        copy.change(device, commands, layout);
     }
 
     /// Leaves the picture as [`FilterImages::begin`] found it.

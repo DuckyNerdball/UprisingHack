@@ -112,9 +112,12 @@ mod tests {
             Err(err) => panic!("unexpected headless startup failure: {err}"),
         };
 
-        // Zero material buffer allocation when enhancements are disabled.
+        // Zero normal/material/readback buffer allocation when enhancements and CPU readback are unused.
+        assert!(!renderer.with_normal);
+        assert!(renderer.normal.is_none());
         assert!(!renderer.with_material);
         assert!(renderer.material_target.is_none());
+        assert_eq!(renderer.readback_buffer, vk::Buffer::null());
 
         let mut store = ResourceStore::new();
         let generation = SceneGeneration(1);
@@ -201,7 +204,7 @@ mod tests {
             .unwrap();
         let snapshot = builder.build().unwrap();
 
-        // 1. Baseline render (all enhancements off): material buffer stays unallocated.
+        // 1. Baseline render (all enhancements off): normal & material buffers stay unallocated.
         let base_frame = renderer
             .render_eye_with_mode(
                 &mut store,
@@ -212,6 +215,8 @@ mod tests {
                 None,
             )
             .expect("baseline render");
+        assert!(!renderer.with_normal);
+        assert!(renderer.normal.is_none());
         assert!(!renderer.with_material);
         assert!(renderer.material_target.is_none());
         let center_px = base_frame.pixel(32, 32);
@@ -260,7 +265,7 @@ mod tests {
                 rt_px[3]
             );
 
-            // Disabling RT frees the material buffer on next frame.
+            // Disabling RT frees the material buffer on next frame; normal remains while AO is on.
             renderer.set_ray_traced_shadows(false);
             renderer.set_ray_traced_reflections(0.0);
             renderer
@@ -275,6 +280,23 @@ mod tests {
                 .expect("post-RT disable render");
             assert!(!renderer.with_material);
             assert!(renderer.material_target.is_none());
+            assert!(renderer.with_normal);
+            assert!(renderer.normal.is_some());
+
+            // Disabling AO as well frees the normal buffer too.
+            renderer.set_ambient_occlusion(0.0);
+            renderer
+                .render_eye_with_mode(
+                    &mut store,
+                    &snapshot,
+                    Eye::Left,
+                    [0.0, 0.0, 0.0, 1.0],
+                    ProjectionMode::VulkanStandard,
+                    None,
+                )
+                .expect("post-AO disable render");
+            assert!(!renderer.with_normal);
+            assert!(renderer.normal.is_none());
         }
 
         // 4. Switch back to 1x MSAA, resize back, and retire resources cleanly.
