@@ -39,42 +39,8 @@ void main() {
         return;
     }
 
-    vec2 depth_size = vec2(textureSize(sampler2D(u_depth, u_nearest), 0));
-    vec2 inv_size = 1.0 / depth_size;
-
     vec3 p = view_pos(v_uv, center_d);
-    float dL = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(inv_size.x, 0.0)).r;
-    float dR = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(inv_size.x, 0.0)).r;
-    float dU = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(0.0, inv_size.y)).r;
-    float dD = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(0.0, inv_size.y)).r;
-
-    vec3 pL = view_pos(v_uv - vec2(inv_size.x, 0.0), dL);
-    vec3 pR = view_pos(v_uv + vec2(inv_size.x, 0.0), dR);
-    vec3 pU = view_pos(v_uv - vec2(0.0, inv_size.y), dU);
-    vec3 pD = view_pos(v_uv + vec2(0.0, inv_size.y), dD);
-
-    vec3 dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
-    vec3 dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
-    // Mixed coverage at a silhouette can resolve normals from another surface.
-    vec4 encoded = texture(sampler2D(u_normal, u_nearest), v_uv);
-    vec3 smooth_n = encoded.xyz * 2.0 - 1.0;
-    vec3 n = (encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5) ? smooth_n : cross(dx, dy);
-    float n_len = length(n);
-    if (n_len < 1e-6) {
-        out_ao = 1.0;
-        return;
-    }
-    n /= n_len;
-    if (dot(n, -p) < 0.0) {
-        n = -n;
-    }
-
-    float radius = pc.params.x;
-    float bias = pc.params.y;
-    float intensity = pc.params.z;
-
-    // Fade AO out smoothly at far distances so skyboxes and distant backdrops
-    // never get darkened by depth-buffer quantization or facet seams.
+    // Fade AO out smoothly at far distances before fetching normals or neighbor depths.
     float view_z = max(abs(p.z), 0.1);
     const float FAR_FADE_START = 120.0;
     const float FAR_FADE_END = 350.0;
@@ -83,6 +49,61 @@ void main() {
         out_ao = 1.0;
         return;
     }
+
+    vec2 depth_size = vec2(textureSize(sampler2D(u_depth, u_nearest), 0));
+    vec2 inv_size = 1.0 / depth_size;
+
+    // Mixed coverage at a silhouette can resolve normals from another surface.
+    vec4 encoded = texture(sampler2D(u_normal, u_nearest), v_uv);
+    vec3 smooth_n = encoded.xyz * 2.0 - 1.0;
+    bool valid_normal = encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5;
+    vec3 n;
+    vec3 dx;
+    vec3 dy;
+    if (valid_normal) {
+        n = normalize(smooth_n);
+        if (dot(n, -p) < 0.0) {
+            n = -n;
+        }
+        // Intersect 1-texel neighbor rays with the local tangent plane to get the exact
+        // view-space pixel footprint without reading 4 neighbor depth texels.
+        vec3 qx = view_pos(v_uv + vec2(inv_size.x, 0.0), center_d);
+        vec3 qy = view_pos(v_uv + vec2(0.0, inv_size.y), center_d);
+        float np = dot(n, p);
+        float dqx = dot(n, qx);
+        float dqy = dot(n, qy);
+        float tx = (abs(dqx) > 1e-4 && (np / dqx) > 0.0) ? clamp(np / dqx, 0.25, 4.0) : 1.0;
+        float ty = (abs(dqy) > 1e-4 && (np / dqy) > 0.0) ? clamp(np / dqy, 0.25, 4.0) : 1.0;
+        dx = tx * qx - p;
+        dy = ty * qy - p;
+    } else {
+        float dL = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(inv_size.x, 0.0)).r;
+        float dR = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(inv_size.x, 0.0)).r;
+        float dU = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(0.0, inv_size.y)).r;
+        float dD = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(0.0, inv_size.y)).r;
+
+        vec3 pL = view_pos(v_uv - vec2(inv_size.x, 0.0), dL);
+        vec3 pR = view_pos(v_uv + vec2(inv_size.x, 0.0), dR);
+        vec3 pU = view_pos(v_uv - vec2(0.0, inv_size.y), dU);
+        vec3 pD = view_pos(v_uv + vec2(0.0, inv_size.y), dD);
+
+        dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
+        dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
+        n = cross(dx, dy);
+        float n_len = length(n);
+        if (n_len < 1e-6) {
+            out_ao = 1.0;
+            return;
+        }
+        n /= n_len;
+        if (dot(n, -p) < 0.0) {
+            n = -n;
+        }
+    }
+
+    float radius = pc.params.x;
+    float bias = pc.params.y;
+    float intensity = pc.params.z;
 
     // Project a small world-space radius to screen-space UV radius.
     float proj_scale = max(length(dx), length(dy));
@@ -172,7 +193,7 @@ void main() {
         for (int x = -1; x <= 1; ++x) {
             vec2 off = vec2(float(x), float(y)) * step_uv;
             vec2 uv = clamp(v_uv + off, vec2(0.0), vec2(1.0));
-            float sd = texture(sampler2D(u_depth, u_nearest), uv).r;
+            float sd = (x == 0 && y == 0) ? center_d : texture(sampler2D(u_depth, u_nearest), uv).r;
             float ao = texture(sampler2D(u_ao, u_linear), uv).r;
             float spatial = (x == 0 && y == 0) ? 1.0 : ((x == 0 || y == 0) ? 0.6 : 0.35);
             float depth_w = exp(-abs(sd - center_d) * sharpness);

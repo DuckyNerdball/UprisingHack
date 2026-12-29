@@ -60,7 +60,8 @@ void main() {
     vec2 ca_shift = centered * dist2 * ca_strength;
 
     vec4 base_sample = texture(sampler2D(u_color, u_linear), v_uv);
-    vec3 color = sample_rgb(v_uv, ca_shift, use_ca);
+    vec3 color = base_sample.rgb;
+    bool did_blur = false;
 
     if (mb_strength > 0.0001) {
         float depth = texture(sampler2D(u_depth, u_nearest), v_uv).r;
@@ -90,8 +91,15 @@ void main() {
                     weight_sum += w;
                 }
                 color = accum / max(weight_sum, 1e-4);
+                did_blur = true;
             }
         }
+    }
+
+    if (!did_blur && use_ca) {
+        float r = texture(sampler2D(u_color, u_linear), clamp(v_uv + ca_shift, 0.0, 1.0)).r;
+        float b = texture(sampler2D(u_color, u_linear), clamp(v_uv - ca_shift, 0.0, 1.0)).b;
+        color = vec3(r, base_sample.g, b);
     }
 
     if (grain_strength > 0.0001) {

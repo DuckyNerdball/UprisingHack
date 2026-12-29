@@ -67,26 +67,28 @@ void main() {
         return;
     }
 
-    vec2 depth_size = vec2(textureSize(sampler2D(u_depth, u_nearest), 0));
-    vec2 inv_size = 1.0 / depth_size;
-
     vec3 p = view_pos(v_uv, center_d);
-    float dL = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(inv_size.x, 0.0)).r;
-    float dR = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(inv_size.x, 0.0)).r;
-    float dU = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(0.0, inv_size.y)).r;
-    float dD = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(0.0, inv_size.y)).r;
-
-    vec3 pL = view_pos(v_uv - vec2(inv_size.x, 0.0), dL);
-    vec3 pR = view_pos(v_uv + vec2(inv_size.x, 0.0), dR);
-    vec3 pU = view_pos(v_uv - vec2(0.0, inv_size.y), dU);
-    vec3 pD = view_pos(v_uv + vec2(0.0, inv_size.y), dD);
-
-    vec3 dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
-    vec3 dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
     // Mixed coverage at a silhouette can resolve normals from another surface.
     vec4 encoded = texture(sampler2D(u_normal, u_nearest), v_uv);
     vec3 smooth_n = encoded.xyz * 2.0 - 1.0;
-    vec3 n = (encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5) ? smooth_n : cross(dx, dy);
+    vec3 n;
+    if (encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5) {
+        n = smooth_n;
+    } else {
+        vec2 depth_size = vec2(textureSize(sampler2D(u_depth, u_nearest), 0));
+        vec2 inv_size = 1.0 / depth_size;
+        float dL = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(inv_size.x, 0.0)).r;
+        float dR = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(inv_size.x, 0.0)).r;
+        float dU = texture(sampler2D(u_depth, u_nearest), v_uv - vec2(0.0, inv_size.y)).r;
+        float dD = texture(sampler2D(u_depth, u_nearest), v_uv + vec2(0.0, inv_size.y)).r;
+        vec3 pL = view_pos(v_uv - vec2(inv_size.x, 0.0), dL);
+        vec3 pR = view_pos(v_uv + vec2(inv_size.x, 0.0), dR);
+        vec3 pU = view_pos(v_uv - vec2(0.0, inv_size.y), dU);
+        vec3 pD = view_pos(v_uv + vec2(0.0, inv_size.y), dD);
+        vec3 dx = (abs(pR.z - p.z) < abs(p.z - pL.z)) ? (pR - p) : (p - pL);
+        vec3 dy = (abs(pD.z - p.z) < abs(p.z - pU.z)) ? (pD - p) : (p - pU);
+        n = cross(dx, dy);
+    }
     float n_len = length(n);
     if (n_len > 1e-6) {
         n /= n_len;

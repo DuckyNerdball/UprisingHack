@@ -421,9 +421,6 @@ fn main(@location(0) v_uv: vec2<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
-    let dims = vec2<f32>(textureDimensions(u_depth, 0));
-    let inv_size = vec2<f32>(1.0, 1.0) / dims;
-
     let p = view_pos(v_uv, center_d);
     let view_z = max(abs(p.z), 0.1);
     let dist_fade = smoothstep(320.0, 100.0, view_z);
@@ -431,22 +428,27 @@ fn main(@location(0) v_uv: vec2<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
-    let dL = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(inv_size.x, 0.0)).r;
-    let dR = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(inv_size.x, 0.0)).r;
-    let dU = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(0.0, inv_size.y)).r;
-    let dD = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(0.0, inv_size.y)).r;
-
-    let pL = view_pos(v_uv - vec2<f32>(inv_size.x, 0.0), dL);
-    let pR = view_pos(v_uv + vec2<f32>(inv_size.x, 0.0), dR);
-    let pU = view_pos(v_uv - vec2<f32>(0.0, inv_size.y), dU);
-    let pD = view_pos(v_uv + vec2<f32>(0.0, inv_size.y), dD);
-
-    let dx = select(p - pL, pR - p, abs(pR.z - p.z) < abs(p.z - pL.z));
-    let dy = select(p - pU, pD - p, abs(pD.z - p.z) < abs(p.z - pU.z));
     let encoded = textureSample(u_normal, u_nearest, v_uv);
     let smooth_n = encoded.xyz * 2.0 - vec3<f32>(1.0);
     let valid_normal = encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5;
-    var n = select(cross(dx, dy), smooth_n, valid_normal);
+    var n: vec3<f32>;
+    if (valid_normal) {
+        n = smooth_n;
+    } else {
+        let dims = vec2<f32>(textureDimensions(u_depth, 0));
+        let inv_size = vec2<f32>(1.0, 1.0) / dims;
+        let dL = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(inv_size.x, 0.0)).r;
+        let dR = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(inv_size.x, 0.0)).r;
+        let dU = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(0.0, inv_size.y)).r;
+        let dD = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(0.0, inv_size.y)).r;
+        let pL = view_pos(v_uv - vec2<f32>(inv_size.x, 0.0), dL);
+        let pR = view_pos(v_uv + vec2<f32>(inv_size.x, 0.0), dR);
+        let pU = view_pos(v_uv - vec2<f32>(0.0, inv_size.y), dU);
+        let pD = view_pos(v_uv + vec2<f32>(0.0, inv_size.y), dD);
+        let dx = select(p - pL, pR - p, abs(pR.z - p.z) < abs(p.z - pL.z));
+        let dy = select(p - pU, pD - p, abs(pD.z - p.z) < abs(p.z - pU.z));
+        n = cross(dx, dy);
+    }
     let n_len = length(n);
     if (n_len < 1e-6) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
