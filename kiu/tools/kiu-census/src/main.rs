@@ -1,6 +1,6 @@
 //! Counts what the game's own files ask of the native renderer.
 //!
-//! `kiu-census ROM.cci [--csv FILE] [--states FILE]` opens every archive under `us/`, reads each material, mesh, texture and shader
+//! `kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE]` opens every archive under `us/`, reads each material, mesh, texture and shader
 //! program, and runs the renderer's decoder over the materials. Nothing of the game is written, only names and counts.
 //!
 //! The layouts are in kiu/analysis/FINDINGS.md, "Chapter 1 meshes and materials". A pointer in a file counts from its
@@ -30,6 +30,8 @@ struct Census {
     uses: Vec<(String, u32, String)>,
     /// every material's registers, for comparing with a recorded run
     states: BTreeSet<String>,
+    /// every mesh with what its model, itself and its material say of it, for studying surfaces
+    surfaces: Vec<String>,
 }
 
 impl Census {
@@ -287,7 +289,117 @@ fn programs(census: &mut Census, blob: &Blob, at: usize, file: &str) {
     }
 }
 
+/// The names and numbers someone attached to a model, a mesh or a material, from its list at +0x10.
+fn notes(blob: &Blob, at: usize) -> String {
+    let count = blob.word(at + 0x10).min(64) as usize;
+    let Some(dict) = blob.relative(at + 0x14) else { return String::new() };
+    let names = (1..=count).filter_map(|i| blob.relative(dict + 0xC + i * 16 + 8).map(|name| blob.text(name)));
+    names.collect::<Vec<_>>().join(";")
+}
+
+const SURFACE_COLUMNS: &str = "file\tkind\tmodel\tflags\tcull\tlayer\tnotes\tanimations\tmesh\tvisible\tpriority\tnode\tskinning\tcolors\tnormals\tsize\tcenter\tvertices\tmaterial\tmaterial_notes\tmaterial_flags\ttranslucency\tface\tdepth\talpha_test\toutput\tmappings\ttextures\temission\tambient\tdiffuse\tspecular\tlight\tlight_config";
+
+fn surfaces(census: &mut Census, blob: &Blob, at: usize, file: &str) {
+    let name = |at: usize| blob.relative(at + 0xC).map_or("?".into(), |name| blob.text(name));
+    let float = |at: usize| f32::from_bits(blob.word(at));
+    let color = |at: usize| [0, 4, 8, 12].map(|i| format!("{:.2}", float(at + i))).join(",");
+    // a dictionary has 16 bytes for each entry after a root's, and the entry's data last
+    let entry = |list: usize, i: u32| blob.relative(list + 0xC + (i as usize + 1) * 16 + 12);
+    let animations = blob.relative(at + 0x2C).map(|list| {
+        let count = blob.word(at + 0x28).min(16) as usize;
+        (1..=count).filter_map(|i| blob.relative(list + 0xC + i * 16 + 8)).map(|name| blob.text(name)).collect::<Vec<_>>().join(";")
+    });
+    let Some(meshes) = blob.relative(at + 0xB8) else { return };
+    for i in 0..blob.word(at + 0xB4).min(4096) as usize {
+        let Some(mesh) = blob.relative(meshes + i * 4) else { continue };
+        let shape = blob.relative(at + 0xC8).and_then(|shapes| blob.relative(shapes + blob.word(mesh + 0x18) as usize * 4));
+        let material = blob.relative(at + 0xC0).and_then(|list| entry(list, blob.word(mesh + 0x1C)));
+        let state = blob.word(mesh + 0x24);
+        let mut skinning = BTreeSet::new();
+        let (mut colors, mut normals, mut size, mut center, mut vertices) = ("none".to_string(), false, String::new(), String::new(), 0);
+        if let Some(shape) = shape {
+            for j in 0..blob.word(shape + 0x2C).min(256) as usize {
+                let submesh = blob.relative(shape + 0x30).and_then(|list| blob.relative(list + j * 4));
+                skinning.extend(submesh.map(|submesh| blob.word(submesh + 8)));
+            }
+            for j in 0..blob.word(shape + 0x38).min(64) as usize {
+                let Some(buffer) = blob.relative(shape + 0x3C).and_then(|list| blob.relative(list + j * 4)) else { continue };
+                if blob.word(buffer) == 0x8000_0000 {
+                    if blob.word(buffer + 4) == 3 {
+                        colors = "constant".into();
+                    }
+                    continue;
+                }
+                let stride = blob.word(buffer + 0x24).max(1);
+                for k in 0..blob.word(buffer + 0x28).min(16) as usize {
+                    let Some(attribute) = blob.relative(buffer + 0x2C).and_then(|list| blob.relative(list + k * 4)) else { continue };
+                    let usage = blob.word(attribute + 4);
+                    normals |= usage == 1;
+                    if usage == 3 {
+                        colors = "vertices".into();
+                    }
+                    if usage != 0 {
+                        continue;
+                    }
+                    vertices = blob.word(buffer + 0x14) / stride;
+                    let Some(data) = blob.relative(buffer + 0x18) else { continue };
+                    let (kind, scale, offset) = (blob.word(attribute + 0x24), float(attribute + 0x2C), blob.word(attribute + 0x30));
+                    let (mut least, mut most) = ([f32::MAX; 3], [f32::MIN; 3]);
+                    for v in 0..vertices.min(0x1_0000) {
+                        for axis in 0..3 {
+                            let base = data + (v * stride + offset) as usize;
+                            let value = match kind {
+                                0x1406 => float(base + axis * 4),
+                                0x1402 => blob.0.get(base + axis * 2..base + axis * 2 + 2).map_or(0.0, |b| f32::from(i16::from_le_bytes([b[0], b[1]]))),
+                                _ => blob.0.get(base + axis).map_or(0.0, |&b| f32::from(b as i8)),
+                            } * scale;
+                            (least[axis], most[axis]) = (least[axis].min(value), most[axis].max(value));
+                        }
+                    }
+                    size = [0, 1, 2].map(|i| format!("{:.1}", most[i] - least[i])).join(",");
+                    center = [0, 1, 2].map(|i| format!("{:.1}", (most[i] + least[i]) / 2.0)).join(",");
+                }
+            }
+        }
+        let mut row = vec![
+            file.to_string(), format!("{:08X}", blob.word(at)), name(at), format!("{:X}", blob.word(at + 0xD4)),
+            blob.word(at + 0xD8).to_string(), blob.word(at + 0xDC).to_string(), notes(blob, at), animations.clone().unwrap_or_default(),
+            i.to_string(), (state & 0xFF).to_string(), (state >> 8 & 0xFF).to_string(), ((state >> 16) as i16).to_string(),
+            skinning.iter().map(u32::to_string).collect::<Vec<_>>().join(","), colors, normals.to_string(), size, center, vertices.to_string(),
+        ];
+        if let Some(material) = material {
+            let made = registers(blob, material);
+            let made = made.and_then(|found| Material::decode(|register| found.get(register)).ok());
+            let light = blob.relative(material + 0x288).unwrap_or(material);
+            let sets = blob.word(material + 0x168).min(3) as usize;
+            let textures = (0..3).filter_map(|unit| {
+                let texture = blob.relative(blob.relative(material + 0x274 + unit * 4)? + 8)?;
+                Some(blob.text(blob.relative(texture + if blob.word(texture) == 0x2000_0004 { 0x18 } else { 0xC })?))
+            });
+            row.extend([
+                name(material), notes(blob, material), format!("{:X}", blob.word(material + 0x18)), blob.word(material + 0x20).to_string(),
+                made.map_or(String::new(), |made| format!("{:?}", made.cull)),
+                made.map_or(String::new(), |made| format!("{:?} write {}", made.depth_test, made.depth_write)),
+                made.map_or(String::new(), |made| format!("{:?}", made.alpha_test)),
+                made.map_or(String::new(), |made| match made.output {
+                    Output::Logic(operation) => format!("logic {operation}"),
+                    Output::Blend { color, .. } => format!("{:?} {:?} {:?}", color.equation, color.source, color.target),
+                }),
+                (0..sets).map(|set| blob.word(material + 0x16C + set * 0x58 + 4).to_string()).collect::<Vec<_>>().join(","),
+                textures.collect::<Vec<_>>().join(";"),
+                color(material + 0x24), color(material + 0x34), color(material + 0x44), format!("{} {}", color(material + 0x54), color(material + 0x64)),
+                format!("{:X}", blob.word(light + 0x10)),
+                [4, 8, 12, 16].map(|i| (blob.word(light + 0x10 + i) & 0xFF).to_string()).join(","),
+            ]);
+        }
+        census.surfaces.push(row.join("\t"));
+    }
+}
+
 fn model_file(census: &mut Census, blob: &Blob, file: &str) {
+    for at in blob.structs(b"CMDL") {
+        surfaces(census, blob, at, file);
+    }
     for at in blob.structs(b"MTOB") {
         material(census, blob, at, file);
     }
@@ -366,13 +478,14 @@ fn walk(romfs: &RomFs, dir: &DirEntry, path: &str, found: &mut Vec<(String, u64,
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let rom = args.next().ok_or("usage: kiu-census ROM.cci [--csv FILE] [--states FILE]")?;
-    let (mut csv, mut states) = (None, None);
+    let rom = args.next().ok_or("usage: kiu-census ROM.cci [--csv FILE] [--states FILE] [--surfaces FILE]")?;
+    let (mut csv, mut states, mut surfaces) = (None, None, None);
     while let Some(option) = args.next() {
         let file = Some(args.next().ok_or(format!("{option} needs a file"))?);
         match option.as_str() {
             "--csv" => csv = file,
             "--states" => states = file,
+            "--surfaces" => surfaces = file,
             _ => return Err(format!("unknown argument {option}")),
         }
     }
@@ -413,6 +526,7 @@ fn run() -> Result<(), String> {
         census.cubes.extend(part.cubes);
         census.uses.extend(part.uses);
         census.states.extend(part.states);
+        census.surfaces.extend(part.surfaces);
     }
     for (texture, mapping, place) in std::mem::take(&mut census.uses) {
         let (unit, place) = place.split_once(' ').unwrap_or_default();
@@ -453,6 +567,11 @@ fn run() -> Result<(), String> {
     if let Some(path) = states {
         let lines: Vec<_> = census.states.iter().map(String::as_str).collect();
         std::fs::write(&path, lines.join("\n")).map_err(|error| format!("{path}: {error}"))?;
+    }
+    if let Some(path) = surfaces {
+        census.surfaces.sort();
+        let table = format!("{SURFACE_COLUMNS}\n{}\n", census.surfaces.join("\n"));
+        std::fs::write(&path, table).map_err(|error| format!("{path}: {error}"))?;
     }
     Ok(())
 }
