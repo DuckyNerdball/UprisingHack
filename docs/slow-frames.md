@@ -69,7 +69,7 @@ the kind, `at` and `detail` of what runs now. So a hang leaves its cause in the 
 
 In a `kiutrace` script, `sample on` samples the game thread's CPU time every ms and `sample <file>` writes it out.
 From `kiu/`, `python3 scripts/cpu_profile.py trace/out/<file>` names the functions. The game's are `f_<address>`. It
-needs Linux on x86-64.
+needs Linux on x86-64. `sample slow` keeps only the samples of the frames of `pace` that were slow.
 
 ## Cost
 

@@ -57,8 +57,8 @@
 //!   camdist <scale>               the PC Preference Land Battle camera distance, with Zakuro's hook
 //!   portraits <scale>             draw the portraits on the top screen too at scale, with Zakuro's hook
 //!   narrtop                       draw the narration on the top screen too, with Zakuro's hook
-//!   sample <on|file>              sample where the CPU's time goes from here, until written to out/<file> for
-//!                                 scripts/cpu_profile.py
+//!   sample <on|slow|file>         sample where the CPU's time goes from here, until written to out/<file> for
+//!                                 scripts/cpu_profile.py. slow keeps only what pace's frames over KIU_SLOW_FRAMES ran
 //!   pausetop                      draw the pause menu on the top screen too, with Zakuro's hook
 //!   type <text>                   answer the open software keyboard with text and its confirm button
 //!   menutop [0|1]                 draw scripted menus on the top screen (default on)
@@ -285,7 +285,7 @@ fn main() {
         println!("[{frame}] {line}");
         match words[0] {
             "sample" => match (words.get(1).copied(), sampler.take()) {
-                (Some("on"), _) => match sampling::Sampler::start() {
+                (Some(mode @ ("on" | "slow")), _) => match sampling::Sampler::start(mode == "slow") {
                     Ok(started) => sampler = Some(started),
                     Err(error) => println!("  {error}"),
                 },

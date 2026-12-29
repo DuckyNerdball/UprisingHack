@@ -55,13 +55,14 @@ def named(samples: list[tuple[str, int, int]]) -> collections.Counter:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("samples", type=Path)
+    parser.add_argument("samples", type=Path, nargs="+")
     parser.add_argument("--most", type=int, default=30)
     args = parser.parse_args()
     samples = []
-    for line in args.samples.read_text().splitlines():
-        file, offset, count = line.split("\t")
-        samples.append((file, int(offset, 16), int(count)))
+    for path in args.samples:
+        for line in path.read_text().splitlines():
+            file, offset, count = line.split("\t")
+            samples.append((file, int(offset, 16), int(count)))
     counts = named(samples)
     total = sum(counts.values()) or 1
     print(f"{total} samples")

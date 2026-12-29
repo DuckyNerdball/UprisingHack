@@ -5,12 +5,26 @@ use std::path::Path;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod sampler {
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
     /// at the kernel's 1 ms at best, over four minutes of CPU time
     const MOST: usize = 1 << 18;
     static SAMPLES: [AtomicU64; MOST] = [const { AtomicU64::new(0) }; MOST];
     static TAKEN: AtomicUsize = AtomicUsize::new(0);
+    /// how many samples there were when the frame running now began, in the mode that keeps only slow frames
+    static KEPT: AtomicUsize = AtomicUsize::new(0);
+    static SLOW_ONLY: AtomicBool = AtomicBool::new(false);
+
+    /// Says a frame ended, on the thread that is sampled.
+    pub fn frame_done(slow: bool) {
+        if SLOW_ONLY.load(Relaxed) {
+            if slow {
+                KEPT.store(TAKEN.load(Relaxed), Relaxed);
+            } else {
+                TAKEN.store(KEPT.load(Relaxed), Relaxed);
+            }
+        }
+    }
 
     extern "C" fn take(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
         // SAFETY: the kernel gives the handler the interrupted thread's context, and an atomic store is all it does
@@ -23,9 +37,12 @@ mod sampler {
     pub struct Sampler(libc::timer_t);
 
     impl Sampler {
-        /// Starts sampling the calling thread's CPU time, which waits don't count toward.
-        pub fn start() -> Result<Sampler, String> {
+        /// Starts sampling the calling thread's CPU time, which waits don't count toward. `slow_only` drops the samples
+        /// of frames that [`frame_done`] says were not slow.
+        pub fn start(slow_only: bool) -> Result<Sampler, String> {
             TAKEN.store(0, Relaxed);
+            KEPT.store(0, Relaxed);
+            SLOW_ONLY.store(slow_only, Relaxed);
             // SAFETY: all-zero is valid for these C structs, the handler lives as long as the program and the timer
             // is this thread's own
             unsafe {
@@ -88,8 +105,10 @@ mod sampler {
 mod sampler {
     pub struct Sampler;
 
+    pub fn frame_done(_slow: bool) {}
+
     impl Sampler {
-        pub fn start() -> Result<Sampler, String> {
+        pub fn start(_slow_only: bool) -> Result<Sampler, String> {
             Err("sampling only works on Linux on x86-64".into())
         }
 
@@ -99,7 +118,7 @@ mod sampler {
     }
 }
 
-pub use sampler::Sampler;
+pub use sampler::{Sampler, frame_done};
 
 /// The CPU time this thread has had, in seconds. Waits don't count, nor what other programs take. 0 where it isn't known.
 pub fn thread_seconds() -> f64 {

@@ -233,7 +233,8 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
             row.waits = renderer.as_mut().map(UnlitRenderer::take_waits).unwrap_or_default();
         }
         row.battle = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(system.frames));
-        slow_frames::end_frame(*frame, || system.slow_frame_context());
+        let slow = slow_frames::end_frame(*frame, || system.slow_frame_context());
+        super::sampling::frame_done(slow);
         row.gpu_wait = slow_frames::last(slow_frames::Kind::GpuWait);
         table.push(row);
     }
