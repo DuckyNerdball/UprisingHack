@@ -162,8 +162,7 @@ impl NativePreview {
         }
         let timing = (std::env::var("KIU_PREVIEW_TIMING").as_deref() == Ok("1")).then(Timing::default);
         let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() != Ok("0");
-        Ok(NativePreview { timing,
-            waits: Waits::default(), skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
+        Ok(NativePreview { timing, waits: Waits::default(), skip_emu_top, probe, renderer, top: Shown::new(), bottom: Shown::new() })
     }
 
     /// lets the game go on without the probe, as fast as before it.

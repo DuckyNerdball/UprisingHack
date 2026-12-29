@@ -54,7 +54,7 @@ pub enum Kind {
     Render,
     /// handing the pictures to the display
     Present,
-    /// waiting for the display to take a picture: 0 to get an image, 1 to queue it
+    /// waiting for the display: 0 to get an image, 1 to queue it, 2 for the picture before it to be shown
     DisplayWait,
     /// waiting for the frame's time on purpose
     Sleep,

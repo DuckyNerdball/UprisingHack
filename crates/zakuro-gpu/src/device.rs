@@ -21,6 +21,8 @@ pub struct SharedDevice {
     pub(crate) dynamic: crate::raster::hardware::Dynamic,
     /// whether VK_KHR_acceleration_structure + VK_KHR_ray_query + buffer_device_address are enabled
     pub(crate) ray_tracing: bool,
+    /// whether VK_KHR_present_id + VK_KHR_present_wait are enabled
+    pub(crate) present_wait: bool,
     pub(crate) independent_blend: bool,
 }
 

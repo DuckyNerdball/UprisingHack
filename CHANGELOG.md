@@ -69,6 +69,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - The game no longer runs too fast above 240 updates a second, as it did with Every refresh on displays faster than 240 Hz and with Uncapped in light scenes: half again as fast on a 360 Hz display. It now updates 240 times a second at most.
 - Flicking the stick to dash works as easily above 100 Hz as at 60: the flick had to be more than twice as quick at 144 Hz.
 - Battles and loading need less of the processor: about a fifth to a third less in most battles, and less than half for loading a chapter. The game recompiles once for it.
+- With V-Sync, aiming and controls show on screen about two display refreshes sooner: 33 ms at 60 Hz and 14 ms at 144 Hz, where the graphics driver can tell when a picture was shown.
 - The first battle after the computer starts no longer stutters while the game's recompiled code is read from the disk.
 - Chapters load with shorter stutters when the game file isn't in the computer's memory yet, and new scenes start with shorter ones.
 - Battle subtitles and other text the game prepares in advance stay sharp at high resolutions in the native renderer.

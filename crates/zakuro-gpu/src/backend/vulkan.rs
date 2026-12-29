@@ -109,6 +109,9 @@ pub struct VulkanPresenter {
     shared: Option<Arc<SharedDevice>>,
     /// does a present wait for the display, like FIFO does
     waits: bool,
+    /// says when a picture was shown, where the device can
+    present_wait: Option<ash::khr::present_wait::Device>,
+    queued: Queued,
     /// the present mode the frontend asks for, None for the default
     preferred: Option<super::PresentMode>,
     /// the present mode the swapchain was last built with
@@ -135,6 +138,49 @@ pub struct VulkanPresenter {
     stereo: Stereo,
     /// set when the swapchain no longer matches the window
     stale: bool,
+}
+
+/// how long the last picture may take to be shown before the wait for it is given up. a window nobody sees may
+/// never be shown one
+const SHOWN_WITHIN: std::time::Duration = std::time::Duration::from_millis(100);
+/// the presents that then go without the wait
+const UNWAITED: u32 = 30;
+
+/// the pictures handed to the display, by number, for the wait that keeps them from piling up
+///
+/// a display that shows them one by one takes as many as the swapchain holds, so with time to spare the game ran two
+/// or three refreshes ahead of what was on screen, and a turn of the mouse was seen as much later. waiting for the
+/// last picture to be up before the next one is begun leaves one in the queue, for a frame that takes longer
+#[derive(Default)]
+struct Queued {
+    last: u64,
+    /// the swapchain's first
+    first: u64,
+    /// presents left to go without waiting, after one that was not shown in time
+    unwaited: u32,
+}
+
+impl Queued {
+    /// a new swapchain, whose pictures the numbers before don't tell about
+    fn restart(&mut self) {
+        self.first = self.last + 1;
+        self.unwaited = 0;
+    }
+
+    /// the number of the picture presented next
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// the picture to wait for now that the last one is queued, the one before it
+    fn awaited(&mut self) -> Option<u64> {
+        if self.unwaited > 0 {
+            self.unwaited -= 1;
+            return None;
+        }
+        (self.last > self.first).then(|| self.last - 1)
+    }
 }
 
 impl VulkanPresenter {
@@ -223,6 +269,7 @@ impl VulkanPresenter {
         log::info!("Vulkan on {}{sharing}", name.to_string_lossy());
 
         let swapchain_device = ash::khr::swapchain::Device::new(&instance, &device);
+        let present_wait = shared.as_ref().filter(|shared| shared.present_wait).map(|_| ash::khr::present_wait::Device::new(&instance, &device));
         let surface_format = choose_format(&surface_instance, physical_device, surface)?;
         let render_pass = create_render_pass(&device, surface_format.format)?;
 
@@ -397,6 +444,8 @@ impl VulkanPresenter {
             gpu_sets,
             shared: ManuallyDrop::into_inner(shared),
             waits: true,
+            present_wait,
+            queued: Queued::default(),
             preferred: None,
             mode: None,
             command_pool,
@@ -527,6 +576,7 @@ impl VulkanPresenter {
 
         self.swapchain = swapchain;
         self.extent = extent;
+        self.queued.restart();
 
         let images = unsafe { self.swapchain_device.get_swapchain_images(swapchain) }
             .map_err(vk_fail("getting swapchain images"))?;
@@ -996,16 +1046,31 @@ impl Presenter for VulkanPresenter {
 
         let swapchains = [self.swapchain];
         let indices = [image_index];
-        let present = vk::PresentInfoKHR::default()
+        let ids = [self.queued.next()];
+        let mut numbered = vk::PresentIdKHR::default().present_ids(&ids);
+        let mut present = vk::PresentInfoKHR::default()
             .wait_semaphores(&signal)
             .swapchains(&swapchains)
             .image_indices(&indices);
+        if self.present_wait.is_some() {
+            present = present.push_next(&mut numbered);
+        }
         let result = unsafe {
             let _span = slow_frames::span(Kind::DisplayWait, 1, 0);
             self.swapchain_device.queue_present(self.queue, &present)
         };
 
         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
+        if let (Some(shown), true, Ok(_)) = (&self.present_wait, self.waits, &result) {
+            if let Some(id) = self.queued.awaited() {
+                let _span = slow_frames::span(Kind::DisplayWait, 2, 0);
+                // SAFETY: the swapchain is this presenter's, and was presented the picture with this number.
+                // An error is the swapchain's, and the next present reports it.
+                if unsafe { shown.wait_for_present(self.swapchain, id, SHOWN_WITHIN.as_nanos() as u64) } == Err(vk::Result::TIMEOUT) {
+                    self.queued.unwaited = UNWAITED;
+                }
+            }
+        }
 
         match result {
             // Android can report SUBOPTIMAL on every rotated frame with
@@ -1632,5 +1697,37 @@ impl Screen {
             device.free_memory(self.staging_memory, None);
         }
         let _ = self.staging_size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_picture_stays_queued_behind_the_one_waited_for() {
+        let mut queued = Queued::default();
+        queued.restart();
+        // the first has none before it
+        assert_eq!((queued.next(), queued.awaited()), (1, None));
+        assert_eq!((queued.next(), queued.awaited()), (2, Some(1)));
+        assert_eq!((queued.next(), queued.awaited()), (3, Some(2)));
+        // a new swapchain never shows the old one's
+        queued.restart();
+        assert_eq!((queued.next(), queued.awaited()), (4, None));
+        assert_eq!((queued.next(), queued.awaited()), (5, Some(4)));
+    }
+
+    #[test]
+    fn a_window_nobody_sees_is_not_waited_for_each_time() {
+        let mut queued = Queued::default();
+        queued.restart();
+        (queued.next(), queued.next());
+        queued.unwaited = UNWAITED;
+        for _ in 0..UNWAITED {
+            queued.next();
+            assert_eq!(queued.awaited(), None);
+        }
+        assert_eq!((queued.next(), queued.awaited()), (33, Some(32)));
     }
 }

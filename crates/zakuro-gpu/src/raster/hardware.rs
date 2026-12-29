@@ -6606,9 +6606,15 @@ pub(crate) fn render_device(
         && rt_v12.buffer_device_address == vk::TRUE
         && rt_as.acceleration_structure == vk::TRUE
         && rt_rq.ray_query == vk::TRUE;
+    // to know when a picture was shown, for a device that shows any
+    let present_wait = !extra.is_empty() && waits_for_presents(instance, physical, &has_ext);
     let mut extensions = Vec::new();
     if push_descriptors {
         extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
+    }
+    if present_wait {
+        extensions.push(ash::khr::present_id::NAME.as_ptr());
+        extensions.push(ash::khr::present_wait::NAME.as_ptr());
     }
     if ray_tracing {
         extensions.push(ash::khr::deferred_host_operations::NAME.as_ptr());
@@ -6660,6 +6666,11 @@ pub(crate) fn render_device(
     if ray_tracing {
         info = info.push_next(&mut features12).push_next(&mut accel_features).push_next(&mut ray_query_features);
     }
+    let mut present_id_features = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+    let mut present_wait_features = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+    if present_wait {
+        info = info.push_next(&mut present_id_features).push_next(&mut present_wait_features);
+    }
     if dynamic.blend {
         info = info.push_next(&mut blend_state);
     }
@@ -6671,7 +6682,20 @@ pub(crate) fn render_device(
     // safe bc it's a queue the device was made w/
     let queue = unsafe { device.get_device_queue(family, 0) };
     let (_entry, instance) = (entry.clone(), instance.clone());
-    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic, ray_tracing, independent_blend: features.independent_blend == vk::TRUE })
+    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic, ray_tracing, present_wait, independent_blend: features.independent_blend == vk::TRUE })
+}
+
+/// can the device say when a picture was shown. ZAKURO_PRESENT_WAIT=0 has it not asked, to compare the two
+fn waits_for_presents(instance: &ash::Instance, physical: vk::PhysicalDevice, has: &impl Fn(&std::ffi::CStr) -> bool) -> bool {
+    if std::env::var("ZAKURO_PRESENT_WAIT").as_deref() == Ok("0") || !has(ash::khr::present_id::NAME) || !has(ash::khr::present_wait::NAME) {
+        return false;
+    }
+    let mut id = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+    let mut wait = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+    let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut id).push_next(&mut wait);
+    // safe bc the physical device came from this instance, and the chain lives as long as the call
+    unsafe { instance.get_physical_device_features2(physical, &mut features) };
+    id.present_id == vk::TRUE && wait.present_wait == vk::TRUE
 }
 
 /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two

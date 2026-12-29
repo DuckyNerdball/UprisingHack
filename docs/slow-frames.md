@@ -45,7 +45,7 @@ One line of JSON with `"event":"slow"`:
 | `probe` | `kiu_live::watch::Part`: 1 sites, 2 models, 3 materials, 4 lists, 5 sync, 6 textures, 7 adapter | |
 | `render` | the screen, or inside one 10 for new meshes and textures and 11 for pipelines (hex) | how many were new, for 10 and 11 |
 | `present`, `sleep` | | |
-| `display_wait` | 0 for an image, 1 to queue it | |
+| `display_wait` | 0 for an image, 1 to queue it, 2 for the picture before it to be shown | |
 | `other` | the rest: the scheduler and the frontend | |
 
 `compiled` with a long entry and no long call inside it is the game's own work. To see which functions, sample them
