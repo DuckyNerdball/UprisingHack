@@ -96,6 +96,10 @@ impl Target {
         commands: vk::CommandBuffer,
         layout: vk::ImageLayout,
     ) {
+        // Read-after-read in SHADER_READ_ONLY_OPTIMAL needs no layout transition or barrier.
+        if self.layout == layout && layout == vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
+            return;
+        }
         let stages = vk::PipelineStageFlags::TRANSFER
             | vk::PipelineStageFlags::FRAGMENT_SHADER
             | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
@@ -210,6 +214,39 @@ impl FilterImages {
             let black = vk::ClearColorValue { float32: [0.0; 4] };
             device.cmd_clear_color_image(commands, work.image, layout, &black, &[WHOLE]);
         }
+    }
+
+    /// Starts an overlay-only section without clearing filter work images (overlays only read
+    /// textures and draw onto the picture).
+    pub unsafe fn begin_overlays(&mut self) {
+        self.picture.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        self.copied = false;
+    }
+
+    /// Returns `true` if `pass` can be recorded directly into the currently open render pass
+    /// targeting `open_target` without ending the render pass or issuing barriers.
+    pub fn can_coalesce(&self, open_target: Image, pass: &FilterPass) -> bool {
+        if pass.target != open_target {
+            return false;
+        }
+        for source in pass.sources.iter().flatten() {
+            match source {
+                Image::Texture(_) => {}
+                Image::Picture => {
+                    if !self.copied || open_target == Image::Picture {
+                        return false;
+                    }
+                }
+                &Image::Work(work) => {
+                    if open_target == Image::Work(work)
+                        || self.works[work].layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Begins a render pass over all of the pass's target, with its sources ready to read.

@@ -3092,13 +3092,23 @@ impl UnlitRenderer {
 
         let bone_bytes_needed = frame_bones.len() * 64;
         self.ensure_bone_buffer(bone_bytes_needed)?;
-        let mut bone_bytes = Vec::with_capacity(bone_bytes_needed);
-        for mat in &frame_bones {
-            for &val in mat {
-                bone_bytes.extend_from_slice(&val.to_le_bytes());
-            }
+        #[cfg(target_endian = "little")]
+        {
+            let bone_slice = unsafe {
+                std::slice::from_raw_parts(frame_bones.as_ptr() as *const u8, bone_bytes_needed)
+            };
+            self.upload_to_host_memory(self.bone_memory, bone_slice)?;
         }
-        self.upload_to_host_memory(self.bone_memory, &bone_bytes)?;
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut bone_bytes = Vec::with_capacity(bone_bytes_needed);
+            for mat in &frame_bones {
+                for &val in mat {
+                    bone_bytes.extend_from_slice(&val.to_le_bytes());
+                }
+            }
+            self.upload_to_host_memory(self.bone_memory, &bone_bytes)?;
+        }
 
         self.ensure_material_buffer(material_bytes.len())?;
         self.upload_to_host_memory(self.material_memory, &material_bytes)?;
@@ -3832,13 +3842,23 @@ impl UnlitRenderer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::Filters);
                 }
                 images.begin(&self.device, self.command_buffer);
+                let mut open_target: Option<kiu_engine::filter::Image> = None;
                 for (i, ((pass, ..), plan)) in passes[..scene_filter_end]
                     .iter()
                     .zip(&filter[..scene_filter_end])
                     .enumerate()
                 {
-                    images.begin_pass(&self.device, self.command_buffer, pass);
+                    if !open_target.is_some_and(|t| images.can_coalesce(t, pass)) {
+                        if open_target.is_some() {
+                            self.device.cmd_end_render_pass(self.command_buffer);
+                        }
+                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        bound = Bound::default();
+                        open_target = Some(pass.target);
+                    }
                     self.record(plan, scene_draws + i, &mut bound);
+                }
+                if open_target.is_some() {
                     self.device.cmd_end_render_pass(self.command_buffer);
                 }
                 images.end(&self.device, self.command_buffer);
@@ -3884,15 +3904,24 @@ impl UnlitRenderer {
                 if let Some(timer) = &mut self.gpu_timer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::Overlays);
                 }
-                images.begin(&self.device, self.command_buffer);
-                bound = Bound::default();
+                images.begin_overlays();
+                let mut open_target: Option<kiu_engine::filter::Image> = None;
                 for (i, ((pass, ..), plan)) in passes[scene_filter_end..]
                     .iter()
                     .zip(&filter[scene_filter_end..])
                     .enumerate()
                 {
-                    images.begin_pass(&self.device, self.command_buffer, pass);
+                    if !open_target.is_some_and(|t| images.can_coalesce(t, pass)) {
+                        if open_target.is_some() {
+                            self.device.cmd_end_render_pass(self.command_buffer);
+                        }
+                        images.begin_pass(&self.device, self.command_buffer, pass);
+                        bound = Bound::default();
+                        open_target = Some(pass.target);
+                    }
                     self.record(plan, scene_draws + scene_filter_end + i, &mut bound);
+                }
+                if open_target.is_some() {
                     self.device.cmd_end_render_pass(self.command_buffer);
                 }
                 images.end(&self.device, self.command_buffer);
