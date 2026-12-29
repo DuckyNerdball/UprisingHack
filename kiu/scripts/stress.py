@@ -224,7 +224,7 @@ def run_case(case: Case, args: argparse.Namespace, out: Path) -> dict:
     for name, text in case.sequences.items():
         (folder / name).write_text(text)
     script = folder / "script.txt"
-    lines = ["sample slow", *case.lines, "sample slow.samples"] if args.sample else case.lines
+    lines = [f"sample {'slow' if args.sample == 'slow' else 'on'}", *case.lines, f"sample {args.sample}.samples"] if args.sample else case.lines
     script.write_text("\n".join(lines).replace("{dir}", str(folder)) + "\n")
     cache = args.cache.expanduser().resolve() if args.cache else folder / "cache"
     cache.mkdir(parents=True, exist_ok=True)
@@ -263,6 +263,7 @@ def run_case(case: Case, args: argparse.Namespace, out: Path) -> dict:
         stopped = next(line for line in log_text.splitlines() if "stopped:" in line)
     shutil.rmtree(data)
     shutil.rmtree(folder / "cache", ignore_errors=True)
+    (folder / "memory.csv").write_text("seconds,kb\n" + "".join(f"{at:.1f},{kb}\n" for at, kb in samples))
     result = {"name": case.name, "seconds": round(time.monotonic() - began, 1), "stopped": stopped, "others_gpu": round(others / 1e7 / (time.monotonic() - began), 1), "errors": log_text.count("ERROR"), "memory_kb": samples}
     (folder / "result.json").write_text(json.dumps(result))
     return result
@@ -352,7 +353,7 @@ def main() -> int:
     run.add_argument("--probing", choices=("off", "sites", "probe", "draw"), default="probe")
     run.add_argument("--jobs", type=int, default=1, help="processes at once; more than one makes the times less exact")
     run.add_argument("--cache", type=Path, help="keep compiled pipelines here between runs; without it every case starts with none")
-    run.add_argument("--sample", action="store_true", help="sample what the slow frames ran, for cpu_profile.py")
+    run.add_argument("--sample", choices=("slow", "all"), help="sample what the slow frames ran, or all, for cpu_profile.py")
     run.add_argument("--only", nargs="*", default=[], help="run just the cases with these names")
     for name in ("report", "compare"):
         command = commands.add_parser(name)

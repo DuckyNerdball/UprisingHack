@@ -53,10 +53,21 @@ def named(samples: list[tuple[str, int, int]]) -> collections.Counter:
     return result
 
 
+def cold(counts: collections.Counter, hot: set[int], least: int = 2) -> list[tuple[int, int]]:
+    """The game's functions sampled at least so often that the hot list lacks, which compile without optimizing."""
+    found = []
+    for (_, name), count in counts.items():
+        match = re.match(r"f_([0-9A-F]{8})$", name)
+        if match and count >= least and int(match[1], 16) not in hot:
+            found.append((count, int(match[1], 16)))
+    return sorted(found, reverse=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("samples", type=Path, nargs="+")
     parser.add_argument("--most", type=int, default=30)
+    parser.add_argument("--cold", type=Path, metavar="HOT_FUNCTIONS", help="list the functions to add to this list instead")
     args = parser.parse_args()
     samples = []
     for path in args.samples:
@@ -64,6 +75,11 @@ def main() -> None:
             file, offset, count = line.split("\t")
             samples.append((file, int(offset, 16), int(count)))
     counts = named(samples)
+    if args.cold:
+        hot = {int(line, 16) for line in args.cold.read_text().splitlines() if re.match(r"[0-9A-F]{8}$", line)}
+        for count, address in cold(counts, hot):
+            print(f"{address:08X} # {count}")
+        return
     total = sum(counts.values()) or 1
     print(f"{total} samples")
     files: collections.Counter = collections.Counter()
