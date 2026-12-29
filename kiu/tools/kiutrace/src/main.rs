@@ -41,6 +41,8 @@
 //!   code <addr> <word>            write a word of code, past the page's permissions
 //!   checkcode                    recheck the library after loading a state or patching code
 //!   dump <addr> <len> <name>      write len bytes of memory at addr as out/<name>.bin
+//!   clocks <frames> <name>        run the frames in four equal parts and write what the game's memory advances steadily as
+//!                                 out/<name>.csv, for scripts/rate_check.py
 //!   watch <addr> <len>            add a range to the trace
 //!   trace <frames>                run instruction by instruction, printing each write to a watched range (the first 3 at each pc, KIUTRACE_WATCH_LIMIT=<n> for more)
 //!   audio <frames> <name>         run, writing what the DSP played as out/<name>.wav
@@ -159,6 +161,7 @@ use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 #[path = "../../../../crates/zakuro/src/layout_file.rs"]
 mod layout_file;
 mod camera;
+mod clocks;
 mod live;
 mod overlays;
 mod pacing;
@@ -567,6 +570,19 @@ fn main() {
                 let mut bytes = vec![0u8; num(2) as usize];
                 system.memory.read_bytes(num(1), &mut bytes);
                 let _ = std::fs::write(out.join(format!("{}.bin", words[3])), &bytes);
+            }
+            "clocks" => {
+                let mut looks = [const { Vec::new() }; clocks::LOOKS];
+                for (index, look) in looks.iter_mut().enumerate() {
+                    let part = if index == 0 { 0 } else { num(1) / (clocks::LOOKS as u32 - 1) };
+                    if !(0..part).all(|_| run_frame(&mut system, input, &mut frame)) {
+                        break;
+                    }
+                    *look = clocks::look(&mut system);
+                }
+                let found = clocks::steady(&looks);
+                println!("  {} steady values", found.len());
+                let _ = std::fs::write(out.join(format!("{}.csv", words[2])), clocks::table(&found));
             }
             "code" => {
                 if !system.memory.write32_privileged(num(1), num(2)) {
