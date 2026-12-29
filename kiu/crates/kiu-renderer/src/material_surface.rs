@@ -341,4 +341,179 @@ mod tests {
         let reclaimed = renderer.reclaim_retired(&mut store);
         assert!(reclaimed >= 1, "retired mesh should be reclaimed");
     }
+
+    #[test]
+    #[ignore = "prints exact Vulkan GPU memory footprint at 4x/6x/8x for benchmark documentation"]
+    fn measure_gpu_memory_footprint_at_4x_6x_8x() {
+        let mut store = ResourceStore::new();
+        let generation = SceneGeneration(1);
+        let fence = GpuFenceToken(1);
+        let mesh_key = MeshKey {
+            asset: AssetKey(1),
+            part: MeshPart(0),
+        };
+        let desc = MeshGeometryDesc {
+            key: mesh_key,
+            version: ResourceVersion(1),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![[-2.0, -2.0, -3.0], [2.0, -2.0, -3.0], [0.0, 2.0, -3.0]],
+            normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2],
+        };
+        store.upsert_mesh(generation, MeshGeometry::new(desc).unwrap(), fence);
+        let mat_key = MaterialKey(1);
+        let mut mat = MaterialResource::new(
+            mat_key,
+            ResourceVersion(1),
+            [0.5, 0.5, 0.5, 1.0],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.blend = BlendState::OPAQUE;
+        store.upsert_material(generation, mat, fence);
+        let trans_key = MaterialKey(2);
+        let mut trans = MaterialResource::new(
+            trans_key,
+            ResourceVersion(1),
+            [0.5, 0.5, 0.5, 0.5],
+            None,
+            AlphaMode::Blend,
+            CullMode::None,
+            false,
+        )
+        .unwrap();
+        trans.blend = BlendState::ALPHA_BLEND;
+        store.upsert_material(generation, trans, fence);
+
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let proj = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, -1.01, -0.2,
+            0.0, 0.0, -1.0, 0.0,
+        ];
+        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+        builder
+            .set_eye_camera(
+                Eye::Left,
+                CameraSample {
+                    shot,
+                    tick: 1,
+                    view: identity,
+                    projection: proj,
+                },
+            )
+            .unwrap();
+        for (inst, mk, kind) in [
+            (1, mat_key, RenderPassKind::Opaque),
+            (2, trans_key, RenderPassKind::Translucent),
+        ] {
+            builder
+                .push_draw(
+                    Eye::Left,
+                    SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(inst),
+                            mesh: mesh_key,
+                        },
+                        material: Some(mk),
+                        pass_kind: kind,
+                        pass_index: inst as u32,
+                        transform: identity,
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    },
+                    Some(&store),
+                )
+                .unwrap();
+        }
+        let snapshot = builder.build().unwrap();
+
+        let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+        println!(
+            "{:<18} {:>5} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>8}",
+            "preset", "scale", "screen", "color", "depth", "gbuf", "msaa", "scratch", "effects", "beside", "total_MB"
+        );
+        for &scale in &[4u32, 6, 8] {
+            let top_w = 400 * scale;
+            let top_h = 240 * scale;
+            let bot_w = 320 * scale;
+            let bot_h = 240 * scale;
+            for &(name, aa, ao, sh, rt, post, dual) in &[
+                ("baseline", 1u32, 0.0f32, 0u32, false, false, false),
+                ("baseline", 1, 0.0, 0, false, false, true),
+                ("msaa4", 4, 0.0, 0, false, false, false),
+                ("msaa8", 8, 0.0, 0, false, false, false),
+                ("raster_enhanced", 4, 1.0, 2048, false, true, false),
+                ("max_practical", 4, 1.0, 0, true, true, false),
+                ("max_practical", 4, 1.0, 0, true, true, true),
+            ] {
+                let mut r = match UnlitRenderer::new(top_w, top_h) {
+                    Ok(r) => r,
+                    Err(e) if e.is_device_unavailable() => return,
+                    Err(e) => panic!("{e}"),
+                };
+                let _ = r.set_anti_aliasing(aa);
+                r.set_ambient_occlusion(ao);
+                r.set_shadow_resolution(sh);
+                if rt && r.supports_ray_tracing() {
+                    r.set_ray_traced_shadows(true);
+                    r.set_ray_traced_reflections(1.0);
+                }
+                r.set_motion_blur(post);
+                r.set_chromatic_aberration(post);
+                r.set_film_grain(post);
+                r.render_eye_headless(
+                    &mut store,
+                    &snapshot,
+                    Eye::Left,
+                    [0.0, 0.0, 0.0, 1.0],
+                    ProjectionMode::VulkanStandard,
+                )
+                .expect("top render");
+                if dual {
+                    r.draw_for_shaders(
+                        &mut store,
+                        &snapshot,
+                        Eye::Left,
+                        [0.0, 0.0, 0.0, 1.0],
+                        ProjectionMode::VulkanStandard,
+                        crate::Sampled::Beside,
+                        [bot_w, bot_h],
+                    )
+                    .expect("beside render");
+                }
+                r.finish().expect("finish");
+                let m = r.gpu_memory_stats();
+                println!(
+                    "{:<18} {:>4}x {:>6} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>8.2}",
+                    name,
+                    scale,
+                    if dual { "both" } else { "top" },
+                    mb(m.color_bytes),
+                    mb(m.depth_bytes),
+                    mb(m.gbuffer_bytes),
+                    mb(m.msaa_bytes),
+                    mb(m.scratch_bytes),
+                    mb(m.effects_bytes + m.rt_accel_bytes),
+                    mb(m.beside_bytes),
+                    mb(m.total_bytes),
+                );
+            }
+        }
+    }
 }
