@@ -736,7 +736,8 @@ impl SceneSnapshotBuilder {
         self.push_told_draw(eye, draw, store, None, &Overrides::default())
     }
 
-    /// The same for a draw of which the game says more than its state shows.
+    /// The same for a draw of which the game says more than its state shows. What the draw is gets
+    /// decided here: changing its material in `store` afterwards does not change its [`Surface`].
     pub fn push_told_draw(
         &mut self,
         eye: Eye,
