@@ -105,6 +105,15 @@ fn view_pos(uv: vec2<f32>, d: f32) -> vec3<f32> {
     return (v.xyz / max(abs(v.w), 1e-6)) * sign_w;
 }
 
+fn view_z_only(uv: vec2<f32>, d: f32) -> f32 {
+    let cx = uv.x * 2.0 - 1.0;
+    let cy = uv.y * 2.0 - 1.0;
+    let z = pc.inv_proj[0].z * cx + pc.inv_proj[1].z * cy + pc.inv_proj[2].z * d + pc.inv_proj[3].z;
+    let w = pc.inv_proj[0].w * cx + pc.inv_proj[1].w * cy + pc.inv_proj[2].w * d + pc.inv_proj[3].w;
+    let sign_w = select(1.0, -1.0, w < 0.0);
+    return (z / max(abs(w), 1e-6)) * sign_w;
+}
+
 fn ign(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
@@ -120,22 +129,42 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     let inv_size = vec2<f32>(1.0, 1.0) / dims;
 
     let p = view_pos(v_uv, center_d);
-    let dL = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(inv_size.x, 0.0)).r;
-    let dR = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(inv_size.x, 0.0)).r;
-    let dU = textureSample(u_depth, u_nearest, v_uv - vec2<f32>(0.0, inv_size.y)).r;
-    let dD = textureSample(u_depth, u_nearest, v_uv + vec2<f32>(0.0, inv_size.y)).r;
+    let uvL = v_uv - vec2<f32>(inv_size.x, 0.0);
+    let uvR = v_uv + vec2<f32>(inv_size.x, 0.0);
+    let uvU = v_uv - vec2<f32>(0.0, inv_size.y);
+    let uvD = v_uv + vec2<f32>(0.0, inv_size.y);
+    let dL = textureSample(u_depth, u_nearest, uvL).r;
+    let dR = textureSample(u_depth, u_nearest, uvR).r;
+    let dU = textureSample(u_depth, u_nearest, uvU).r;
+    let dD = textureSample(u_depth, u_nearest, uvD).r;
 
-    let pL = view_pos(v_uv - vec2<f32>(inv_size.x, 0.0), dL);
-    let pR = view_pos(v_uv + vec2<f32>(inv_size.x, 0.0), dR);
-    let pU = view_pos(v_uv - vec2<f32>(0.0, inv_size.y), dU);
-    let pD = view_pos(v_uv + vec2<f32>(0.0, inv_size.y), dD);
-
-    let dx = select(p - pL, pR - p, abs(pR.z - p.z) < abs(p.z - pL.z));
-    let dy = select(p - pU, pD - p, abs(pD.z - p.z) < abs(p.z - pU.z));
     let encoded = textureSample(u_normal, u_nearest, v_uv);
     let smooth_n = encoded.xyz * 2.0 - vec3<f32>(1.0);
     let valid_normal = encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5;
-    var n = select(cross(dx, dy), smooth_n, valid_normal);
+    var n: vec3<f32>;
+    var zL: f32;
+    var zR: f32;
+    var zU: f32;
+    var zD: f32;
+    if (valid_normal) {
+        n = smooth_n;
+        zL = view_z_only(uvL, dL);
+        zR = view_z_only(uvR, dR);
+        zU = view_z_only(uvU, dU);
+        zD = view_z_only(uvD, dD);
+    } else {
+        let pL = view_pos(uvL, dL);
+        let pR = view_pos(uvR, dR);
+        let pU = view_pos(uvU, dU);
+        let pD = view_pos(uvD, dD);
+        zL = pL.z;
+        zR = pR.z;
+        zU = pU.z;
+        zD = pD.z;
+        let dx = select(p - pL, pR - p, abs(zR - p.z) < abs(p.z - zL));
+        let dy = select(p - pU, pD - p, abs(zD - p.z) < abs(p.z - zU));
+        n = cross(dx, dy);
+    }
     let n_len = length(n);
     if (n_len > 1e-6) {
         n = n / n_len;
@@ -160,8 +189,8 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     // depth never carves a jagged dark halo onto an MSAA-resolved silhouette edge.
     let view_z = max(abs(p.z), 0.1);
     let edge_jump = max(
-        max(abs(pR.z - p.z), abs(pL.z - p.z)),
-        max(abs(pD.z - p.z), abs(pU.z - p.z)),
+        max(abs(zR - p.z), abs(zL - p.z)),
+        max(abs(zD - p.z), abs(zU - p.z)),
     ) / view_z;
     let edge_fade = 1.0 - smoothstep(0.08, 0.25, edge_jump) * 0.65;
 
@@ -181,33 +210,172 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     let max_dist = pc.params.z;
 
     // A wider, fixed disk on moving characters avoids crawling pixel noise.
-    // Keep the original four jittered samples for the rest of the scene.
+    // On skinned meshes, trace 4 evenly spaced primary rays first and only trace the
+    // 4 interleaved refinement rays on penumbra/contact boundaries (where primary rays
+    // disagree or hit close-contact folds), halving rays in uniform interiors with zero
+    // loss of edge smoothness.
     let disk_r = select(pc.params.x, 0.08, is_skinned);
-    let noise = select(ign(frag_coord.xy), 0.0, is_skinned);
-    let samples = select(4u, 8u, is_skinned);
-    let weight = 1.0 / f32(samples);
     let ray_flags = 1u; // opaque, closest hit
     var rq: ray_query;
     var occluded = 0.0;
-    for (var s = 0u; s < samples; s = s + 1u) {
-        let angle = (noise + f32(s) * weight) * 6.2831853;
-        let rad = disk_r * sqrt((f32(s) + 0.5) * weight);
-        let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
-        rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
-        rayQueryProceed(&rq);
-        let hit = rayQueryGetCommittedIntersection(&rq);
-        if (hit.kind != 0u) {
-            let dist_fade = 1.0 - smoothstep(20.0, max_dist, hit.t);
-            // Only soften skinned-on-skinned shadows. Scenery still casts
-            // at full strength, and characters keep their ground shadows.
-            let skin_hit = is_skinned && hit.instance_custom_data == 1u;
-            let contact = select(1.0, 0.75 * smoothstep(skin_near, 5.0, hit.t), skin_hit);
-            occluded = occluded + weight * dist_fade * contact;
+
+    if (is_skinned) {
+        var occ_sum = 0.0;
+        var hits = 0u;
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let s = k * 2u;
+            let angle = (f32(s) * 0.125) * 6.2831853;
+            let rad = disk_r * sqrt((f32(s) + 0.5) * 0.125);
+            let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
+            rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
+            rayQueryProceed(&rq);
+            let hit = rayQueryGetCommittedIntersection(&rq);
+            if (hit.kind != 0u) {
+                hits = hits + 1u;
+                let dist_fade = 1.0 - smoothstep(20.0, max_dist, hit.t);
+                let skin_hit = hit.instance_custom_data == 1u;
+                let contact = select(1.0, 0.75 * smoothstep(skin_near, 5.0, hit.t), skin_hit);
+                occ_sum = occ_sum + dist_fade * contact;
+            }
+        }
+        if (hits == 0u) {
+            occluded = 0.0;
+        } else if (hits == 4u && occ_sum >= 3.96) {
+            occluded = occ_sum * 0.25;
+        } else {
+            for (var k = 0u; k < 4u; k = k + 1u) {
+                let s = k * 2u + 1u;
+                let angle = (f32(s) * 0.125) * 6.2831853;
+                let rad = disk_r * sqrt((f32(s) + 0.5) * 0.125);
+                let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
+                rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
+                rayQueryProceed(&rq);
+                let hit = rayQueryGetCommittedIntersection(&rq);
+                if (hit.kind != 0u) {
+                    let dist_fade = 1.0 - smoothstep(20.0, max_dist, hit.t);
+                    let skin_hit = hit.instance_custom_data == 1u;
+                    let contact = select(1.0, 0.75 * smoothstep(skin_near, 5.0, hit.t), skin_hit);
+                    occ_sum = occ_sum + dist_fade * contact;
+                }
+            }
+            occluded = occ_sum * 0.125;
+        }
+    } else {
+        let noise = ign(frag_coord.xy);
+        for (var s = 0u; s < 4u; s = s + 1u) {
+            let angle = (noise + f32(s) * 0.25) * 6.2831853;
+            let rad = disk_r * sqrt((f32(s) + 0.5) * 0.25);
+            let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
+            rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
+            rayQueryProceed(&rq);
+            let hit = rayQueryGetCommittedIntersection(&rq);
+            if (hit.kind != 0u) {
+                let dist_fade = 1.0 - smoothstep(20.0, max_dist, hit.t);
+                occluded = occluded + 0.25 * dist_fade;
+            }
         }
     }
 
     let lit = 1.0 - occluded * pc.light_dir.w * fade * edge_fade;
     return vec4<f32>(lit, lit, lit, 1.0);
+}
+"#;
+
+/// Full-resolution edge-aware bilateral upsample & multiplicative composite for half-res RT shadows.
+/// Uses depth, smooth normals, and skinned/rigid surface boundaries so silhouettes stay razor-sharp.
+const RT_SHADOW_COMPOSITE_FRAG_GLSL: &str = r#"#version 450
+layout(set = 0, binding = 0) uniform texture2D u_shadow;
+layout(set = 0, binding = 1) uniform texture2D u_depth;
+layout(set = 0, binding = 2) uniform texture2D u_normal;
+layout(set = 0, binding = 3) uniform texture2D u_material;
+layout(set = 0, binding = 4) uniform sampler u_nearest;
+
+layout(push_constant) uniform RtCompositePush {
+    mat4 inv_proj;
+    vec4 params; // xy = 1 / half_size, zw = half_size
+} pc;
+
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 out_color;
+
+float view_z_only(vec2 uv, float d) {
+    vec2 c = uv * 2.0 - 1.0;
+    float z = pc.inv_proj[0].z * c.x + pc.inv_proj[1].z * c.y + pc.inv_proj[2].z * d + pc.inv_proj[3].z;
+    float w = pc.inv_proj[0].w * c.x + pc.inv_proj[1].w * c.y + pc.inv_proj[2].w * d + pc.inv_proj[3].w;
+    return (z / max(abs(w), 1e-6)) * (w < 0.0 ? -1.0 : 1.0);
+}
+
+void main() {
+    float center_d = texture(sampler2D(u_depth, u_nearest), v_uv).r;
+    if (center_d >= 0.9999 || center_d <= 0.0001) {
+        out_color = vec4(1.0);
+        return;
+    }
+
+    float center_z = abs(view_z_only(v_uv, center_d));
+    vec4 center_enc = texture(sampler2D(u_normal, u_nearest), v_uv);
+    vec3 center_n = center_enc.xyz * 2.0 - 1.0;
+    bool center_n_ok = center_enc.a > 0.99 && dot(center_n, center_n) > 0.5;
+    if (center_n_ok) {
+        center_n = normalize(center_n);
+    }
+    vec4 center_mat = texture(sampler2D(u_material, u_nearest), v_uv);
+    bool center_skinned = center_mat.a > 0.5 && center_mat.g >= 0.5;
+
+    vec2 half_coord = v_uv * pc.params.zw;
+    vec2 base_cell = floor(half_coord - 0.5);
+    float z_sigma = max(0.18, center_z * 0.035);
+
+    float sum = 0.0;
+    float wsum = 0.0;
+    float best_val = 1.0;
+    float best_w = -1.0;
+
+    // 3x3 bilateral kernel aligned to exact half-res texel centers so depth/normal/material
+    // keys match the exact full-res texels traced by the half-res shadow shader.
+    for (int oy = 0; oy <= 2; ++oy) {
+        for (int ox = 0; ox <= 2; ++ox) {
+            vec2 cell = clamp(base_cell + vec2(float(ox) - 0.5, float(oy) - 0.5), vec2(0.0), pc.params.zw - vec2(1.0));
+            vec2 tap_center = cell + vec2(0.5);
+            vec2 tap_uv = tap_center * pc.params.xy;
+
+            float s_val = texture(sampler2D(u_shadow, u_nearest), tap_uv).r;
+            float tap_d = texture(sampler2D(u_depth, u_nearest), tap_uv).r;
+            if (tap_d >= 0.9999 || tap_d <= 0.0001) {
+                continue;
+            }
+            float tap_z = abs(view_z_only(tap_uv, tap_d));
+            float z_diff = abs(tap_z - center_z);
+            float wz = exp(-z_diff / z_sigma);
+
+            float wn = 1.0;
+            if (center_n_ok) {
+                vec4 tap_enc = texture(sampler2D(u_normal, u_nearest), tap_uv);
+                vec3 tap_n = tap_enc.xyz * 2.0 - 1.0;
+                if (tap_enc.a > 0.99 && dot(tap_n, tap_n) > 0.5) {
+                    wn = pow(max(dot(center_n, normalize(tap_n)), 0.0), 4.0);
+                }
+            }
+
+            vec4 tap_mat = texture(sampler2D(u_material, u_nearest), tap_uv);
+            bool tap_skinned = tap_mat.a > 0.5 && tap_mat.g >= 0.5;
+            float ws_kind = (tap_skinned == center_skinned) ? 1.0 : 0.05;
+
+            vec2 dpos = tap_center - half_coord;
+            float wsp = exp(-0.5 * dot(dpos, dpos) / 0.9);
+            float w = wsp * wz * wn * ws_kind;
+
+            if (w > best_w) {
+                best_w = w;
+                best_val = s_val;
+            }
+            sum += s_val * w;
+            wsum += w;
+        }
+    }
+
+    float lit = (wsum > 1e-4) ? (sum / wsum) : best_val;
+    out_color = vec4(lit, lit, lit, 1.0);
 }
 "#;
 
@@ -356,6 +524,19 @@ struct RtShadowPush {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct RtCompositePush {
+    inv_proj: [f32; 16],
+    params: [f32; 4],
+}
+
+/// Above this width (e.g. 2x/4x/8x), RT sun shadows trace at half resolution into `R8_UNORM`
+/// and upsample via an edge-aware bilateral pass. At 1x and in small unit tests (`<= 640`),
+/// shadows trace at full resolution directly.
+const HALF_RES_SHADOW_MIN_WIDTH: u32 = 640;
+const HALF_SHADOW_FORMAT: vk::Format = vk::Format::R8_UNORM;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct RtReflPush {
     inv_proj: [f32; 16],
     proj: [f32; 16],
@@ -462,14 +643,45 @@ impl Blas {
     }
 }
 
-struct ApplyTargets {
+struct HalfShadowTarget {
     size: [u32; 2],
-    depth_only_view: vk::ImageView,
-    color_framebuffer: vk::Framebuffer,
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+    view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+}
+
+impl HalfShadowTarget {
+    unsafe fn destroy(&self, device: &ash::Device) {
+        device.destroy_framebuffer(self.framebuffer, None);
+        device.destroy_image_view(self.view, None);
+        device.destroy_image(self.image, None);
+        device.free_memory(self.memory, None);
+    }
+}
+
+struct ReflTargets {
     scene_copy_image: vk::Image,
     scene_copy_memory: vk::DeviceMemory,
     scene_copy_view: vk::ImageView,
     refl_framebuffer: vk::Framebuffer,
+}
+
+impl ReflTargets {
+    unsafe fn destroy(&self, device: &ash::Device) {
+        device.destroy_framebuffer(self.refl_framebuffer, None);
+        device.destroy_image_view(self.scene_copy_view, None);
+        device.destroy_image(self.scene_copy_image, None);
+        device.free_memory(self.scene_copy_memory, None);
+    }
+}
+
+struct ApplyTargets {
+    size: [u32; 2],
+    depth_only_view: vk::ImageView,
+    color_framebuffer: vk::Framebuffer,
+    shadow_half: Option<HalfShadowTarget>,
+    refl: Option<ReflTargets>,
 }
 
 impl ApplyTargets {
@@ -479,11 +691,14 @@ impl ApplyTargets {
         physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         apply_render_pass: vk::RenderPass,
+        half_shadow_render_pass: vk::RenderPass,
         refl_render_pass: vk::RenderPass,
         color_view: vk::ImageView,
         depth_image: vk::Image,
         depth_format: vk::Format,
         size: [u32; 2],
+        need_shadows: bool,
+        need_refl: bool,
     ) -> Result<Self, RenderError> {
         let depth_only_view = device.create_image_view(
             &vk::ImageViewCreateInfo::default()
@@ -509,43 +724,121 @@ impl ApplyTargets {
                 .layers(1),
             None,
         )?;
-        let (scene_copy_image, scene_copy_memory, scene_copy_view) = create_image_and_view(
-            instance,
-            physical_device,
-            device,
-            size[0],
-            size[1],
-            1,
-            1,
-            COLOR_FORMAT,
-            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-        let refl_framebuffer = device.create_framebuffer(
-            &vk::FramebufferCreateInfo::default()
-                .render_pass(refl_render_pass)
-                .attachments(&attachments)
-                .width(size[0])
-                .height(size[1])
-                .layers(1),
-            None,
-        )?;
+        let shadow_half = if need_shadows && size[0] > HALF_RES_SHADOW_MIN_WIDTH {
+            let hw = size[0].div_ceil(2).max(1);
+            let hh = size[1].div_ceil(2).max(1);
+            let (image, memory, view) = create_image_and_view(
+                instance,
+                physical_device,
+                device,
+                hw,
+                hh,
+                1,
+                1,
+                HALF_SHADOW_FORMAT,
+                vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                vk::ImageAspectFlags::COLOR,
+            )?;
+            let fb_att = [view];
+            let framebuffer = match device.create_framebuffer(
+                &vk::FramebufferCreateInfo::default()
+                    .render_pass(half_shadow_render_pass)
+                    .attachments(&fb_att)
+                    .width(hw)
+                    .height(hh)
+                    .layers(1),
+                None,
+            ) {
+                Ok(fb) => fb,
+                Err(err) => {
+                    device.destroy_image_view(view, None);
+                    device.destroy_image(image, None);
+                    device.free_memory(memory, None);
+                    device.destroy_framebuffer(color_framebuffer, None);
+                    device.destroy_image_view(depth_only_view, None);
+                    return Err(RenderError::Vulkan(err));
+                }
+            };
+            Some(HalfShadowTarget {
+                size: [hw, hh],
+                image,
+                memory,
+                view,
+                framebuffer,
+            })
+        } else {
+            None
+        };
+        let refl = if need_refl {
+            let (scene_copy_image, scene_copy_memory, scene_copy_view) = match create_image_and_view(
+                instance,
+                physical_device,
+                device,
+                size[0],
+                size[1],
+                1,
+                1,
+                COLOR_FORMAT,
+                vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+                vk::ImageAspectFlags::COLOR,
+            ) {
+                Ok(t) => t,
+                Err(err) => {
+                    if let Some(sh) = shadow_half {
+                        sh.destroy(device);
+                    }
+                    device.destroy_framebuffer(color_framebuffer, None);
+                    device.destroy_image_view(depth_only_view, None);
+                    return Err(err);
+                }
+            };
+            let refl_framebuffer = match device.create_framebuffer(
+                &vk::FramebufferCreateInfo::default()
+                    .render_pass(refl_render_pass)
+                    .attachments(&attachments)
+                    .width(size[0])
+                    .height(size[1])
+                    .layers(1),
+                None,
+            ) {
+                Ok(fb) => fb,
+                Err(err) => {
+                    device.destroy_image_view(scene_copy_view, None);
+                    device.destroy_image(scene_copy_image, None);
+                    device.free_memory(scene_copy_memory, None);
+                    if let Some(sh) = shadow_half {
+                        sh.destroy(device);
+                    }
+                    device.destroy_framebuffer(color_framebuffer, None);
+                    device.destroy_image_view(depth_only_view, None);
+                    return Err(RenderError::Vulkan(err));
+                }
+            };
+            Some(ReflTargets {
+                scene_copy_image,
+                scene_copy_memory,
+                scene_copy_view,
+                refl_framebuffer,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             size,
             depth_only_view,
             color_framebuffer,
-            scene_copy_image,
-            scene_copy_memory,
-            scene_copy_view,
-            refl_framebuffer,
+            shadow_half,
+            refl,
         })
     }
 
     unsafe fn destroy(&self, device: &ash::Device) {
-        device.destroy_framebuffer(self.refl_framebuffer, None);
-        device.destroy_image_view(self.scene_copy_view, None);
-        device.destroy_image(self.scene_copy_image, None);
-        device.free_memory(self.scene_copy_memory, None);
+        if let Some(refl) = &self.refl {
+            refl.destroy(device);
+        }
+        if let Some(sh) = &self.shadow_half {
+            sh.destroy(device);
+        }
         device.destroy_framebuffer(self.color_framebuffer, None);
         device.destroy_image_view(self.depth_only_view, None);
     }
@@ -563,13 +856,19 @@ pub(crate) struct RtPass {
     skin_sets: Vec<vk::DescriptorSet>,
     skinned_vb: Option<DeviceBuf>,
 
-    // Fullscreen RT shadow apply pass
+    // Fullscreen RT shadow apply pass (direct at <= 640px, or bilateral composite at > 640px)
     apply_render_pass: vk::RenderPass,
     apply_set_layout: vk::DescriptorSetLayout,
     apply_pipeline_layout: vk::PipelineLayout,
     apply_pipeline: vk::Pipeline,
+    half_shadow_render_pass: vk::RenderPass,
+    half_shadow_pipeline: vk::Pipeline,
+    composite_set_layout: vk::DescriptorSetLayout,
+    composite_pipeline_layout: vk::PipelineLayout,
+    composite_pipeline: vk::Pipeline,
     apply_pool: vk::DescriptorPool,
     apply_set: vk::DescriptorSet,
+    composite_set: vk::DescriptorSet,
 
     // Full-res RT reflections (alpha-blended onto color_image)
     refl_render_pass: vk::RenderPass,
@@ -593,6 +892,8 @@ pub(crate) struct RtPass {
     bound_depth: vk::Image,
     bound_normal: vk::ImageView,
     bound_material: vk::ImageView,
+    bound_need_shadows: bool,
+    bound_need_refl: bool,
 }
 
 impl RtPass {
@@ -845,10 +1146,157 @@ impl RtPass {
         let dynamic_state =
             vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
-        let apply_pipeline = match device.create_graphics_pipelines(
+        // Half-res RT shadow pass (R8_UNORM, no blend, final layout SHADER_READ_ONLY_OPTIMAL)
+        let half_attachment = [vk::AttachmentDescription::default()
+            .format(HALF_SHADOW_FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let half_subpass = [vk::SubpassDescription::default()
+            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+            .color_attachments(&apply_color_ref)];
+        let half_deps = [
+            vk::SubpassDependency::default()
+                .src_subpass(vk::SUBPASS_EXTERNAL)
+                .dst_subpass(0)
+                .src_stage_mask(vk::PipelineStageFlags::ACCELERATION_STRUCTURE_BUILD_KHR)
+                .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+                .src_access_mask(vk::AccessFlags::ACCELERATION_STRUCTURE_WRITE_KHR)
+                .dst_access_mask(vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR),
+            vk::SubpassDependency::default()
+                .src_subpass(0)
+                .dst_subpass(vk::SUBPASS_EXTERNAL)
+                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                .dst_access_mask(vk::AccessFlags::SHADER_READ),
+        ];
+        let half_shadow_render_pass = device.create_render_pass(
+            &vk::RenderPassCreateInfo::default()
+                .attachments(&half_attachment)
+                .subpasses(&half_subpass)
+                .dependencies(&half_deps),
+            None,
+        )?;
+        let half_blend_att = [vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(false)
+            .color_write_mask(vk::ColorComponentFlags::R)];
+        let half_blending =
+            vk::PipelineColorBlendStateCreateInfo::default().attachments(&half_blend_att);
+
+        let (apply_pipeline, half_shadow_pipeline) = match device.create_graphics_pipelines(
+            vk::PipelineCache::null(),
+            &[
+                vk::GraphicsPipelineCreateInfo::default()
+                    .stages(&stages)
+                    .vertex_input_state(&vertex_input)
+                    .input_assembly_state(&input_assembly)
+                    .viewport_state(&viewport_state)
+                    .rasterization_state(&rasterizer)
+                    .multisample_state(&multisampling)
+                    .depth_stencil_state(&depth_stencil)
+                    .color_blend_state(&color_blending)
+                    .dynamic_state(&dynamic_state)
+                    .layout(apply_pipeline_layout)
+                    .render_pass(apply_render_pass)
+                    .subpass(0),
+                vk::GraphicsPipelineCreateInfo::default()
+                    .stages(&stages)
+                    .vertex_input_state(&vertex_input)
+                    .input_assembly_state(&input_assembly)
+                    .viewport_state(&viewport_state)
+                    .rasterization_state(&rasterizer)
+                    .multisample_state(&multisampling)
+                    .depth_stencil_state(&depth_stencil)
+                    .color_blend_state(&half_blending)
+                    .dynamic_state(&dynamic_state)
+                    .layout(apply_pipeline_layout)
+                    .render_pass(half_shadow_render_pass)
+                    .subpass(0),
+            ],
+            None,
+        ) {
+            Ok(pipes) => {
+                device.destroy_shader_module(frag_module, None);
+                (pipes[0], pipes[1])
+            }
+            Err((_, err)) => {
+                device.destroy_shader_module(vert_module, None);
+                device.destroy_shader_module(frag_module, None);
+                return Err(RenderError::Vulkan(err));
+            }
+        };
+
+        // Full-res bilateral composite pass for half-res RT shadows
+        let composite_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(4)
+                .descriptor_type(vk::DescriptorType::SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
+        let composite_set_layout = device.create_descriptor_set_layout(
+            &vk::DescriptorSetLayoutCreateInfo::default().bindings(&composite_bindings),
+            None,
+        )?;
+        let composite_pc = [vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::FRAGMENT,
+            offset: 0,
+            size: std::mem::size_of::<RtCompositePush>() as u32,
+        }];
+        let composite_pipeline_layout = device.create_pipeline_layout(
+            &vk::PipelineLayoutCreateInfo::default()
+                .set_layouts(&[composite_set_layout])
+                .push_constant_ranges(&composite_pc),
+            None,
+        )?;
+        let comp_words = shader::compile_glsl_to_spirv(
+            RT_SHADOW_COMPOSITE_FRAG_GLSL,
+            naga::ShaderStage::Fragment,
+        )
+        .map_err(RenderError::ShaderCompile)?;
+        let comp_mod = device.create_shader_module(
+            &vk::ShaderModuleCreateInfo::default().code(&comp_words),
+            None,
+        )?;
+        let comp_stages = [
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::VERTEX)
+                .module(vert_module)
+                .name(entry),
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::FRAGMENT)
+                .module(comp_mod)
+                .name(entry),
+        ];
+        let composite_pipeline = match device.create_graphics_pipelines(
             vk::PipelineCache::null(),
             &[vk::GraphicsPipelineCreateInfo::default()
-                .stages(&stages)
+                .stages(&comp_stages)
                 .vertex_input_state(&vertex_input)
                 .input_assembly_state(&input_assembly)
                 .viewport_state(&viewport_state)
@@ -857,18 +1305,18 @@ impl RtPass {
                 .depth_stencil_state(&depth_stencil)
                 .color_blend_state(&color_blending)
                 .dynamic_state(&dynamic_state)
-                .layout(apply_pipeline_layout)
+                .layout(composite_pipeline_layout)
                 .render_pass(apply_render_pass)
                 .subpass(0)],
             None,
         ) {
             Ok(pipes) => {
-                device.destroy_shader_module(frag_module, None);
+                device.destroy_shader_module(comp_mod, None);
                 pipes[0]
             }
             Err((_, err)) => {
+                device.destroy_shader_module(comp_mod, None);
                 device.destroy_shader_module(vert_module, None);
-                device.destroy_shader_module(frag_module, None);
                 return Err(RenderError::Vulkan(err));
             }
         };
@@ -992,15 +1440,15 @@ impl RtPass {
 
         let apply_pool = device.create_descriptor_pool(
             &vk::DescriptorPoolCreateInfo::default()
-                .max_sets(2)
+                .max_sets(3)
                 .pool_sizes(&[
                     vk::DescriptorPoolSize {
                         ty: vk::DescriptorType::SAMPLED_IMAGE,
-                        descriptor_count: 8,
+                        descriptor_count: 12,
                     },
                     vk::DescriptorPoolSize {
                         ty: vk::DescriptorType::SAMPLER,
-                        descriptor_count: 3,
+                        descriptor_count: 4,
                     },
                     vk::DescriptorPoolSize {
                         ty: vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
@@ -1012,9 +1460,9 @@ impl RtPass {
         let sets = device.allocate_descriptor_sets(
             &vk::DescriptorSetAllocateInfo::default()
                 .descriptor_pool(apply_pool)
-                .set_layouts(&[apply_set_layout, refl_set_layout]),
+                .set_layouts(&[apply_set_layout, refl_set_layout, composite_set_layout]),
         )?;
-        let (apply_set, refl_set) = (sets[0], sets[1]);
+        let (apply_set, refl_set, composite_set) = (sets[0], sets[1], sets[2]);
 
         Ok(Self {
             as_loader,
@@ -1029,8 +1477,14 @@ impl RtPass {
             apply_set_layout,
             apply_pipeline_layout,
             apply_pipeline,
+            half_shadow_render_pass,
+            half_shadow_pipeline,
+            composite_set_layout,
+            composite_pipeline_layout,
+            composite_pipeline,
             apply_pool,
             apply_set,
+            composite_set,
             refl_render_pass,
             refl_set_layout,
             refl_pipeline_layout,
@@ -1048,6 +1502,8 @@ impl RtPass {
             bound_depth: vk::Image::null(),
             bound_normal: vk::ImageView::null(),
             bound_material: vk::ImageView::null(),
+            bound_need_shadows: false,
+            bound_need_refl: false,
         })
     }
 
@@ -1065,6 +1521,8 @@ impl RtPass {
         self.bound_depth = vk::Image::null();
         self.bound_normal = vk::ImageView::null();
         self.bound_material = vk::ImageView::null();
+        self.bound_need_shadows = false;
+        self.bound_need_refl = false;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1079,12 +1537,16 @@ impl RtPass {
         material_view: vk::ImageView,
         depth_format: vk::Format,
         size: [u32; 2],
+        need_shadows: bool,
+        need_refl: bool,
     ) -> Result<(), RenderError> {
         let needs = self.apply.as_ref().is_none_or(|t| t.size != size)
             || self.bound_color != color_view
             || self.bound_depth != depth_image
             || self.bound_normal != normal_view
-            || self.bound_material != material_view;
+            || self.bound_material != material_view
+            || self.bound_need_shadows != need_shadows
+            || self.bound_need_refl != need_refl;
         if !needs {
             return Ok(());
         }
@@ -1094,42 +1556,32 @@ impl RtPass {
             physical_device,
             device,
             self.apply_render_pass,
+            self.half_shadow_render_pass,
             self.refl_render_pass,
             color_view,
             depth_image,
             depth_format,
             size,
+            need_shadows,
+            need_refl,
         )?;
         let depth_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.depth_only_view)
             .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)];
         let nearest_info = [vk::DescriptorImageInfo::default().sampler(self.nearest_sampler)];
         let linear_info = [vk::DescriptorImageInfo::default().sampler(self.linear_sampler)];
-        let scene_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.scene_copy_view)
-            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let normal_info = [vk::DescriptorImageInfo::default()
             .image_view(normal_view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let material_info = [vk::DescriptorImageInfo::default()
             .image_view(material_view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-        let writes = [
+        let mut writes = vec![
             vk::WriteDescriptorSet::default()
                 .dst_set(self.apply_set)
                 .dst_binding(4)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&normal_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(5)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .image_info(&normal_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(6)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .image_info(&material_info),
             vk::WriteDescriptorSet::default()
                 .dst_set(self.apply_set)
                 .dst_binding(0)
@@ -1145,33 +1597,86 @@ impl RtPass {
                 .dst_binding(3)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&material_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .image_info(&depth_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(1)
-                .descriptor_type(vk::DescriptorType::SAMPLER)
-                .image_info(&nearest_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(3)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .image_info(&scene_info),
-            vk::WriteDescriptorSet::default()
-                .dst_set(self.refl_set)
-                .dst_binding(4)
-                .descriptor_type(vk::DescriptorType::SAMPLER)
-                .image_info(&linear_info),
         ];
+        let shadow_half_info;
+        if let Some(sh) = &targets.shadow_half {
+            shadow_half_info = [vk::DescriptorImageInfo::default()
+                .image_view(sh.view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            writes.extend([
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.composite_set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&shadow_half_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.composite_set)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&depth_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.composite_set)
+                    .dst_binding(2)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&normal_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.composite_set)
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&material_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.composite_set)
+                    .dst_binding(4)
+                    .descriptor_type(vk::DescriptorType::SAMPLER)
+                    .image_info(&nearest_info),
+            ]);
+        }
+        let scene_info;
+        if let Some(refl) = &targets.refl {
+            scene_info = [vk::DescriptorImageInfo::default()
+                .image_view(refl.scene_copy_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            writes.extend([
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(5)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&normal_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(6)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&material_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&depth_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::SAMPLER)
+                    .image_info(&nearest_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&scene_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.refl_set)
+                    .dst_binding(4)
+                    .descriptor_type(vk::DescriptorType::SAMPLER)
+                    .image_info(&linear_info),
+            ]);
+        }
         device.update_descriptor_sets(&writes, &[]);
         self.apply = Some(targets);
         self.bound_color = color_view;
         self.bound_depth = depth_image;
         self.bound_normal = normal_view;
         self.bound_material = material_view;
+        self.bound_need_shadows = need_shadows;
+        self.bound_need_refl = need_refl;
         Ok(())
     }
 
@@ -1807,13 +2312,13 @@ impl RtPass {
             );
         };
 
-        let copy_color_to_scene = |cmd: vk::CommandBuffer| {
+        let copy_color_to_scene = |cmd: vk::CommandBuffer, scene_copy_image: vk::Image| {
             let copy_pre = [vk::ImageMemoryBarrier::default()
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                 .src_access_mask(vk::AccessFlags::SHADER_READ)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                .image(apply.scene_copy_image)
+                .image(scene_copy_image)
                 .subresource_range(vk::ImageSubresourceRange {
                     aspect_mask: vk::ImageAspectFlags::COLOR,
                     base_mip_level: 0,
@@ -1856,7 +2361,7 @@ impl RtPass {
                 cmd,
                 color_image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                apply.scene_copy_image,
+                scene_copy_image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &[region],
             );
@@ -1865,7 +2370,7 @@ impl RtPass {
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
                 .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
                 .dst_access_mask(vk::AccessFlags::SHADER_READ)
-                .image(apply.scene_copy_image)
+                .image(scene_copy_image)
                 .subresource_range(vk::ImageSubresourceRange {
                     aspect_mask: vk::ImageAspectFlags::COLOR,
                     base_mip_level: 0,
@@ -1884,29 +2389,8 @@ impl RtPass {
             );
         };
 
-        // 1. Hardware RT Sun Shadows
+        // 1. Hardware RT Sun Shadows (no scene copy needed; half-res + bilateral above 640px)
         if do_shadows {
-            copy_color_to_scene(cmd);
-            transition_color_to_attachment(cmd);
-            device.cmd_begin_render_pass(
-                cmd,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(self.apply_render_pass)
-                    .framebuffer(apply.color_framebuffer)
-                    .render_area(full_sc[0]),
-                vk::SubpassContents::INLINE,
-            );
-            device.cmd_set_viewport(cmd, 0, &full_vp);
-            device.cmd_set_scissor(cmd, 0, &full_sc);
-            device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.apply_pipeline);
-            device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.apply_pipeline_layout,
-                0,
-                &[self.apply_set],
-                &[],
-            );
             let push = RtShadowPush {
                 inv_proj,
                 light_dir: [light_dir_view[0], light_dir_view[1], light_dir_view[2], 0.50],
@@ -1916,64 +2400,180 @@ impl RtPass {
                 (&push as *const RtShadowPush) as *const u8,
                 std::mem::size_of::<RtShadowPush>(),
             );
-            device.cmd_push_constants(
-                cmd,
-                self.apply_pipeline_layout,
-                vk::ShaderStageFlags::FRAGMENT,
-                0,
-                bytes,
-            );
-            device.cmd_draw(cmd, 3, 1, 0, 0);
-            device.cmd_end_render_pass(cmd);
+            if let Some(sh) = &apply.shadow_half {
+                let [hw, hh] = sh.size;
+                let half_vp = [vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: hw as f32,
+                    height: hh as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                }];
+                let half_sc = [vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: vk::Extent2D {
+                        width: hw,
+                        height: hh,
+                    },
+                }];
+                device.cmd_begin_render_pass(
+                    cmd,
+                    &vk::RenderPassBeginInfo::default()
+                        .render_pass(self.half_shadow_render_pass)
+                        .framebuffer(sh.framebuffer)
+                        .render_area(half_sc[0]),
+                    vk::SubpassContents::INLINE,
+                );
+                device.cmd_set_viewport(cmd, 0, &half_vp);
+                device.cmd_set_scissor(cmd, 0, &half_sc);
+                device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.half_shadow_pipeline,
+                );
+                device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.apply_pipeline_layout,
+                    0,
+                    &[self.apply_set],
+                    &[],
+                );
+                device.cmd_push_constants(
+                    cmd,
+                    self.apply_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytes,
+                );
+                device.cmd_draw(cmd, 3, 1, 0, 0);
+                device.cmd_end_render_pass(cmd);
+
+                // Full-res edge-aware bilateral upsample + multiplicative composite onto color_image.
+                transition_color_to_attachment(cmd);
+                device.cmd_begin_render_pass(
+                    cmd,
+                    &vk::RenderPassBeginInfo::default()
+                        .render_pass(self.apply_render_pass)
+                        .framebuffer(apply.color_framebuffer)
+                        .render_area(full_sc[0]),
+                    vk::SubpassContents::INLINE,
+                );
+                device.cmd_set_viewport(cmd, 0, &full_vp);
+                device.cmd_set_scissor(cmd, 0, &full_sc);
+                device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.composite_pipeline,
+                );
+                device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.composite_pipeline_layout,
+                    0,
+                    &[self.composite_set],
+                    &[],
+                );
+                let cpush = RtCompositePush {
+                    inv_proj,
+                    params: [1.0 / hw as f32, 1.0 / hh as f32, hw as f32, hh as f32],
+                };
+                let cbytes = std::slice::from_raw_parts(
+                    (&cpush as *const RtCompositePush) as *const u8,
+                    std::mem::size_of::<RtCompositePush>(),
+                );
+                device.cmd_push_constants(
+                    cmd,
+                    self.composite_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    cbytes,
+                );
+                device.cmd_draw(cmd, 3, 1, 0, 0);
+                device.cmd_end_render_pass(cmd);
+            } else {
+                transition_color_to_attachment(cmd);
+                device.cmd_begin_render_pass(
+                    cmd,
+                    &vk::RenderPassBeginInfo::default()
+                        .render_pass(self.apply_render_pass)
+                        .framebuffer(apply.color_framebuffer)
+                        .render_area(full_sc[0]),
+                    vk::SubpassContents::INLINE,
+                );
+                device.cmd_set_viewport(cmd, 0, &full_vp);
+                device.cmd_set_scissor(cmd, 0, &full_sc);
+                device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.apply_pipeline);
+                device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.apply_pipeline_layout,
+                    0,
+                    &[self.apply_set],
+                    &[],
+                );
+                device.cmd_push_constants(
+                    cmd,
+                    self.apply_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytes,
+                );
+                device.cmd_draw(cmd, 3, 1, 0, 0);
+                device.cmd_end_render_pass(cmd);
+            }
         }
 
         // 2. Hardware Ray-Traced Reflections (copy lit/shadowed scene, trace reflections, blend)
         if refl_strength > 0.0 {
-            copy_color_to_scene(cmd);
-            transition_color_to_attachment(cmd);
-            device.cmd_begin_render_pass(
-                cmd,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(self.refl_render_pass)
-                    .framebuffer(apply.refl_framebuffer)
-                    .render_area(full_sc[0]),
-                vk::SubpassContents::INLINE,
-            );
-            device.cmd_set_viewport(cmd, 0, &full_vp);
-            device.cmd_set_scissor(cmd, 0, &full_sc);
-            device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.refl_pipeline);
-            device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.refl_pipeline_layout,
-                0,
-                &[self.refl_set],
-                &[],
-            );
-            let rpush = RtReflPush {
-                inv_proj,
-                proj: *proj_col_major,
-                light_dir: [
-                    light_dir_view[0],
-                    light_dir_view[1],
-                    light_dir_view[2],
-                    refl_strength.clamp(0.0, 1.0),
-                ],
-                params: [0.08, 350.0, 0.0, 0.0],
-            };
-            let rbytes = std::slice::from_raw_parts(
-                (&rpush as *const RtReflPush) as *const u8,
-                std::mem::size_of::<RtReflPush>(),
-            );
-            device.cmd_push_constants(
-                cmd,
-                self.refl_pipeline_layout,
-                vk::ShaderStageFlags::FRAGMENT,
-                0,
-                rbytes,
-            );
-            device.cmd_draw(cmd, 3, 1, 0, 0);
-            device.cmd_end_render_pass(cmd);
+            if let Some(refl) = &apply.refl {
+                copy_color_to_scene(cmd, refl.scene_copy_image);
+                transition_color_to_attachment(cmd);
+                device.cmd_begin_render_pass(
+                    cmd,
+                    &vk::RenderPassBeginInfo::default()
+                        .render_pass(self.refl_render_pass)
+                        .framebuffer(refl.refl_framebuffer)
+                        .render_area(full_sc[0]),
+                    vk::SubpassContents::INLINE,
+                );
+                device.cmd_set_viewport(cmd, 0, &full_vp);
+                device.cmd_set_scissor(cmd, 0, &full_sc);
+                device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.refl_pipeline);
+                device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.refl_pipeline_layout,
+                    0,
+                    &[self.refl_set],
+                    &[],
+                );
+                let rpush = RtReflPush {
+                    inv_proj,
+                    proj: *proj_col_major,
+                    light_dir: [
+                        light_dir_view[0],
+                        light_dir_view[1],
+                        light_dir_view[2],
+                        refl_strength.clamp(0.0, 1.0),
+                    ],
+                    params: [0.08, 350.0, 0.0, 0.0],
+                };
+                let rbytes = std::slice::from_raw_parts(
+                    (&rpush as *const RtReflPush) as *const u8,
+                    std::mem::size_of::<RtReflPush>(),
+                );
+                device.cmd_push_constants(
+                    cmd,
+                    self.refl_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    rbytes,
+                );
+                device.cmd_draw(cmd, 3, 1, 0, 0);
+                device.cmd_end_render_pass(cmd);
+            }
         }
     }
 
@@ -2002,6 +2602,11 @@ impl RtPass {
         device.destroy_pipeline_layout(self.refl_pipeline_layout, None);
         device.destroy_descriptor_set_layout(self.refl_set_layout, None);
         device.destroy_render_pass(self.refl_render_pass, None);
+        device.destroy_pipeline(self.composite_pipeline, None);
+        device.destroy_pipeline_layout(self.composite_pipeline_layout, None);
+        device.destroy_descriptor_set_layout(self.composite_set_layout, None);
+        device.destroy_pipeline(self.half_shadow_pipeline, None);
+        device.destroy_render_pass(self.half_shadow_render_pass, None);
         device.destroy_pipeline(self.apply_pipeline, None);
         device.destroy_pipeline_layout(self.apply_pipeline_layout, None);
         device.destroy_descriptor_set_layout(self.apply_set_layout, None);
@@ -2658,6 +3263,180 @@ mod tests {
         assert!(
             edge_pixels >= 10,
             "expected MSAA translucent pass to anti-alias diagonal edges (edge_pixels={edge_pixels})"
+        );
+    }
+
+    #[test]
+    fn half_res_rt_shadow_darkens_occluded_floor_without_allocating_refl_copy() {
+        let comp = shader::compile_glsl_to_spirv(
+            RT_SHADOW_COMPOSITE_FRAG_GLSL,
+            naga::ShaderStage::Fragment,
+        )
+        .expect("RT shadow bilateral composite shader compiles");
+        assert!(!comp.is_empty());
+
+        let mut renderer = match UnlitRenderer::new(800, 480) {
+            Ok(r) => r,
+            Err(err) if err.is_device_unavailable() => return,
+            Err(err) => panic!("unexpected headless startup failure: {err}"),
+        };
+        if !renderer.supports_ray_tracing() {
+            return;
+        }
+        renderer.set_ray_traced_shadows(true);
+        renderer.set_ray_traced_reflections(0.0);
+
+        let mut store = ResourceStore::new();
+        let generation = SceneGeneration(1);
+        let fence = GpuFenceToken(1);
+
+        let floor_key = MeshKey {
+            asset: AssetKey(50),
+            part: MeshPart(0),
+        };
+        let floor = MeshGeometry::new(MeshGeometryDesc {
+            key: floor_key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![
+                [-40.0, -5.0, -5.0],
+                [40.0, -5.0, -5.0],
+                [40.0, -5.0, -80.0],
+                [-40.0, -5.0, -80.0],
+            ],
+            normals: Some(vec![[0.0, 1.0, 0.0]; 4]),
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2, 0, 2, 3],
+        })
+        .unwrap();
+        store.upsert_mesh(generation, floor, fence);
+
+        let blocker_key = MeshKey {
+            asset: AssetKey(51),
+            part: MeshPart(0),
+        };
+        let blocker = MeshGeometry::new(MeshGeometryDesc {
+            key: blocker_key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::World,
+            topology: Topology::Triangles,
+            positions: vec![
+                [-4.0, 6.0, -18.0],
+                [4.0, 6.0, -18.0],
+                [4.0, 6.0, -34.0],
+                [-4.0, 6.0, -34.0],
+            ],
+            normals: Some(vec![[0.0, 1.0, 0.0]; 4]),
+            uv0: None,
+            colors: None,
+            skin_weights: None,
+            indices: vec![0, 1, 2, 0, 2, 3],
+        })
+        .unwrap();
+        store.upsert_mesh(generation, blocker, fence);
+
+        let mat_key = MaterialKey(50);
+        let mut mat = MaterialResource::new(
+            mat_key,
+            ResourceVersion(0),
+            [0.9, 0.9, 0.9, 1.0],
+            None,
+            AlphaMode::Opaque,
+            CullMode::None,
+            true,
+        )
+        .unwrap();
+        mat.blend = BlendState::OPAQUE;
+        store.upsert_material(generation, mat, fence);
+
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+        let camera = CameraSample {
+            shot,
+            tick: 1,
+            view: [
+                1.0, 0.0, 0.0, 0.0, //
+                0.0, 0.92, -0.39, -2.0, //
+                0.0, 0.39, 0.92, 0.0,
+            ],
+            projection: [
+                1.2, 0.0, 0.0, 0.0, //
+                0.0, 1.6, 0.0, 0.0, //
+                0.0, 0.0, -1.01, -1.0, //
+                0.0, 0.0, -1.0, 0.0,
+            ],
+        };
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        for (inst, key) in [(1, floor_key), (2, blocker_key)] {
+            builder
+                .push_draw(
+                    Eye::Left,
+                    SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(inst),
+                            mesh: key,
+                        },
+                        material: Some(mat_key),
+                        pass_kind: RenderPassKind::Opaque,
+                        pass_index: 0,
+                        transform: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    },
+                    Some(&store),
+                )
+                .unwrap();
+        }
+        let snapshot = builder.build().unwrap();
+        let frame = renderer
+            .render_eye_with_mode(
+                &mut store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+
+        let apply = renderer
+            .rt_pass
+            .as_ref()
+            .and_then(|rt| rt.apply.as_ref())
+            .expect("apply targets created");
+        assert!(
+            apply.shadow_half.is_some(),
+            "expected half-res RT shadow buffer at 800x480"
+        );
+        assert!(
+            apply.refl.is_none(),
+            "scene_copy must not be allocated when RT reflections are disabled"
+        );
+
+        let mut dark = 0usize;
+        let mut bright = 0usize;
+        for y in 260..420 {
+            for x in 100..700 {
+                let r = frame.pixel(x, y)[0];
+                if r > 40 && r < 170 {
+                    dark += 1;
+                } else if r >= 200 {
+                    bright += 1;
+                }
+            }
+        }
+        assert!(
+            dark >= 200 && bright >= 1000,
+            "expected shadowed and lit floor regions at 800x480 (dark={dark}, bright={bright})"
         );
     }
 }

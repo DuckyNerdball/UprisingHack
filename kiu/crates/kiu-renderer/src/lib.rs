@@ -3365,6 +3365,8 @@ impl UnlitRenderer {
                         mat_view,
                         d_fmt,
                         [self.width, self.height],
+                        want_rt_shadows,
+                        want_rt_refl,
                     )?;
                 }
             }
