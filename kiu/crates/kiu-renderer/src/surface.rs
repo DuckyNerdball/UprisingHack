@@ -16,43 +16,6 @@ use crate::{create_image_and_view, destroy_scene_image, RenderError, SceneImage,
 /// The least alpha at which a see-through floor is what the effects shade, not what is below it.
 pub(crate) const LEAST_ALPHA: f32 = 0.5;
 
-/// The least share of a mesh's area that lies level for it to be a floor.
-const LEAST_LEVEL_SHARE: f32 = 0.9;
-
-/// The share of a mesh's area that is square to each of its axes, within about 18 degrees.
-pub(crate) fn square_shares(positions: &[[f32; 3]], indices: &[u32]) -> [f32; 3] {
-    let (mut shares, mut all) = ([0.0f32; 3], 0.0f32);
-    for corners in indices.as_chunks::<3>().0 {
-        let [a, b, c] = [0, 1, 2].map(|i| positions[corners[i] as usize]);
-        let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
-        let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
-        let normal = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        let area = normal.iter().map(|n| n * n).sum::<f32>().sqrt();
-        all += area;
-        for (share, n) in shares.iter_mut().zip(normal) {
-            if n.abs() > 0.95 * area {
-                *share += area;
-            }
-        }
-    }
-    shares.map(|share| if all > 0.0 { share / all } else { 0.0 })
-}
-
-/// Whether a mesh with these [`square_shares`] lies level in the world. `up` is the row of its
-/// transform (none if it is in the world already) that makes the world's height.
-pub(crate) fn lies_level(shares: [f32; 3], up: Option<[f32; 3]>) -> bool {
-    let up = up.unwrap_or([0.0, 1.0, 0.0]);
-    let length = up.iter().map(|n| n * n).sum::<f32>().sqrt();
-    shares
-        .iter()
-        .zip(up)
-        .any(|(&share, n)| share >= LEAST_LEVEL_SHARE && n.abs() > 0.95 * length)
-}
-
 /// Draws see-through floors into the resolved depth, normals, and optional material G-buffer. See the module.
 pub(crate) struct SurfacePass {
     pub(crate) render_pass: vk::RenderPass,
@@ -385,21 +348,6 @@ mod tests {
     use kiu_engine::scene::*;
 
     const WHOLE: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-
-    #[test]
-    fn only_level_meshes_are_floors() {
-        let quad = [0, 1, 2, 0, 2, 3];
-        let floor = [[0.0, 5.0, 0.0], [9.0, 5.0, 0.0], [9.0, 5.0, 9.0], [0.0, 5.0, 9.0]];
-        let wall = [[0.0, 0.0, 5.0], [9.0, 0.0, 5.0], [9.0, 9.0, 5.0], [0.0, 9.0, 5.0]];
-        let slope = [[0.0, 0.0, 0.0], [9.0, 0.0, 0.0], [9.0, 9.0, 9.0], [0.0, 9.0, 9.0]];
-        assert!(lies_level(square_shares(&floor, &quad), None));
-        assert!(!lies_level(square_shares(&wall, &quad), None));
-        assert!(!lies_level(square_shares(&slope, &quad), None));
-        // a model that is laid down by its transform, at another size
-        assert!(lies_level(square_shares(&wall, &quad), Some([0.0, 0.0, 2.0])));
-        assert!(!lies_level(square_shares(&floor, &quad), Some([0.0, 0.0, 2.0])));
-        assert!(!lies_level(square_shares(&[], &[]), None));
-    }
 
     /// Red of each pixel of a room whose floor is see-through and `alpha` solid, over a pit with a
     /// lid in it that shades its bottom. `late` is drawn after the effects, under the floor.

@@ -56,7 +56,7 @@ Every frame tracks live resolved-image layouts explicitly through `pass_util::Fr
 
 `out_color.a` is never overwritten with RT metadata. `material_target` (and `smooth.material` under MSAA) is only allocated when an active effect reads it (`with_material == true`) and is destroyed automatically when those effects are turned off, resized, or when the renderer is dropped.
 
-When the unified material/surface classification system in `kiu-engine` / `kiu-adapter` / `kiu-live` lands, map its per-draw classification directly into `SurfaceClassification` in `material_surface.rs` instead of calling `SurfaceClassification::from_pica_fallback`.
+It is filled from the `Surface` that `kiu_engine::surface` gives each draw. [surfaces.md](surfaces.md) says what that knows and where from. Rules about materials belong there, not in the renderer.
 
 ## Dual-Screen & Non-RT Compatibility
 

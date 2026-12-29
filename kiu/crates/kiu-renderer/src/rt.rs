@@ -2319,50 +2319,54 @@ mod tests {
             generation: 1,
             battle: Battle::Land,
         };
-        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
-        let camera = CameraSample {
-            shot,
-            tick: 1,
-            view: [
-                1.0, 0.0, 0.0, 0.0, //
-                0.0, 0.98, 0.20, -2.0, //
-                0.0, -0.20, 0.98, 0.0,
-            ],
-            projection: [
-                1.2, 0.0, 0.0, 0.0, //
-                0.0, 1.2, 0.0, 0.0, //
-                0.0, 0.0, -1.01, -2.0, //
-                0.0, 0.0, -1.0, 0.0,
-            ],
-        };
-        builder.set_eye_camera(Eye::Left, camera).unwrap();
-        for (inst, key, mat) in [
-            (1, floor_key, MaterialKey(30)),
-            (2, wall_key, MaterialKey(31)),
-        ] {
-            builder
-                .push_draw(
-                    Eye::Left,
-                    SceneInstanceDraw {
-                        key: InstanceMeshKey {
-                            instance: InstanceId(inst),
-                            mesh: key,
+        // what each draw is gets decided here, from the materials of the moment
+        let scene = |store: &ResourceStore| {
+            let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+            let camera = CameraSample {
+                shot,
+                tick: 1,
+                view: [
+                    1.0, 0.0, 0.0, 0.0, //
+                    0.0, 0.98, 0.20, -2.0, //
+                    0.0, -0.20, 0.98, 0.0,
+                ],
+                projection: [
+                    1.2, 0.0, 0.0, 0.0, //
+                    0.0, 1.2, 0.0, 0.0, //
+                    0.0, 0.0, -1.01, -2.0, //
+                    0.0, 0.0, -1.0, 0.0,
+                ],
+            };
+            builder.set_eye_camera(Eye::Left, camera).unwrap();
+            for (inst, key, mat) in [
+                (1, floor_key, MaterialKey(30)),
+                (2, wall_key, MaterialKey(31)),
+            ] {
+                builder
+                    .push_draw(
+                        Eye::Left,
+                        SceneInstanceDraw {
+                            key: InstanceMeshKey {
+                                instance: InstanceId(inst),
+                                mesh: key,
+                            },
+                            material: Some(mat),
+                            pass_kind: RenderPassKind::Opaque,
+                            pass_index: 0,
+                            transform: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                            motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                            world_bounds: None,
+                            skin_palette: None,
+                            previous_skin_palette: None,
+                            environment: None,
                         },
-                        material: Some(mat),
-                        pass_kind: RenderPassKind::Opaque,
-                        pass_index: 0,
-                        transform: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
-                        world_bounds: None,
-                        skin_palette: None,
-                        previous_skin_palette: None,
-                        environment: None,
-                    },
-                    Some(&store),
-                )
-                .unwrap();
-        }
-        let snapshot = builder.build().unwrap();
+                        Some(store),
+                    )
+                    .unwrap();
+            }
+            builder.build().unwrap()
+        };
+        let snapshot = scene(&store);
         let sky = [0.1, 0.1, 0.2, 1.0];
 
         renderer.set_ray_traced_reflections(0.0);
@@ -2421,6 +2425,7 @@ mod tests {
             cube: false,
         });
         store.upsert_material(generation, shiny_floor, fence);
+        let snapshot = scene(&store);
 
         let with_refl = renderer
             .render_eye_with_mode(

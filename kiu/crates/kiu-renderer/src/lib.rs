@@ -46,6 +46,7 @@ use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
 };
+use kiu_engine::surface::{Facts, Overrides, Receiver, Surface};
 use thiserror::Error;
 
 pub use gpu_timer::{GpuPass, GpuTimings};
@@ -325,17 +326,6 @@ fn filter_for_cut(mut filter: TextureFilter) -> TextureFilter {
     filter
 }
 
-/// Whether a material is laid over what is behind it without hiding it from later draws. Light that is
-/// added and stains that are multiplied are no surfaces.
-fn is_see_through(material: &MaterialResource) -> bool {
-    material.blend.enabled
-        && !material.depth_write
-        && material.depth_test.is_some()
-        && material.blend.color_op == BlendState::ALPHA_BLEND.color_op
-        && material.blend.src_color == BlendState::ALPHA_BLEND.src_color
-        && material.blend.dst_color == BlendState::ALPHA_BLEND.dst_color
-}
-
 /// How many draws come up to and with the last solid one, after which the effects run.
 fn last_surface(scene: &[Planned]) -> usize {
     let is_solid = |plan: &Planned| {
@@ -426,7 +416,7 @@ enum Reads {
 /// One of an Eye's draws, in the game's order.
 #[derive(Clone, Copy)]
 enum Drawn<'a> {
-    Mesh(&'a SceneInstanceDraw),
+    Mesh(&'a SceneInstanceDraw, Surface),
     Effect(&'a EffectBatch),
     Flat(&'a OverlayBatch),
 }
@@ -442,6 +432,7 @@ struct Planned {
     /// left, top, width and height of the only part it draws in
     clip: Option<[u32; 4]>,
     shape: Shape,
+    casts_shadow: bool,
 }
 
 enum Shape {
@@ -483,8 +474,6 @@ struct GpuMesh {
     index_buffer: vk::Buffer,
     index_memory: vk::DeviceMemory,
     index_count: u32,
-    /// for [`surface::lies_level`]
-    square_shares: [f32; 3],
 }
 
 impl GpuMesh {
@@ -2203,7 +2192,6 @@ impl UnlitRenderer {
                         index_buffer,
                         index_memory,
                         index_count,
-                        square_shares: surface::square_shares(mesh.positions(), mesh.indices()),
                     },
                 ) {
                     self.finish_beside()?;
@@ -2449,7 +2437,8 @@ impl UnlitRenderer {
                 flat.filter(|batch| batch.after == Some(place))
                     .map(Drawn::Flat),
             );
-            items.extend(eye_view.draws.get(place).map(Drawn::Mesh));
+            let draw = eye_view.draws.get(place);
+            items.extend(draw.map(|draw| Drawn::Mesh(draw, eye_view.surface(place))));
         }
 
         // A blended draw that would add a texture it cannot sample is left out. An opaque one stays
@@ -2457,7 +2446,7 @@ impl UnlitRenderer {
         let mut frame_tables = FrameTables::default();
         for item in &items {
             let (material, environment, pass_kind) = match item {
-                Drawn::Mesh(draw) => (draw.material, draw.environment, draw.pass_kind),
+                Drawn::Mesh(draw, _) => (draw.material, draw.environment, draw.pass_kind),
                 Drawn::Effect(batch) => (
                     Some(batch.material),
                     batch.environment,
@@ -2513,6 +2502,7 @@ impl UnlitRenderer {
                             first,
                             count: (batch.quads.len() * QUAD.len()) as u32,
                         },
+                        casts_shadow: false,
                     });
                     frame_bones.push(IDENTITY);
                     continue;
@@ -2552,7 +2542,7 @@ impl UnlitRenderer {
             let bone_offset = frame_bones.len() as u32;
             let shape = match item {
                 Drawn::Flat(_) => continue,
-                Drawn::Mesh(draw) => Shape::Mesh(draw.key.mesh),
+                Drawn::Mesh(draw, _) => Shape::Mesh(draw.key.mesh),
                 Drawn::Effect(batch) => {
                     let first = quad_bytes.len() as u32 / shader::SKINNED_VERTEX_STRIDE;
                     for quad in batch.effect.quads(&view) {
@@ -2570,7 +2560,7 @@ impl UnlitRenderer {
                 }
             };
             let skin_palette = match item {
-                Drawn::Mesh(draw) => draw.skin_palette,
+                Drawn::Mesh(draw, _) => draw.skin_palette,
                 _ => None,
             };
             if let Some(range) = skin_palette {
@@ -2585,7 +2575,7 @@ impl UnlitRenderer {
                 }
             } else {
                 let model = match item {
-                    Drawn::Mesh(draw) => {
+                    Drawn::Mesh(draw, _) => {
                         let mesh_cpu = store
                             .mesh(draw.key.mesh)
                             .expect("checked missing.meshes is empty");
@@ -2647,55 +2637,46 @@ impl UnlitRenderer {
                 *place = frame_tables.place(a.table.0.as_slice());
             }
             let mesh_has_colors = match item {
-                Drawn::Mesh(draw) => store
+                Drawn::Mesh(draw, _) => store
                     .mesh(draw.key.mesh)
                     .is_some_and(|mesh| mesh.colors().is_some()),
                 _ => true,
             };
             let is_depth_only = pass_kind == RenderPassKind::DepthOnly;
-            let is_opaque_surface = match mat {
-                Some(m) => !is_depth_only && m.depth_write && !m.blend.enabled,
-                None => !is_depth_only,
+            let surface = match item {
+                Drawn::Mesh(_, surface) => *surface,
+                // particles and pictures are not in the scene's list
+                _ => Surface::classify(
+                    &Facts {
+                        material: mat,
+                        environment,
+                        is_hidden: is_depth_only,
+                        is_blended: pass_kind == RenderPassKind::Translucent,
+                        ..Facts::default()
+                    },
+                    &Overrides::default(),
+                ),
             };
-            let is_floor = effects_read_depth
-                && mat.is_some_and(is_see_through)
-                && matches!(item, Drawn::Mesh(draw) if self.uploaded_meshes.get(&draw.key.mesh).is_some_and(|gpu| {
-                    let mesh = store.mesh(draw.key.mesh);
-                    let up = mesh.map(|mesh| match mesh.coordinate_space() {
-                        CoordinateSpace::Local => Some([4, 5, 6].map(|i| draw.transform[i])),
-                        CoordinateSpace::World => None,
-                    });
-                    !mesh.is_some_and(|mesh| mesh.is_skinned())
-                        && up.is_some_and(|up| surface::lies_level(gpu.square_shares, up))
-                }));
-            let surface_data = if encode_rt_meta && (is_opaque_surface || is_floor) {
-                let is_skinned = matches!(
-                    item,
-                    Drawn::Mesh(draw) if store.mesh(draw.key.mesh).is_some_and(|m| m.is_skinned())
-                );
-                let pack_override = if self.rt_reflections > 0.0 {
-                    let mut override_val: Option<f32> = None;
-                    for (reads, _) in &desc_key {
-                        if let Some(Reads::Texture(tex_key)) = reads {
-                            if let Some(&v) = self.rt_pack_reflectivity.get(tex_key) {
-                                override_val = Some(override_val.map_or(v, |prev| prev.max(v)));
-                            }
-                        }
-                    }
-                    override_val
+            let is_opaque_surface = surface.receives_shadow.value == Receiver::Solid;
+            let is_floor = effects_read_depth && surface.receives_shadow.value == Receiver::Floor;
+            let surface_data = (encode_rt_meta && (is_opaque_surface || is_floor)).then(|| {
+                let textures = desc_key.iter().filter_map(|(reads, _)| match reads {
+                    Some(Reads::Texture(key)) => self.rt_pack_reflectivity.get(key).copied(),
+                    _ => None,
+                });
+                let reflectivity = if self.rt_reflections > 0.0 {
+                    textures
+                        .reduce(f32::max)
+                        .unwrap_or(surface.reflectivity.value)
                 } else {
-                    Some(0.0)
+                    0.0
                 };
-                Some(SurfaceClassification::from_pica_fallback(
-                    mat,
-                    environment,
-                    pack_override,
-                    is_skinned,
-                    is_floor,
-                ))
-            } else {
-                None
-            };
+                SurfaceClassification {
+                    reflectivity: reflectivity.clamp(0.0, 1.0),
+                    is_skinned: surface.is_skinned(),
+                    is_transparent_floor: is_floor,
+                }
+            });
             let context = shader::DrawContext {
                 samples: self.samples.as_raw(),
                 has_tex,
@@ -2777,6 +2758,7 @@ impl UnlitRenderer {
                     .and_then(|camera| camera.clip)
                     .map(|part| share_in(part, [self.width, self.height])),
                 shape,
+                casts_shadow: surface.casts_shadow.value,
             });
         }
         let scene_draws = planned.len();
@@ -2886,6 +2868,7 @@ impl UnlitRenderer {
                     first,
                     count: (quads.len() * QUAD.len()) as u32,
                 },
+                casts_shadow: false,
             });
         }
 
@@ -2909,6 +2892,7 @@ impl UnlitRenderer {
                 bone_offset: floor.bone_offset,
                 projection: floor.projection,
                 clip: floor.clip,
+                casts_shadow: false,
                 shape: match floor.shape {
                     Shape::Mesh(key) => Shape::Mesh(key),
                     Shape::Vertices { first, count } => Shape::Vertices { first, count },
@@ -3069,10 +3053,7 @@ impl UnlitRenderer {
             planned[..scene_draws]
                 .iter()
                 .filter_map(|plan| {
-                    if !plan.pipeline.depth_write
-                        || plan.pipeline.blend.enabled
-                        || plan.pipeline.color_write != [true; 4]
-                    {
+                    if !plan.casts_shadow {
                         return None;
                     }
                     let Shape::Mesh(mesh_key) = plan.shape else {
@@ -3128,10 +3109,7 @@ impl UnlitRenderer {
             planned[..scene_draws]
                 .iter()
                 .filter_map(|plan| {
-                    if !plan.pipeline.depth_write
-                        || plan.pipeline.blend.enabled
-                        || plan.pipeline.color_write != [true; 4]
-                    {
+                    if !plan.casts_shadow {
                         return None;
                     }
                     let Shape::Mesh(mesh_key) = plan.shape else {

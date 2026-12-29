@@ -10,16 +10,11 @@
 //! - `B`: `surface_kind` (`0.0` opaque, `0.5` transparent floor; reserved for unified surface classes)
 //! - `A`: `valid` (`1.0` when written by a classified surface, `0.0` for background/uncovered)
 //!
-//! # Integration with Unified Surface Classification
-//! This module intentionally defines only the renderer's consumer representation
-//! ([`SurfaceClassification`]). When `kiu-engine` / `kiu-adapter` / `kiu-live`
-//! exposes unified per-draw surface classification, map it directly into
-//! [`SurfaceClassification`] here rather than duplicating classification rules.
+//! # Where it comes from
+//! [`kiu_engine::surface::Surface`] says what each draw is, and `lib.rs` maps it to
+//! [`SurfaceClassification`]. No rule about materials belongs here.
 
 use ash::vk;
-use kiu_engine::geometry::MaterialResource;
-use kiu_engine::lighting::DrawEnvironment;
-use kiu_engine::material::Mapping;
 
 /// Vulkan format for the dedicated 1x resolved (and optional MSAA) material buffer.
 pub(crate) const MATERIAL_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -61,67 +56,6 @@ impl SurfaceClassification {
             0.0
         }
     }
-
-    /// Temporary fallback adapter deriving surface properties from PICA200 material state
-    /// and texture-pack overrides until `kiu-engine` provides unified surface classification.
-    pub(crate) fn from_pica_fallback(
-        mat: Option<&MaterialResource>,
-        environment: Option<&DrawEnvironment>,
-        pack_reflectivity: Option<f32>,
-        is_skinned: bool,
-        is_transparent_floor: bool,
-    ) -> Self {
-        let reflectivity = pack_reflectivity
-            .unwrap_or_else(|| auto_pica_reflectivity(mat, environment));
-        Self {
-            reflectivity: reflectivity.clamp(0.0, 1.0),
-            is_skinned,
-            is_transparent_floor,
-        }
-    }
-}
-
-/// Estimates RT reflectivity (`0.0..=1.0`) from the game's own PICA200 material state:
-/// cube/sphere environment mapping and specular/Fresnel lighting strength.
-pub(crate) fn auto_pica_reflectivity(
-    mat: Option<&MaterialResource>,
-    env: Option<&DrawEnvironment>,
-) -> f32 {
-    let mut refl = 0.0f32;
-    if let Some(m) = mat {
-        for binding in m.texture_units.iter().flatten() {
-            if binding.cube {
-                refl = refl.max(0.85);
-            } else {
-                match binding.mapping {
-                    Mapping::Cube => refl = refl.max(0.80),
-                    Mapping::Sphere => refl = refl.max(0.70),
-                    _ => {}
-                }
-            }
-        }
-    }
-    if let Some(light) = env.and_then(|e| e.light.as_ref()) {
-        let d0_on = light.lookups[0].is_some();
-        let d1_on = light.lookups[1].is_some();
-        let fresnel_on = light.lookups[2].is_some() && (light.fresnel[0] || light.fresnel[1]);
-        let rr_on = light.lookups[3].is_some();
-        let mut max_spec = 0.0f32;
-        for src in &light.sources {
-            let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-            if d0_on {
-                max_spec = max_spec.max(luma(src.specular[0]));
-            }
-            if d1_on || rr_on {
-                max_spec = max_spec.max(luma(src.specular[1]));
-            }
-        }
-        if max_spec > 0.22 {
-            let boost = if fresnel_on || rr_on { 1.25 } else { 1.0 };
-            refl = refl.max(((max_spec - 0.18) * 0.90 * boost).clamp(0.0, 0.75));
-        }
-    }
-    refl
 }
 
 #[cfg(test)]
