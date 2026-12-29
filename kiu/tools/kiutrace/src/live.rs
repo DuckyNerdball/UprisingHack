@@ -757,64 +757,6 @@ pub fn surfaces(
     Ok(())
 }
 
-/// Prints the overlay batches drawn across `frames` refreshes.
-pub fn overlays(
-    system: &mut System,
-    probe: &mut Owners,
-    input: InputState,
-    frames: u32,
-    frame: &mut u64,
-    place: &str,
-) -> Result<(), String> {
-    begin(system, probe)?;
-    let (mut found, mut pictures, mut failures) = (BTreeMap::<String, u32>::new(), 0, 0);
-    for _ in 0..frames {
-        let made = refresh(system, probe, input, frame)?;
-        let Some(live) = live(probe) else { continue };
-        for (screen, made) in [("top", made), ("bottom", live.take_below())] {
-            let snapshot = match made {
-                Some(Ok(snapshot)) => snapshot,
-                Some(Err(_)) => {
-                    failures += 1;
-                    continue;
-                }
-                None => continue,
-            };
-            pictures += 1;
-            let screen = if snapshot.is_menu {
-                format!("{screen} menu")
-            } else {
-                screen.into()
-            };
-            let Some(view) = snapshot.eye_view(Eye::Left) else {
-                continue;
-            };
-            for batch in &view.overlays {
-                let tex = batch
-                    .texture
-                    .and_then(|k| live.feed.store.texture(k))
-                    .map_or_else(|| "none".to_owned(), |t| format!("{}x{}", t.width(), t.height()));
-                let line = format!(
-                    "{screen}\ttex={tex}\tquads={}\tafter={:?}\tblend={}",
-                    batch.quads.len(),
-                    batch.after,
-                    batch.material.blend.enabled,
-                );
-                *found.entry(line).or_default() += 1;
-            }
-        }
-    }
-    println!(
-        "  {place}: {pictures} pictures, {failures} left out, {} kinds of overlays",
-        found.len()
-    );
-    for (line, count) in found {
-        println!("overlay\t{place}\t{count}\t{line}");
-    }
-    probe.resources = None;
-    Ok(())
-}
-
 /// The middle and the 95th percentile.
 pub fn spread(times: &mut [f64]) -> String {
     times.sort_by(f64::total_cmp);

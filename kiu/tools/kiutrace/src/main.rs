@@ -116,6 +116,7 @@
 //!   cameras <frames>              USA interpreter only: trace camera inputs, CMDL transforms and battle Eye order
 //!   owners <frames>               USA only: trace each GPU draw back to its model, mesh and material as JSON lines
 //!   surfaces <frames> [place]      what kiu-engine takes each mesh in the frames for, one line for each kind of draw
+//!   overlays <frames> [x,y]      list what the native renderer draws flat, or only what is at x,y of a screen
 //!   live <frames> [name]          draw the frames with kiu-renderer from what the game has in memory, each to <name>_<tick>.ppm
 //!   play [frames] [name] [view] [layout]   the same in a window, with sound, keyboard, mouse and controller, once a script. After so many refreshes, if not 0, it
 //!                                 closes and writes what the window had to <name>.ppm. <view> is auto, native or game,
@@ -157,6 +158,7 @@ use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 mod layout_file;
 mod camera;
 mod live;
+mod overlays;
 mod pacing;
 mod controls;
 mod play;
@@ -1244,6 +1246,12 @@ fn main() {
             "surfaces" => {
                 if let Err(error) = live::surfaces(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).copied().unwrap_or("-")) {
                     eprintln!("surfaces stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "overlays" => {
+                if let Err(error) = overlays::list(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).copied().unwrap_or("-")) {
+                    eprintln!("overlays stopped at {frame}: {error}");
                     return;
                 }
             }
