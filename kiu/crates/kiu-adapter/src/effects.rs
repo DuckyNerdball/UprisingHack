@@ -182,6 +182,7 @@ impl OverlayEvent {
         let content = match self.composed {
             Some(composition) => Content::Composed(composition),
             None if self.letters => Content::Glyphs,
+            None if material.textures[0].as_ref().is_some_and(is_drawn) => Content::Drawn,
             None => Content::Image,
         };
         Ok(OverlayBatch {
@@ -195,6 +196,13 @@ impl OverlayEvent {
             after: None,
         })
     }
+}
+
+/// Whether the GPU made the image rather than the game's files. Those it draws are RGBA8 in its own memory, where the
+/// game keeps no other flat picture of that format.
+fn is_drawn(texture: &Texture) -> bool {
+    const VRAM: std::ops::Range<u32> = 0x1800_0000..0x1860_0000;
+    texture.format == 0 && texture.levels() == 1 && VRAM.contains(&texture.address)
 }
 
 fn eye<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Eye, D::Error> {
@@ -621,5 +629,15 @@ mod tests {
         assert_eq!(content(event(false, None)), Content::Image);
         assert_eq!(content(event(true, None)), Content::Glyphs);
         assert_eq!(content(event(false, Some(&composition))), Content::Composed(composition.clone()));
+        // an image of 8 bits a channel in the GPU's memory is one that the game drew
+        let at = |address: u32, format| {
+            let mut event = event(false, None);
+            event.state.0.insert(0x085, address >> 3);
+            event.state.0.insert(0x08E, format);
+            content(event)
+        };
+        assert_eq!(at(0x181A_8000, 0), Content::Drawn);
+        assert_eq!(at(0x181A_8000, 0xC), Content::Image);
+        assert_eq!(at(0x2273_A880, 0), Content::Image);
     }
 }

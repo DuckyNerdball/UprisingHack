@@ -433,15 +433,76 @@ fn a_curve_is_only_for_the_games_own_pictures_drawn_larger() {
         of(ART, Content::Image, NEAREST, OVER, 4),
         Smoothing::Sampler
     );
-    // one that stands in for the game's has sizes of its own, and letters are not art
+    // one that stands in for the game's has sizes of its own
     assert_eq!(
         of(SHEET, Content::Image, LINEAR, OVER, 4),
         Smoothing::Sampler
     );
-    assert_eq!(
-        of(ATLAS, Content::Glyphs, LINEAR, OVER, 4),
-        Smoothing::Sampler
+}
+
+#[test]
+fn letters_that_are_drawn_larger_get_their_outline() {
+    let mut store = ResourceStore::new();
+    store.upsert_texture(GENERATION, sheet(), GpuFenceToken(0));
+    let quad = rectangle([0.0, 0.0, 16.0, 16.0], [0.0, 0.0, 16.0, 16.0]);
+    let shown = |content| batch(Some(SHEET), content, material(true, LINEAR, OVER), quad);
+    let of = |content, times: u32| {
+        let target = [400 * times, 240 * times];
+        Reading::of(&shown(content), target, &Wanted::default(), &store).smoothing
+    };
+    assert_eq!(of(Content::Glyphs, 1), Smoothing::Sampler);
+    assert_eq!(of(Content::Glyphs, 2), Smoothing::Outline);
+    // an image the game drew is of words only if it is read as a mask
+    assert_eq!(of(Content::Drawn, 2), of(Content::Image, 2));
+}
+
+/// Letters by how much of each texel they cover: a wide stroke from 12.5 to 19.5, and one that covers no texel whole.
+fn strokes() -> TextureResource {
+    texture(ART, 64, 1, |_, x, _| match x {
+        12 | 19 | 26 => [255, 255, 255, 128],
+        13..=18 => [255; 4],
+        _ => [255, 255, 255, 0],
+    })
+}
+
+#[test]
+fn an_outline_is_as_sharp_as_the_picture_is_large() {
+    let Some(mut page) = Page::new(vec![strokes()]) else {
+        return;
+    };
+    let quad = rectangle([100.0, 100.0, 132.0, 116.0], [0.0, 0.0, 32.0, 16.0]);
+    let letters = batch(
+        Some(ART),
+        Content::Glyphs,
+        material(true, LINEAR, OVER),
+        quad,
     );
+    for times in [2, 4, 8] {
+        let frame = page.draw(times, std::slice::from_ref(&letters));
+        let row: Vec<_> = (100 * times..132 * times)
+            .map(|x| pixel(&frame, x, 108 * times)[0])
+            .collect();
+        let soft = |from: u32, to: u32| {
+            let part = &row[(from * times) as usize..(to * times) as usize];
+            part.iter().filter(|r| (8..247).contains(*r)).count()
+        };
+        // a pixel or two an edge at any size, where a line between texels takes two texels
+        assert!(soft(0, 22) <= 4, "{times}: {row:?}");
+        // the edges are where the letter covers half. The stroke is in the middle, which the inset of what is read leaves
+        // where it is, and makes a thirtieth wider
+        let inside = row[..22 * times as usize].iter().filter(|&&r| r > 127);
+        let width = inside.count() as u32;
+        assert!(
+            width.abs_diff(7 * times * 32 / 31) <= 1,
+            "{width} at {times}"
+        );
+        let first = row.iter().position(|&r| r > 127).unwrap() as u32;
+        assert!(first.abs_diff(25 * times / 2) <= 1, "{first} at {times}");
+        // the thin one is no darker for being thin, and has nothing around it
+        let thin = &row[24 * times as usize..29 * times as usize];
+        assert!((90..=200).contains(thin.iter().max().unwrap()), "{thin:?}");
+        assert_eq!((thin[0], thin.last()), (0, Some(&0)));
+    }
 }
 
 /// A square that covers the picture and shows a texture with smaller sizes 8 times over.

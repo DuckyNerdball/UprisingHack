@@ -49,6 +49,8 @@ pub enum Content {
     Glyphs,
     /// an image that the game drew itself, whose draws are known
     Composed(Arc<Composition>),
+    /// one whose draws are not, as they came before anything looked
+    Drawn,
 }
 
 /// The draws that made an image which the game reads later. Drawn again at another size, the image gets as sharp as
@@ -152,7 +154,11 @@ impl OverlayBatch {
             Content::Glyphs => return known(UiKind::Glyphs),
             Content::Composed(_) => return known(UiKind::Text),
             Content::Image if self.texture.is_none() => return known(UiKind::Fill),
-            Content::Image => {}
+            // the game keeps the words of three messages in one image, one in each color
+            Content::Drawn if is_mask(&self.material) => {
+                return Known::new(UiKind::Text, Origin::Inferred);
+            }
+            Content::Image | Content::Drawn => {}
         }
         let [quad] = &self.quads[..] else {
             return Known::new(UiKind::Sprite, Origin::Inferred);
@@ -200,6 +206,35 @@ pub fn alpha_is_coverage(material: &MaterialResource) -> bool {
     };
     let mut alphas = tev.stages.iter().flat_map(|stage| stage.alpha.used());
     alphas.any(|(source, operand)| (source, operand) == (Source::Texture0, 0))
+}
+
+/// Whether the first texture only says, in one of its channels, how much of a pixel is covered, and with what comes from
+/// elsewhere.
+pub fn is_mask(material: &MaterialResource) -> bool {
+    const UNKNOWN: u8 = u8::MAX;
+    let Some(tev) = &material.tev else {
+        return false;
+    };
+    // which channels of the texture went into the color and into the alpha, as an alpha's operands name them
+    let (mut color, mut alpha) = (Vec::new(), Vec::new());
+    for stage in &tev.stages {
+        let from = |(source, operand): (Source, u8), is_color: bool| {
+            let is_alpha = matches!((is_color, operand), (true, 2 | 3) | (false, 0 | 1));
+            match source {
+                Source::Texture0 => vec![operand / 2],
+                Source::Previous if is_alpha => alpha.clone(),
+                Source::Previous => color.clone(),
+                Source::Buffer => vec![UNKNOWN],
+                _ => Vec::new(),
+            }
+        };
+        let of_color = stage.color.used().flat_map(|used| from(used, true));
+        let of_alpha = stage.alpha.used().flat_map(|used| from(used, false));
+        let made: (Vec<u8>, Vec<u8>) = (of_color.collect(), of_alpha.collect());
+        (color, alpha) = made;
+    }
+    let is_one = |channel: &u8| *channel == alpha[0] && *channel != UNKNOWN;
+    color.is_empty() && !alpha.is_empty() && alpha.iter().all(is_one)
 }
 
 #[cfg(test)]
@@ -307,6 +342,48 @@ mod tests {
         assert!(text.iter().all(|kind| kind.is_text() && !kind.is_art()));
         assert!(art.iter().all(|kind| kind.is_art() && !kind.is_text()));
         assert!(!UiKind::Fill.is_text() && !UiKind::Fill.is_art());
+    }
+
+    /// The first stage by the PICA200's numbers for its sources, operands and operations. The others pass it on.
+    fn staged(sources: u32, operands: u32, operations: u32) -> MaterialResource {
+        let made = Material::decode(|register| match register {
+            0x080 => 1,
+            0x082 => 64 << 16 | 64,
+            0x0C0 => sources,
+            0x0C1 => operands,
+            0x0C2 => operations,
+            0x0C8 | 0x0D0 | 0x0D8 | 0x0F0 | 0x0F8 => 0x000F_000F,
+            0x100 => 0x100,
+            0x101 => OVER,
+            0x107 => 0xF00,
+            _ => 0,
+        });
+        made.unwrap().filter().unwrap()
+    }
+
+    #[test]
+    fn words_are_a_mask_in_one_color_of_an_image_the_game_drew() {
+        // the corners' color, with alpha from the texture's blue times the corners' alpha
+        let blue = staged(0x0003_0000, 6 << 12, 1 << 16);
+        assert!(is_mask(&blue) && is_mask(&staged(0x0003_0000, 0, 1 << 16)));
+        // the texture's own color, and alpha from two of its colors
+        assert!(!is_mask(&staged(0x0003_0003, 6 << 12, 1 << 16)));
+        assert!(!is_mask(&staged(0x0033_0000, 2 << 12 | 4 << 16, 2 << 16)));
+        // no texture at all
+        assert!(!is_mask(&staged(0, 0, 0)));
+
+        let of = |content, material| {
+            let made = batch(Some(1), content, vec![quad(CORNER, ALL)]);
+            OverlayBatch { material, ..made }.kind()
+        };
+        let guess = |kind| Known::new(kind, Origin::Inferred);
+        assert_eq!(of(Content::Drawn, blue.clone()), guess(UiKind::Text));
+        // a mask from the game's files may be anything, and an image it drew need not be words
+        assert_eq!(of(Content::Image, blue), guess(UiKind::Picture));
+        assert_eq!(
+            of(Content::Drawn, material(1, OVER)),
+            guess(UiKind::Picture)
+        );
     }
 
     #[test]

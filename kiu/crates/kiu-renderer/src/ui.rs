@@ -39,6 +39,8 @@ pub enum Smoothing {
     Curve,
     /// the same, where clear texels lend no color to those beside them
     CurveOfCovered,
+    /// for letters: their outline, which is where the texture says they cover half of what they cover nearby
+    Outline,
 }
 
 /// An image that a frame needs of a [`Composition`], so many times the game's size.
@@ -152,9 +154,10 @@ impl Reading {
         let is_larger = target[0] as f32 > batch.screen[0] || target[1] as f32 > batch.screen[1];
         let filter = sharp(filter, kind, finer);
         let is_drawn_larger = is_larger && filter.linear_magnify && levels == 1;
-        let smoothing = match kind.is_art() && is_drawn_larger {
-            true => smoothing(&batch.material),
-            false => Smoothing::Sampler,
+        let smoothing = match texture {
+            Some(_) if kind.is_text() && is_larger => Smoothing::Outline,
+            Some(_) if kind.is_art() && is_drawn_larger => smoothing(&batch.material),
+            _ => Smoothing::Sampler,
         };
         Reading {
             reads: batch.texture.map(Reads::Texture),

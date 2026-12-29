@@ -264,6 +264,7 @@ vec2 second_uv(GpuMaterial m, uint mapping, vec4 row0, vec4 row1) {
     return uv / dot(m.second_projector[2], place);
 }
 
+#ifdef SMOOTHS
 /// How much each of four texels in a row counts, `f` of the way from the second to the third.
 vec4 shares(float f) {
     return vec4(
@@ -303,6 +304,63 @@ vec4 smooth_texel(vec2 uv, bool covered) {
     if (covered && sum.a > 0.0) sum.rgb = min(sum.rgb / sum.a, vec3(1.0));
     return sum;
 }
+
+/// How fast those shares change.
+vec4 share_slopes(float f) {
+    return vec4(
+        -0.5 + f * (2.0 - 1.5 * f),
+        f * (-5.0 + 4.5 * f),
+        0.5 + f * (4.0 - 4.5 * f),
+        f * (-1.0 + 1.5 * f)
+    );
+}
+
+/// The first texture, whose channels each say how much of a texel letters cover. A letter's outline is where the curve
+/// through that is halfway between the least and the most nearby, so that a thin stroke which covers no texel whole
+/// has one too. A pixel has as much of the letter as the outline leaves of it, whatever the size.
+vec4 outlined_texel(vec2 uv) {
+    vec2 size = vec2(textureSize(sampler2D(tex0, samp0), 0));
+    vec2 right = dFdx(uv) * size;
+    vec2 below = dFdy(uv) * size;
+    vec2 texels = abs(right) + abs(below);
+    if (max(texels.x, texels.y) >= 1.0) return texture(sampler2D(tex0, samp0), uv);
+    vec2 at = uv * size - 0.5;
+    vec2 first = floor(at);
+    vec2 past = at - first;
+    vec4 across = shares(past.x);
+    vec4 down = shares(past.y);
+    vec4 across_slopes = share_slopes(past.x);
+    vec4 down_slopes = share_slopes(past.y);
+    vec4 sum = vec4(0.0);
+    vec4 slope_x = vec4(0.0);
+    vec4 slope_y = vec4(0.0);
+    // of the 3 by 3 around each of the four nearest
+    vec4 low[4] = vec4[4](vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0));
+    vec4 high[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            vec4 texel = textureLod(sampler2D(tex0, samp0), (first + vec2(x, y) - 0.5) / size, 0.0);
+            sum += across[x] * down[y] * texel;
+            slope_x += across_slopes[x] * down[y] * texel;
+            slope_y += across[x] * down_slopes[y] * texel;
+            if (x < 3 && y < 3) { low[0] = min(low[0], texel); high[0] = max(high[0], texel); }
+            if (x > 0 && y < 3) { low[1] = min(low[1], texel); high[1] = max(high[1], texel); }
+            if (x < 3 && y > 0) { low[2] = min(low[2], texel); high[2] = max(high[2], texel); }
+            if (x > 0 && y > 0) { low[3] = min(low[3], texel); high[3] = max(high[3], texel); }
+        }
+    }
+    vec4 least = mix(mix(low[0], low[1], past.x), mix(low[2], low[3], past.x), past.y);
+    vec4 most = mix(mix(high[0], high[1], past.x), mix(high[2], high[3], past.x), past.y);
+    // how much changes over a pixel of the picture
+    vec4 over_x = slope_x * right.x + slope_y * right.y;
+    vec4 over_y = slope_x * below.x + slope_y * below.y;
+    vec4 change = max(sqrt(over_x * over_x + over_y * over_y), vec4(1e-5));
+    vec4 inside = clamp(0.5 + (sum - 0.5 * (least + most)) / change, 0.0, 1.0);
+    // where all is about as much covered there is no outline
+    vec4 is_edge = smoothstep(0.05, 0.2, most - least);
+    return mix(clamp(sum, least, most), mix(least, most, inside), is_edge);
+}
+#endif
 
 float look_up(uvec4 lookup, float scale, float cosine, bool two_sided) {
     float place;
@@ -454,7 +512,12 @@ void main() {
             t0 = texture(samplerCube(cube0, samp0), toward);
         } else {
             vec2 uv = apply_uv(m.mapping.x, m.tex_matrices[0], m.tex_matrices[1]);
-            t0 = m.tex_matrices[0].w > 1.5 ? smooth_texel(uv, m.tex_matrices[0].w > 2.5) : texture(sampler2D(tex0, samp0), uv);
+            uint way = uint(m.tex_matrices[0].w + 0.5);
+            if (way == 1u) t0 = texture(sampler2D(tex0, samp0), uv);
+#ifdef SMOOTHS
+            else if (way == 4u) t0 = outlined_texel(uv);
+            else t0 = smooth_texel(uv, way == 3u);
+#endif
         }
     }
     if (m.tex_matrices[2].w > 0.5) {
@@ -655,9 +718,24 @@ pub fn has_visible_cut(material: &MaterialResource) -> bool {
 
 /// Compiles GLSL 450 source for `stage` into validated SPIR-V 1.0 words.
 pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<Vec<u32>, String> {
+    compile_glsl(source, glsl::Options::from(stage))
+}
+
+/// Compiles [`SCENE_FRAGMENT_GLSL`]. Only the one that `smooths` can read the first texture in any [`Smoothing`]. The
+/// registers which that takes cost every pixel of a shader that has it, so the world does without.
+pub fn compile_scene_fragment(smooths: bool) -> Result<Vec<u32>, String> {
+    let mut options = glsl::Options::from(naga::ShaderStage::Fragment);
+    if smooths {
+        options.defines.insert("SMOOTHS".into(), "1".into());
+    }
+    compile_glsl(SCENE_FRAGMENT_GLSL, options)
+}
+
+fn compile_glsl(source: &str, options: glsl::Options) -> Result<Vec<u32>, String> {
+    let stage = options.stage;
     let run = || -> Result<Vec<u32>, String> {
         let mut module = glsl::Frontend::default()
-            .parse(&glsl::Options::from(stage), source)
+            .parse(&options, source)
             .map_err(|errors| errors.emit_to_string_with_path(source, "unlit shader"))?;
         bind_sample_mask(&mut module);
         let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
@@ -1019,6 +1097,7 @@ pub fn pack_gpu_material_le(
         Smoothing::Sampler => 1.0,
         Smoothing::Curve => 2.0,
         Smoothing::CurveOfCovered => 3.0,
+        Smoothing::Outline => 4.0,
     };
     let environment = draw.environment;
     let light = environment.and_then(|e| e.light.as_ref());

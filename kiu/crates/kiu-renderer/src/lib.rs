@@ -287,6 +287,8 @@ struct PipelineKey {
     color_write: [bool; 4],
     blend: BlendState,
     pass: TargetPass,
+    /// whether it can read its texture in another way than the sampler does
+    smooths: bool,
 }
 
 /// The lighting and fog tables that a frame's draws read, one after another.
@@ -766,7 +768,8 @@ pub struct UnlitRenderer {
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
     vert_module: vk::ShaderModule,
-    frag_module: vk::ShaderModule,
+    /// for draws that read their texture as its sampler does, and for the others
+    frag_modules: [vk::ShaderModule; 2],
     pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
@@ -1095,7 +1098,7 @@ impl UnlitRenderer {
             descriptor_pool: res.descriptor_pool,
             pipeline_layout: res.pipeline_layout,
             vert_module: res.vert_module,
-            frag_module: res.frag_module,
+            frag_modules: res.frag_modules,
             pipelines: BTreeMap::new(),
             samplers: BTreeMap::new(),
             max_anisotropy: 1.0,
@@ -2813,6 +2816,7 @@ impl UnlitRenderer {
                             color_write: batch.writes,
                             blend: material.blend,
                             pass: TargetPass::Scene,
+                            smooths: reading.smoothing != ui::Smoothing::Sampler,
                         },
                         descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
                         blend_constant: material.blend_constant,
@@ -3045,6 +3049,7 @@ impl UnlitRenderer {
                             color_write: [!is_depth_only; 4],
                             blend,
                             pass: TargetPass::Scene,
+                            smooths: smoothing != ui::Smoothing::Sampler,
                         },
                         m.blend_constant,
                     )
@@ -3064,6 +3069,7 @@ impl UnlitRenderer {
                                 BlendState::OPAQUE
                             },
                             pass: TargetPass::Scene,
+                            smooths: false,
                         },
                         [0.0; 4],
                     )
@@ -3173,6 +3179,7 @@ impl UnlitRenderer {
                     color_write: limits.as_ref().map_or([true; 4], |(batch, _)| batch.writes),
                     blend: material.blend,
                     pass: TargetPass::Filter,
+                    smooths: context.smoothing != ui::Smoothing::Sampler,
                 },
                 descriptors: std::array::from_fn(|unit| {
                     let sampler = material.texture_units[unit]
@@ -3258,6 +3265,7 @@ impl UnlitRenderer {
                 let shape = pack_flat(&mut quad_bytes, step, &reading, size);
                 let context = shader::DrawContext {
                     has_tex: [step.texture.is_some(), false, false],
+                    smoothing: reading.smoothing,
                     ..shader::DrawContext::default()
                 };
                 let packed = shader::pack_gpu_material_le(Some(&step.material), &context);
@@ -3271,6 +3279,7 @@ impl UnlitRenderer {
                         color_write: step.writes,
                         blend: step.material.blend,
                         pass: TargetPass::Filter,
+                        smooths: context.smoothing != ui::Smoothing::Sampler,
                     },
                     descriptors: [(reading.reads, reading.sampler), ui::UNUSED, ui::UNUSED],
                     blend_constant: step.material.blend_constant,
@@ -4849,7 +4858,7 @@ impl UnlitRenderer {
                 .name(c"main"),
             vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(self.frag_module)
+                .module(self.frag_modules[usize::from(key.smooths)])
                 .name(c"main"),
         ];
         let bindings = [vk::VertexInputBindingDescription {
@@ -5222,13 +5231,17 @@ impl UnlitRenderer {
         let vert_spv =
             shader::compile_glsl_to_spirv(shader::SCENE_VERTEX_GLSL, naga::ShaderStage::Vertex)
                 .map_err(RenderError::ShaderCompile)?;
-        let frag_spv =
-            shader::compile_glsl_to_spirv(shader::SCENE_FRAGMENT_GLSL, naga::ShaderStage::Fragment)
-                .map_err(RenderError::ShaderCompile)?;
+        let frag_spv = shader::compile_scene_fragment(false).map_err(RenderError::ShaderCompile)?;
+        let smoothing_spv =
+            shader::compile_scene_fragment(true).map_err(RenderError::ShaderCompile)?;
         let vert_module = device
             .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert_spv), None)?;
         let frag_module = device
             .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag_spv), None)?;
+        let smoothing_module = device.create_shader_module(
+            &vk::ShaderModuleCreateInfo::default().code(&smoothing_spv),
+            None,
+        )?;
 
         let set_layouts = [descriptor_set_layout];
         let push_ranges = [vk::PushConstantRange {
@@ -5262,7 +5275,7 @@ impl UnlitRenderer {
             descriptor_pool,
             pipeline_layout,
             vert_module,
-            frag_module,
+            frag_modules: [frag_module, smoothing_module],
             bone_buffer,
             bone_memory,
             bone_capacity_bytes,
@@ -5330,7 +5343,9 @@ impl Drop for UnlitRenderer {
                 self.device.destroy_pipeline(pipe, None);
             }
             self.device.destroy_shader_module(self.vert_module, None);
-            self.device.destroy_shader_module(self.frag_module, None);
+            for module in self.frag_modules {
+                self.device.destroy_shader_module(module, None);
+            }
             if let Some(second) = self.second.take() {
                 second.destroy(&self.device);
             }
@@ -5397,7 +5412,8 @@ struct RendererResources {
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
     vert_module: vk::ShaderModule,
-    frag_module: vk::ShaderModule,
+    /// for draws that read their texture as its sampler does, and for the others
+    frag_modules: [vk::ShaderModule; 2],
     bone_buffer: vk::Buffer,
     bone_memory: vk::DeviceMemory,
     bone_capacity_bytes: usize,
@@ -6642,9 +6658,10 @@ mod tests {
         let vert =
             shader::compile_glsl_to_spirv(shader::SCENE_VERTEX_GLSL, naga::ShaderStage::Vertex)
                 .unwrap();
-        let frag =
-            shader::compile_glsl_to_spirv(shader::SCENE_FRAGMENT_GLSL, naga::ShaderStage::Fragment)
-                .unwrap();
+        let [frag, smoothing] =
+            [false, true].map(|smooths| shader::compile_scene_fragment(smooths).unwrap());
+        // the world has none of what only flat pictures need
+        assert!(frag.len() < smoothing.len());
         assert_eq!(vert[0], 0x0723_0203);
         assert_eq!(frag[0], 0x0723_0203);
     }
