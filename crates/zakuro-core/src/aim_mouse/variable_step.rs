@@ -244,6 +244,8 @@ pub struct VariableStep {
     pub(crate) passive_items: HashMap<u32, PassiveItemCarry>,
     /// original `*(frame + 12)` bits to restore when `ITEM_PHYSICS` returns
     pub(crate) item_dt_restore: Option<(u32, u32)>,
+    /// Mouth translation inputs while the renderer records one mesh.
+    pub(crate) mouth_restore: Option<(u32, [u32; 2])>,
 }
 
 impl VariableStep {
@@ -255,6 +257,7 @@ impl VariableStep {
         self.seconds_used = None;
         self.passive_items.clear();
         self.item_dt_restore = None;
+        self.mouth_restore = None;
     }
 }
 
@@ -292,6 +295,48 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     apply_usa(system, region::usa(system, pc));
 }
 
+// Already observed by kiu-live's draw ownership probe. The native renderer
+// reads the material at ELEMENT_DONE, before the hook restores the animation.
+pub(crate) const ELEMENT: u32 = 0x0091_0E3C;
+pub(crate) const ELEMENT_DONE: u32 = 0x0091_15D8;
+
+/// Pit's Face material adds three textures. The second is a 2×2 mouth
+/// sheet. Between animation keys even the black texels used by the rest
+/// of the face slide into skin, flashing white. Snap only the draw.
+fn mouth_translation(system: &System, element: u32) -> Option<u32> {
+    let read = |base: u32, offset| system.memory.plain_read32(base.checked_add(offset)?);
+    if read(element, 4)? & (1 << 21) != 0 { return None; } // callback
+    let mesh = read(element, 8)?;
+    let model = read(element, 12)?;
+    let material = read(read(model, 0x164)?, read(mesh, 0x1C)?.checked_mul(4)?)?;
+    let file = read(material, 8)?;
+    let name = (file.checked_add(12)?).wrapping_add(read(file, 12)?);
+    if !system.memory.plain_page(name)?.starts_with(b"Face\0") { return None; }
+    let textures = read(material, 0x3C)?;
+    let mapper = textures.checked_add(0x278)?.wrapping_add(read(textures, 0x278)?);
+    if read(mapper, 0x20)? != 0x0040_0040 { return None; }
+    let coords = read(material, 0x38)?;
+    if read(coords, 0x168)? != 3 || read(coords, 0x1C4)? != 1 || read(coords, 0x1C8)? != 0 { return None; }
+    // Set 1 starts at +0x1C4. Its translation is the input at +0x1C.
+    // The game rebuilds the matrix at +0x28 inside this very draw.
+    coords.checked_add(0x1C4 + 0x1C)
+}
+
+fn record_mouth(system: &mut System) {
+    let Some(at) = mouth_translation(system, system.cpu.regs[1]) else { return };
+    let Some(y) = at.checked_add(4) else { return };
+    let (Some(u), Some(v)) = (system.memory.plain_read32(at), system.memory.plain_read32(y)) else { return };
+    let offsets = [u, v].map(f32::from_bits);
+    if !offsets.iter().all(|x| (0.0..=0.5).contains(x)) { return; }
+    let snapped = offsets.map(|x| if x >= 0.25 { 0.5 } else { 0.0 });
+    if offsets == snapped { return; }
+    if let Some(state) = &mut system.variable_step {
+        state.mouth_restore = Some((at, [u, v]));
+        system.memory.write_bytes(at, &snapped[0].to_le_bytes());
+        system.memory.write_bytes(y, &snapped[1].to_le_bytes());
+    }
+}
+
 /// dispatches a USA hook address for variable_step.
 pub(crate) fn apply_usa(system: &mut System, pc: u32) {
     match pc {
@@ -307,6 +352,13 @@ pub(crate) fn apply_usa(system: &mut System, pc: u32) {
         EVENT_FILTER => {
             if system.variable_step.as_ref().is_some_and(|s| s.checkpoint_remaining > 0.0) {
                 system.cpu.regs[0] = 0;
+            }
+        }
+        ELEMENT if system.variable_step() && system.build == region::Build::Usa => record_mouth(system),
+        ELEMENT_DONE => {
+            if let Some((at, [u, v])) = system.variable_step.as_mut().and_then(|state| state.mouth_restore.take()) {
+                system.memory.write_bytes(at, &u.to_le_bytes());
+                system.memory.write_bytes(at + 4, &v.to_le_bytes());
             }
         }
         UPDATES => count_updates(system),
@@ -653,6 +705,49 @@ mod tests {
             system.memory.write_bytes(word.0, &words(word).to_le_bytes());
         }
         system
+    }
+
+    #[test]
+    fn mouth_uses_whole_tiles_only_while_recording_the_face() {
+        let mut system = game(|&(_, original, _)| original);
+        let element = 0x0048_A000;
+        let mesh = element + 0x40;
+        let model = element + 0x100;
+        let material = element + 0x300;
+        let file = element + 0x400;
+        let coords = element + 0x500;
+        let at = coords + 0x1E0;
+        let original = [0.12324238f32.to_bits(), 0.33098984f32.to_bits()];
+        for (address, value) in [
+            (element + 8, mesh), (element + 12, model), (model + 0x164, element + 0x20),
+            (element + 0x20, material), (material + 8, file), (file + 12, 0x14),
+            (material + 0x38, coords), (material + 0x3C, coords), (coords + 0x168, 3),
+            (coords + 0x1C4, 1), (coords + 0x278, 0x88), (coords + 0x320, 0x0040_0040),
+            (at, original[0]), (at + 4, original[1]),
+        ] {
+            system.memory.write_bytes(address, &value.to_le_bytes());
+        }
+        system.memory.write_bytes(file + 0x20, b"Face\0");
+        system.cpu.regs[1] = element;
+        let offsets = |system: &System| [at, at + 4].map(|a| system.memory.plain_read32(a).unwrap());
+        apply_usa(&mut system, ELEMENT);
+        assert_eq!(offsets(&system), original);
+        system.set_variable_step(true);
+        apply_usa(&mut system, ELEMENT);
+        assert_eq!(offsets(&system), [0, 0.5f32.to_bits()]);
+        apply_usa(&mut system, ELEMENT_DONE);
+        assert_eq!(offsets(&system), original);
+        // A different sheet and a callback with stale mesh fields are both out of scope.
+        for (address, value) in [(coords + 0x320, 0x0080_0080u32), (element + 4, 1 << 21)] {
+            let saved = system.memory.plain_read32(address).unwrap();
+            system.memory.write_bytes(address, &value.to_le_bytes());
+            apply_usa(&mut system, ELEMENT);
+            assert_eq!(offsets(&system), original);
+            system.memory.write_bytes(address, &saved.to_le_bytes());
+        }
+        system.memory.write_bytes(file + 0x20, b"Body\0");
+        apply_usa(&mut system, ELEMENT);
+        assert_eq!(offsets(&system), original);
     }
 
     #[test]

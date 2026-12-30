@@ -135,7 +135,9 @@ pub(crate) fn is_hook_address(system: &System, pc: u32) -> bool {
         addrs.dedup();
         addrs
     });
-    hooks.binary_search(&region::usa(system, pc)).is_ok()
+    // Both sites are already pinned by the USA draw ownership probe.
+    (system.variable_step() && system.build == region::Build::Usa && matches!(pc, variable_step::ELEMENT | variable_step::ELEMENT_DONE))
+        || hooks.binary_search(&region::usa(system, pc)).is_ok()
 }
 
 /// Intra-function resume targets that hooks may jump to, so recompiled code

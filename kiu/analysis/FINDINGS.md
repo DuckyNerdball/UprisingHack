@@ -4224,6 +4224,38 @@ and corners (7.5,-18) and (-7.5,-3). Shot glows also use entry 0xB6
 with another sheet. The texture address and color are unnecessary for
 identification.
 
+### Pit's mouth during dialogue
+
+USA Chapter 19 Land, opening line facing the camera, model `WpnBow11`,
+`HeadM` shape 3, material `Face`. The material adds three textures.
+Unit 1 selects a mouth from a 64 × 64 sheet of four expressions. Other
+parts of the face sample black in this sheet. Sliding between cells puts
+skin there and adds it to the face, making it flash white.
+
+The original timing sampled 0 or 0.5 on each axis. With a variable step at
+144 Hz the U translation passed through 0.12324238 and 0.33098984 on two
+successive updates. A watch found the input written at 0x00B4440C and
+the derived matrix at 0x008FBD18 inside the draw. Writing the matrix on
+entry failed because the game rebuilt it before submitting the draw.
+
+At 0x00910E3C (ARM), r1 is the queue record. Follow mesh and model to
+material as in Chapter 1 draw ownership. For the three-coordinate Face
+material with a 64 × 64 second sheet, material +0x38 points to the
+coordinate section. Set 1 at +0x1C4 uses UV1. Its +0x1C and +0x20
+are the translation inputs. Use the nearest half on each axis for the
+draw, then restore both words at 0x009115D8 after the native probe reads
+the matrix. The separate lighting edge beneath the nose is visible with
+a constant texture and is unchanged by this correction.
+
+At 144 Hz the compatibility capture changed only frames 7–8 and 19–20
+of 32. The native capture changed only ticks 131–132, 143–144 and
+155–156 of 130–164. The split mouth and white flashes disappeared.
+
+A further 131 updates across 60, 80, 144 and 240 Hz included 2, 2, 4
+and 8 fractional translation pairs respectively. The post-draw input
+pairs matched the previous run exactly. All 131 resulting matrices chose
+whole expressions.
+
 ### Active enemy and boss target lists (Modern aiming aim assist)
 
 The reticle raycast `0x006CFED0` (called from `0x006CF9DC`) walks the live

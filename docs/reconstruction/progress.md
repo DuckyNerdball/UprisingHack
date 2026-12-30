@@ -1,5 +1,9 @@
 # Reconstruction progress
 
+## Facial animation in High Refresh Mode
+
+Chapter 19 Land on the USA build showed a white flash and a split mouth during speech. Both renderers now record a whole mouth expression for each draw. At 144 Hz the six affected native frames and four affected compatibility frames changed. The other 57 frames matched byte for byte. Check other face materials and regions separately. See [Pit’s mouth during dialogue](../../kiu/analysis/FINDINGS.md#pits-mouth-during-dialogue).
+
 ## Battle target markers
 
 The native and emulated draw paths share the target triangle size setting before sprite expansion. Chapter 1 Land supplies both item and enemy triangle fixtures. Check for alternate sheets in other chapters and regions.
