@@ -156,7 +156,7 @@ impl Pad {
 
 pub struct Gamepads {
     /// SDL and its gamepads, none when it could not start
-    sdl: Option<(sdl3::Sdl, sdl3::GamepadSubsystem)>,
+    sdl: Option<(sdl3::EventPump, sdl3::GamepadSubsystem)>,
     pads: Vec<Pad>,
     buttons: PadButtons,
     /// the controller pressed or leaned since the last look, see used.
@@ -192,7 +192,7 @@ impl Gamepads {
         // with them
         sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
         let sdl = sdl3::init()
-            .and_then(|sdl| sdl.gamepad().map(|gamepads| (sdl, gamepads)))
+            .and_then(|sdl| Ok((sdl.event_pump()?, sdl.gamepad()?)))
             .inspect_err(|error| log::warn!("controllers are not available, {error}"))
             .ok();
         let mut gamepads = Gamepads { sdl, pads: Vec::new(), buttons, used: None, gone: false, held: Vec::new(), reports: Vec::new() };
@@ -207,8 +207,12 @@ impl Gamepads {
     /// lets go of the controllers that went away and opens the ones that
     /// came, each with its gyroscope turned on when it has one.
     fn scan(&mut self) {
-        let Some((_, subsystem)) = &self.sdl else { return };
-        subsystem.update();
+        let Some((events, subsystem)) = &mut self.sdl else { return };
+        // winit owns the window loop. SDL still needs its own event pump for
+        // hotplug (Linux polls udev there). Pumping also updates the pads.
+        // We read snapshots below, so drain the queued events without
+        // delivering a second press for the same button.
+        events.poll_iter().for_each(drop);
         let before = self.pads.len();
         self.pads.retain(|pad| pad.pad.connected());
         if self.pads.len() < before {
