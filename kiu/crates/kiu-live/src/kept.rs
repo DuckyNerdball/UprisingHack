@@ -13,7 +13,7 @@ const PATIENCE: u64 = 240;
 
 /// Guest memory that can be read without a trace.
 pub trait Guest {
-    /// The bytes from an address to the end of its page.
+    /// The bytes from an address to the end of its page, or to where memory cannot be read.
     fn rest(&self, address: u32) -> Option<&[u8]>;
     fn word(&self, address: u32) -> Option<u32>;
 }

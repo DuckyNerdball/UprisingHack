@@ -908,6 +908,9 @@ pub struct Settings {
     /// animated film grain in the native renderer
     #[serde(default)]
     pub native_film_grain: bool,
+    /// the emulator draws nothing where the native renderer can
+    #[serde(default)]
+    pub native_only: bool,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
     pub show_log: bool,
@@ -984,6 +987,7 @@ impl Default for Settings {
             native_motion_blur: false,
             native_chromatic_aberration: false,
             native_film_grain: false,
+            native_only: false,
             show_log: true,
             background: None,
             background_opacity: 0.35,

@@ -6,7 +6,7 @@
 //! good across captures. Geometry goes to files beside the log's folder.
 //!
 //! With a live feed the same things go to it instead, nothing is printed and the draws are not compared.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -56,7 +56,10 @@ struct Expected {
 
 /// what a drawn mesh was made of when its commands were recorded
 pub struct Resource {
-    mesh: Result<(u64, Rc<Mesh>), String>,
+    shape: u32,
+    mesh: RefCell<Result<(u64, Rc<Mesh>), String>>,
+    /// the mesh was not known before, see `settle`
+    is_new: Cell<bool>,
     index_streams: Vec<u32>,
     material: u64,
     /// for the live feed
@@ -242,15 +245,7 @@ impl Resources {
         let word = |address| system.memory.plain_read32(address);
         let asset = word(model + 8).unwrap_or(0);
         let shape = word(mesh + 0x18).map_or(0, |shape| relative(system, relative(system, asset + 0xC8) + shape * 4));
-        let mut wrong = String::new();
-        let make = || ReadMesh::new(system, shape).map_err(|error| wrong = error).ok();
-        // a log is only as good as what it reads anew
-        let holds = |read: &ReadMesh| self.live.is_some() && read.trail.is_same(system);
-        let read = self.meshes.get(&shape, holds, make).map(|read| (read.mesh.clone(), read.index_streams.clone()));
-        let (decoded, index_streams) = match read {
-            Some((mesh, index_streams)) => (Ok(mesh), index_streams),
-            None => (Err(wrong), Vec::new()),
-        };
+        let (decoded, index_streams, is_new) = self.mesh(system, shape);
         if let Ok((key, mesh)) = &decoded {
             if self.live.is_none() && self.printed.insert(*key) {
                 self.describe_mesh(*key, mesh, &text(system, relative(system, asset + 0xC)), shape);
@@ -264,7 +259,7 @@ impl Resources {
         let expected = expected(system, material);
         if self.live.is_some() {
             let recovered = recover(system, material, &expected).map(Rc::new);
-            return Resource { mesh: decoded, index_streams, material: 0, recovered, told: Rc::new(told(system, model, material)), projected: projected(system, material), expected: BTreeMap::new(), inherited: Vec::new() };
+            return Resource { shape, mesh: RefCell::new(decoded), is_new: Cell::new(is_new), index_streams, material: 0, recovered, told: Rc::new(told(system, model, material)), projected: projected(system, material), expected: BTreeMap::new(), inherited: Vec::new() };
         }
         let inherited = expected
             .iter()
@@ -273,7 +268,36 @@ impl Resources {
             .collect();
         let projected = projected(system, material);
         let material = self.describe_material(system, material, &expected);
-        Resource { mesh: decoded, index_streams, material, recovered: Err("not live".into()), told: Rc::default(), expected, inherited, projected }
+        Resource { shape, mesh: RefCell::new(decoded), is_new: Cell::new(is_new), index_streams, material, recovered: Err("not live".into()), told: Rc::default(), expected, inherited, projected }
+    }
+
+    /// The mesh of a shape, where its indices are, and whether it had to be read.
+    fn mesh(&mut self, system: &System, shape: u32) -> (Result<(u64, Rc<Mesh>), String>, Vec<u32>, bool) {
+        let (mut wrong, mut is_new) = (String::new(), false);
+        let make = || {
+            is_new = true;
+            ReadMesh::new(system, shape).map_err(|error| wrong = error).ok()
+        };
+        // a log is only as good as what it reads anew
+        let holds = |read: &ReadMesh| self.live.is_some() && read.trail.is_same(system);
+        let read = self.meshes.get(&shape, holds, make).map(|read| (read.mesh.clone(), read.index_streams.clone()));
+        match read {
+            Some((mesh, index_streams)) => (Ok(mesh), index_streams, is_new),
+            None => (Err(wrong), Vec::new(), is_new),
+        }
+    }
+
+    /// Reads a new mesh again when the GPU gets its draws. The game records them while the copies of its buffers to VRAM
+    /// still wait for the GPU, which makes them before it draws.
+    fn settle(&mut self, system: &System, resource: &Resource) {
+        if !resource.is_new.get() {
+            return;
+        }
+        let _within = enter(Part::Models);
+        let (mesh, _, _) = self.mesh(system, resource.shape);
+        // one that is still wrong may be drawn by a later list too
+        resource.is_new.set(mesh.is_err());
+        *resource.mesh.borrow_mut() = mesh;
     }
 
     #[inline]
@@ -399,7 +423,7 @@ impl Resources {
             }
         }
         let mut compared = String::from("null");
-        let mesh = match &resource.mesh {
+        let mesh = match &*resource.mesh.borrow() {
             Ok((key, mesh)) => {
                 match self.geometry(system, mesh, resource, submesh, registers) {
                     Ok((indices, vertices, values)) => compared = format!("{{\"indices\":{indices},\"vertices\":{vertices},\"values\":{values}}}"),
@@ -430,6 +454,7 @@ impl Resources {
 
     /// Give the live feed a mesh about to be drawn.
     pub fn feed(&mut self, system: &System, owner: MeshOwner, resource: &Resource, registers: &[u32]) {
+        self.settle(system, resource);
         self.on(screen(registers) == BOTTOM);
         if screen(registers) == BOTTOM {
             self.turn();
@@ -449,7 +474,7 @@ impl Resources {
         let environment = self.environment(registers, resource.projected, [90, 91, 92], [88, 89]).event();
         let camera = self.camera(registers, 86, 90);
         let Some(live) = &mut self.live else { return };
-        let gathered = || Ok::<_, String>((resource.mesh.clone()?, resource.recovered.clone()?, environment?, camera.ok_or("the camera was not seen")?));
+        let gathered = || Ok::<_, String>((resource.mesh.borrow().clone()?, resource.recovered.clone()?, environment?, camera.ok_or("the camera was not seen")?));
         match gathered() {
             Ok((mesh, recovered, environment, camera)) => {
                 for texture in recovered.material.textures.iter().flatten() {

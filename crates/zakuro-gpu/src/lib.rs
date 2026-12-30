@@ -141,6 +141,11 @@ impl FramebufferConfig {
         }
     }
 
+    /// whether it is one of the buffers this screen shows in turn.
+    fn holds(&self, address: u32) -> bool {
+        [self.address_a_left, self.address_a_right, self.address_b_left, self.address_b_right].contains(&address)
+    }
+
     pub fn address_right(&self) -> u32 {
         if self.active == 0 {
             self.address_a_right
@@ -235,8 +240,11 @@ pub struct Gpu {
     /// dropped: e.g. a 3D title's right eye with 3D off, or a surface replaced
     /// by the native preview.
     unseen_targets: [Option<UnseenTarget>; 2],
-    /// which pictures are old for the second one's sake, from its first use on
-    left_out: Option<left_out::LeftOut>,
+    /// whether no draw is drawn at all, see `set_undrawn`
+    is_undrawn: bool,
+    /// which pictures of the top and the bottom screen are old because draws
+    /// were dropped, from the first time they were on
+    left_out: [Option<left_out::LeftOut>; 2],
 }
 
 /// a colour buffer at a size, as the title's draws set it: its physical
@@ -283,7 +291,8 @@ impl Gpu {
             scouting: false,
             ahead: std::collections::VecDeque::new(),
             unseen_targets: [None; 2],
-            left_out: None,
+            is_undrawn: false,
+            left_out: [None, None],
         }
     }
 
@@ -346,7 +355,7 @@ impl Gpu {
             1 => LCD_BOTTOM_BASE,
             _ => return,
         };
-        if let (0, Some(left_out)) = (screen, &mut self.left_out) {
+        if let Some(Some(left_out)) = self.left_out.get_mut(screen as usize) {
             left_out.swapped();
         }
         let (left_offset, right_offset) = if active == 0 {
@@ -435,8 +444,10 @@ impl Gpu {
         log::trace!(target: "vertex_sample", "transfer {input_paddr:08X} -> {output_paddr:08X}");
         let input_width = input_dimensions & 0xFFFF;
         let input_height = input_dimensions >> 16;
-        if let Some(left_out) = &mut self.left_out {
-            left_out.copied(input_paddr, output_paddr);
+        self.left_out.iter_mut().flatten().for_each(|left_out| left_out.copied(input_paddr, output_paddr));
+        // nothing new to show
+        if self.is_undrawn && self.framebuffers.iter().any(|config| config.holds(output_paddr)) {
+            return;
         }
 
         // flag layout, from the transfer engine's register
@@ -686,7 +697,7 @@ impl Gpu {
     ) {
         let start = std::time::Instant::now();
         self.resources.textures.begin_list();
-        if self.resources.hands_out() && memory.writes().is_some() {
+        if !self.is_undrawn && self.resources.hands_out() && memory.writes().is_some() {
             self.scout(memory, paddr, size);
         }
         self.run_command_list(memory, renderer, paddr, size);
@@ -877,24 +888,48 @@ impl Gpu {
     /// the native preview) without disturbing the primary unseen target.
     pub fn set_extra_unseen_target(&mut self, target: Option<UnseenTarget>) {
         self.unseen_targets[1] = target;
-        if let Some(target) = target.filter(|&target| self.left_out.as_ref().is_none_or(|left_out| left_out.target() != target)) {
-            self.left_out = Some(left_out::LeftOut::new(target));
+        if let Some(target) = target {
+            self.follow(0, target);
         }
     }
 
-    /// whether the top screen's picture is from before draws into the extra
-    /// unseen target were dropped, and not what the title shows now.
-    pub fn is_top_old(&self) -> bool {
-        self.left_out.as_ref().is_some_and(|left_out| left_out.is_old(self.framebuffers[0].address_left()))
+    /// has the title's lists run without drawing any of it, or draws again.
+    /// The registers follow them all the same, and fills and copies that
+    /// aren't for the display are done. The targets are what the title draws
+    /// its top and bottom screen into.
+    pub fn set_undrawn(&mut self, targets: Option<[UnseenTarget; 2]>) {
+        self.is_undrawn = targets.is_some();
+        for (screen, target) in targets.into_iter().flatten().enumerate() {
+            self.follow(screen, target);
+        }
     }
 
-    /// takes the top screen's pictures for old until the title draws one: a
+    pub fn is_undrawn(&self) -> bool {
+        self.is_undrawn
+    }
+
+    fn follow(&mut self, screen: usize, target: UnseenTarget) {
+        if self.left_out[screen].as_ref().is_none_or(|left_out| left_out.target() != target) {
+            self.left_out[screen] = Some(left_out::LeftOut::new(target));
+        }
+    }
+
+    /// whether a screen's picture is from before draws of it were dropped,
+    /// and not what the title shows now.
+    pub fn is_old(&self, screen: zakuro_common::Screen) -> bool {
+        let screen = screen as usize;
+        self.left_out[screen].as_ref().is_some_and(|left_out| left_out.is_old(self.framebuffers[screen].address_left()))
+    }
+
+    /// takes the screens' pictures for old until the title draws them: a
     /// state holds what was in memory, dropped draws and all.
-    pub fn distrust_top(&mut self, target: UnseenTarget) {
-        let shown = self.framebuffers[0];
-        let mut left_out = left_out::LeftOut::new(target);
-        left_out.distrust([shown.address_a_left, shown.address_b_left]);
-        self.left_out = Some(left_out);
+    pub fn distrust(&mut self, targets: [UnseenTarget; 2]) {
+        for (screen, target) in targets.into_iter().enumerate() {
+            let shown = self.framebuffers[screen];
+            let mut left_out = left_out::LeftOut::new(target);
+            left_out.distrust([shown.address_a_left, shown.address_b_left]);
+            self.left_out[screen] = Some(left_out);
+        }
     }
 
     /// the title's frame is done, its draws are the ones the next frame's
@@ -1327,6 +1362,9 @@ impl Gpu {
 
     /// whether the target the draws go into now is an unseen one.
     fn unseen(&self) -> bool {
+        if self.is_undrawn {
+            return true;
+        }
         if self.unseen_targets[0].is_none() && self.unseen_targets[1].is_none() {
             return false;
         }
@@ -1343,9 +1381,11 @@ impl Gpu {
 
     /// notes a draw for the pictures it's part of or missing from.
     fn follow_draw(&mut self, is_dropped: bool) {
-        let Some(target) = self.left_out.as_ref().map(left_out::LeftOut::target) else { return };
-        if self.draws_into(target) {
-            if let Some(left_out) = &mut self.left_out {
+        for screen in 0..self.left_out.len() {
+            if !self.left_out[screen].as_ref().is_some_and(|left_out| self.draws_into(left_out.target())) {
+                continue;
+            }
+            if let Some(left_out) = &mut self.left_out[screen] {
                 left_out.draw(is_dropped);
             }
         }

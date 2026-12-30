@@ -164,6 +164,9 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         Probing::Sites => owners::check(system)?,
         Probing::Probe | Probing::Draw | Probing::Native => live::begin(system, probe)?,
     }
+    // as the port does with Native only
+    let is_undrawn = has_probe && std::env::var("KIU_NATIVE_ONLY").as_deref() == Ok("1");
+    system.gpu.set_undrawn(is_undrawn.then_some([zakuro_core::aim_mouse::LEFT_EYE, zakuro_core::aim_mouse::BOTTOM]));
     let mut renderer = match probing {
         Probing::Draw => Some(UnlitRenderer::new(TOP[0], TOP[1]).map_err(|error| error.to_string())?),
         Probing::Native if kept.is_none() => {
@@ -194,6 +197,7 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
     let before = (system.cpu.cycles, system.gpu.command_lists, system.gpu.draw_calls, system.interpreted_instructions, system.recompiled_instructions);
     let callbacks = |s: &System| s.recompiled.as_ref().map_or(0, |library| library.fallbacks());
     let before_callbacks = callbacks(system);
+    let mut refusals = std::collections::BTreeMap::<(&str, String), u32>::new();
     let started = Instant::now();
     let mut clock = Clock::new(started);
     for _ in 0..refreshes {
@@ -232,8 +236,10 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
             for (picture, size) in pictures {
                 let snapshot = match picture {
                     Some(Ok(snapshot)) => snapshot,
-                    Some(Err(_)) => {
+                    Some(Err(reason)) => {
                         row.refused += 1;
+                        let screen = if size == TOP { "top" } else { "bottom" };
+                        *refusals.entry((screen, reason)).or_default() += 1;
                         continue;
                     }
                     None => continue,
@@ -281,6 +287,9 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         *kept = renderer;
     }
     let seconds = started.elapsed().as_secs_f64();
+    for ((screen, reason), count) in refusals {
+        println!("  refused {count} pictures of the {screen} screen: {reason}");
+    }
     println!("  {refreshes} refreshes in {seconds:.2}s, {} late, held back {:.0} ms", clock.late, clock.slipped.as_secs_f64() * 1000.0);
     // runs that did the same work agree in these
     println!(

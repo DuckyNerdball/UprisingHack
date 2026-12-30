@@ -58,7 +58,7 @@ The game runs in a data folder of its own under `kiu/trace/`, so saves and setti
 | The bottom screen against the emulator's, 10 states with 60 refreshes each, three of them also with 250 or 400 | None left out. In the last picture 99.0% to 100% of pixels are within 8 of 255. The rest are lines one pixel wide and the edges of rays |
 | The bottom screen in the window, in three of its four places, with a loading screen and battle results | Drawn natively, and looks as the emulator's |
 | The top half of a loading screen against the emulator's, 60 pictures | None left out. In the last one 99.8% of pixels are within 8 of 255 |
-| From battle through loading into the landing, slot 4 and `transitiona`, 260 to 860 refreshes | Drawn natively, but for 2 pictures at the landing, which have a mesh with an index past its vertices |
+| From battle through loading into the landing, slot 4 and `transitiona`, 260 to 860 refreshes | Drawn natively. 2 pictures at the landing were refused until new meshes were read again at the kick |
 | The loading screen in the window, `native` view, 100 refreshes | 67 of 67 pictures of each screen |
 | Pictures of 9 states in battle before and after loading screens were added | 369 of 369 the same, byte for byte |
 | 35 menus on both screens, in the 3DS layout and in the port's own, against Zakuro's GPU renderer | All drawn natively. 97.9% to 100% of pixels are within 8 of 255. The rest are the edges of words |
@@ -84,7 +84,6 @@ The native bottom screen adds about 1 ms, since the renderer waits for it before
 
 ## Not done
 
-- The first 2 pictures of a landing are the emulator's (`Index(0)`). Why was not looked into.
 - The sound was not listened to. On a busy computer it runs dry, since the game falls behind.
 - The game makes about 40 pictures a second with recompiled code, against 60 with the interpreter. That is the same without the probe, and the reason is not known.
 - Only Chapter 1's battles were tried. Other places may use shaders or layouts that the probe refuses, and then show the emulator's picture.

@@ -53,6 +53,7 @@ pub struct DebugView {
     pub native_motion_blur: bool,
     pub native_chromatic_aberration: bool,
     pub native_film_grain: bool,
+    pub native_only: bool,
     pub native_state: Vec<String>,
 }
 
@@ -258,6 +259,8 @@ pub enum Action {
     DebugNativeChromaticAberration(bool),
     /// animated film grain toggle for the native renderer
     DebugNativeFilmGrain(bool),
+    /// the emulator draws nothing where the native renderer can
+    DebugNativeOnly(bool),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -1137,6 +1140,10 @@ impl Menus {
                 actions.push(Action::DebugNative(native));
             }
             if view.native {
+                let mut only = view.native_only;
+                if ui.checkbox(&mut only, "Native only").on_hover_text("The emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.").changed() {
+                    actions.push(Action::DebugNativeOnly(only));
+                }
                 let mut af = view.native_anisotropy;
                 let af_label = |level: u8| match level {
                     1 => "Native",

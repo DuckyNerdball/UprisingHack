@@ -1003,15 +1003,25 @@ impl Memory {
         Some(u32::from_le_bytes([page[offset], page[offset + 1], page[offset + 2], page[offset + 3]]))
     }
 
-    /// the bytes from addr to the end of its page, where plain_read32 reads words
+    /// the bytes from addr to the end of its page, or to the first guarded one, a buffer of the GPU's can end or start
+    /// on a page w/ smth else
     pub fn plain_page(&self, addr: VAddr) -> Option<&[u8]> {
-        let ptr = self.cpu_read_table[(addr >> PAGE_BITS) as usize];
-        if ptr.is_null() {
+        let index = (addr >> PAGE_BITS) as usize;
+        let offset = (addr & PAGE_MASK) as usize;
+        let ptr = self.cpu_read_table[index];
+        if !ptr.is_null() {
+            // safe like cpu_page_read, a non null entry is a whole page
+            let page = unsafe { std::slice::from_raw_parts(ptr, PAGE_SIZE as usize) };
+            return Some(&page[offset..]);
+        }
+        let rest = &self.page_read(addr)?[offset..];
+        let end = addr.saturating_add(rest.len() as u32);
+        // the ranges are apart, the last one starting b4 a byte is the only one that can hold it
+        if self.guards.range(..=addr).next_back().is_some_and(|(_, &to)| to > addr) {
             return None;
         }
-        // safe like cpu_page_read, a non null entry is a whole page
-        let page = unsafe { std::slice::from_raw_parts(ptr, PAGE_SIZE as usize) };
-        Some(&page[(addr & PAGE_MASK) as usize..])
+        let guarded = self.guards.range(addr..end).next().map_or(end, |(&from, _)| from);
+        Some(&rest[..(guarded - addr) as usize])
     }
 
     /// a word of guest memory as anything but the cpu reads it, GPU drawing or not
@@ -1306,6 +1316,25 @@ mod tests {
         memory.read32(0x1F00_1000);
         assert_eq!(drawn.asked, 6);
         memory.clear_gpu_sync();
+    }
+
+    /// a texture can share its first and last page w/ depth buffers the host GPU still holds
+    #[test]
+    fn a_plain_page_stops_at_guarded_bytes_only() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x2000).unwrap();
+        memory.map(0x1F00_0000, block.addr, 0x2000, Permission::RW, MemoryState::Private);
+        memory.write_bytes(0x1F00_0900, &[7; 0x300]);
+        memory.guard_cpu_reads(0x1F00_0000, 0x900);
+        memory.guard_cpu_reads(0x1F00_0C00, 0x100);
+        assert_eq!(memory.plain_page(0x1F00_0000), None);
+        assert_eq!(memory.plain_page(0x1F00_08FF), None);
+        assert_eq!(memory.plain_page(0x1F00_0900), Some(&[7; 0x300][..]));
+        assert_eq!(memory.plain_page(0x1F00_0BFF), Some(&[7][..]));
+        assert_eq!(memory.plain_page(0x1F00_0C00), None);
+        assert_eq!(memory.plain_page(0x1F00_0D00).map(<[u8]>::len), Some(0x300));
+        assert_eq!(memory.plain_page(0x1F00_1800).map(<[u8]>::len), Some(0x800));
+        assert_eq!(memory.plain_page(0x1F00_2000), None);
     }
 
     /// a cpu write where the GPU drew gets the drawing written back first, once for the whole guarded range

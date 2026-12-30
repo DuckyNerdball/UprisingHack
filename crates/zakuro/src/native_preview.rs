@@ -7,6 +7,10 @@
 //! But it leaves out the top screen's 3D while that has a native picture. When
 //! one can't be drawn, its last is old, and the last native one stays up until
 //! it has drawn the next.
+//!
+//! With native only, it draws nothing once both screens have a native picture.
+//! A screen whose next one can't be drawn keeps the one it has, for half a
+//! second at most, and the log says why.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,8 +34,15 @@ const PATIENCE: u64 = CPU_CLOCK_HZ / 10;
 /// every picture has something drawn all over
 const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
+/// what the game draws its top and bottom screen into
+const SCREENS: [zakuro_gpu::UnseenTarget; 2] = [zakuro_core::aim_mouse::LEFT_EYE, zakuro_core::aim_mouse::BOTTOM];
+
 const NOTHING_YET: &str = "no native picture yet";
 const PREPARING: &str = "preparing shaders";
+
+/// how long native only keeps a picture up without a new one, in the game's
+/// time, until the emulator draws again
+const MOST_KEPT: u64 = CPU_CLOCK_HZ / 2;
 
 /// what one screen shows
 struct Shown {
@@ -43,30 +54,59 @@ struct Shown {
     last: Option<(GpuScreen, [u32; 2])>,
     /// the cycle of the last one
     since: u64,
-    /// why there is none
+    /// why there is none, or why it is kept
     reason: String,
+    /// frames that the picture was kept for since another should have come
+    kept: u32,
+    /// how many times one was
+    times_kept: u32,
 }
 
 impl Shown {
     fn new() -> Shown {
-        Shown { picture: None, drawn: None, last: None, since: 0, reason: NOTHING_YET.into() }
+        Shown { picture: None, drawn: None, last: None, since: 0, reason: NOTHING_YET.into(), kept: 0, times_kept: 0 }
     }
 
     fn drop_picture(&mut self, reason: impl Into<String>) {
-        (self.picture, self.drawn) = (None, None);
+        (self.picture, self.drawn, self.kept) = (None, None, 0);
         self.reason = reason.into();
     }
 
-    /// takes what a refresh that ended at cycle `now` made of the screen
-    fn take(&mut self, made: Option<Result<SceneSnapshot, String>>, now: u64) {
-        match made {
+    /// takes what a refresh that ended at cycle `now` made of the screen. `keeps`
+    /// says that the picture stays when it should go, as nothing else is drawn,
+    /// and `is_cut` that its scene is over.
+    fn take(&mut self, made: Option<Result<SceneSnapshot, String>>, now: u64, is_cut: bool, keeps: bool) {
+        let refused = match made {
             Some(Ok(picture)) => {
-                (self.picture, self.drawn, self.since) = (Some(picture), None, now);
+                (self.picture, self.drawn, self.since, self.kept) = (Some(picture), None, now, 0);
+                return;
             }
-            Some(Err(reason)) => self.drop_picture(reason),
-            None if self.picture.is_some() && now.saturating_sub(self.since) > PATIENCE => self.drop_picture("no new native picture"),
-            None => {}
+            Some(Err(reason)) => reason,
+            None if is_cut => "the scene changed".into(),
+            None if self.picture.is_some() && now.saturating_sub(self.since) > PATIENCE => "no new native picture".into(),
+            // still the same gap
+            None if self.kept > 0 => std::mem::take(&mut self.reason),
+            None => return,
+        };
+        if keeps && self.picture.is_some() && now.saturating_sub(self.since) <= MOST_KEPT {
+            self.times_kept += u32::from(self.kept == 0);
+            (self.reason, self.kept) = (refused, self.kept.saturating_add(1));
+        } else {
+            self.drop_picture(refused);
         }
+    }
+
+    /// what the Debug window says of the screen.
+    fn route(&self, name: &str) -> String {
+        let mut line = match self.picture {
+            Some(_) if self.kept > 0 => format!("{name} screen: native, kept, {}", self.reason),
+            Some(_) => format!("{name} screen: native"),
+            None => format!("{name} screen: emulator, {}", self.reason),
+        };
+        if self.times_kept > 0 {
+            line += &format!(" (kept {}×)", self.times_kept);
+        }
+        line
     }
 
     /// what shows without a native picture: the last one while the emulator's is
@@ -98,6 +138,8 @@ pub struct NativePreview {
     /// what drawing waited for since the last report
     waits: Waits,
     skip_emu_top: bool,
+    /// the emulator draws nothing while both screens have a native picture
+    is_only: bool,
     probe: Owners,
     renderer: UnlitRenderer,
     /// its threads make the pipelines for these settings, and the emulator's pictures show meanwhile
@@ -122,6 +164,7 @@ impl NativePreview {
         motion_blur: bool,
         chromatic_aberration: bool,
         film_grain: bool,
+        is_only: bool,
     ) -> Result<NativePreview, String> {
         let raw = device.raw();
         let host = HostDevice {
@@ -179,12 +222,13 @@ impl NativePreview {
         }
         let timing = (std::env::var("KIU_PREVIEW_TIMING").as_deref() == Ok("1")).then(Timing::default);
         let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() != Ok("0");
-        Ok(NativePreview { timing, waits: Waits::default(), skip_emu_top, probe, renderer, is_preparing: true, top: Shown::new(), bottom: Shown::new() })
+        Ok(NativePreview { timing, waits: Waits::default(), skip_emu_top, is_only: env_bool("KIU_NATIVE_ONLY", is_only), probe, renderer, is_preparing: true, top: Shown::new(), bottom: Shown::new() })
     }
 
     /// lets the game go on without the probe, as fast as before it.
     pub fn stop(self, system: &mut System) {
         system.gpu.set_extra_unseen_target(None);
+        system.gpu.set_undrawn(None);
         owners::release(system);
     }
 
@@ -192,6 +236,15 @@ impl NativePreview {
     fn prepare(&mut self) {
         self.renderer.make_pipelines_ahead();
         self.is_preparing = true;
+    }
+
+    /// has the emulator draw nothing where the native renderer can, or as before
+    pub fn set_only(&mut self, is_only: bool) {
+        self.is_only = is_only;
+    }
+
+    fn is_undrawn(&self) -> bool {
+        self.is_only && !self.is_preparing && self.top.picture.is_some() && self.bottom.picture.is_some()
     }
 
     pub fn set_anisotropy(&mut self, af: u8) {
@@ -274,9 +327,9 @@ impl NativePreview {
     /// forgets the pictures, after the game's memory was replaced.
     pub fn restart(&mut self, system: &mut System) {
         self.top = Shown { last: self.top.last, ..Shown::new() };
-        self.bottom = Shown::new();
-        // the state may be from when the emulator left the top screen out
-        system.gpu.distrust_top(zakuro_core::aim_mouse::LEFT_EYE);
+        self.bottom = Shown { last: self.bottom.last, ..Shown::new() };
+        // the state may be from when the emulator left them out
+        system.gpu.distrust(SCREENS);
         self.probe.interrupted();
     }
 
@@ -341,6 +394,12 @@ impl NativePreview {
         // is already live; restore immediately on scene cuts, reloads, or fallback.
         let skip = self.skip_emu_top && self.top.picture.is_some();
         system.gpu.set_extra_unseen_target(skip.then_some(zakuro_core::aim_mouse::LEFT_EYE));
+        // while shaders are made and until both screens have one, the emulator's pictures show
+        let is_undrawn = self.is_undrawn();
+        if is_undrawn != system.gpu.is_undrawn() {
+            log::info!("native only: the emulator {}", if is_undrawn { "draws nothing now" } else { "draws again" });
+        }
+        system.gpu.set_undrawn(is_undrawn.then_some(SCREENS));
         // starts afresh by itself when a frame ran without it
         self.probe.begin(system);
         let outcome = system.run_frame_with_hooks(|system| self.probe.observe(system, frame));
@@ -354,12 +413,15 @@ impl NativePreview {
         live.observe_stage(system);
         let identity = live.feed.view_identity();
         let (top, bottom) = (Live::take(live), Live::take_below(live));
-        for (shown, made) in [(&mut self.top, top), (&mut self.bottom, bottom)] {
+        for (name, shown, made) in [("top", &mut self.top, top), ("bottom", &mut self.bottom, bottom)] {
             // a picture never outlives its scene
-            if shown.picture.as_ref().is_some_and(|picture| (picture.scene_generation, picture.shot) != identity) {
-                shown.drop_picture("the scene changed");
+            let is_cut = shown.picture.as_ref().is_some_and(|picture| (picture.scene_generation, picture.shot) != identity);
+            let (kept, reason) = (shown.kept, if shown.kept > 0 { shown.reason.clone() } else { String::new() });
+            shown.take(made, now, is_cut, is_undrawn);
+            if shown.kept == 0 && kept > 0 {
+                let after = if shown.picture.is_some() { "" } else { ", and the emulator draws again" };
+                log::info!("native only: the {name} screen kept its picture for {kept} frames, {reason}{after}");
             }
-            shown.take(made, now);
         }
         // a picture that needs what isn't made yet would stop the game until it is
         self.is_preparing = self.is_preparing && self.renderer.pipelines_left() > 0;
@@ -427,7 +489,11 @@ impl NativePreview {
                 Ok(Some(drawn))
             }
             Err(error @ (RenderError::MissingResources(_) | RenderError::MissingEye(_) | RenderError::InvalidBonePaletteRange)) => {
-                shown.drop_picture(error.to_string());
+                let reason = error.to_string();
+                if self.is_only && shown.reason != reason {
+                    log::warn!("native only: the {screen:?} screen's picture could not be drawn, {reason}");
+                }
+                shown.drop_picture(reason);
                 Ok(None)
             }
             Err(error) => Err(error.to_string()),
@@ -439,11 +505,11 @@ impl NativePreview {
     pub fn routes(&self) -> Vec<String> {
         let mut lines: Vec<String> = [("Top", &self.top), ("Bottom", &self.bottom)]
             .into_iter()
-            .map(|(name, shown)| match shown.picture {
-                Some(_) => format!("{name} screen: native"),
-                None => format!("{name} screen: emulator, {}", shown.reason),
-            })
+            .map(|(name, shown)| shown.route(name))
             .collect();
+        if self.is_only {
+            lines.push(if self.is_undrawn() { "Emulator: draws nothing" } else { "Emulator: draws until both screens are native" }.into());
+        }
         if self.top.picture.is_some() {
             if let Some(gpu_line) = self.renderer.gpu_timings().summary_line() {
                 lines.push(gpu_line);
@@ -509,18 +575,47 @@ mod tests {
     fn a_picture_stays_until_it_is_refused_or_none_follows() {
         let mut shown = Shown::new();
         assert!(shown.picture.is_none());
-        shown.take(Some(Ok(picture())), 100);
-        shown.take(None, 100 + PATIENCE);
+        shown.take(Some(Ok(picture())), 100, false, false);
+        shown.take(None, 100 + PATIENCE, false, false);
         assert!(shown.picture.is_some());
-        shown.take(None, 101 + PATIENCE);
+        shown.take(None, 101 + PATIENCE, false, false);
         assert!(shown.picture.is_none());
-        shown.take(Some(Ok(picture())), 200 + PATIENCE);
-        shown.take(Some(Err("unknown effect".into())), 201 + PATIENCE);
+        shown.take(Some(Ok(picture())), 200 + PATIENCE, false, false);
+        shown.take(Some(Err("unknown effect".into())), 201 + PATIENCE, false, false);
         assert!(shown.picture.is_none());
         assert_eq!(shown.reason, "unknown effect");
         // and the next good one brings it back at once
-        shown.take(Some(Ok(picture())), 202 + PATIENCE);
+        shown.take(Some(Ok(picture())), 202 + PATIENCE, false, false);
         assert!(shown.picture.is_some());
+    }
+
+    #[test]
+    fn with_native_only_a_picture_is_kept_until_the_next_one() {
+        let mut shown = Shown::new();
+        // there is none to keep yet
+        shown.take(Some(Err("unknown effect".into())), 100, false, true);
+        assert_eq!((shown.picture.is_some(), shown.kept), (false, 0));
+        shown.take(Some(Ok(picture())), 101, false, true);
+        assert_eq!(shown.route("Top"), "Top screen: native");
+        shown.take(Some(Err("unknown effect".into())), 102, false, true);
+        // and through the refreshes in which the game makes none
+        shown.take(None, 103, false, true);
+        assert!(shown.picture.is_some());
+        assert_eq!((shown.kept, shown.times_kept, shown.reason.as_str()), (2, 1, "unknown effect"));
+        shown.take(None, 104, true, true);
+        assert_eq!(shown.reason, "the scene changed");
+        assert_eq!(shown.route("Top"), "Top screen: native, kept, the scene changed (kept 1×)");
+        shown.take(Some(Ok(picture())), 105, false, true);
+        assert_eq!((shown.kept, shown.times_kept), (0, 1));
+        // but not for good
+        shown.take(Some(Err("unknown effect".into())), 105 + MOST_KEPT, false, true);
+        assert!(shown.picture.is_some());
+        shown.take(Some(Err("unknown effect".into())), 106 + MOST_KEPT, false, true);
+        assert!(shown.picture.is_none());
+        // without native only its scene's end ends it
+        shown.take(Some(Ok(picture())), 107, false, true);
+        shown.take(None, 108, true, false);
+        assert!(shown.picture.is_none());
     }
 
     #[test]
@@ -528,9 +623,9 @@ mod tests {
         let size = [400, 240];
         let mut shown = Shown::new();
         assert!(shown.fallback(true, size).is_none());
-        shown.take(Some(Ok(picture())), 100);
+        shown.take(Some(Ok(picture())), 100, false, false);
         shown.last = Some((GpuScreen::whole(Default::default(), size), size));
-        shown.take(Some(Err("a mesh was still loading".into())), 101);
+        shown.take(Some(Err("a mesh was still loading".into())), 101, false, false);
         assert!(shown.fallback(true, size).is_some());
         assert!(shown.fallback(false, size).is_none());
         // the renderer has none at another size

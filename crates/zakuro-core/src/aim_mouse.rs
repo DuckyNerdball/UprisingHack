@@ -83,6 +83,9 @@ pub const RIGHT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { addre
 /// GPU only while the native preview is actively supplying the top screen.
 pub const LEFT_EYE: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1808_0000, dimensions: 0x011F_F100 };
 
+/// the bottom screen (240x320 at 0x18000000)
+pub const BOTTOM: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address: 0x1800_0000, dimensions: 0x0113_F0F0 };
+
 /// Extra hook addresses that share a function with an entry in `PLACES`
 /// (historically omitted from `PLACES` because `interpret_at` interpreted whole
 /// functions, but required explicitly for per-instruction native `HOOK()` sites).

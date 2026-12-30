@@ -3576,6 +3576,13 @@ impl App {
                 self.native_failure = None;
                 self.save_settings();
             }
+            Action::DebugNativeOnly(only) => {
+                self.settings.native_only = only;
+                if let Some(native) = &mut self.native {
+                    native.set_only(only);
+                }
+                self.save_settings();
+            }
             Action::DebugNativeAnisotropy(af) => {
                 self.settings.native_anisotropy = af;
                 if let Some(native) = &mut self.native {
@@ -4170,6 +4177,7 @@ impl App {
             self.settings.native_motion_blur,
             self.settings.native_chromatic_aberration,
             self.settings.native_film_grain,
+            self.settings.native_only,
         ) {
             Ok(native) => {
                 self.native = Some(native);
@@ -4635,6 +4643,7 @@ impl App {
                 native_motion_blur: self.settings.native_motion_blur,
                 native_chromatic_aberration: self.settings.native_chromatic_aberration,
                 native_film_grain: self.settings.native_film_grain,
+                native_only: self.settings.native_only,
                 native_state,
             })
         });
@@ -4759,20 +4768,22 @@ impl App {
 
     /// the screens with the native renderer's pictures where it has them.
     fn with_native(&mut self, top: Picture, bottom: Picture) -> (Picture, Picture) {
-        let (Some(native), Some(game)) = (&mut self.native, &self.game) else { return (top, bottom) };
+        let (Some(native), Some(game)) = (&mut self.native, &mut self.game) else { return (top, bottom) };
         let scale = game.system.gpu.scale();
-        let shown = self.layout.screens();
+        let layout = self.layout.screens();
         let mut screens = [(Screen::Bottom, bottom), (Screen::Top, top)];
         for (screen, picture) in &mut screens {
             let hidden = if *screen == Screen::Top { zakuro_gpu::ScreenLayout::BottomOnly } else { zakuro_gpu::ScreenLayout::TopOnly };
-            if shown == hidden {
+            if layout == hidden {
                 continue;
             }
             // as large as the emulator's, so the presenter treats both the same
             let size = [screen.width() * scale, screen.height() * scale];
-            let is_old = *screen == Screen::Top && game.system.gpu.is_top_old();
+            let is_old = game.system.gpu.is_old(*screen);
             match native.picture(*screen, size, is_old) {
                 Ok(Some(gpu)) => *picture = ((std::sync::Arc::new(Vec::new()), size[0], size[1]), Some(gpu)),
+                // `present` did not ask for one that isn't drawn
+                Ok(None) if game.system.gpu.is_undrawn() => *picture = shown(&mut game.system, *screen),
                 Ok(None) => {}
                 Err(error) => {
                     log::error!("the native renderer preview failed: {error}");
@@ -4809,6 +4820,8 @@ impl App {
                 shown_real(&mut game.system, Screen::Bottom),
                 stereo.then(|| shown_right_real(&mut game.system)).flatten(),
             ),
+            // the native renderer has both
+            Some(game) if game.system.gpu.is_undrawn() => (blank(Screen::Top), blank(Screen::Bottom), None),
             Some(game) => (
                 shown(&mut game.system, Screen::Top),
                 shown(&mut game.system, Screen::Bottom),
