@@ -225,7 +225,7 @@ mod tests {
     use std::collections::HashSet;
 
     fn scene(samples: Samples, normal: bool, material: bool) -> Attachments {
-        Attachments { samples, normal, material, depth_store: normal }
+        Attachments { samples, normal, material, depth_store: normal, hdr: false }
     }
 
     #[test]

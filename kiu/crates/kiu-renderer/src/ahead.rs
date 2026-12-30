@@ -28,7 +28,7 @@ use crate::filter::{create_filter_render_pass, FusedBloomCompute, InplaceCompute
 use crate::shader::{self, FragVariant, OutputMask, VertVariant};
 use crate::surface::create_surface_pass;
 use crate::translucent::{create_translucent_pass, TranslucentPass};
-use crate::{ao, compiled, create_scene_pass, map_blend_factor, map_blend_op, map_compare, map_stencil, post, rt, shadow, PipelineKey, RenderError, RendererCpuTimings, TargetPass};
+use crate::{ao, compiled, create_scene_pass, map_blend_factor, map_blend_op, map_compare, map_stencil, post, rt, shadow, PipelineKey, RenderError, RendererCpuTimings, TargetPass, COLOR_FORMAT, HDR_COLOR_FORMAT};
 
 /// What the scene is drawn to, which its pipelines depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,20 +37,26 @@ pub(crate) struct Attachments {
     pub normal: bool,
     pub material: bool,
     pub depth_store: bool,
+    pub hdr: bool,
 }
 
 impl Attachments {
     /// one color and a depth, as the bottom screen has
-    const PLAIN: Attachments = Attachments { samples: vk::SampleCountFlags::TYPE_1, normal: false, material: false, depth_store: false };
+    const PLAIN: Attachments = Attachments { samples: vk::SampleCountFlags::TYPE_1, normal: false, material: false, depth_store: false, hdr: false };
 
     /// The part that `pass` depends on, so that no pipeline is made twice.
     fn of(self, pass: TargetPass) -> Attachments {
         match pass {
             TargetPass::Scene => self,
-            TargetPass::Translucent => Attachments { samples: self.samples, ..Self::PLAIN },
-            TargetPass::Surface => Attachments { material: self.material, normal: true, ..Self::PLAIN },
-            TargetPass::Beside | TargetPass::Filter => Self::PLAIN,
+            TargetPass::Translucent => Attachments { samples: self.samples, hdr: self.hdr, ..Self::PLAIN },
+            TargetPass::Surface => Attachments { material: self.material, normal: true, hdr: self.hdr, ..Self::PLAIN },
+            TargetPass::Beside => Self::PLAIN,
+            TargetPass::Filter => Attachments { hdr: self.hdr, ..Self::PLAIN },
         }
+    }
+
+    fn color_format(self) -> vk::Format {
+        if self.hdr { HDR_COLOR_FORMAT } else { COLOR_FORMAT }
     }
 
     fn outputs(self) -> OutputMask {
@@ -66,13 +72,13 @@ impl Attachments {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Need {
     Pipeline(Attachments, PipelineKey),
-    RayTracing,
-    Occlusion,
-    ShadowMap,
-    Post,
-    Translucent(vk::SampleCountFlags),
-    Inplace,
-    FusedBloom,
+    RayTracing(bool),
+    Occlusion(bool),
+    ShadowMap(bool),
+    Post(bool),
+    Translucent(vk::SampleCountFlags, bool),
+    Inplace(bool),
+    FusedBloom(bool),
 }
 
 impl Need {
@@ -179,12 +185,13 @@ impl Shared {
             return Ok(made);
         }
         let Context { device, depth_format, .. } = &self.context;
+        let color_format = to.color_format();
         let made = unsafe {
             match pass {
-                TargetPass::Scene | TargetPass::Beside => create_scene_pass(device, *depth_format, to.samples, to.normal, to.material, to.depth_store),
-                TargetPass::Translucent => create_translucent_pass(device, *depth_format, to.samples),
-                TargetPass::Surface => create_surface_pass(device, *depth_format, to.material),
-                TargetPass::Filter => create_filter_render_pass(device, vk::AttachmentLoadOp::LOAD),
+                TargetPass::Scene | TargetPass::Beside => create_scene_pass(device, color_format, *depth_format, to.samples, to.normal, to.material, to.depth_store),
+                TargetPass::Translucent => create_translucent_pass(device, color_format, *depth_format, to.samples),
+                TargetPass::Surface => create_surface_pass(device, color_format, *depth_format, to.material),
+                TargetPass::Filter => create_filter_render_pass(device, color_format, vk::AttachmentLoadOp::LOAD),
             }
         }?;
         passes.insert((pass, to), made);
@@ -204,21 +211,22 @@ impl Shared {
 
     fn make(&self, need: Need) -> Result<Made, RenderError> {
         let Context { instance, physical_device, device, depth_format, .. } = &self.context;
+        let fmt = |hdr: bool| if hdr { HDR_COLOR_FORMAT } else { COLOR_FORMAT };
         Ok(unsafe {
             match need {
                 Need::Pipeline(to, key) => Made::Pipeline(self.make_pipeline(to, key)?),
-                Need::RayTracing => {
-                    let pass = Box::new(rt::RtPass::new(instance, *physical_device, device)?);
+                Need::RayTracing(hdr) => {
+                    let pass = Box::new(rt::RtPass::new(instance, *physical_device, device, fmt(hdr))?);
                     // without it the first real build takes longer
                     let _ = rt::rehearse::rehearse(&self.context);
                     Made::RayTracing(pass)
                 }
-                Need::Occlusion => Made::Occlusion(Box::new(ao::AoPass::new(device)?)),
-                Need::ShadowMap => Made::ShadowMap(Box::new(shadow::ShadowPass::new(device)?)),
-                Need::Post => Made::Post(Box::new(post::PostPass::new(device)?)),
-                Need::Translucent(samples) => Made::Translucent(Box::new(TranslucentPass::new(device, *depth_format, samples)?)),
-                Need::Inplace => Made::Inplace(Box::new(InplaceCompute::new(device)?)),
-                Need::FusedBloom => Made::FusedBloom(Box::new(FusedBloomCompute::new(device)?)),
+                Need::Occlusion(hdr) => Made::Occlusion(Box::new(ao::AoPass::new(device, fmt(hdr))?)),
+                Need::ShadowMap(hdr) => Made::ShadowMap(Box::new(shadow::ShadowPass::new(device, fmt(hdr))?)),
+                Need::Post(hdr) => Made::Post(Box::new(post::PostPass::new(device, fmt(hdr))?)),
+                Need::Translucent(samples, hdr) => Made::Translucent(Box::new(TranslucentPass::new(device, fmt(hdr), *depth_format, samples)?)),
+                Need::Inplace(hdr) => Made::Inplace(Box::new(InplaceCompute::new(device, hdr)?)),
+                Need::FusedBloom(hdr) => Made::FusedBloom(Box::new(FusedBloomCompute::new(device, hdr)?)),
             }
         })
     }

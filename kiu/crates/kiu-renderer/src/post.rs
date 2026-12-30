@@ -11,7 +11,7 @@ use crate::pass_util::{
     create_clamp_sampler, create_depth_only_view, image_barrier, set_fullscreen_viewport_scissor,
     COLOR_RANGE, DEPTH_STENCIL_RANGE, FULLSCREEN_VERT_GLSL,
 };
-use crate::{shader, RenderError, COLOR_FORMAT};
+use crate::{shader, RenderError};
 
 const POST_FRAG_GLSL: &str = r#"#version 450
 layout(set = 0, binding = 0) uniform texture2D u_color;
@@ -28,6 +28,11 @@ layout(push_constant) uniform PostPush {
     // z = film grain strength (0 = off)
     // w = animated frame seed
     vec4 params;
+    // x = hdr_enabled (> 0.5 keeps what is past 1.0 and rolls it off to the display's peak)
+    // y = max_ratio (peak_nits / paper_white_nits, e.g. 1000 / 203 ~= 4.93), 1 on menus
+    // z = highlight_boost (0..1 gentle world highlight expansion, 0 on menus)
+    // w = reserved
+    vec4 hdr_params;
 } pc;
 
 layout(location = 0) in vec2 v_uv;
@@ -36,6 +41,17 @@ layout(location = 0) out vec4 out_color;
 // Interleaved gradient noise (Jimenez 2014).
 float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Exact sRGB EOTF on [0, 1], continuing smoothly along the power curve for HDR values > 1.
+vec3 extended_srgb_to_linear(vec3 c) {
+    vec3 x = max(c, vec3(0.0));
+    return mix(x / 12.92, pow((x + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), x));
+}
+
+vec3 linear_to_extended_srgb(vec3 c) {
+    vec3 x = max(c, vec3(0.0));
+    return mix(x * 12.92, 1.055 * pow(x, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), x));
 }
 
 vec3 sample_rgb(vec2 uv, vec2 ca_shift, bool use_ca) {
@@ -53,6 +69,7 @@ void main() {
     float ca_strength = pc.params.y;
     float grain_strength = pc.params.z;
     float frame_seed = pc.params.w;
+    bool hdr_on = pc.hdr_params.x > 0.5;
 
     vec2 centered = v_uv - vec2(0.5);
     float dist2 = dot(centered, centered);
@@ -110,10 +127,41 @@ void main() {
         float lum = dot(color, vec3(0.299, 0.587, 0.114));
         // Stronger in midtones/shadows, gently rolled off in bright highlights.
         float response = 1.0 - smoothstep(0.55, 1.0, lum) * 0.55;
-        color = clamp(color + vec3(noise * grain_strength * response), 0.0, 1.0);
+        vec3 grained = color + vec3(noise * grain_strength * response);
+        color = hdr_on ? max(grained, vec3(0.0)) : clamp(grained, 0.0, 1.0);
     }
 
-    out_color = vec4(color, base_sample.a);
+    float alpha = base_sample.a;
+    float max_ratio = max(pc.hdr_params.y, 1.0);
+    if (hdr_on) {
+        // As 8 bits would have: overlays are masked by it, and more than all makes them negative.
+        alpha = clamp(alpha, 0.0, 1.0);
+    }
+    if (hdr_on && max_ratio <= 1.0) {
+        color = clamp(color, 0.0, 1.0);
+    } else if (hdr_on) {
+        // Some draws multiply the picture by itself, which past 1.0 has no end.
+        vec3 lin = extended_srgb_to_linear(min(color, vec3(64.0)));
+        float boost_amt = clamp(pc.hdr_params.z, 0.0, 1.0);
+        if (boost_amt > 0.0001 && max_ratio > 1.05) {
+            float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+            float t = smoothstep(0.55, 1.0, lum);
+            float scale = 1.0 + boost_amt * (max_ratio - 1.0) * 0.45 * t * t;
+            lin *= scale;
+        }
+        // C1 hue-preserving exponential shoulder roll-off into [0, max_ratio).
+        float shoulder = max(1.0, 0.75 * max_ratio);
+        float peak = max(lin.r, max(lin.g, lin.b));
+        if (peak > shoulder) {
+            float headroom = max(max_ratio - shoulder, 1e-4);
+            float compressed = shoulder + headroom * (1.0 - exp(-(peak - shoulder) / headroom));
+            lin *= (compressed / peak);
+        }
+        // Encoded as SDR is, for the overlays to blend as they do there. The presenter decodes it.
+        color = linear_to_extended_srgb(lin);
+    }
+
+    out_color = vec4(color, alpha);
 }
 "#;
 
@@ -122,6 +170,7 @@ void main() {
 struct PostPush {
     curr_to_prev: [f32; 16],
     params: [f32; 4],
+    hdr_params: [f32; 4],
 }
 
 /// Default strengths when each toggle is enabled.
@@ -197,7 +246,7 @@ pub(crate) struct PostPass {
 }
 
 impl PostPass {
-    pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
+    pub unsafe fn new(device: &ash::Device, color_format: vk::Format) -> Result<Self, RenderError> {
         let linear_sampler = create_clamp_sampler(device, vk::Filter::LINEAR)?;
         let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
 
@@ -264,7 +313,7 @@ impl PostPass {
         )?;
 
         let rp_att = [vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::STORE)
@@ -476,6 +525,7 @@ impl PostPass {
         chromatic_aberration: f32,
         film_grain: f32,
         frame_seed: f32,
+        hdr_params: [f32; 4],
         depth_already_read_only: bool,
     ) -> bool {
         let Some(targets) = &self.targets else {
@@ -607,6 +657,7 @@ impl PostPass {
         let push = PostPush {
             curr_to_prev: *curr_to_prev_col_major,
             params: [motion_blur, chromatic_aberration, film_grain, frame_seed],
+            hdr_params,
         };
         let push_bytes = std::slice::from_raw_parts(
             (&push as *const PostPush) as *const u8,

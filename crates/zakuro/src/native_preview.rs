@@ -20,11 +20,11 @@ use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
 use kiu_live::owners::{self, Owners};
-use kiu_renderer::{HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer, Waits};
+use kiu_renderer::{HdrSettings, HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer, Waits};
 use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::{FrameOutcome, System};
-use zakuro_gpu::{GpuScreen, SharedDevice};
+use zakuro_gpu::{GpuScreen, ScreenTransfer, SharedDevice};
 
 /// how long a native picture stays up without a new one, in the game's time.
 /// the game draws one every other refresh of a 3DS, so a tenth of a second
@@ -164,6 +164,7 @@ impl NativePreview {
         motion_blur: bool,
         chromatic_aberration: bool,
         film_grain: bool,
+        hdr: HdrSettings,
         is_only: bool,
     ) -> Result<NativePreview, String> {
         let raw = device.raw();
@@ -208,10 +209,20 @@ impl NativePreview {
         let active_mb = renderer.set_motion_blur(env_bool("KIU_NATIVE_MOTION_BLUR", motion_blur));
         let active_ca = renderer.set_chromatic_aberration(env_bool("KIU_NATIVE_CHROMATIC_ABERRATION", chromatic_aberration));
         let active_grain = renderer.set_film_grain(env_bool("KIU_NATIVE_FILM_GRAIN", film_grain));
+        let requested_hdr = HdrSettings {
+            enabled: env_bool("KIU_NATIVE_HDR", hdr.enabled),
+            ..hdr
+        };
+        let active_hdr = renderer.set_hdr(requested_hdr).map_err(|error| error.to_string())?;
         log::info!(
-            "native preview: {active_af:.0}x AF, LOD={active_lod:+.2}, {active_aa}x AA, SSAO={active_ao:.2}, shadows={}, RT refl={active_rt_refl:.2} (RT supported={}), motion_blur={active_mb}, chromatic_aberration={active_ca}, film_grain={active_grain}",
+            "native preview: {active_af:.0}x AF, LOD={active_lod:+.2}, {active_aa}x AA, SSAO={active_ao:.2}, shadows={}, RT refl={active_rt_refl:.2} (RT supported={}), motion_blur={active_mb}, chromatic_aberration={active_ca}, film_grain={active_grain}, hdr={} (peak={:.0}, paper={:.0}, ui={:.0}, boost={:.2})",
             if active_rt { "ray-traced".to_owned() } else { active_shadows.to_string() },
-            renderer.supports_ray_tracing()
+            renderer.supports_ray_tracing(),
+            active_hdr.enabled,
+            active_hdr.peak_nits,
+            active_hdr.paper_white_nits,
+            active_hdr.ui_nits,
+            active_hdr.highlight_boost,
         );
         renderer.make_pipelines_ahead();
         let mut probe = Owners::default();
@@ -322,6 +333,23 @@ impl NativePreview {
         self.prepare();
         self.top.drawn = None;
         self.bottom.drawn = None;
+    }
+
+    pub fn hdr_enabled(&self) -> bool {
+        self.renderer.hdr().enabled
+    }
+
+    pub fn set_hdr(&mut self, hdr: HdrSettings) {
+        let format_changed = hdr.enabled != self.renderer.hdr().enabled;
+        if let Err(error) = self.renderer.set_hdr(hdr) {
+            log::warn!("could not update native preview HDR: {error}");
+            return;
+        }
+        if format_changed {
+            self.prepare();
+            self.top.last = None;
+        }
+        self.top.drawn = None;
     }
 
     /// forgets the pictures, after the game's memory was replaced.
@@ -483,7 +511,12 @@ impl NativePreview {
         credit_stages(&self.renderer.last_cpu_timings(), waited.fence);
         match drawn {
             Ok(view) => {
-                let drawn = GpuScreen::whole(view, size);
+                let transfer = if screen == zakuro_common::Screen::Top && self.renderer.hdr().enabled {
+                    ScreenTransfer::ExtendedSrgb
+                } else {
+                    ScreenTransfer::SdrSrgb
+                };
+                let drawn = GpuScreen::whole(view, size).with_transfer(transfer);
                 shown.drawn = Some((drawn, size));
                 shown.last = shown.drawn;
                 Ok(Some(drawn))

@@ -100,12 +100,20 @@ pub(crate) fn entry() -> Result<ash::Entry, ash::LoadingError> {
 pub(crate) fn new(entry: &ash::Entry, application: &vk::ApplicationInfo, extensions: &[*const c_char]) -> ash::prelude::VkResult<ash::Instance> {
     // safe bc it's a query of the library w/ no layer named
     let available = unsafe { entry.enumerate_instance_extension_properties(None) }.unwrap_or_default();
-    let portable = available.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::portability_enumeration::NAME));
+    let has = |name: &CStr| available.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
+    let portable = has(ash::khr::portability_enumeration::NAME);
     let mut extensions = extensions.to_vec();
     let mut flags = vk::InstanceCreateFlags::empty();
     if portable {
         extensions.push(ash::khr::portability_enumeration::NAME.as_ptr());
         flags |= vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR;
+    }
+    if has(ash::ext::swapchain_colorspace::NAME)
+        && !extensions
+            .iter()
+            .any(|&ptr| unsafe { CStr::from_ptr(ptr) } == ash::ext::swapchain_colorspace::NAME)
+    {
+        extensions.push(ash::ext::swapchain_colorspace::NAME.as_ptr());
     }
     let info = vk::InstanceCreateInfo::default().application_info(application).enabled_extension_names(&extensions).flags(flags);
     // safe bc these are extensions the library lists, the caller's included

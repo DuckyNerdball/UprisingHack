@@ -908,6 +908,21 @@ pub struct Settings {
     /// animated film grain in the native renderer
     #[serde(default)]
     pub native_film_grain: bool,
+    /// FP16 HDR rendering in the native renderer and Vulkan HDR swapchain output
+    #[serde(default)]
+    pub native_hdr: bool,
+    /// HDR display peak luminance in nits (250..=4000)
+    #[serde(default = "default_native_hdr_peak")]
+    pub native_hdr_peak_nits: f32,
+    /// HDR SDR-reference paper white in nits (80..=600)
+    #[serde(default = "default_native_hdr_paper_white")]
+    pub native_hdr_paper_white_nits: f32,
+    /// HDR UI/HUD brightness in nits (80..=600)
+    #[serde(default = "default_native_hdr_ui")]
+    pub native_hdr_ui_nits: f32,
+    /// HDR highlight expansion strength for bright 3D world pixels (0.0..=1.0)
+    #[serde(default = "default_native_hdr_boost")]
+    pub native_hdr_boost: f32,
     /// the emulator draws nothing where the native renderer can
     #[serde(default)]
     pub native_only: bool,
@@ -987,6 +1002,11 @@ impl Default for Settings {
             native_motion_blur: false,
             native_chromatic_aberration: false,
             native_film_grain: false,
+            native_hdr: false,
+            native_hdr_peak_nits: default_native_hdr_peak(),
+            native_hdr_paper_white_nits: default_native_hdr_paper_white(),
+            native_hdr_ui_nits: default_native_hdr_ui(),
+            native_hdr_boost: default_native_hdr_boost(),
             native_only: false,
             show_log: true,
             background: None,
@@ -1537,4 +1557,43 @@ fn default_native_ao() -> f32 {
 
 fn default_native_shadows() -> u32 {
     2048
+}
+
+fn default_native_hdr_peak() -> f32 {
+    1000.0
+}
+
+fn default_native_hdr_paper_white() -> f32 {
+    203.0
+}
+
+fn default_native_hdr_ui() -> f32 {
+    203.0
+}
+
+fn default_native_hdr_boost() -> f32 {
+    0.35
+}
+
+impl Settings {
+    pub fn native_hdr_settings(&self) -> kiu_renderer::HdrSettings {
+        kiu_renderer::HdrSettings {
+            enabled: self.native_hdr,
+            peak_nits: self.native_hdr_peak_nits,
+            paper_white_nits: self.native_hdr_paper_white_nits,
+            ui_nits: self.native_hdr_ui_nits,
+            highlight_boost: self.native_hdr_boost,
+        }
+        .sanitized()
+    }
+
+    pub fn presenter_hdr_config(&self, native_active: bool) -> zakuro_gpu::HdrConfig {
+        let s = self.native_hdr_settings();
+        zakuro_gpu::HdrConfig {
+            enabled: native_active && s.enabled,
+            peak_nits: s.peak_nits,
+            paper_white_nits: s.paper_white_nits,
+            ui_nits: s.ui_nits,
+        }
+    }
 }

@@ -45,9 +45,24 @@ Every frame tracks live resolved-image layouts explicitly through `pass_util::Fr
 9. **Restore Kept Depth** (1x + transparent floors) → `surface.record_put_back(..., layouts.depth)` restores original scene depth into `DEPTH_STENCIL_READ_ONLY_OPTIMAL`.
 10. **Translucent & Particle Pass** (`GpuPass::Translucent`, if `opaque_end < scene_draws`) — draws `scene[opaque_end..]` over composited color + preserved depth. Under 1x, transitions `depth_image` back to `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (`layouts.mark_depth_attachment()`); under MSAA, reads `smooth.depth` and leaves 1x `depth_image` untouched.
 11. **Game Filter Passes & Flare** (`GpuPass::Filters`) — fuses 1D color-grading LUT into the bloom downsample and final in-place compute composite (`VK_IMAGE_USAGE_STORAGE_BIT` on `color_image`), avoiding full-resolution copies on standard bloom chains; leaves `color_image` in `TRANSFER_SRC_OPTIMAL`.
-12. **Post-Processing Pass** (`GpuPass::Post`, if motion blur / chromatic aberration / film grain enabled) — respects `layouts.depth_is_read_only()` (skipping depth transition when motion blur is off), copies `color_image` -> shared `scratch_color`, renders fullscreen post pass back into `color_image` (`TRANSFER_SRC_OPTIMAL`).
+12. **Post-Processing Pass** (`GpuPass::Post`, if motion blur / chromatic aberration / film grain / HDR enabled) — respects `layouts.depth_is_read_only()` (skipping depth transition when motion blur is off), copies `color_image` -> shared `scratch_color`, renders fullscreen post pass back into `color_image` (`TRANSFER_SRC_OPTIMAL`).
 13. **2D HUD Overlays** (`GpuPass::Overlays`) — draws sharp HUD/reticles/subtitles on top of finished 3D frame.
 14. **Presentation / Shader Handoff / Readback** (`GpuPass::Present`).
+
+## HDR
+
+`HdrSettings` (`UnlitRenderer::set_hdr`) makes the top screen's color images `R16G16B16A16_SFLOAT`. The bottom screen stays `R8G8B8A8_UNORM`. With HDR off, every format, shader path and byte is as before.
+
+- **Encoding**: the picture stays sRGB-encoded, where `1.0` is paper white and more is brighter. The game's art, fog and blending were made for encoded values, so nothing is linearized while drawing. The presenter decodes it (`ScreenTransfer::ExtendedSrgb`) and encodes it for the display: HDR10 PQ, or scRGB, which is the default on Windows. `ZAKURO_HDR_FORMAT=pq` or `scrgb` picks one.
+- **What goes past white**: additive draws, the glow and flare where they are added to the picture, and solid draws whose last combiner stage only adds (`flags.x` bit 16).
+- **What must not**, or dark areas light up:
+  - A blended draw's own color. It is faded by its alpha, so a color of 3.0 lights everything that shows through it.
+  - The small pictures the glow is made in (`HDR_READS_SDR`). They are drawn exactly as without HDR.
+- **Post-processing pass**: always runs with HDR. It adds the highlight boost, rolls off to `peak_nits / paper_white_nits`, and clamps alpha to `1.0`, because overlays masked by a larger alpha turn negative. Menus are clamped to paper white.
+- **Overlays** blend over the encoded picture as in SDR. `ui_nits` makes the battle HUD brighter or darker, not menus.
+- **Known difference**: a draw that subtracts can leave a color below zero until something is added to it, where 8 bits would have stopped at zero.
+
+`KIU_NATIVE_HDR=1` turns it on for `kiutrace live`, which then also writes each picture of linear light as a `.pfm`. Compare it with the `.ppm` of a run without HDR: dim areas should match.
 
 ## Dedicated Material G-Buffer & Unified Classification Interface
 

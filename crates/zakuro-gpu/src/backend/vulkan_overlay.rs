@@ -17,8 +17,8 @@ const MAX_TEXTURES: u32 = 256;
 #[repr(C)]
 struct Push {
     size: [f32; 2],
-    srgb: u32,
-    _pad: u32,
+    output_mode: u32,
+    ui_nits: f32,
 }
 
 struct Texture {
@@ -61,7 +61,8 @@ pub(super) struct OverlayPainter {
     /// texture changes and frees from frames that never got drawn, they still have to happen since the overlay sends each only once
     pending: Vec<OverlayTexture>,
     pending_free: Vec<u64>,
-    srgb: bool,
+    output_mode: u32,
+    ui_nits: f32,
 }
 
 impl OverlayPainter {
@@ -69,7 +70,8 @@ impl OverlayPainter {
         device: &ash::Device,
         render_pass: vk::RenderPass,
         frames: usize,
-        srgb: bool,
+        output_mode: u32,
+        ui_nits: f32,
     ) -> Result<OverlayPainter, PresentError> {
         let bindings = [vk::DescriptorSetLayoutBinding::default()
             .binding(0)
@@ -124,8 +126,32 @@ impl OverlayPainter {
             index_offset: 0,
             pending: Vec::new(),
             pending_free: Vec::new(),
-            srgb,
+            output_mode,
+            ui_nits,
         })
+    }
+
+    pub(super) fn rebuild_pipeline(
+        &mut self,
+        device: &ash::Device,
+        render_pass: vk::RenderPass,
+        output_mode: u32,
+        ui_nits: f32,
+    ) -> Result<(), PresentError> {
+        let (pipeline_layout, pipeline) = create_pipeline(device, render_pass, self.descriptor_layout)?;
+        unsafe {
+            device.destroy_pipeline(self.pipeline, None);
+            device.destroy_pipeline_layout(self.pipeline_layout, None);
+        }
+        self.pipeline_layout = pipeline_layout;
+        self.pipeline = pipeline;
+        self.output_mode = output_mode;
+        self.ui_nits = ui_nits;
+        Ok(())
+    }
+
+    pub(super) fn set_ui_nits(&mut self, ui_nits: f32) {
+        self.ui_nits = ui_nits;
     }
 
     /// keeps what an overlay changes for the next frame drawn, when this one isn't
@@ -238,7 +264,11 @@ impl OverlayPainter {
         if overlay.meshes.is_empty() || extent.width == 0 || extent.height == 0 {
             return;
         }
-        let push = Push { size: [extent.width as f32, extent.height as f32], srgb: self.srgb as u32, _pad: 0 };
+        let push = Push {
+            size: [extent.width as f32, extent.height as f32],
+            output_mode: self.output_mode,
+            ui_nits: self.ui_nits,
+        };
         // safe bc we're recording inside the render pass the pipeline was made for, w/ buffers the upload filled for this frame
         unsafe {
             device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.pipeline);

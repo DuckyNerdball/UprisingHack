@@ -6,7 +6,7 @@ use ash::vk;
 use kiu_engine::geometry::Aabb;
 
 use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
-use crate::{create_image_and_view, shader, GpuMesh, RenderError, COLOR_FORMAT};
+use crate::{create_image_and_view, shader, GpuMesh, RenderError};
 
 const SHADOW_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
@@ -304,7 +304,7 @@ pub(crate) struct ShadowPass {
 }
 
 impl ShadowPass {
-    pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
+    pub unsafe fn new(device: &ash::Device, color_format: vk::Format) -> Result<Self, RenderError> {
         let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
 
         let depth_bindings = [vk::DescriptorSetLayoutBinding::default()
@@ -435,7 +435,7 @@ impl ShadowPass {
 
         // Multiplicative fullscreen shadow composite render pass
         let apply_att = [vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)

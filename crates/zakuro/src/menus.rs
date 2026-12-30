@@ -53,6 +53,13 @@ pub struct DebugView {
     pub native_motion_blur: bool,
     pub native_chromatic_aberration: bool,
     pub native_film_grain: bool,
+    pub native_hdr: bool,
+    pub native_hdr_supported: bool,
+    pub native_hdr_mode: zakuro_gpu::HdrOutputMode,
+    pub native_hdr_peak_nits: f32,
+    pub native_hdr_paper_white_nits: f32,
+    pub native_hdr_ui_nits: f32,
+    pub native_hdr_boost: f32,
     pub native_only: bool,
     pub native_state: Vec<String>,
 }
@@ -259,6 +266,12 @@ pub enum Action {
     DebugNativeChromaticAberration(bool),
     /// animated film grain toggle for the native renderer
     DebugNativeFilmGrain(bool),
+    /// FP16 HDR toggle and calibration sliders for the native renderer
+    DebugNativeHdr(bool),
+    DebugNativeHdrPeak(f32),
+    DebugNativeHdrPaperWhite(f32),
+    DebugNativeHdrUi(f32),
+    DebugNativeHdrBoost(f32),
     /// the emulator draws nothing where the native renderer can
     DebugNativeOnly(bool),
     /// a Scripted Menu layer moved by the editor.
@@ -1241,6 +1254,72 @@ impl Menus {
                 let mut film_grain = view.native_film_grain;
                 if ui.checkbox(&mut film_grain, "Film grain").on_hover_text("Subtle animated photographic film grain over the 3D scene.").changed() {
                     actions.push(Action::DebugNativeFilmGrain(film_grain));
+                }
+                let mut hdr = view.native_hdr;
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(view.native_hdr_supported || hdr, |ui| {
+                        let tip = if view.native_hdr_supported {
+                            "FP16 high dynamic range rendering and HDR10/scRGB Vulkan swapchain output on the native renderer."
+                        } else {
+                            "The current Vulkan surface does not advertise an HDR10 or scRGB format (enable HDR in your OS/compositor display settings)."
+                        };
+                        if ui.checkbox(&mut hdr, "HDR").on_hover_text(tip).changed() {
+                            actions.push(Action::DebugNativeHdr(hdr));
+                        }
+                    });
+                    if hdr {
+                        ui.label(RichText::new(view.native_hdr_mode.label()).weak().small());
+                    }
+                });
+                if hdr {
+                    let mut peak = view.native_hdr_peak_nits;
+                    if ui.add(
+                        egui::Slider::new(&mut peak, 300.0..=2000.0)
+                            .step_by(50.0)
+                            .suffix(" nits")
+                            .text("Peak"),
+                    )
+                    .on_hover_text("Display peak luminance target for the HDR highlight roll-off and HDR10 metadata.")
+                    .changed()
+                    {
+                        actions.push(Action::DebugNativeHdrPeak(peak));
+                    }
+                    let mut paper = view.native_hdr_paper_white_nits;
+                    if ui.add(
+                        egui::Slider::new(&mut paper, 80.0..=400.0)
+                            .step_by(10.0)
+                            .suffix(" nits")
+                            .text("Paper white"),
+                    )
+                    .on_hover_text("SDR reference brightness for normal scene midtones and the bottom screen.")
+                    .changed()
+                    {
+                        actions.push(Action::DebugNativeHdrPaperWhite(paper));
+                    }
+                    let mut ui_nits = view.native_hdr_ui_nits;
+                    if ui.add(
+                        egui::Slider::new(&mut ui_nits, 80.0..=400.0)
+                            .step_by(10.0)
+                            .suffix(" nits")
+                            .text("UI brightness"),
+                    )
+                    .on_hover_text("Brightness of battle HUD overlays, subtitles, and host menus.")
+                    .changed()
+                    {
+                        actions.push(Action::DebugNativeHdrUi(ui_nits));
+                    }
+                    let mut boost = view.native_hdr_boost;
+                    if ui.add(
+                        egui::Slider::new(&mut boost, 0.0..=1.0)
+                            .step_by(0.05)
+                            .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{:.0}%", v * 100.0) })
+                            .text("Highlight boost"),
+                    )
+                    .on_hover_text("Gentle hue-preserving expansion for bright authored 3D highlights (sun, sky, glow). 0% keeps only additive/bloom/specular HDR.")
+                    .changed()
+                    {
+                        actions.push(Action::DebugNativeHdrBoost(boost));
+                    }
                 }
             }
             for line in view.native_state.iter().filter(|_| view.native) {

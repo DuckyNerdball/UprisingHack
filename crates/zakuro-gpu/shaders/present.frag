@@ -12,19 +12,62 @@ layout(set = 0, binding = 1) uniform sampler2D right_eye;
 // then the corners inset by half a texel, which samples stay inside so filtering takes nothing from around it
 // the whole image when it holds just the screen
 // then how a screen drawn bigger than its pixels gets filtered, 0 smooth, 1 pixels, 2 sharp
+// output_mode: 0 SDR UNORM, 1 SDR sRGB, 2 HDR10 PQ (Rec.2020), 3 scRGB linear (1.0 = 80 nits)
+// source_hdr: 0 sRGB input up to 1.0, 1 the same past it (1.0 = paper_white)
 layout(push_constant) uniform Crop {
     layout(offset = 16) vec4 area;
     vec4 bounds;
     int mode;
+    int output_mode;
+    int source_hdr;
+    float paper_white;
 #ifdef STEREO
     // how the eyes are shown, 1 in red and cyan, 2 on alternate rows, if they swap, then where the right eye's picture lies
     int stereo;
     int swap;
+    int right_hdr;
     int unused;
     vec4 right_area;
     vec4 right_bounds;
 #endif
 } crop;
+
+const mat3 REC709_TO_REC2020 = mat3(
+    0.6274040, 0.0690970, 0.0163916,
+    0.3292820, 0.9195400, 0.0880132,
+    0.0433136, 0.0113612, 0.8955950
+);
+
+vec3 srgb_to_linear(vec3 c) {
+    vec3 x = max(c, vec3(0.0));
+    return mix(x / 12.92, pow((x + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), x));
+}
+
+vec3 linear_nits_to_pq(vec3 nits) {
+    vec3 y = clamp(nits / 10000.0, 0.0, 1.0);
+    const float m1 = 2610.0 / 16384.0;
+    const float m2 = 2523.0 / 32.0;
+    const float c1 = 3424.0 / 4096.0;
+    const float c2 = 2413.0 / 128.0;
+    const float c3 = 2392.0 / 128.0;
+    vec3 ym1 = pow(y, vec3(m1));
+    return pow((c1 + c2 * ym1) / (1.0 + c3 * ym1), vec3(m2));
+}
+
+vec3 to_display(vec3 rgb, int is_hdr) {
+    if (crop.output_mode == 0) {
+        return clamp(rgb, 0.0, 1.0);
+    }
+    vec3 lin = srgb_to_linear(is_hdr != 0 && crop.output_mode != 1 ? rgb : clamp(rgb, 0.0, 1.0));
+    if (crop.output_mode == 1) {
+        return lin;
+    }
+    vec3 nits = lin * crop.paper_white;
+    if (crop.output_mode == 2) {
+        return linear_nits_to_pq(max(REC709_TO_REC2020 * nits, vec3(0.0)));
+    }
+    return nits / 80.0;
+}
 
 // a screen drawn bigger than the window shows it gets averaged over every texel a window pixel covers,
 // smoothing its edges like drawing at a higher res should
@@ -64,21 +107,29 @@ void main() {
 #ifdef STEREO
     vec3 left = shown(screen, crop.area, crop.bounds);
     vec3 right = shown(right_eye, crop.right_area, crop.right_bounds);
+    int left_hdr = crop.source_hdr;
+    int right_hdr = crop.right_hdr;
     if (crop.swap != 0) {
         vec3 other = left;
         left = right;
         right = other;
+        int other_hdr = left_hdr;
+        left_hdr = right_hdr;
+        right_hdr = other_hdr;
     }
     if (crop.stereo == 1) {
-        // Dubois' red and cyan projection, least squares over what the glasses let thru, less ghosting than the plain split
-        vec3 red = vec3(dot(left, vec3(0.437, 0.449, 0.164)), dot(left, vec3(-0.062, -0.062, -0.024)), dot(left, vec3(-0.048, -0.050, -0.017)));
-        vec3 cyan = vec3(dot(right, vec3(-0.011, -0.032, -0.007)), dot(right, vec3(0.377, 0.761, 0.009)), dot(right, vec3(-0.026, -0.093, 1.234)));
-        colour = vec4(clamp(red + cyan, 0.0, 1.0), 1.0);
+        // Dubois' red and cyan projection operates on sRGB-encoded values.
+        vec3 l_srgb = clamp(left, 0.0, 1.0);
+        vec3 r_srgb = clamp(right, 0.0, 1.0);
+        vec3 red = vec3(dot(l_srgb, vec3(0.437, 0.449, 0.164)), dot(l_srgb, vec3(-0.062, -0.062, -0.024)), dot(l_srgb, vec3(-0.048, -0.050, -0.017)));
+        vec3 cyan = vec3(dot(r_srgb, vec3(-0.011, -0.032, -0.007)), dot(r_srgb, vec3(0.377, 0.761, 0.009)), dot(r_srgb, vec3(-0.026, -0.093, 1.234)));
+        colour = vec4(to_display(clamp(red + cyan, 0.0, 1.0), 0), 1.0);
     } else {
         // window rows from the top, even ones the left eye's
-        colour = vec4((int(gl_FragCoord.y) & 1) == 0 ? left : right, 1.0);
+        bool even = (int(gl_FragCoord.y) & 1) == 0;
+        colour = vec4(to_display(even ? left : right, even ? left_hdr : right_hdr), 1.0);
     }
 #else
-    colour = vec4(shown(screen, crop.area, crop.bounds), 1.0);
+    colour = vec4(to_display(shown(screen, crop.area, crop.bounds), crop.source_hdr), 1.0);
 #endif
 }

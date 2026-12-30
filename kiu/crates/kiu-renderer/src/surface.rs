@@ -11,7 +11,7 @@
 
 use ash::vk;
 
-use crate::{create_image_and_view, destroy_scene_image, RenderError, SceneImage, COLOR_FORMAT};
+use crate::{create_image_and_view, destroy_scene_image, RenderError, SceneImage, NORMAL_FORMAT};
 
 /// The least alpha at which a see-through floor is what the effects shade, not what is below it.
 pub(crate) const LEAST_ALPHA: f32 = 0.5;
@@ -32,6 +32,7 @@ const DEPTH_AND_STENCIL: vk::ImageAspectFlags = vk::ImageAspectFlags::from_raw(
 /// The pass that such floors are drawn in.
 pub(crate) unsafe fn create_surface_pass(
     device: &ash::Device,
+    color_format: vk::Format,
     depth_format: vk::Format,
     with_material: bool,
 ) -> Result<vk::RenderPass, RenderError> {
@@ -48,9 +49,9 @@ pub(crate) unsafe fn create_surface_pass(
     };
     // each is left as the scene's pass leaves it
     let mut attachments = vec![
-        kept(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        kept(color_format, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         kept(depth_format, vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-        kept(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+        kept(NORMAL_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
     ];
     let mut colors = vec![
         vk::AttachmentReference {
@@ -127,11 +128,12 @@ pub(crate) unsafe fn create_surface_pass(
 impl SurfacePass {
     pub(crate) unsafe fn new(
         device: &ash::Device,
+        color_format: vk::Format,
         depth_format: vk::Format,
         with_material: bool,
     ) -> Result<Self, RenderError> {
         Ok(Self {
-            render_pass: create_surface_pass(device, depth_format, with_material)?,
+            render_pass: create_surface_pass(device, color_format, depth_format, with_material)?,
             with_material,
             framebuffer: None,
             kept: None,

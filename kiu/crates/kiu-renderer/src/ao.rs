@@ -4,7 +4,7 @@
 use ash::vk;
 
 use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
-use crate::{create_image_and_view, shader, RenderError, COLOR_FORMAT};
+use crate::{create_image_and_view, shader, RenderError};
 
 const AO_FORMAT: vk::Format = vk::Format::R8_UNORM;
 
@@ -359,7 +359,7 @@ pub(crate) struct AoPass {
 }
 
 impl AoPass {
-    pub unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
+    pub unsafe fn new(device: &ash::Device, color_format: vk::Format) -> Result<Self, RenderError> {
         let nearest_sampler = create_clamp_sampler(device, vk::Filter::NEAREST)?;
         let linear_sampler = create_clamp_sampler(device, vk::Filter::LINEAR)?;
 
@@ -494,7 +494,7 @@ impl AoPass {
         )?;
 
         let comp_rp_att = [vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)

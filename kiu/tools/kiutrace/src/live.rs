@@ -9,7 +9,7 @@ use kiu_engine::identity::Eye;
 pub use kiu_live::live::*;
 use kiu_live::watch::{self, Part, PARTS};
 use kiu_renderer::{
-    DurationStats, GpuStatsAccumulator, GpuSummary, GpuTimings, ProjectionMode,
+    DurationStats, GpuStatsAccumulator, HdrSettings, GpuSummary, GpuTimings, ProjectionMode,
     RendererCpuTimings, UnlitRenderer,
 };
 use zakuro_core::services::hid::InputState;
@@ -272,7 +272,20 @@ pub fn configure(renderer: &mut UnlitRenderer) -> Result<Effects, String> {
     } else {
         false
     };
+    if env_bool("KIU_NATIVE_HDR") {
+        let hdr = HdrSettings { enabled: true, ..HdrSettings::default() };
+        renderer.set_hdr(hdr).map_err(|error| error.to_string())?;
+    }
     Ok(Effects { active_af, active_lod, active_aa, active_ao, active_rt_shadows, active_shadow_res, active_rt_refl, active_mb, active_ca, active_grain })
+}
+
+/// Writes linear light, 1.0 for paper white, as a Portable Float Map, whose rows go from the bottom up.
+fn write_pfm(path: &str, [width, height]: [u32; 2], pixels: &[[f32; 4]]) -> std::io::Result<()> {
+    let mut bytes = format!("PF\n{width} {height}\n-1.0\n").into_bytes();
+    for row in pixels.chunks_exact(width as usize).rev() {
+        bytes.extend(row.iter().flat_map(|pixel| &pixel[..3]).flat_map(|v| v.to_le_bytes()));
+    }
+    std::fs::write(path, bytes)
 }
 
 /// Draws each picture of both screens at the console's size (or `KIU_NATIVE_SCALE`×) without a window, and counts those that could not be made.
@@ -370,6 +383,21 @@ pub fn draw(
                     picture
                         .write_ppm(file.as_ref())
                         .map_err(|error| error.to_string())?;
+                    // bytes hold nothing brighter than paper white
+                    if renderer.hdr().enabled {
+                        let light = renderer
+                            .render_eye_hdr_f32(
+                                &mut live.feed.store,
+                                &snapshot,
+                                Eye::Left,
+                                CLEAR,
+                                ProjectionMode::PicaPivoted,
+                                None,
+                            )
+                            .map_err(|error| error.to_string())?;
+                        write_pfm(&file.replace(".ppm", ".pfm"), renderer.dimensions().into(), &light)
+                            .map_err(|error| error.to_string())?;
+                    }
                 }
             } else {
                 renderer

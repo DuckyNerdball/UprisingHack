@@ -13,6 +13,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Added
 
 - **Native renderer** in the Debug window (F7, with Developer tools on), off by default: shows the port's own unfinished renderer in battles of the USA version, and the usual picture wherever it can't draw one. Its **Antialiasing** setting smooths the outlines of models, leaves and feathers (4x by default). Its **Shadows** setting adds sun shadows that follow each scene's own light, in place of the game's round ones (Off, or 1024 to 8192, 2048 by default). The HUD and its text stay sharp at high resolutions.
+- **HDR** under the native renderer in the Debug window, off by default: on a display with HDR turned on, the sun, sky, shots and explosions shine brighter than white, while menus, the HUD and subtitles keep their usual look. Sliders set the display's peak, the brightness of white and of the HUD, and a boost for highlights. Needs Vulkan.
 - **Native only** under the native renderer in the Debug window, off by default: the emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.
 - The native renderer draws File Select and Profile, and no longer hands a picture to the emulator when a stage's models have just loaded.
 - **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.

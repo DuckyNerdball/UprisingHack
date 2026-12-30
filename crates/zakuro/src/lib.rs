@@ -1137,7 +1137,13 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             // keys let go while another window has the keyboard never come
-            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::Focused(true) => {
+                self.focused = true;
+                // HDR may have been turned on or off for the display meanwhile
+                if self.backend.as_mut().is_some_and(Backend::check_hdr_support) {
+                    self.apply_native_hdr();
+                }
+            }
             WindowEvent::Focused(false) => {
                 self.focused = false;
                 self.battle_seen = false;
@@ -3646,6 +3652,31 @@ impl App {
                 }
                 self.save_settings();
             }
+            Action::DebugNativeHdr(enabled) => {
+                self.settings.native_hdr = enabled;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::DebugNativeHdrPeak(nits) => {
+                self.settings.native_hdr_peak_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::DebugNativeHdrPaperWhite(nits) => {
+                self.settings.native_hdr_paper_white_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::DebugNativeHdrUi(nits) => {
+                self.settings.native_hdr_ui_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::DebugNativeHdrBoost(boost) => {
+                self.settings.native_hdr_boost = boost;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
             Action::ReloadCheats => {
                 if let (Some(path), Some(game)) = (self.cheats_path(), &mut self.game) {
                     let enhancements: Vec<_> = game.system.cheats.drain(..).filter(|cheat| cheat.builtin).collect();
@@ -4161,10 +4192,18 @@ impl App {
         let Some(game) = &mut self.game else { return };
         if let Some(native) = self.native.take() {
             native.stop(&mut game.system);
+            if let Some(backend) = &mut self.backend {
+                backend.set_hdr(zakuro_gpu::HdrConfig::default());
+            }
             log::info!("native renderer preview off");
             return;
         }
         let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
+        let hdr_supported = self.backend.as_ref().is_some_and(Backend::hdr_supported);
+        let mut hdr_settings = self.settings.native_hdr_settings();
+        if !hdr_supported {
+            hdr_settings.enabled = false;
+        }
         match native_preview::NativePreview::start(
             &mut game.system,
             device,
@@ -4177,16 +4216,40 @@ impl App {
             self.settings.native_motion_blur,
             self.settings.native_chromatic_aberration,
             self.settings.native_film_grain,
+            hdr_settings,
             self.settings.native_only,
         ) {
             Ok(native) => {
+                let hdr_on = native.hdr_enabled() && hdr_supported;
                 self.native = Some(native);
+                if let Some(backend) = &mut self.backend {
+                    let mut cfg = self.settings.presenter_hdr_config(true);
+                    cfg.enabled = hdr_on;
+                    backend.set_hdr(cfg);
+                }
                 log::info!("native renderer preview on");
             }
             Err(error) => {
                 log::warn!("the native renderer preview could not start: {error}");
                 self.native_failure = Some(error);
             }
+        }
+    }
+
+    fn apply_native_hdr(&mut self) {
+        let supported = self.backend.as_ref().is_some_and(Backend::hdr_supported);
+        let mut hdr = self.settings.native_hdr_settings();
+        if !supported {
+            hdr.enabled = false;
+        }
+        if let Some(native) = &mut self.native {
+            native.set_hdr(hdr);
+        }
+        let active = self.native.as_ref().is_some_and(native_preview::NativePreview::hdr_enabled) && supported;
+        if let Some(backend) = &mut self.backend {
+            let mut cfg = self.settings.presenter_hdr_config(active);
+            cfg.enabled = active;
+            backend.set_hdr(cfg);
         }
     }
 
@@ -4643,6 +4706,13 @@ impl App {
                 native_motion_blur: self.settings.native_motion_blur,
                 native_chromatic_aberration: self.settings.native_chromatic_aberration,
                 native_film_grain: self.settings.native_film_grain,
+                native_hdr: self.settings.native_hdr,
+                native_hdr_supported: self.backend.as_ref().is_some_and(Backend::hdr_supported),
+                native_hdr_mode: self.backend.as_ref().map_or(zakuro_gpu::HdrOutputMode::Sdr, Backend::hdr_output_mode),
+                native_hdr_peak_nits: self.settings.native_hdr_peak_nits,
+                native_hdr_paper_white_nits: self.settings.native_hdr_paper_white_nits,
+                native_hdr_ui_nits: self.settings.native_hdr_ui_nits,
+                native_hdr_boost: self.settings.native_hdr_boost,
                 native_only: self.settings.native_only,
                 native_state,
             })

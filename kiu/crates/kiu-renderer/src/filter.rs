@@ -6,7 +6,7 @@ use kiu_engine::geometry::{BlendFactor, BlendOp, MaterialResource};
 use kiu_engine::material::{Mapping, Operation, Source};
 
 use crate::ui::ComposedKey;
-use crate::{COLOR_FORMAT, RenderError, create_image_and_view, shader};
+use crate::{RenderError, create_image_and_view, shader};
 
 /// An image, and the layout it is in at this point of the commands.
 pub(crate) struct Target {
@@ -45,7 +45,7 @@ pub(crate) struct InplaceCompute {
 }
 
 impl InplaceCompute {
-    pub(crate) unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
+    pub(crate) unsafe fn new(device: &ash::Device, hdr: bool) -> Result<Self, RenderError> {
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -73,9 +73,10 @@ impl InplaceCompute {
                 .push_constant_ranges(&push),
             None,
         )?;
-        let spv = shader::compile_glsl_to_spirv(
+        let spv = shader::compile_glsl_hdr_to_spirv(
             shader::INPLACE_FILTER_COMP_GLSL,
             naga::ShaderStage::Compute,
+            hdr,
         )
         .map_err(RenderError::ShaderCompile)?;
         let module = device.create_shader_module(
@@ -185,7 +186,7 @@ pub(crate) struct FusedBloomCompute {
 }
 
 impl FusedBloomCompute {
-    pub(crate) unsafe fn new(device: &ash::Device) -> Result<Self, RenderError> {
+    pub(crate) unsafe fn new(device: &ash::Device, hdr: bool) -> Result<Self, RenderError> {
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -238,9 +239,10 @@ impl FusedBloomCompute {
                 .push_constant_ranges(&push),
             None,
         )?;
-        let spv = shader::compile_glsl_to_spirv(
+        let spv = shader::compile_glsl_hdr_to_spirv(
             shader::FUSED_BLOOM_COMP_GLSL,
             naga::ShaderStage::Compute,
+            hdr,
         )
         .map_err(RenderError::ShaderCompile)?;
         let module = device.create_shader_module(
@@ -419,6 +421,7 @@ pub(crate) struct FilterImages {
     pub render_pass: vk::RenderPass,
     /// Render-pass-compatible variant (`DONT_CARE`) for full-target overwrite passes.
     render_pass_overwrite: vk::RenderPass,
+    color_format: vk::Format,
     /// The frame's color image, which the renderer owns.
     picture: Target,
     /// Lazily allocated copy of `picture` ONLY when a non-1:1 pass writes `Picture` while reading `Picture`.
@@ -823,6 +826,7 @@ impl Target {
         physical_device: vk::PhysicalDevice,
         device: &ash::Device,
         render_pass: vk::RenderPass,
+        color_format: vk::Format,
         size: [u32; 2],
     ) -> Result<Target, RenderError> {
         let (image, memory, view) = create_image_and_view(
@@ -833,7 +837,7 @@ impl Target {
             size[1],
             1,
             1,
-            COLOR_FORMAT,
+            color_format,
             vk::ImageUsageFlags::COLOR_ATTACHMENT
                 | vk::ImageUsageFlags::SAMPLED
                 | vk::ImageUsageFlags::TRANSFER_DST,
@@ -916,11 +920,12 @@ impl Target {
 
 pub(crate) unsafe fn create_filter_render_pass(
     device: &ash::Device,
+    color_format: vk::Format,
     load_op: vk::AttachmentLoadOp,
 ) -> Result<vk::RenderPass, RenderError> {
     let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
     let attachments = [vk::AttachmentDescription::default()
-        .format(COLOR_FORMAT)
+        .format(color_format)
         .samples(vk::SampleCountFlags::TYPE_1)
         .load_op(load_op)
         .store_op(vk::AttachmentStoreOp::STORE)
@@ -944,13 +949,16 @@ pub(crate) unsafe fn create_filter_render_pass(
 impl FilterImages {
     pub unsafe fn new(
         device: &ash::Device,
+        color_format: vk::Format,
         picture: vk::Image,
         picture_view: vk::ImageView,
         size: [u32; 2],
     ) -> Result<FilterImages, RenderError> {
-        let render_pass = create_filter_render_pass(device, vk::AttachmentLoadOp::LOAD)?;
+        let render_pass =
+            create_filter_render_pass(device, color_format, vk::AttachmentLoadOp::LOAD)?;
         let render_pass_overwrite = match create_filter_render_pass(
             device,
+            color_format,
             vk::AttachmentLoadOp::DONT_CARE,
         ) {
             Ok(rp) => rp,
@@ -970,6 +978,7 @@ impl FilterImages {
         Ok(FilterImages {
             render_pass,
             render_pass_overwrite,
+            color_format,
             picture: Target {
                 size,
                 image: picture,
@@ -1001,6 +1010,7 @@ impl FilterImages {
                 physical_device,
                 device,
                 self.render_pass,
+                self.color_format,
                 self.picture.size,
             )?);
         }
@@ -1164,7 +1174,14 @@ impl FilterImages {
             work.destroy(device);
         }
         for &size in sizes {
-            let made = Target::new(instance, physical_device, device, self.render_pass, size);
+            let made = Target::new(
+                instance,
+                physical_device,
+                device,
+                self.render_pass,
+                self.color_format,
+                size,
+            );
             self.works.push(made?);
         }
         Ok(true)
@@ -1210,7 +1227,14 @@ impl FilterImages {
                 *idle = 0;
                 continue;
             }
-            let made = Target::new(instance, physical_device, device, self.render_pass, size)?;
+            let made = Target::new(
+                instance,
+                physical_device,
+                device,
+                self.render_pass,
+                self.color_format,
+                size,
+            )?;
             self.composed.push((key, made, 0));
         }
         self.composed.retain(|(key, image, idle)| {

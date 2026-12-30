@@ -63,12 +63,62 @@ pub use material_surface::SurfaceClassification;
 pub use window::{Place, PresentedFrame, WindowOptions, WindowPicture, WindowTarget};
 
 const COLOR_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const HDR_COLOR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+const NORMAL_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 /// with a stencil, best first. Vulkan promises one of them.
 const DEPTH_FORMATS: [vk::Format; 2] = [
     vk::Format::D32_SFLOAT_S8_UINT,
     vk::Format::D24_UNORM_S8_UINT,
 ];
 const MAX_DESCRIPTOR_SETS: u32 = 1024;
+
+/// HDR rendering configuration for [`UnlitRenderer`].
+///
+/// When `enabled` is `true`, the top-screen world pipeline renders into `R16G16B16A16_SFLOAT`
+/// without 8-bit truncation, preserves additive/bloom/flare/specular headroom above `1.0`,
+/// and rolls the 3D world off to the display's peak. The picture stays sRGB-encoded, where `1.0` is
+/// `paper_white_nits` and more is brighter, so that 2D HUD overlays blend over it as they do in SDR.
+/// Menus never go past paper white.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HdrSettings {
+    pub enabled: bool,
+    /// Target peak luminance in nits for the HDR shoulder roll-off.
+    pub peak_nits: f32,
+    /// Reference SDR white level in nits (`1.0` in the picture).
+    pub paper_white_nits: f32,
+    /// Post-world 2D HUD overlay brightness in nits.
+    pub ui_nits: f32,
+    /// Gentle hue-preserving highlight boost (`0.0..=1.0`) for bright 3D world pixels.
+    pub highlight_boost: f32,
+}
+
+impl Default for HdrSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            peak_nits: 1000.0,
+            paper_white_nits: 203.0,
+            ui_nits: 203.0,
+            highlight_boost: 0.35,
+        }
+    }
+}
+
+impl HdrSettings {
+    pub fn sanitized(self) -> Self {
+        let clamp_f = |v: f32, lo: f32, hi: f32, def: f32| {
+            if v.is_finite() { v.clamp(lo, hi) } else { def }
+        };
+        let def = Self::default();
+        Self {
+            enabled: self.enabled,
+            peak_nits: clamp_f(self.peak_nits, 250.0, 4000.0, def.peak_nits),
+            paper_white_nits: clamp_f(self.paper_white_nits, 80.0, 600.0, def.paper_white_nits),
+            ui_nits: clamp_f(self.ui_nits, 80.0, 600.0, def.ui_nits),
+            highlight_boost: clamp_f(self.highlight_boost, 0.0, 1.0, def.highlight_boost),
+        }
+    }
+}
 
 /// Projection convention carried by a [`SceneSnapshot`]'s camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -878,8 +928,8 @@ pub struct UnlitRenderer {
     descriptor_pool: vk::DescriptorPool,
     pipeline_layout: vk::PipelineLayout,
     ahead: Ahead,
-    /// those used with the attachments there are now. They are `ahead`'s.
-    pipelines: BTreeMap<PipelineKey, vk::Pipeline>,
+    /// those used with the attachments there are now (keyed by `(hdr, key)` so top HDR and bottom SDR never collide). They are `ahead`'s.
+    pipelines: BTreeMap<(bool, PipelineKey), vk::Pipeline>,
     samplers: BTreeMap<SamplerKey, vk::Sampler>,
     /// max anisotropic filtering level (1.0 = off, up to 16.0 when supported)
     max_anisotropy: f32,
@@ -903,6 +953,8 @@ pub struct UnlitRenderer {
     motion_blur: bool,
     chromatic_aberration: bool,
     film_grain: bool,
+    /// optional FP16 HDR rendering settings (default off for 3DS parity)
+    hdr: HdrSettings,
     post_pass: Option<post::PostPass>,
     post_frame_counter: u32,
     prev_camera: Option<PrevCamera>,
@@ -1248,6 +1300,7 @@ impl UnlitRenderer {
             motion_blur: false,
             chromatic_aberration: false,
             film_grain: false,
+            hdr: HdrSettings::default(),
             post_pass: None,
             post_frame_counter: 0,
             prev_camera: None,
@@ -1645,6 +1698,7 @@ impl UnlitRenderer {
                 let rp = unsafe {
                     create_scene_pass(
                         &self.device,
+                        COLOR_FORMAT,
                         format,
                         vk::SampleCountFlags::TYPE_1,
                         false,
@@ -1665,6 +1719,7 @@ impl UnlitRenderer {
                         self.physical_device,
                         &self.device,
                         beside_rp,
+                        COLOR_FORMAT,
                         vk::SampleCountFlags::TYPE_1,
                         false,
                         false,
@@ -1715,6 +1770,7 @@ impl UnlitRenderer {
         let saved_mb = std::mem::replace(&mut self.motion_blur, false);
         let saved_ca = std::mem::replace(&mut self.chromatic_aberration, false);
         let saved_grain = std::mem::replace(&mut self.film_grain, false);
+        let saved_hdr = std::mem::replace(&mut self.hdr.enabled, false);
         self.in_beside = true;
         let drawn = self.draw_eye(
             store,
@@ -1733,6 +1789,7 @@ impl UnlitRenderer {
         self.motion_blur = saved_mb;
         self.chromatic_aberration = saved_ca;
         self.film_grain = saved_grain;
+        self.hdr.enabled = saved_hdr;
         self.swap_targets(&mut second, &mut work);
         let image = second.targets.color_image;
         self.second = Some(second);
@@ -1971,9 +2028,11 @@ impl UnlitRenderer {
         unsafe {
             self.device.device_wait_idle()?;
             // all of the new is made before any of the old goes, so an error leaves the renderer as it was
+            let color_format = self.active_color_format();
             let format = depth_format(&self.instance, self.physical_device);
             let render_pass = create_scene_pass(
                 &self.device,
+                color_format,
                 format,
                 samples,
                 with_normal,
@@ -1998,7 +2057,7 @@ impl UnlitRenderer {
                 )?))
             };
             let new_own_norm = if with_normal && self.normal.is_none() {
-                match make_aux(true, COLOR_FORMAT, self.width, self.height) {
+                match make_aux(true, NORMAL_FORMAT, self.width, self.height) {
                     Ok(n) => n,
                     Err(error) => {
                         self.device.destroy_render_pass(render_pass, None);
@@ -2037,6 +2096,7 @@ impl UnlitRenderer {
                 self.physical_device,
                 &self.device,
                 render_pass,
+                color_format,
                 samples,
                 [self.color_view, self.depth_view],
                 own_norm_view,
@@ -2209,6 +2269,130 @@ impl UnlitRenderer {
         self.film_grain
     }
 
+    pub fn hdr(&self) -> HdrSettings {
+        self.hdr
+    }
+
+    fn active_hdr(&self) -> bool {
+        self.hdr.enabled && !self.in_beside
+    }
+
+    fn active_color_format(&self) -> vk::Format {
+        if self.active_hdr() {
+            HDR_COLOR_FORMAT
+        } else {
+            COLOR_FORMAT
+        }
+    }
+
+    /// Enables or updates FP16 HDR rendering on the top screen.
+    /// Changing `enabled` recreates the offscreen color targets and format-dependent effect passes live;
+    /// luminance/boost adjustments take effect on the next frame with zero rebuilds.
+    pub fn set_hdr(&mut self, settings: HdrSettings) -> Result<HdrSettings, RenderError> {
+        let sanitized = settings.sanitized();
+        if sanitized.enabled == self.hdr.enabled {
+            self.hdr = sanitized;
+            return Ok(self.hdr);
+        }
+        let new_format = if sanitized.enabled {
+            HDR_COLOR_FORMAT
+        } else {
+            COLOR_FORMAT
+        };
+        self.finish()?;
+        unsafe {
+            self.device.device_wait_idle()?;
+            let d_fmt = depth_format(&self.instance, self.physical_device);
+            let new_rp = create_scene_pass(
+                &self.device,
+                new_format,
+                d_fmt,
+                self.samples,
+                self.with_normal,
+                self.with_material,
+                self.with_depth_store,
+            )?;
+            let targets = match create_render_targets(
+                &self.instance,
+                self.physical_device,
+                &self.device,
+                new_rp,
+                new_format,
+                self.samples,
+                self.with_normal,
+                self.with_material,
+                self.with_depth_store,
+                self.width,
+                self.height,
+            ) {
+                Ok(t) => t,
+                Err(err) => {
+                    self.device.destroy_render_pass(new_rp, None);
+                    return Err(err);
+                }
+            };
+            self.invalidate_image_sets();
+            if let Some(mut ao) = self.ao_pass.take() {
+                ao.destroy(&self.device);
+            }
+            if let Some(mut shadow) = self.shadow_pass.take() {
+                shadow.destroy(&self.device);
+            }
+            if let Some(mut rt) = self.rt_pass.take() {
+                rt.destroy(&self.device);
+            }
+            if let Some(mut post) = self.post_pass.take() {
+                post.destroy(&self.device);
+            }
+            if let Some(mut tp) = self.translucent_pass.take() {
+                tp.destroy(&self.device);
+            }
+            if let Some(mut sp) = self.surface_pass.take() {
+                sp.destroy(&self.device);
+            }
+            if let Some(scratch) = self.scratch_color.take() {
+                destroy_scene_image(&self.device, scratch);
+            }
+            if let Some(images) = self.filter_images.take() {
+                images.destroy(&self.device);
+            }
+            if self.readback_buffer != vk::Buffer::null() {
+                self.device.destroy_buffer(self.readback_buffer, None);
+                self.device.free_memory(self.readback_memory, None);
+                self.readback_buffer = vk::Buffer::null();
+                self.readback_memory = vk::DeviceMemory::null();
+            }
+            self.device.destroy_framebuffer(self.framebuffer, None);
+            if let Some(smooth) = self.smooth.take() {
+                smooth.destroy(&self.device);
+            }
+            if let Some(mat) = self.material_target.take() {
+                destroy_scene_image(&self.device, mat);
+            }
+            if let Some(norm) = self.normal.take() {
+                destroy_scene_image(&self.device, norm);
+            }
+            destroy_scene_image(&self.device, (self.depth_image, self.depth_memory, self.depth_view));
+            destroy_scene_image(&self.device, (self.color_image, self.color_memory, self.color_view));
+            self.device.destroy_render_pass(self.render_pass, None);
+
+            self.render_pass = new_rp;
+            self.color_image = targets.color_image;
+            self.color_memory = targets.color_memory;
+            self.color_view = targets.color_view;
+            self.normal = targets.normal;
+            self.material_target = targets.material;
+            self.depth_image = targets.depth_image;
+            self.depth_memory = targets.depth_memory;
+            self.depth_view = targets.depth_view;
+            self.framebuffer = targets.framebuffer;
+            self.smooth = targets.smooth;
+            self.pipelines.clear();
+        }
+        self.hdr = sanitized;
+        Ok(self.hdr)
+    }
+
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -2242,12 +2426,14 @@ impl UnlitRenderer {
         if let Some(surface) = &mut self.surface_pass {
             unsafe { surface.drop_targets(&self.device) };
         }
+        let color_format = self.active_color_format();
         let targets = unsafe {
             create_render_targets(
                 &self.instance,
                 self.physical_device,
                 &self.device,
                 self.render_pass,
+                color_format,
                 self.samples,
                 self.with_normal,
                 self.with_material,
@@ -2497,9 +2683,10 @@ impl UnlitRenderer {
         if self.readback_buffer != vk::Buffer::null() {
             return Ok(());
         }
+        let bpp = if self.active_hdr() { 8 } else { 4 };
         let readback_len = (self.width as usize)
             .checked_mul(self.height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|pixels| pixels.checked_mul(bpp))
             .ok_or(RenderError::InvalidDimensions)?;
         let (buf, mem) = create_host_buffer(
             &self.instance,
@@ -2539,18 +2726,13 @@ impl UnlitRenderer {
         self.last_cpu_timings.fence_wait_ms += wait_ms;
         self.reclaim_retired(store);
 
-        let byte_len = (self.width as usize) * (self.height as usize) * 4;
-        let mut rgba8 = vec![0u8; byte_len];
-        unsafe {
-            let ptr = self.device.map_memory(
-                self.readback_memory,
-                0,
-                byte_len as vk::DeviceSize,
-                vk::MemoryMapFlags::empty(),
-            )? as *const u8;
-            std::ptr::copy_nonoverlapping(ptr, rgba8.as_mut_ptr(), byte_len);
-            self.device.unmap_memory(self.readback_memory);
-        }
+        let raw = self.read_picture()?;
+        let rgba8 = if self.active_hdr() {
+            let bytes = |pixel: [f32; 4]| pixel.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            half_pixels(&raw).flat_map(bytes).collect()
+        } else {
+            raw
+        };
 
         Ok(RenderedFrame {
             width: self.width,
@@ -2563,6 +2745,57 @@ impl UnlitRenderer {
             uploaded_textures: self.uploaded_textures.len(),
             fence: self.last_fence,
         })
+    }
+
+    /// Renders `eye` of `snapshot` and reads it back as linear light, where 1.0 is paper white and
+    /// more than that is there only with HDR.
+    pub fn render_eye_hdr_f32(
+        &mut self,
+        store: &mut ResourceStore,
+        snapshot: &SceneSnapshot,
+        eye: Eye,
+        clear_color: [f32; 4],
+        projection_mode: ProjectionMode,
+        inspection_camera: Option<&InspectionCamera>,
+    ) -> Result<Vec<[f32; 4]>, RenderError> {
+        self.ensure_readback_buffer()?;
+        let _drawn = self.draw_eye(
+            store,
+            snapshot,
+            eye,
+            clear_color,
+            projection_mode,
+            inspection_camera,
+            Goes::ToCpu,
+        )?;
+        self.finish()?;
+        self.reclaim_retired(store);
+
+        let raw = self.read_picture()?;
+        let linear = |[r, g, b, a]: [f32; 4]| [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+        if self.active_hdr() {
+            return Ok(half_pixels(&raw).map(linear).collect());
+        }
+        let bytes = raw.as_chunks::<4>().0.iter();
+        Ok(bytes.map(|pixel| linear(pixel.map(|v| f32::from(v) / 255.0))).collect())
+    }
+
+    /// The bytes of the picture that was copied for the CPU, 4 a pixel, or 8 with HDR.
+    fn read_picture(&self) -> Result<Vec<u8>, RenderError> {
+        let bpp = if self.active_hdr() { 8 } else { 4 };
+        let byte_len = (self.width as usize) * (self.height as usize) * bpp;
+        let mut raw = vec![0u8; byte_len];
+        unsafe {
+            let ptr = self.device.map_memory(
+                self.readback_memory,
+                0,
+                byte_len as vk::DeviceSize,
+                vk::MemoryMapFlags::empty(),
+            )? as *const u8;
+            std::ptr::copy_nonoverlapping(ptr, raw.as_mut_ptr(), byte_len);
+            self.device.unmap_memory(self.readback_memory);
+        }
+        Ok(raw)
     }
 
     /// Draws `eye` of `snapshot` and shows it at `place` in the window, stretched to it. The
@@ -3514,8 +3747,9 @@ impl UnlitRenderer {
                 unsafe { old.destroy(&self.device) };
             }
             let format = depth_format(&self.instance, self.physical_device);
+            let color_format = self.active_color_format();
             self.surface_pass = Some(unsafe {
-                surface::SurfacePass::new(&self.device, format, self.with_material)?
+                surface::SurfacePass::new(&self.device, color_format, format, self.with_material)?
             });
         }
 
@@ -3639,6 +3873,7 @@ impl UnlitRenderer {
                         .map_or(self.fallback_texture.view, |g| g.view),
                     _ => self.fallback_texture.view,
                 };
+                let active_hdr = self.active_hdr();
                 if let Some(images) = &mut self.filter_images {
                     let t0_view = final_pass.sources[0]
                         .and_then(|img| images.view(img))
@@ -3652,7 +3887,7 @@ impl UnlitRenderer {
                             self.table_capacity_bytes,
                             (t0_view, s0),
                             (t1_view, s1),
-                            || match self.ahead.take(Need::FusedBloom, true, &mut self.frame_cpu)? {
+                            || match self.ahead.take(Need::FusedBloom(active_hdr), true, &mut self.frame_cpu)? {
                                 Made::FusedBloom(made) => Ok(*made),
                                 _ => Err(RenderError::Vulkan(vk::Result::ERROR_UNKNOWN)),
                             },
@@ -3855,11 +4090,14 @@ impl UnlitRenderer {
         } else {
             Vec::new()
         };
+        let active_hdr = self.active_hdr();
         let run_shadows = shadow_vp.is_some() && !shadow_caster_specs.is_empty();
         let run_ao = self.ao_strength > 0.0 && scene_draws > 0 && !snapshot.is_menu;
-        let run_post = (self.motion_blur || self.chromatic_aberration || self.film_grain)
+        let world_effects = !snapshot.is_menu;
+        let run_post = ((self.motion_blur || self.chromatic_aberration || self.film_grain)
             && scene_draws > 0
-            && !snapshot.is_menu;
+            && world_effects)
+            || active_hdr;
         let any_post_rt = run_shadows || run_rt;
         let opaque_end = if any_post_rt || run_ao {
             effects_from
@@ -3878,11 +4116,13 @@ impl UnlitRenderer {
                 || self.motion_blur
                 || self.chromatic_aberration
                 || self.film_grain
+                || self.hdr.enabled
                 || ((((self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing)
                     || self.shadow_resolution > 0
                     || self.ao_strength > 0.0)
                     && self.samples != vk::SampleCountFlags::TYPE_1);
             if need_scratch_now && self.scratch_color.is_none() {
+                let scratch_fmt = self.active_color_format();
                 self.scratch_color = Some(unsafe {
                     create_image_and_view(
                         &self.instance,
@@ -3892,7 +4132,7 @@ impl UnlitRenderer {
                         self.height,
                         1,
                         1,
-                        COLOR_FORMAT,
+                        scratch_fmt,
                         vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
                         vk::ImageAspectFlags::COLOR,
                     )?
@@ -3918,7 +4158,7 @@ impl UnlitRenderer {
 
         if run_rt {
             if self.rt_pass.is_none() {
-                if let Made::RayTracing(made) = self.ahead.take(Need::RayTracing, false, &mut self.frame_cpu)? {
+                if let Made::RayTracing(made) = self.ahead.take(Need::RayTracing(active_hdr), false, &mut self.frame_cpu)? {
                     self.rt_pass = Some(*made);
                 }
             }
@@ -3947,7 +4187,7 @@ impl UnlitRenderer {
         }
         if run_shadows {
             if self.shadow_pass.is_none() {
-                if let Made::ShadowMap(made) = self.ahead.take(Need::ShadowMap, false, &mut self.frame_cpu)? {
+                if let Made::ShadowMap(made) = self.ahead.take(Need::ShadowMap(active_hdr), false, &mut self.frame_cpu)? {
                     self.shadow_pass = Some(*made);
                 }
             }
@@ -3974,7 +4214,7 @@ impl UnlitRenderer {
 
         if run_ao {
             if self.ao_pass.is_none() {
-                if let Made::Occlusion(made) = self.ahead.take(Need::Occlusion, false, &mut self.frame_cpu)? {
+                if let Made::Occlusion(made) = self.ahead.take(Need::Occlusion(active_hdr), false, &mut self.frame_cpu)? {
                     self.ao_pass = Some(*made);
                 }
             }
@@ -4000,7 +4240,7 @@ impl UnlitRenderer {
         let mut post_mb_strength = 0.0f32;
         if run_post {
             if self.post_pass.is_none() {
-                if let Made::Post(made) = self.ahead.take(Need::Post, false, &mut self.frame_cpu)? {
+                if let Made::Post(made) = self.ahead.take(Need::Post(active_hdr), false, &mut self.frame_cpu)? {
                     self.post_pass = Some(*made);
                 }
             }
@@ -4020,7 +4260,7 @@ impl UnlitRenderer {
                     )?;
                 }
             }
-            if self.motion_blur {
+            if self.motion_blur && world_effects {
                 let curr_vp = post::mul_proj_view_f64(&proj_row_major, &active_camera.view);
                 if let Some(prev) = self.prev_camera.filter(|p| {
                     p.generation == snapshot.scene_generation
@@ -4067,7 +4307,7 @@ impl UnlitRenderer {
                 if let Some(mut old) = self.translucent_pass.take() {
                     unsafe { old.destroy(&self.device) };
                 }
-                if let Made::Translucent(made) = self.ahead.take(Need::Translucent(self.samples), true, &mut self.frame_cpu)? {
+                if let Made::Translucent(made) = self.ahead.take(Need::Translucent(self.samples, active_hdr), true, &mut self.frame_cpu)? {
                     self.translucent_pass = Some(*made);
                 }
             }
@@ -4206,7 +4446,8 @@ impl UnlitRenderer {
                     images.begin_composed(&self.device, self.command_buffer, key);
                     let mut bound = Bound::default();
                     for number in steps {
-                        self.record(&planned[number], number, &mut bound);
+                        // Only the overlay that shows these words makes them brighter.
+                        self.record(&planned[number], number, &mut bound, 0, 1.0);
                         if planned[number].clip.is_some() {
                             self.limit(0, 0, size[0], size[1]);
                         }
@@ -4332,9 +4573,20 @@ impl UnlitRenderer {
             let (scene, filter) = planned.split_at(scene_draws);
             let (filter, floors) = filter.split_at(first_floor - scene_draws);
             let floors = &floors[..first_word - first_floor];
+            let world_hdr_flags = if active_hdr { shader::HDR_WORLD } else { 0 };
+            let overlay_hdr_flags = if active_hdr { shader::HDR_OVERLAY } else { 0 };
+            // The glow is made in small pictures. What is brighter than white must not make more of it than
+            // the game does, or it lies over all that is dark.
+            let work_hdr_flags = if active_hdr { shader::HDR_READS_SDR } else { 0 };
+            // a menu is all at paper white, as the bottom screen is
+            let overlay_ui_scale = if active_hdr && !snapshot.is_menu {
+                (self.hdr.ui_nits / self.hdr.paper_white_nits.max(80.0)).clamp(0.2, 4.0)
+            } else {
+                1.0
+            };
             let mut bound = Bound::default();
             for (number, plan) in scene[..opaque_end].iter().enumerate() {
-                self.record(plan, number, &mut bound);
+                self.record(plan, number, &mut bound, world_hdr_flags, 1.0);
                 draws_submitted += 1;
             }
             self.device.cmd_end_render_pass(self.command_buffer);
@@ -4352,7 +4604,7 @@ impl UnlitRenderer {
                 surface.begin(&self.device, self.command_buffer, [self.width, self.height]);
                 bound = Bound::default();
                 for (i, plan) in floors.iter().enumerate() {
-                    self.record(plan, first_floor + i, &mut bound);
+                    self.record(plan, first_floor + i, &mut bound, world_hdr_flags, 1.0);
                 }
                 self.device.cmd_end_render_pass(self.command_buffer);
                 if let Some(timer) = &mut self.gpu_timer {
@@ -4463,7 +4715,7 @@ impl UnlitRenderer {
                 tp.record_seed_draw(&self.device, self.command_buffer);
                 bound = Bound::default();
                 for (i, plan) in scene[opaque_end..].iter().enumerate() {
-                    self.record(plan, opaque_end + i, &mut bound);
+                    self.record(plan, opaque_end + i, &mut bound, world_hdr_flags, 1.0);
                     draws_submitted += 1;
                 }
                 self.device.cmd_end_render_pass(self.command_buffer);
@@ -4536,7 +4788,9 @@ impl UnlitRenderer {
                         bound = Bound::default();
                         open_target = Some(pass.target);
                     }
-                    self.record(plan, scene_draws + i, &mut bound);
+                    let is_work = matches!(pass.target, kiu_engine::filter::Image::Work(_));
+                    let hdr_flags = if is_work { work_hdr_flags } else { world_hdr_flags };
+                    self.record(plan, scene_draws + i, &mut bound, hdr_flags, 1.0);
                 }
                 if open_target.is_some() {
                     self.device.cmd_end_render_pass(self.command_buffer);
@@ -4552,24 +4806,36 @@ impl UnlitRenderer {
                     timer.begin_pass(&self.device, self.command_buffer, GpuPass::Post);
                 }
                 if let Some(post_pass) = &self.post_pass {
+                    let hdr_params = if active_hdr {
+                        let max_ratio = if world_effects {
+                            (self.hdr.peak_nits / self.hdr.paper_white_nits.max(80.0)).max(1.0)
+                        } else {
+                            1.0
+                        };
+                        let boost = if world_effects { self.hdr.highlight_boost } else { 0.0 };
+                        [1.0, max_ratio, boost, 0.0]
+                    } else {
+                        [0.0; 4]
+                    };
                     if post_pass.record(
                         &self.device,
                         self.command_buffer,
                         self.color_image,
                         self.depth_image,
                         &post_curr_to_prev,
-                        post_mb_strength,
-                        if self.chromatic_aberration {
+                        if world_effects { post_mb_strength } else { 0.0 },
+                        if self.chromatic_aberration && world_effects {
                             post::CHROMATIC_ABERRATION_STRENGTH
                         } else {
                             0.0
                         },
-                        if self.film_grain {
+                        if self.film_grain && world_effects {
                             post::FILM_GRAIN_STRENGTH
                         } else {
                             0.0
                         },
                         self.post_frame_counter as f32,
+                        hdr_params,
                         layouts.depth_is_read_only(),
                     ) {
                         layouts.mark_depth_read_only();
@@ -4600,7 +4866,7 @@ impl UnlitRenderer {
                         bound = Bound::default();
                         open_target = Some(pass.target);
                     }
-                    self.record(plan, scene_draws + scene_filter_end + i, &mut bound);
+                    self.record(plan, scene_draws + scene_filter_end + i, &mut bound, overlay_hdr_flags, overlay_ui_scale);
                 }
                 if open_target.is_some() {
                     self.device.cmd_end_render_pass(self.command_buffer);
@@ -4776,12 +5042,14 @@ impl UnlitRenderer {
         plan: &Planned,
         number: usize,
         bound: &mut Bound,
+        hdr_flags: u32,
+        ui_scale: f32,
     ) {
         let commands = self.command_buffer;
         if let Some([x, y, width, height]) = plan.clip {
             self.limit(x, y, width, height);
         }
-        let pipeline = self.pipelines[&plan.pipeline];
+        let pipeline = self.pipelines[&(self.active_hdr(), plan.pipeline)];
         if pipeline != bound.pipeline {
             self.device
                 .cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, pipeline);
@@ -4806,7 +5074,13 @@ impl UnlitRenderer {
             self.pipeline_layout,
             vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             0,
-            &shader::pack_draw_push_constants_le(&plan.projection, plan.bone_offset, number as u32),
+            &shader::pack_draw_push_constants_hdr_le(
+                &plan.projection,
+                plan.bone_offset,
+                number as u32,
+                hdr_flags,
+                ui_scale,
+            ),
         );
         match &plan.shape {
             Shape::Mesh(key) => {
@@ -4899,10 +5173,13 @@ impl UnlitRenderer {
         needs_inplace: bool,
     ) -> Result<(), RenderError> {
         let (instance, physical_device) = (&self.instance, self.physical_device);
+        let active_hdr = self.active_hdr();
+        let color_format = self.active_color_format();
         if self.filter_images.is_none() {
             self.filter_images = Some(unsafe {
                 filter::FilterImages::new(
                     &self.device,
+                    color_format,
                     self.color_image,
                     self.color_view,
                     [self.width, self.height],
@@ -4921,7 +5198,7 @@ impl UnlitRenderer {
                     &self.device,
                     self.material_buffer,
                     self.material_capacity_bytes,
-                    || match self.ahead.take(Need::Inplace, true, &mut self.frame_cpu)? {
+                    || match self.ahead.take(Need::Inplace(active_hdr), true, &mut self.frame_cpu)? {
                         Made::Inplace(made) => Ok(*made),
                         _ => Err(RenderError::Vulkan(vk::Result::ERROR_UNKNOWN)),
                     },
@@ -5293,6 +5570,7 @@ impl UnlitRenderer {
             normal: self.with_normal,
             material: self.with_material,
             depth_store: self.with_depth_store,
+            hdr: self.active_hdr(),
         }
     }
 
@@ -5307,16 +5585,17 @@ impl UnlitRenderer {
     /// they change. Without it each is made for the first picture that needs it, which waits for it.
     pub fn make_pipelines_ahead(&mut self) {
         let [normal, material, depth_store] = self.wanted_attachments();
-        let scene = Attachments { samples: self.samples, normal, material, depth_store };
-        let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain;
+        let hdr = self.hdr.enabled;
+        let scene = Attachments { samples: self.samples, normal, material, depth_store, hdr };
+        let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain || hdr;
         let effects = [
-            (material && self.rt_pass.is_none(), Need::RayTracing),
-            (self.ao_strength > 0.0 && self.ao_pass.is_none(), Need::Occlusion),
-            (self.shadow_resolution > 0 && self.shadow_pass.is_none(), Need::ShadowMap),
-            (has_post && self.post_pass.is_none(), Need::Post),
-            (normal, Need::Translucent(self.samples)),
-            (true, Need::FusedBloom),
-            (true, Need::Inplace),
+            (material && self.rt_pass.is_none(), Need::RayTracing(hdr)),
+            (self.ao_strength > 0.0 && self.ao_pass.is_none(), Need::Occlusion(hdr)),
+            (self.shadow_resolution > 0 && self.shadow_pass.is_none(), Need::ShadowMap(hdr)),
+            (has_post && self.post_pass.is_none(), Need::Post(hdr)),
+            (normal || has_post, Need::Translucent(self.samples, hdr)),
+            (true, Need::FusedBloom(hdr)),
+            (true, Need::Inplace(hdr)),
         ];
         let effects = effects.into_iter().filter(|&(is_wanted, _)| is_wanted).map(|(_, need)| need);
         let keys = listed::for_scene(scene).into_iter();
@@ -5330,9 +5609,10 @@ impl UnlitRenderer {
 
     /// Has the pipelines made that are not there yet, all at once.
     fn ensure_pipelines(&mut self, keys: impl Iterator<Item = PipelineKey>) -> Result<(), RenderError> {
+        let active_hdr = self.active_hdr();
         let mut new = BTreeSet::new();
         for key in keys {
-            if self.pipelines.contains_key(&key) {
+            if self.pipelines.contains_key(&(active_hdr, key)) {
                 self.frame_cpu.pipeline_hits += 1;
             } else {
                 new.insert(key);
@@ -5347,7 +5627,7 @@ impl UnlitRenderer {
         for (key, need) in new.into_iter().zip(needs) {
             if let Some(pipeline) = self.ahead.pipeline(need) {
                 listed::record(key);
-                self.pipelines.insert(key, pipeline);
+                self.pipelines.insert((active_hdr, key), pipeline);
             }
         }
         Ok(())
@@ -5376,13 +5656,15 @@ impl UnlitRenderer {
 
         let samples = vk::SampleCountFlags::TYPE_1;
         let depth = depth_format(instance, physical_device);
-        let render_pass = create_scene_pass(device, depth, samples, false, false, false)?;
+        let render_pass =
+            create_scene_pass(device, COLOR_FORMAT, depth, samples, false, false, false)?;
 
         let targets = create_render_targets(
             instance,
             physical_device,
             device,
             render_pass,
+            COLOR_FORMAT,
             vk::SampleCountFlags::TYPE_1,
             false,
             false,
@@ -5951,6 +6233,7 @@ unsafe fn create_scene_framebuffer(
     physical_device: vk::PhysicalDevice,
     device: &ash::Device,
     render_pass: vk::RenderPass,
+    color_format: vk::Format,
     samples: vk::SampleCountFlags,
     [color_view, depth_view]: [vk::ImageView; 2],
     normal_view: Option<vk::ImageView>,
@@ -5978,7 +6261,7 @@ unsafe fn create_scene_framebuffer(
         None
     } else {
         let color = image(
-            COLOR_FORMAT,
+            color_format,
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
             vk::ImageAspectFlags::COLOR,
         )?;
@@ -6003,7 +6286,7 @@ unsafe fn create_scene_framebuffer(
         };
         let normal = if normal_view.is_some() {
             match image(
-                COLOR_FORMAT,
+                NORMAL_FORMAT,
                 vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
                 vk::ImageAspectFlags::COLOR,
             ) {
@@ -6081,6 +6364,7 @@ unsafe fn create_scene_framebuffer(
 /// (and depth when a downstream effect reads it).
 unsafe fn create_scene_pass(
     device: &ash::Device,
+    color_format: vk::Format,
     depth_format: vk::Format,
     samples: vk::SampleCountFlags,
     with_normal: bool,
@@ -6092,6 +6376,7 @@ unsafe fn create_scene_pass(
     if samples != vk::SampleCountFlags::TYPE_1 {
         return create_smooth_pass(
             device,
+            color_format,
             depth_format,
             samples,
             with_normal,
@@ -6106,7 +6391,7 @@ unsafe fn create_scene_pass(
     };
     let mut attachments = vec![
         vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
@@ -6132,7 +6417,7 @@ unsafe fn create_scene_pass(
         let idx = attachments.len() as u32;
         attachments.push(
             vk::AttachmentDescription::default()
-                .format(COLOR_FORMAT)
+                .format(NORMAL_FORMAT)
                 .samples(samples)
                 .load_op(vk::AttachmentLoadOp::CLEAR)
                 .store_op(vk::AttachmentStoreOp::STORE)
@@ -6212,6 +6497,7 @@ unsafe fn create_scene_pass(
 
 unsafe fn create_smooth_pass(
     device: &ash::Device,
+    color_format: vk::Format,
     depth_format: vk::Format,
     samples: vk::SampleCountFlags,
     with_normal: bool,
@@ -6262,9 +6548,9 @@ unsafe fn create_smooth_pass(
         .initial_layout(vk::ImageLayout::UNDEFINED)
         .final_layout(DEPTH);
     let mut attachments = vec![
-        drawn(COLOR_FORMAT, COLOR),
+        drawn(color_format, COLOR),
         drawn_depth,
-        merged(COLOR_FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        merged(color_format, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
     ];
     if with_depth_store {
         attachments.push(merged(depth_format, DEPTH));
@@ -6280,9 +6566,9 @@ unsafe fn create_smooth_pass(
     let mut color_merged = vec![reference(2, COLOR, vk::ImageAspectFlags::COLOR)];
     if with_normal {
         let drawn_idx = attachments.len() as u32;
-        attachments.push(drawn(COLOR_FORMAT, COLOR));
+        attachments.push(drawn(NORMAL_FORMAT, COLOR));
         let merged_idx = attachments.len() as u32;
-        attachments.push(merged(COLOR_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL));
+        attachments.push(merged(NORMAL_FORMAT, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL));
         color.push(reference(drawn_idx, COLOR, vk::ImageAspectFlags::COLOR));
         color_merged.push(reference(merged_idx, COLOR, vk::ImageAspectFlags::COLOR));
     }
@@ -6457,6 +6743,7 @@ unsafe fn create_render_targets(
     physical_device: vk::PhysicalDevice,
     device: &ash::Device,
     render_pass: vk::RenderPass,
+    color_format: vk::Format,
     samples: vk::SampleCountFlags,
     with_normal: bool,
     with_material: bool,
@@ -6467,7 +6754,7 @@ unsafe fn create_render_targets(
     let with_normal = with_normal || with_material;
     (width as usize)
         .checked_mul(height as usize)
-        .and_then(|pixels| pixels.checked_mul(4))
+        .and_then(|pixels| pixels.checked_mul(8))
         .ok_or(RenderError::InvalidDimensions)?;
     let (color_image, color_memory, color_view) = create_image_and_view(
         instance,
@@ -6477,7 +6764,7 @@ unsafe fn create_render_targets(
         height,
         1,
         1,
-        COLOR_FORMAT,
+        color_format,
         vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::STORAGE
@@ -6517,7 +6804,7 @@ unsafe fn create_render_targets(
             height,
             1,
             1,
-            COLOR_FORMAT,
+            NORMAL_FORMAT,
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
         ) {
@@ -6562,6 +6849,7 @@ unsafe fn create_render_targets(
         physical_device,
         device,
         render_pass,
+        color_format,
         samples,
         [color_view, depth_view],
         normal.map(|n| n.2),
@@ -6601,6 +6889,47 @@ unsafe fn create_render_targets(
         readback_buffer: vk::Buffer::null(),
         readback_memory: vk::DeviceMemory::null(),
     })
+}
+
+/// The pixels of a picture in `HDR_COLOR_FORMAT`.
+fn half_pixels(raw: &[u8]) -> impl Iterator<Item = [f32; 4]> + '_ {
+    let half = |low, high| f16_to_f32(u16::from_le_bytes([low, high]));
+    raw.as_chunks::<8>().0.iter().map(move |&[r0, r1, g0, g1, b0, b1, a0, a1]| [half(r0, r1), half(g0, g1), half(b0, b1), half(a0, a1)])
+}
+
+fn srgb_to_linear(v: f32) -> f32 {
+    let v = v.max(0.0);
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+#[cfg(test)]
+fn linear_to_srgb(v: f32) -> f32 {
+    let v = v.max(0.0);
+    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// Converts an IEEE 754 binary16 (half-float) bit pattern to `f32`.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits >> 15) << 31;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let frac = u32::from(bits & 0x3FF);
+    if exp == 0 {
+        if frac == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut e = 127 - 14;
+        let mut m = frac;
+        while (m & 0x400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        m &= 0x3FF;
+        return f32::from_bits(sign | (e << 23) | (m << 13));
+    }
+    if exp == 31 {
+        return f32::from_bits(sign | (0xFF << 23) | (frac << 13));
+    }
+    f32::from_bits(sign | ((exp + 127 - 15) << 23) | (frac << 13))
 }
 
 /// Makes what was copied to a buffer ready for the CPU, once the commands are done.
@@ -9384,7 +9713,7 @@ mod tests {
         wait_for_pipelines(&canvas.renderer);
         let picture = draw(&mut canvas);
         let listed = listed::for_scene(canvas.renderer.attachments());
-        let unlisted = canvas.renderer.pipelines.keys().filter(|key| !listed.contains(key)).count();
+        let unlisted = canvas.renderer.pipelines.keys().filter(|&&(_, key)| !listed.contains(&key)).count();
         assert_eq!(canvas.renderer.last_cpu_timings().pipeline_misses as usize, unlisted);
         // another size makes the compute filters anew, which the threads had ready
         wait_for_pipelines(&canvas.renderer);
@@ -11081,5 +11410,422 @@ mod tests {
         assert_eq!(sun.of(SceneGeneration(1), &[]), before, "the figure is out of view");
         let lit = sun.of(SceneGeneration(1), &[(Role::Stage, room, 1.0)]);
         assert!(lit[0] < -0.7, "expected the room's light, got {lit:?}");
+    }
+
+    #[test]
+    fn hdr_compute_shaders_compile_and_f16_decodes() {
+        shader::compile_glsl_hdr_to_spirv(
+            shader::FUSED_BLOOM_COMP_GLSL,
+            naga::ShaderStage::Compute,
+            true,
+        )
+        .expect("HDR fused bloom compute shader should compile");
+        shader::compile_glsl_hdr_to_spirv(
+            shader::INPLACE_FILTER_COMP_GLSL,
+            naga::ShaderStage::Compute,
+            true,
+        )
+        .expect("HDR inplace filter compute shader should compile");
+
+        assert_eq!(f16_to_f32(0x0000), 0.0);
+        assert!((f16_to_f32(0x3C00) - 1.0).abs() < 1e-6);
+        assert!((f16_to_f32(0x4100) - 2.5).abs() < 1e-6);
+        assert!((f16_to_f32(0x4500) - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hdr_preserves_additive_headroom_and_isolates_hud_paper_white() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let generation = SceneGeneration(1);
+        let fence = canvas.renderer.last_fence();
+        let all = [[-1.0, -1.0, 0.5], [3.0, -1.0, 0.5], [-1.0, 3.0, 0.5]];
+        let mesh = make_triangle(40, 0, CoordinateSpace::World, all);
+        canvas.store.upsert_mesh(generation, mesh, fence);
+
+        let base_mat = canvas.store.material(canvas.paint).unwrap().clone();
+        let opaque = MaterialResource {
+            key: MaterialKey(140),
+            base_color: [0.9, 0.9, 0.9, 1.0],
+            depth_test: None,
+            depth_write: false,
+            ..base_mat.clone()
+        };
+        let additive = MaterialResource {
+            key: MaterialKey(141),
+            base_color: [0.9, 0.9, 0.9, 1.0],
+            depth_test: None,
+            depth_write: false,
+            blend: BlendState::ADDITIVE,
+            ..base_mat
+        };
+        canvas.store.upsert_material(generation, opaque, fence);
+        canvas.store.upsert_material(generation, additive, fence);
+
+        let hud_mat = pass(Image::Picture, Image::Picture, |m| {
+            let stage = &mut m.tev.as_mut().unwrap().stages[0];
+            for part in [&mut stage.color.sources, &mut stage.alpha.sources] {
+                part[0] = Source::Primary;
+            }
+            m.texture_units[0] = None;
+        })
+        .material;
+
+        let shot = Shot {
+            generation: 1,
+            battle: Battle::Land,
+        };
+        let mut builder = SceneSnapshotBuilder::new(generation, shot, 1);
+        builder
+            .set_eye_camera(
+                Eye::Left,
+                CameraSample {
+                    shot,
+                    tick: 1,
+                    view: identity_3x4(0.0, 0.0, 0.0),
+                    projection: IDENTITY,
+                },
+            )
+            .unwrap();
+        let mesh_key = MeshKey {
+            asset: AssetKey(40),
+            part: MeshPart(0),
+        };
+        for (idx, (mat, kind)) in [
+            (MaterialKey(140), RenderPassKind::Opaque),
+            (MaterialKey(141), RenderPassKind::Translucent),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            builder
+                .push_draw(
+                    Eye::Left,
+                    SceneInstanceDraw {
+                        key: InstanceMeshKey {
+                            instance: InstanceId(idx as u64 + 1),
+                            mesh: mesh_key,
+                        },
+                        material: Some(mat),
+                        pass_kind: kind,
+                        pass_index: idx as u32,
+                        transform: identity_3x4(0.0, 0.0, 0.0),
+                        motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+                        world_bounds: None,
+                        skin_palette: None,
+                        previous_skin_palette: None,
+                        environment: None,
+                    },
+                    Some(&canvas.store),
+                )
+                .unwrap();
+        }
+        builder
+            .push_overlay(
+                Eye::Left,
+                OverlayBatch {
+                    content: Default::default(),
+                    after: None,
+                    texture: None,
+                    material: hud_mat,
+                    screen: SCREEN,
+                    clip: None,
+                    writes: [true; 4],
+                    quads: vec![ScreenQuad {
+                        corners: [[0.0, 0.0], [200.0, 0.0], [0.0, 240.0], [200.0, 240.0]],
+                        uvs: [[0.0; 2]; 4],
+                        colors: [[1.0; 4]; 4],
+                    }],
+                },
+            )
+            .unwrap();
+        let snapshot = builder.build().unwrap();
+
+        let sdr_before = canvas
+            .renderer
+            .render_eye_with_mode(
+                &mut canvas.store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+
+        canvas
+            .renderer
+            .set_hdr(HdrSettings {
+                enabled: true,
+                peak_nits: 1000.0,
+                paper_white_nits: 200.0,
+                ui_nits: 150.0,
+                highlight_boost: 0.0,
+            })
+            .unwrap();
+        let hdr_pixels = canvas
+            .renderer
+            .render_eye_hdr_f32(
+                &mut canvas.store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+        let (w, h) = canvas.renderer.dimensions();
+        let world_px = hdr_pixels[(h as usize / 2) * w as usize + (w as usize * 3 / 4)];
+        assert!(
+            world_px[0] > 2.0 && world_px[0] < 5.0,
+            "expected additive world HDR linear pixel in (2.0, 5.0), got {world_px:?}"
+        );
+        let hud_px = hdr_pixels[(h as usize / 2) * w as usize + (w as usize / 4)];
+        assert!(
+            (hud_px[0] - 0.75).abs() < 0.03,
+            "expected HUD overlay at 0.75 linear paper white, got {hud_px:?}"
+        );
+
+        canvas.renderer.set_hdr(HdrSettings::default()).unwrap();
+        let sdr_after = canvas
+            .renderer
+            .render_eye_with_mode(
+                &mut canvas.store,
+                &snapshot,
+                Eye::Left,
+                [0.0, 0.0, 0.0, 1.0],
+                ProjectionMode::VulkanStandard,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sdr_before.rgba8, sdr_after.rgba8);
+    }
+
+    /// What `HdrSettings` gives when nothing is brighter than paper white, with the HUD as bright as that.
+    const PLAIN_HDR: HdrSettings = HdrSettings {
+        enabled: true,
+        peak_nits: 1000.0,
+        paper_white_nits: 200.0,
+        ui_nits: 200.0,
+        highlight_boost: 0.0,
+    };
+
+    /// `times` squares over all of the picture in `color`, blended by `blend`, and then an overlay.
+    fn squares_and_overlay(
+        canvas: &mut Canvas,
+        (color, blend, times): ([f32; 4], BlendState, usize),
+        overlay: Option<([f32; 4], BlendState)>,
+        is_menu: bool,
+    ) -> SceneSnapshot {
+        let mut paint = canvas.store.material(canvas.paint).unwrap().clone();
+        paint.key = MaterialKey(150);
+        paint.depth_write = false;
+        paint.blend = blend;
+        canvas.store.upsert_material(SceneGeneration(1), paint, GpuFenceToken(0));
+        let shot = Shot { generation: 1, battle: Battle::Land };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        let camera = CameraSample { shot, tick: 0, view: identity_3x4(0.0, 0.0, 0.0), projection: IDENTITY };
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        builder.set_menu(is_menu);
+        for _ in 0..times {
+            let all = GroundQuad { color, ..square([0.0, 0.0], 2.0, RED) };
+            builder.push_effect(Eye::Left, MaterialKey(150), None, Effect::Ground(vec![all])).unwrap();
+        }
+        if let Some((color, blend)) = overlay {
+            let mut material = pass(Image::Picture, Image::Picture, |m| {
+                let stage = &mut m.tev.as_mut().unwrap().stages[0];
+                for part in [&mut stage.color.sources, &mut stage.alpha.sources] {
+                    part[0] = Source::Primary;
+                }
+                m.texture_units[0] = None;
+            })
+            .material;
+            material.blend = blend;
+            let batch = OverlayBatch {
+                content: Default::default(),
+                after: None,
+                texture: None,
+                material,
+                screen: SCREEN,
+                clip: None,
+                writes: [true; 4],
+                quads: vec![ScreenQuad {
+                    corners: [[0.0, 0.0], [400.0, 0.0], [0.0, 240.0], [400.0, 240.0]],
+                    uvs: [[0.0; 2]; 4],
+                    colors: [color; 4],
+                }],
+            };
+            builder.push_overlay(Eye::Left, batch).unwrap();
+        }
+        builder.build().unwrap()
+    }
+
+    fn middle(canvas: &mut Canvas, snapshot: &SceneSnapshot, hdr: HdrSettings) -> [f32; 4] {
+        canvas.renderer.set_hdr(hdr).unwrap();
+        let mode = ProjectionMode::VulkanStandard;
+        let black = [0.0, 0.0, 0.0, 1.0];
+        let pixels = canvas.renderer.render_eye_hdr_f32(&mut canvas.store, snapshot, Eye::Left, black, mode, None);
+        pixels.unwrap()[4 * 8 + 4]
+    }
+
+    #[track_caller]
+    fn assert_near(found: [f32; 4], expected: [f32; 4]) {
+        let is_near = (0..3).all(|i| (linear_to_srgb(found[i]) - linear_to_srgb(expected[i])).abs() < 2.0 / 255.0);
+        assert!(is_near, "expected {expected:?}, got {found:?}");
+    }
+
+    const REPLACE: BlendState = BlendState::OPAQUE;
+
+    fn blend(color: [BlendFactor; 2], alpha: [BlendFactor; 2]) -> BlendState {
+        BlendState {
+            enabled: true,
+            color_op: BlendOp::Add,
+            src_color: color[0],
+            dst_color: color[1],
+            alpha_op: BlendOp::Add,
+            src_alpha: alpha[0],
+            dst_alpha: alpha[1],
+        }
+    }
+
+    #[test]
+    fn a_see_through_overlay_covers_as_much_with_hdr() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let over = blend([BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha], [BlendFactor::Zero, BlendFactor::One]);
+        let snapshot = squares_and_overlay(&mut canvas, ([0.9, 0.6, 0.3, 1.0], REPLACE, 1), Some(([0.0, 0.0, 0.2, 0.5], over)), false);
+        let expected = middle(&mut canvas, &snapshot, HdrSettings::default());
+        let found = middle(&mut canvas, &snapshot, PLAIN_HDR);
+        assert_near(found, expected);
+    }
+
+    #[test]
+    fn an_overlay_masked_by_the_pictures_alpha_never_sees_more_than_all_of_it() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let glow = blend([BlendFactor::SrcAlpha, BlendFactor::One], [BlendFactor::SrcAlpha, BlendFactor::One]);
+        let masked = blend([BlendFactor::DstAlpha, BlendFactor::OneMinusDstAlpha], [BlendFactor::Zero, BlendFactor::One]);
+        let snapshot = squares_and_overlay(&mut canvas, ([0.2, 0.2, 0.2, 1.0], glow, 2), Some(([0.5, 0.1, 0.1, 1.0], masked)), false);
+        let expected = middle(&mut canvas, &snapshot, HdrSettings::default());
+        let found = middle(&mut canvas, &snapshot, PLAIN_HDR);
+        assert_near(found, expected);
+    }
+
+    #[test]
+    fn draws_that_multiply_the_picture_by_itself_stay_in_the_displays_range() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let squared = blend([BlendFactor::One, BlendFactor::DstColor], [BlendFactor::One, BlendFactor::Zero]);
+        let snapshot = squares_and_overlay(&mut canvas, ([1.0, 0.8, 0.0, 1.0], squared, 12), None, false);
+        let found = middle(&mut canvas, &snapshot, PLAIN_HDR);
+        assert!(found.iter().all(|v| v.is_finite() && (0.0..=5.0).contains(v)), "{found:?}");
+        assert!(found[0] > 1.0 && found[2] < 0.01, "{found:?}");
+    }
+
+    #[test]
+    fn a_menu_is_no_brighter_than_paper_white() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let glow = blend([BlendFactor::One, BlendFactor::One], [BlendFactor::One, BlendFactor::Zero]);
+        let snapshot = squares_and_overlay(&mut canvas, ([0.8, 0.4, 0.1, 1.0], glow, 2), None, true);
+        let expected = middle(&mut canvas, &snapshot, HdrSettings::default());
+        let found = middle(&mut canvas, &snapshot, HdrSettings { highlight_boost: 1.0, ..PLAIN_HDR });
+        assert_near(found, expected);
+    }
+
+    #[test]
+    fn a_picture_read_as_bytes_looks_the_same_with_hdr() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let snapshot = squares_and_overlay(&mut canvas, ([0.8, 0.4, 0.1, 1.0], REPLACE, 1), None, false);
+        let mut pixels = [HdrSettings::default(), PLAIN_HDR].map(|hdr| {
+            canvas.renderer.set_hdr(hdr).unwrap();
+            let black = [0.0, 0.0, 0.0, 1.0];
+            let mode = ProjectionMode::VulkanStandard;
+            let frame = canvas.renderer.render_eye_with_mode(&mut canvas.store, &snapshot, Eye::Left, black, mode, None).unwrap();
+            assert_eq!(frame.rgba8.len(), 8 * 8 * 4);
+            frame.pixel(4, 4)
+        });
+        for value in pixels.as_flattened_mut() {
+            *value &= !1; // one off is as near as rounding gets
+        }
+        assert_eq!(pixels[0], pixels[1]);
+    }
+
+    /// A square whose combiners make its color far more than white, blended by `blend`.
+    fn too_bright(canvas: &mut Canvas, alpha: f32, blend: BlendState) -> SceneSnapshot {
+        let mut paint = pass(Image::Picture, Image::Picture, |m| {
+            let stage = &mut m.tev.as_mut().unwrap().stages[0];
+            stage.color.sources = [Source::Primary; 3];
+            stage.color.operation = kiu_engine::material::Operation::Add;
+            stage.color.scale = 2;
+            stage.alpha.sources[0] = Source::Primary;
+            m.texture_units[0] = None;
+        })
+        .material;
+        paint.key = MaterialKey(151);
+        paint.blend = blend;
+        canvas.store.upsert_material(SceneGeneration(1), paint, GpuFenceToken(0));
+        let shot = Shot { generation: 1, battle: Battle::Land };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        let camera = CameraSample { shot, tick: 0, view: identity_3x4(0.0, 0.0, 0.0), projection: IDENTITY };
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        let all = GroundQuad { color: [0.5, 0.5, 0.5, alpha], ..square([0.0, 0.0], 2.0, RED) };
+        builder.push_effect(Eye::Left, MaterialKey(151), None, Effect::Ground(vec![all])).unwrap();
+        builder.build().unwrap()
+    }
+
+    #[test]
+    fn only_what_covers_the_picture_is_brighter_than_white_by_itself() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let solid = too_bright(&mut canvas, 1.0, REPLACE);
+        let found = middle(&mut canvas, &solid, PLAIN_HDR);
+        assert!(found[0] > 1.5, "{found:?}");
+        let glow = blend([BlendFactor::SrcAlpha, BlendFactor::One], [BlendFactor::Zero, BlendFactor::One]);
+        let faded = too_bright(&mut canvas, 0.2, glow);
+        let expected = middle(&mut canvas, &faded, HdrSettings::default());
+        let found = middle(&mut canvas, &faded, PLAIN_HDR);
+        assert_near(found, expected);
+    }
+
+    #[test]
+    fn what_is_brighter_than_white_makes_no_more_glow_than_white() {
+        let Some(mut canvas) = Canvas::new() else {
+            return;
+        };
+        let mut glow = canvas.store.material(canvas.paint).unwrap().clone();
+        glow.key = MaterialKey(152);
+        glow.blend = BlendState::ADDITIVE;
+        canvas.store.upsert_material(SceneGeneration(1), glow, GpuFenceToken(0));
+        let shot = Shot { generation: 1, battle: Battle::Land };
+        let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
+        let camera = CameraSample { shot, tick: 0, view: identity_3x4(0.0, 0.0, 0.0), projection: IDENTITY };
+        builder.set_eye_camera(Eye::Left, camera).unwrap();
+        // the left half is far past white, and its mirror image lies over the black right one
+        for _ in 0..3 {
+            let half = square([-1.0, 0.0], 1.0, [0.9; 3]);
+            builder.push_effect(Eye::Left, MaterialKey(152), None, Effect::Ground(vec![half])).unwrap();
+        }
+        let small = pass(Image::Work(0), Image::Picture, |_| {});
+        let mut mirrored = pass(Image::Picture, Image::Work(0), |m| m.blend = BlendState::ADDITIVE);
+        for [[x, _], ..] in &mut mirrored.corners {
+            *x = 1.0 - *x;
+        }
+        builder.set_filter(Eye::Left, PictureFilter::new(vec![[8, 8]], vec![small, mirrored]).unwrap()).unwrap();
+        let snapshot = builder.build().unwrap();
+        canvas.renderer.set_hdr(PLAIN_HDR).unwrap();
+        let mode = ProjectionMode::VulkanStandard;
+        let pixels = canvas.renderer.render_eye_hdr_f32(&mut canvas.store, &snapshot, Eye::Left, [0.0, 0.0, 0.0, 1.0], mode, None).unwrap();
+        let [bright, dark] = [1, 6].map(|x| pixels[4 * 8 + x][0]);
+        assert!(bright > 2.0, "{bright}");
+        assert!((dark - 1.0).abs() < 0.02, "{dark}");
     }
 }

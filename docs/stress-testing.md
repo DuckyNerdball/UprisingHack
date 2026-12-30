@@ -38,7 +38,7 @@ Invincibility and full health are on, so a run doesn't end early. A quick check 
 - The exit code is 1 if a case crashed, hung or stopped.
 
 - `--probing native` draws as the game's window does. `KIU_NATIVE_SCALE`, `_AA`, `_AO`, `_SHADOWS` (`rt` or a size),
-  `_RT_REFL`, `_AF` and `_LOD_BIAS` set the effects, which are off without them. Drawing over 20 ms is in `run.log` by
+  `_RT_REFL`, `_AF`, `_LOD_BIAS` and `_HDR` set the effects, which are off without them. Drawing over 20 ms is in `run.log` by
   stage.
 - `memory.csv` in each case's folder has the memory twice a second.
 - `--sample slow` or `--sample all` samples which functions the CPU time went to, for `cpu_profile.py`.

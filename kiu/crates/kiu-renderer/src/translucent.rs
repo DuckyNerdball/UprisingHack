@@ -9,7 +9,7 @@
 use ash::vk;
 
 use crate::pass_util::{create_clamp_sampler, image_barrier, COLOR_RANGE};
-use crate::{shader, RenderError, Smooth, COLOR_FORMAT};
+use crate::{shader, RenderError, Smooth};
 
 const TRANSLUCENT_SEED_VERT_GLSL: &str = r#"#version 450
 void main() {
@@ -49,13 +49,14 @@ pub(crate) struct TranslucentPass {
 /// The pass that such draws are drawn in.
 pub(crate) unsafe fn create_translucent_pass(
     device: &ash::Device,
+    color_format: vk::Format,
     depth_format: vk::Format,
     samples: vk::SampleCountFlags,
 ) -> Result<vk::RenderPass, RenderError> {
     if samples == vk::SampleCountFlags::TYPE_1 {
         let attachments = [
             vk::AttachmentDescription::default()
-                .format(COLOR_FORMAT)
+                .format(color_format)
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .load_op(vk::AttachmentLoadOp::LOAD)
                 .store_op(vk::AttachmentStoreOp::STORE)
@@ -133,7 +134,7 @@ pub(crate) unsafe fn create_translucent_pass(
     // 2 = color_image (1x resolve target, TRANSFER_SRC_OPTIMAL)
     let attachments = [
         vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(samples)
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::DONT_CARE)
@@ -151,7 +152,7 @@ pub(crate) unsafe fn create_translucent_pass(
             .initial_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
             .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
         vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::STORE)
@@ -225,10 +226,11 @@ pub(crate) unsafe fn create_translucent_pass(
 impl TranslucentPass {
     pub(crate) unsafe fn new(
         device: &ash::Device,
+        color_format: vk::Format,
         depth_format: vk::Format,
         samples: vk::SampleCountFlags,
     ) -> Result<Self, RenderError> {
-        let render_pass = create_translucent_pass(device, depth_format, samples)?;
+        let render_pass = create_translucent_pass(device, color_format, depth_format, samples)?;
         if samples == vk::SampleCountFlags::TYPE_1 {
             return Ok(Self {
                 samples,

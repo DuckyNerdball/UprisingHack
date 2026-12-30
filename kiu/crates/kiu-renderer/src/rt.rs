@@ -14,7 +14,7 @@ use ash::vk;
 use kiu_engine::identity::MeshKey;
 
 use crate::pass_util::{create_clamp_sampler, invert_mat4, FULLSCREEN_VERT_GLSL};
-use crate::{create_image_and_view, find_memory_type, shader, GpuMesh, RenderError, COLOR_FORMAT};
+use crate::{create_image_and_view, find_memory_type, shader, GpuMesh, RenderError};
 
 /// Skins interleaved 108-byte vertices (`SKINNED_VERTEX_STRIDE`) into contiguous `vec3`
 /// view-space positions for dynamic BLAS builds.
@@ -878,6 +878,7 @@ impl RtPass {
         instance: &ash::Instance,
         physical_device: vk::PhysicalDevice,
         device: &ash::Device,
+        color_format: vk::Format,
     ) -> Result<Self, RenderError> {
         let as_loader = ash::khr::acceleration_structure::Device::new(instance, device);
         let mut as_props = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
@@ -968,7 +969,7 @@ impl RtPass {
 
         // Fullscreen RT shadow apply pass (multiplicative blend onto color_image)
         let apply_attachment = [vk::AttachmentDescription::default()
-            .format(COLOR_FORMAT)
+            .format(color_format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)

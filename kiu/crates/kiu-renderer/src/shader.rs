@@ -202,6 +202,17 @@ vec4 whole_bytes(vec4 color) {
     return floor(clamp(color, vec4(0.0), vec4(1.0)) * 255.0 + vec4(1.0 / 256.0)) / 255.0;
 }
 
+vec3 srgb_to_linear_vec3(vec3 c) {
+    vec3 x = max(c, vec3(0.0));
+    return mix(x / 12.92, pow((x + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), x));
+}
+
+/// An overlay's color, `scale` times as bright and encoded as before.
+vec3 brighter(vec3 color, float scale) {
+    vec3 x = srgb_to_linear_vec3(clamp(color, 0.0, 1.0)) * scale;
+    return mix(x * 12.92, 1.055 * pow(x, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), x));
+}
+
 vec4 tev_source(
     uint code,
     vec4 primary,
@@ -398,7 +409,9 @@ vec4 outlined_texel(vec2 uv) {
 }
 
 /// Shared TEV loop body (expects `tev_flags`, `primary`, `light_primary`, `light_secondary`,
-/// `t0`, `t1`, `t2`, `result`, and `materials.mats[pc.meta.y]` in scope).
+/// `t0`, `t1`, `t2`, `result`, `materials.mats[pc.meta.y]` and `keeps_headroom` in scope).
+/// The last says whether the last stage may go past 1.0. A draw is told so by its push constants,
+/// and a compute filter, which has the picture's height there, by `HDR_F16`.
 macro_rules! eval_tev_stages {
     () => {
         r#"
@@ -466,7 +479,12 @@ macro_rules! eval_tev_stages {
                 out_rgb = combine_rgb(cop, ca, cb, cc);
                 out_a = combine_alpha(aop, aa, ab, ac);
             }
-            prev = vec4(clamp(out_rgb * cscale, 0.0, 1.0), clamp(out_a * ascale, 0.0, 1.0));
+            bool hdr_unclamp = keeps_headroom && (tev_flags & 0x10000u) != 0u && i + 1 == stage_count;
+            vec3 scaled_rgb = out_rgb * cscale;
+            prev = vec4(
+                hdr_unclamp ? max(scaled_rgb, vec3(0.0)) : clamp(scaled_rgb, 0.0, 1.0),
+                clamp(out_a * ascale, 0.0, 1.0)
+            );
             buf = next_buf;
             if (i < 4) {
                 if ((csb & 0x100u) != 0u) next_buf.rgb = prev.rgb;
@@ -524,13 +542,17 @@ macro_rules! eval_alpha_test {
 
 /// Fused in-place compute shader that combines a 1D per-channel color-grading LUT (`pass[0]`)
 /// with the final additive bloom/glow composite (`pass[8]`) in a single full-resolution pass
-/// over `color_image` (`rgba8`, `GENERAL`).
+/// over `color_image` (`rgba8` in SDR or `rgba16f` under `#ifdef HDR_F16`, `GENERAL`).
 pub const FUSED_BLOOM_COMP_GLSL: &str = concat!(
     "#version 450\n",
     "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n",
     gpu_material!(),
     r#"
+#ifdef HDR_F16
+layout(set = 0, binding = 0, rgba16f) uniform image2D u_picture;
+#else
 layout(set = 0, binding = 0, rgba8) uniform image2D u_picture;
+#endif
 layout(set = 0, binding = 1) readonly buffer Materials {
     GpuMaterial mats[];
 } materials;
@@ -551,13 +573,42 @@ layout(push_constant) uniform Push {
 "#,
     tev_helpers!(),
     r#"
+float lut_ch(uint lut_base, uint idx, uint ch) {
+    if (ch == 0u) return tables.entries[lut_base + idx * 2u].x;
+    if (ch == 1u) return tables.entries[lut_base + idx * 2u].y;
+    return tables.entries[lut_base + idx * 2u + 1u].x;
+}
+
+float lut_eval_hdr(float v, uint lut_base, uint ch) {
+    float x = max(v, 0.0);
+    if (x <= 1.0) {
+        float pos = x * 255.0;
+        uint lo = min(uint(floor(pos)), 255u);
+        uint hi = min(lo + 1u, 255u);
+        float frac = pos - float(lo);
+        return mix(lut_ch(lut_base, lo, ch), lut_ch(lut_base, hi, ch), frac);
+    }
+    float top = lut_ch(lut_base, 255u, ch);
+    float tail = lut_ch(lut_base, 240u, ch);
+    float slope = max((top - tail) / (15.0 / 255.0), 0.25);
+    return top + (x - 1.0) * slope;
+}
+
 vec4 lut_grade(vec4 c, uint lut_base) {
+#ifdef HDR_F16
+    float r = lut_eval_hdr(c.r, lut_base, 0u);
+    float g = lut_eval_hdr(c.g, lut_base, 1u);
+    float b = lut_eval_hdr(c.b, lut_base, 2u);
+    float a = tables.entries[lut_base + 1u].y;
+    return vec4(r, g, b, a);
+#else
     uvec3 idx = uvec3(clamp(floor(c.rgb * 255.0 + 0.5), 0.0, 255.0));
     float r = tables.entries[lut_base + idx.r * 2u].x;
     float g = tables.entries[lut_base + idx.g * 2u].y;
     float b = tables.entries[lut_base + idx.b * 2u + 1u].x;
     float a = tables.entries[lut_base + 1u].y;
     return vec4(r, g, b, a);
+#endif
 }
 
 vec2 apply_mat_uv(vec2 uv, vec4 row0, vec4 row1) {
@@ -601,6 +652,12 @@ void main() {
         t1 = textureLod(sampler2D(tex1, samp1), apply_mat_uv(uv1, tm2, materials.mats[pc.meta.y].tex_matrices[3]), 0.0);
     }
 
+#ifdef HDR_F16
+    // The glow, which adds up to no more than white in SDR.
+    t0 = clamp(t0, 0.0, 1.0);
+    t1 = clamp(t1, 0.0, 1.0);
+#endif
+
     vec4 primary = vec4(1.0);
     vec4 result = primary;
     uint fb = materials.mats[pc.meta.y].flags.w & 0xFu;
@@ -608,13 +665,22 @@ void main() {
     else if (fb == 2u) result *= t1;
 
     uint tev_flags = materials.mats[pc.meta.y].flags.x;
+#ifdef HDR_F16
+    bool keeps_headroom = true;
+#else
+    bool keeps_headroom = false;
+#endif
     vec4 light_primary = vec4(0.0);
     vec4 light_secondary = vec4(0.0);
 "#,
     eval_tev_stages!(),
     r#"
+#ifdef HDR_F16
+    vec3 out_rgb = max(graded.rgb + max(result.rgb, vec3(0.0)), vec3(0.0));
+#else
     result = whole_bytes(result);
     vec3 out_rgb = clamp(graded.rgb + result.rgb, 0.0, 1.0);
+#endif
     float sf = alpha_factor((alpha_blend >> 4) & 0xFu, result.a, graded.a);
     float df = alpha_factor(alpha_blend & 0xFu, result.a, graded.a);
     float out_a = clamp(result.a * sf + graded.a * df, 0.0, 1.0);
@@ -624,14 +690,19 @@ void main() {
 );
 
 /// In-place compute shader for 1:1 `Picture -> Picture` [`FilterPass`](kiu_engine::filter::FilterPass)
-/// color-grading passes (saturation/contrast). Reads and writes `color_image` (`rgba8`, `GENERAL`)
-/// directly via `imageLoad`/`imageStore`, avoiding a full-resolution copy image and attachment `LOAD`.
+/// color-grading passes (saturation/contrast). Reads and writes `color_image` (`rgba8` or `rgba16f`,
+/// `GENERAL`) directly via `imageLoad`/`imageStore`, avoiding a full-resolution copy image and
+/// attachment `LOAD`.
 pub const INPLACE_FILTER_COMP_GLSL: &str = concat!(
     "#version 450\n",
     "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n",
     gpu_material!(),
     r#"
+#ifdef HDR_F16
+layout(set = 0, binding = 0, rgba16f) uniform image2D u_picture;
+#else
 layout(set = 0, binding = 0, rgba8) uniform image2D u_picture;
+#endif
 layout(set = 0, binding = 1) readonly buffer Materials {
     GpuMaterial mats[];
 } materials;
@@ -648,7 +719,14 @@ void main() {
         return;
     }
     ivec2 coord = ivec2(gid);
-    vec4 t0 = imageLoad(u_picture, coord);
+    vec4 src_px = imageLoad(u_picture, coord);
+#ifdef HDR_F16
+    float peak = max(src_px.r, max(src_px.g, src_px.b));
+    float hdr_scale = peak > 1.0 ? peak : 1.0;
+    vec4 t0 = vec4(src_px.rgb / hdr_scale, src_px.a);
+#else
+    vec4 t0 = src_px;
+#endif
     vec4 t1 = vec4(1.0);
     vec4 t2 = vec4(1.0);
     vec4 primary = vec4(1.0);
@@ -657,12 +735,21 @@ void main() {
     if (fb == 1u) result *= t0;
 
     uint tev_flags = materials.mats[pc.meta.y].flags.x;
+#ifdef HDR_F16
+    bool keeps_headroom = true;
+#else
+    bool keeps_headroom = false;
+#endif
     vec4 light_primary = vec4(0.0);
     vec4 light_secondary = vec4(0.0);
 "#,
     eval_tev_stages!(),
     r#"
+#ifdef HDR_F16
+    result.rgb = max(result.rgb * hdr_scale, vec3(0.0));
+#else
     result = whole_bytes(result);
+#endif
     imageStore(u_picture, coord, result);
 }
 "#
@@ -756,13 +843,36 @@ void main() {
         uint lut_tag = materials.mats[pc.meta.y].flags.w >> 8;
         if (lut_tag != 0u) {
             uint lut_base = lut_tag - 1u;
-            uvec3 idx = uvec3(clamp(floor(t0.rgb * 255.0 + 0.5), 0.0, 255.0));
-            t0 = vec4(
-                tables.entries[lut_base + idx.r * 2u].x,
-                tables.entries[lut_base + idx.g * 2u].y,
-                tables.entries[lut_base + idx.b * 2u + 1u].x,
-                tables.entries[lut_base + 1u].y
-            );
+            if ((pc.meta.z & 1u) != 0u) {
+                vec3 x = max(t0.rgb, vec3(0.0));
+                vec3 graded;
+                for (int ch = 0; ch < 3; ++ch) {
+                    float v = x[ch];
+                    if (v <= 1.0) {
+                        float pos = v * 255.0;
+                        uint lo = min(uint(floor(pos)), 255u);
+                        uint hi = min(lo + 1u, 255u);
+                        float frac = pos - float(lo);
+                        float a0 = ch == 0 ? tables.entries[lut_base + lo * 2u].x : (ch == 1 ? tables.entries[lut_base + lo * 2u].y : tables.entries[lut_base + lo * 2u + 1u].x);
+                        float a1 = ch == 0 ? tables.entries[lut_base + hi * 2u].x : (ch == 1 ? tables.entries[lut_base + hi * 2u].y : tables.entries[lut_base + hi * 2u + 1u].x);
+                        graded[ch] = mix(a0, a1, frac);
+                    } else {
+                        float top = ch == 0 ? tables.entries[lut_base + 510u].x : (ch == 1 ? tables.entries[lut_base + 510u].y : tables.entries[lut_base + 511u].x);
+                        float tail = ch == 0 ? tables.entries[lut_base + 480u].x : (ch == 1 ? tables.entries[lut_base + 480u].y : tables.entries[lut_base + 481u].x);
+                        float slope = max((top - tail) / (15.0 / 255.0), 0.25);
+                        graded[ch] = top + (v - 1.0) * slope;
+                    }
+                }
+                t0 = vec4(graded, tables.entries[lut_base + 1u].y);
+            } else {
+                uvec3 idx = uvec3(clamp(floor(t0.rgb * 255.0 + 0.5), 0.0, 255.0));
+                t0 = vec4(
+                    tables.entries[lut_base + idx.r * 2u].x,
+                    tables.entries[lut_base + idx.g * 2u].y,
+                    tables.entries[lut_base + idx.b * 2u + 1u].x,
+                    tables.entries[lut_base + 1u].y
+                );
+            }
         }
     }
     vec4 tm2 = materials.mats[pc.meta.y].tex_matrices[2];
@@ -774,6 +884,12 @@ void main() {
         t2 = texture(sampler2D(tex2, samp2), apply_flat_uv(tm4, materials.mats[pc.meta.y].tex_matrices[5]));
     }
 
+    if ((pc.meta.z & 4u) != 0u) {
+        t0 = clamp(t0, 0.0, 1.0);
+        t1 = clamp(t1, 0.0, 1.0);
+        t2 = clamp(t2, 0.0, 1.0);
+    }
+
     vec4 primary = clamp(v_color, vec4(0.0), vec4(1.0));
     vec4 result = primary;
     uint fb = materials.mats[pc.meta.y].flags.w & 0xFu;
@@ -782,15 +898,21 @@ void main() {
     else if (fb == 3u) result *= t2;
 
     uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    bool keeps_headroom = (pc.meta.z & 1u) != 0u;
     vec4 light_primary = vec4(0.0);
     vec4 light_secondary = vec4(0.0);
 "#,
     eval_tev_stages!(),
     r#"
-    result = whole_bytes(result);
+    if ((pc.meta.z & 3u) == 0u) {
+        result = whole_bytes(result);
+    }
 "#,
     eval_alpha_test!(),
     r#"
+    if ((pc.meta.z & 2u) != 0u) {
+        result.rgb = brighter(result.rgb, uintBitsToFloat(pc.meta.w));
+    }
     out_color = result;
 }
 "#
@@ -948,12 +1070,15 @@ void main() {
     if (fb == 1u) result *= t0;
 
     uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    bool keeps_headroom = (pc.meta.z & 1u) != 0u;
     vec4 light_primary = vec4(0.0);
     vec4 light_secondary = vec4(0.0);
 "#,
     eval_tev_stages!(),
     r#"
-    result = whole_bytes(result);
+    if ((pc.meta.z & 3u) == 0u) {
+        result = whole_bytes(result);
+    }
 "#,
     eval_alpha_test!(),
     r#"
@@ -967,7 +1092,12 @@ void main() {
         vec2 found = tables.entries[fog_cfg.y + uint(entry)];
         float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
         result.rgb = mix(materials.mats[pc.meta.y].fog_color.rgb, result.rgb, share);
-        result = whole_bytes(result);
+        if ((pc.meta.z & 3u) == 0u) {
+            result = whole_bytes(result);
+        }
+    }
+    if ((pc.meta.z & 2u) != 0u) {
+        result.rgb = brighter(result.rgb, uintBitsToFloat(pc.meta.w));
     }
     out_color = result;
 #ifdef OUTPUT_NORMAL
@@ -1293,6 +1423,7 @@ void main() {
     else if (fb == 3u) result *= t2;
 
     uint tev_flags = materials.mats[pc.meta.y].flags.x;
+    bool keeps_headroom = (pc.meta.z & 1u) != 0u;
     vec4 light_primary = vec4(0.0);
     vec4 light_secondary = vec4(0.0);
     if ((tev_flags & 3u) != 0u && materials.mats[pc.meta.y].lights[0].direction.w > 0.5) {
@@ -1362,12 +1493,18 @@ void main() {
             if (reached) light_secondary.rgb += (first + second) * strength;
         }
         light_primary = clamp(light_primary, vec4(0.0), vec4(1.0));
-        light_secondary = clamp(light_secondary, vec4(0.0), vec4(1.0));
+        if (keeps_headroom && (tev_flags & 0x10000u) != 0u) {
+            light_secondary = vec4(max(light_secondary.rgb, vec3(0.0)), clamp(light_secondary.a, 0.0, 1.0));
+        } else {
+            light_secondary = clamp(light_secondary, vec4(0.0), vec4(1.0));
+        }
     }
 "#,
     eval_tev_stages!(),
     r#"
-    result = whole_bytes(result);
+    if ((pc.meta.z & 3u) == 0u) {
+        result = whole_bytes(result);
+    }
 "#,
     eval_alpha_test!(),
     r#"
@@ -1381,7 +1518,12 @@ void main() {
         vec2 found = tables.entries[fog_cfg.y + uint(entry)];
         float share = clamp(found.x + found.y * (place - entry), 0.0, 1.0);
         result.rgb = mix(materials.mats[pc.meta.y].fog_color.rgb, result.rgb, share);
-        result = whole_bytes(result);
+        if ((pc.meta.z & 3u) == 0u) {
+            result = whole_bytes(result);
+        }
+    }
+    if ((pc.meta.z & 2u) != 0u) {
+        result.rgb = brighter(result.rgb, uintBitsToFloat(pc.meta.w));
     }
     out_color = result;
 #ifdef OUTPUT_NORMAL
@@ -1445,6 +1587,19 @@ pub fn has_visible_cut(material: &MaterialResource) -> bool {
 /// Compiles GLSL 450 source for `stage` into validated SPIR-V 1.0 words.
 pub fn compile_glsl_to_spirv(source: &str, stage: naga::ShaderStage) -> Result<Vec<u32>, String> {
     compile_glsl(source, glsl::Options::from(stage))
+}
+
+/// Compiles GLSL 450 source with optional `HDR_F16` preprocessor define.
+pub fn compile_glsl_hdr_to_spirv(
+    source: &str,
+    stage: naga::ShaderStage,
+    hdr: bool,
+) -> Result<Vec<u32>, String> {
+    let mut options = glsl::Options::from(stage);
+    if hdr {
+        options.defines.insert("HDR_F16".into(), "1".into());
+    }
+    compile_glsl(source, options)
 }
 
 /// Compiles [`SCENE_FRAGMENT_GLSL`] with all generic features enabled (normals, material,
@@ -1727,11 +1882,30 @@ pub fn pack_skinned_vertices_le(mesh: &MeshGeometry) -> Vec<u8> {
     out
 }
 
-/// Packs the 80-byte push-constant block for one draw call.
+/// Packs the 80-byte push-constant block for one draw call (SDR / default flags).
 pub fn pack_draw_push_constants_le(
     proj_col_major: &[f32; 16],
     bone_offset: u32,
     material_index: u32,
+) -> [u8; 80] {
+    pack_draw_push_constants_hdr_le(proj_col_major, bone_offset, material_index, 0, 1.0)
+}
+
+/// What `pc.meta.z` says of a draw with HDR. None of them is set without it.
+/// The world, which goes past 1.0.
+pub const HDR_WORLD: u32 = 1;
+/// An overlay, which `pc.meta.w` makes brighter.
+pub const HDR_OVERLAY: u32 = 2;
+/// Reads pictures as SDR has them, up to 1.0, and is otherwise drawn as without HDR.
+pub const HDR_READS_SDR: u32 = 4;
+
+/// Packs the 80-byte push-constant block with HDR mode flags (`pc.meta.z`) and an overlay's brightness (`pc.meta.w`).
+pub fn pack_draw_push_constants_hdr_le(
+    proj_col_major: &[f32; 16],
+    bone_offset: u32,
+    material_index: u32,
+    hdr_flags: u32,
+    ui_scale: f32,
 ) -> [u8; 80] {
     let mut out = [0u8; 80];
     for (i, &v) in proj_col_major.iter().enumerate() {
@@ -1739,6 +1913,8 @@ pub fn pack_draw_push_constants_le(
     }
     out[64..68].copy_from_slice(&bone_offset.to_le_bytes());
     out[68..72].copy_from_slice(&material_index.to_le_bytes());
+    out[72..76].copy_from_slice(&hdr_flags.to_le_bytes());
+    out[76..80].copy_from_slice(&ui_scale.to_bits().to_le_bytes());
     out
 }
 
@@ -1972,7 +2148,40 @@ pub fn pack_gpu_material_le(
     } else {
         0
     };
-    let channels = u32::from(tev_color) | (u32::from(tev_alpha) << 1) | (active_stages << 8);
+    // Only what covers the picture may be brighter than white by itself. What is blended is faded by its alpha,
+    // and would light all that shows through it. It still goes past white by adding to what is there.
+    let hdr_unclamp = !m.blend.enabled && m.tev.as_ref().is_some_and(|tev| {
+        if active_stages == 0 || !tev_color {
+            return false;
+        }
+        let last_idx = (active_stages - 1) as usize;
+        let last = &tev.stages[last_idx];
+        let last_additive = matches!(
+            last.color.operation,
+            Operation::Add | Operation::MultiplyAdd
+        ) && last.color.used().all(|(_, op)| (op & 1) == 0);
+        if !last_additive {
+            return false;
+        }
+        tev.stages[..last_idx].iter().all(|st| {
+            let reads_spec = st
+                .color
+                .used()
+                .chain(st.alpha.used())
+                .any(|(src, _)| src == Source::LightSecondary);
+            if !reads_spec {
+                return true;
+            }
+            matches!(
+                st.color.operation,
+                Operation::Replace | Operation::Modulate | Operation::Add | Operation::MultiplyAdd
+            ) && st.color.used().all(|(src, op)| src != Source::LightSecondary || (op & 1) == 0)
+        })
+    });
+    let channels = u32::from(tev_color)
+        | (u32::from(tev_alpha) << 1)
+        | (active_stages << 8)
+        | (u32::from(hdr_unclamp) << 16);
     write_u32(&mut out, 128, channels);
     let smoothed = if has_visible_cut(m) { draw.samples } else { 0 };
     write_u32(&mut out, 132, alpha_op | smoothed << 8);

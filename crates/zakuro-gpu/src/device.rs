@@ -23,6 +23,8 @@ pub struct SharedDevice {
     pub(crate) ray_tracing: bool,
     /// whether VK_KHR_present_id + VK_KHR_present_wait are enabled
     pub(crate) present_wait: bool,
+    /// whether VK_EXT_hdr_metadata is enabled
+    pub(crate) hdr_metadata: bool,
     pub(crate) independent_blend: bool,
 }
 
