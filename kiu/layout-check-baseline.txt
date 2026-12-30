@@ -195,6 +195,24 @@ Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0002 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0006 at 320–389 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0002 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0005 at 320–365 wide
+Together | Off-screen: MenOnlineTopUp0001 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp8888:mesh1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp8888:mesh2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-3 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:king_99 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:lang_99 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-3 at 320–853 wide
+Together | Overlap: MenOnlineTopBt0001, CmnBack0000 at 375–425 wide
+Together | Overlap: MenOnlineTopBt0001, MenOnlineTopBt0002 at 320–853 wide
+Together | Overlap: MenOnlineTopBt0003, MenOnlineTopBt0004 at 338–393 wide
 Treasure Hunt | Off-screen: hint at 320–853 wide
 Treasure Hunt | Off-screen: words:reward-kind at 320–853 wide
 Vault | Overlap: MenCollectionTopBt0002, MenCollectionTopBt0007 at 320–416 wide

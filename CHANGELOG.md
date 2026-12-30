@@ -68,6 +68,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- **Together** now places Far Away and Nearby side by side along the bottom, with Battle Stats in the upper right.
 - The native renderer preview can now keep battle functions running in recompiled code after the USA game library is rebuilt.
 - With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes. The speakers' portraits on the top screen dim too, each while Pit or the reticle is behind it. (#157)
 - With the battle UI on the top screen, the pictures shown during dialogue, the "You got treasure!" box and the subtitles now dim too, each while Pit or the reticle is behind it. (#162)

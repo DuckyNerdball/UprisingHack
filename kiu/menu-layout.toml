@@ -10856,275 +10856,762 @@ linked = false
 collapsed = true
 
 [[screens.layers]]
-key = "MenOnlineTopUp0000"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh1"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh2@paper-right-leaves"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh2@paper-sword"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh3"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh4"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh5@paper-right-ornament"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh5@paper-black-sword"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0000:mesh6"
-role = "Background"
-anchor = "span-span"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Stretch"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0001"
-role = "Decoration"
-anchor = "middle-left"
-offset = [14.0, -4.0]
-size = [170.0, 145.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R"
-role = "Decoration"
-anchor = "middle-left"
-offset = [14.0, -4.0]
-size = [170.0, 145.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R"
-role = "Decoration"
-anchor = "middle-left"
-offset = [14.0, -4.0]
-size = [170.0, 145.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R"
-role = "Decoration"
-anchor = "middle-left"
-offset = [14.0, -4.0]
-size = [170.0, 145.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888:mesh0"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888:mesh1"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888:mesh2"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888:mesh3"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888:mesh4"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp8888"
-role = "Information"
-anchor = "top-left"
-offset = [8.0, 4.0]
-size = [190.0, 56.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:subBase_99@stats-bar-1"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:subBase_99@stats-bar-2"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:subBase_99@stats-bar-3"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:icon_99@stats-icon-1"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:icon_99@stats-icon-2"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:icon_99@stats-icon-3"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:king_99"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopUp9999:lang_99"
-role = "Information"
-anchor = "top-left"
-offset = [0.0, 0.0]
-size = [400.0, 240.0]
-scale = "Fit"
-
-[[screens.layers]]
-key = "MenOnlineTopBt0004"
-role = "Control"
-anchor = "top-right"
-offset = [-8.0, 6.0]
-size = [132.0, 24.0]
-scale = "Fit"
-
-[[screens.layers]]
 key = "MenOnlineTopBt0001"
+name = "Far Away"
 role = "Control"
 anchor = "top-right"
-offset = [-10.0, 34.0]
-size = [180.0, 66.0]
+offset = [
+    -249.10333,
+    175.64566,
+]
+size = [
+    144.24242,
+    52.888885,
+]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineTopBt0002"
+name = "Nearby"
 role = "Control"
 anchor = "top-right"
-offset = [-10.0, 104.0]
-size = [180.0, 66.0]
+offset = [
+    -117.78781,
+    175.64566,
+]
+size = [
+    144.24242,
+    52.888885,
+]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineTopBt0003"
 role = "Control"
 anchor = "bottom-right"
-offset = [-10.0, -24.0]
-size = [110.0, 42.0]
+offset = [
+    -51.718292,
+    -30.06337,
+]
+size = [
+    65.11614,
+    24.862528,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopBt0004"
+name = "IDK"
+role = "Control"
+anchor = "top-right"
+offset = [
+    -21.180603,
+    213.366,
+]
+size = [
+    91.705864,
+    16.673796,
+]
 scale = "Fit"
 
 [[screens.layers]]
 key = "CmnBack0000"
 role = "Control"
 anchor = "bottom-left"
-offset = [6.0, -24.0]
-size = [40.0, 34.0]
+offset = [
+    4.0375657,
+    -3.869278,
+]
+size = [
+    28.389082,
+    24.130718,
+]
 scale = "Fit"
 
 [[screens.layers]]
 key = "hint"
 role = "Hint"
 anchor = "bottom-centre"
-offset = [0.0, -2.0]
-size = [260.0, 18.0]
+offset = [
+    0.0,
+    -2.0,
+]
+size = [
+    260.0,
+    18.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "top-screen"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.5208333,
+    0.11111021,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    -61.38443,
+    14.189178,
+]
+size = [
+    277.01324,
+    173.5977,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888"
+role = "Information"
+anchor = "top-left"
+offset = [
+    9.6582985,
+    -0.09060669,
+]
+size = [
+    302.4913,
+    170.36134,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888737,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh1"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-right-leaves"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh2@paper-sword"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh3"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh4"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-right-ornament"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh5@paper-black-sword"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0000:mesh6"
+role = "Background"
+anchor = "span-span"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    -61.384438,
+    14.189114,
+]
+size = [
+    277.01318,
+    173.59769,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    -61.384415,
+    14.189125,
+]
+size = [
+    277.01318,
+    173.59769,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R"
+role = "Decoration"
+anchor = "middle-left"
+offset = [
+    -61.384415,
+    14.189156,
+]
+size = [
+    277.0135,
+    173.59753,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh0"
+role = "Background"
+anchor = "top-left"
+offset = [
+    0.9375001,
+    0.0,
+]
+size = [
+    427.77774,
+    240.9219,
+]
+scale = "Stretch"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh1"
+role = "Information"
+anchor = "top-left"
+offset = [
+    107.878136,
+    -15.140907,
+]
+size = [
+    239.95395,
+    135.14067,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh2"
+role = "Information"
+anchor = "top-left"
+offset = [
+    107.878136,
+    -15.140903,
+]
+size = [
+    239.95398,
+    135.14067,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh3"
+role = "Background"
+anchor = "middle-right"
+offset = [
+    0.6803589,
+    0.46095276,
+]
+size = [
+    427.7777,
+    240.9219,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp8888:mesh4"
+role = "Information"
+anchor = "top-left"
+offset = [
+    9.6582985,
+    -0.09060669,
+]
+size = [
+    302.49133,
+    170.36134,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-1"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888756,
+]
+size = [
+    198.5102,
+    119.10611,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-2"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888718,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:subBase_99@stats-bar-3"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888718,
+]
+size = [
+    198.5102,
+    119.106125,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-1"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888756,
+]
+size = [
+    198.5102,
+    119.10611,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-2"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888718,
+]
+size = [
+    198.5102,
+    119.106125,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:icon_99@stats-icon-3"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888718,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:king_99"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888746,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9999:lang_99"
+role = "Information"
+anchor = "top-left"
+offset = [
+    190.61667,
+    -2.2888746,
+]
+size = [
+    198.5102,
+    119.106125,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0002"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    44.99705,
+    37.691345,
+]
+size = [
+    307.9029,
+    184.74173,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0002:fighter_04+cc4L+ctr6+cc4R"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    44.99707,
+    37.691345,
+]
+size = [
+    307.90286,
+    184.74173,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0002:fighter_05+cc5L+cc5R+ctr5"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    44.99705,
+    37.691345,
+]
+size = [
+    307.90286,
+    184.74171,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0003:buki1+cc1+cc1L+cc1R+kiseki1"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    18.750002,
+    10.0,
+]
+size = [
+    318.14813,
+    190.88889,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0003:buki2+cc2+cc2L+cc2R+kiseki2"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    18.750002,
+    10.0,
+]
+size = [
+    318.14813,
+    190.88889,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0003:buki3+cc3+cc3L+cc3R+kiseki3"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    18.750002,
+    10.000009,
+]
+size = [
+    318.14813,
+    190.88887,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp0004"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    0.5208333,
+    2.4444444,
+]
+size = [
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9991"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    169.98444,
+    52.752705,
+]
+size = [
+    194.77934,
+    116.86761,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9992"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    199.04688,
+    41.752712,
+]
+size = [
+    194.77934,
+    116.86761,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9993"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    246.8595,
+    30.752714,
+]
+size = [
+    194.77934,
+    116.86761,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9994"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    168.10944,
+    29.752708,
+]
+size = [
+    194.77934,
+    116.86761,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9995"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    253.27568,
+    17.752708,
+]
+size = [
+    194.77934,
+    116.86761,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineTopUp9996"
+role = "Decoration"
+anchor = "span-span"
+offset = [
+    167.17195,
+    17.752708,
+]
+size = [
+    194.77936,
+    116.8676,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-label-1"
+role = "Information"
+anchor = "span-span"
+offset = [
+    178.70308,
+    -2.2888756,
+]
+size = [
+    198.51021,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-label-2"
+role = "Information"
+anchor = "span-span"
+offset = [
+    178.70308,
+    -2.2888708,
+]
+size = [
+    198.51021,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-label-3"
+role = "Information"
+anchor = "span-span"
+offset = [
+    178.70308,
+    -2.2888794,
+]
+size = [
+    198.51021,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-number-1"
+role = "Information"
+anchor = "span-span"
+offset = [
+    176.42963,
+    -1.2888756,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-number-2"
+role = "Information"
+anchor = "span-span"
+offset = [
+    176.42963,
+    -1.2888707,
+]
+size = [
+    198.5102,
+    119.10612,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "words:stats-number-3"
+role = "Information"
+anchor = "span-span"
+offset = [
+    176.42963,
+    -1.2888794,
+]
+size = [
+    198.5102,
+    119.10612,
+]
 scale = "Fit"
 
 [[screens]]
