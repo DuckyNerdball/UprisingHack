@@ -736,6 +736,7 @@ fn recompile(
 /// update or a mod that changes the code gets the generated functions.
 const PINNED_FILES: &[(&str, &str)] = &[
     ("input_sample.c", include_str!("../../../kiu/overrides/input_sample.c")),
+    ("lz.c", include_str!("../../../kiu/overrides/lz.c")),
     ("memory.c", include_str!("../../../kiu/overrides/memory.c")),
     ("scalar.c", include_str!("../../../kiu/overrides/scalar.c")),
     ("string.c", include_str!("../../../kiu/overrides/string.c")),
@@ -1030,13 +1031,14 @@ mod tests {
         }
     }
 
-    /// the twelve recovered functions, every one, for the one code.
+    /// Every recovered function must be pinned to the matching game code.
     #[test]
     fn the_recovered_functions_are_pinned_to_their_code() {
         let [set, undub] = PINNED else { panic!("the cartridge's set and the Undub's") };
         let mut addresses: Vec<u32> = set.load().unwrap().iter().flat_map(|file| file.overrides.iter().map(|item| item.address)).collect();
         addresses.sort_unstable();
         let expected = [
+            0x0010_C424,
             0x003B_50EC, 0x0042_5DB4, 0x0042_5F00, 0x0042_5F74, 0x0044_8770, 0x0091_9E90, 0x0091_9ED0, 0x0091_9EF4, 0x0091_9F38,
             0x0091_9F7C, 0x00B4_0F28, 0x00B4_9860,
         ];
