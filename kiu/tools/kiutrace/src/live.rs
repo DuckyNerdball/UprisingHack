@@ -10,7 +10,7 @@ pub use kiu_live::live::*;
 use kiu_live::watch::{self, Part, PARTS};
 use kiu_renderer::{
     DurationStats, GpuStatsAccumulator, HdrSettings, GpuSummary, GpuTimings, ProjectionMode,
-    RendererCpuTimings, UnlitRenderer,
+    RendererCpuTimings, Sampled, UnlitRenderer,
 };
 use zakuro_core::services::hid::InputState;
 
@@ -305,6 +305,7 @@ pub fn draw(
         .max(1);
     let top_only = std::env::var("KIU_NATIVE_TOP_ONLY").as_deref() == Ok("1");
     let force_readback = std::env::var("KIU_NATIVE_READBACK").as_deref() == Ok("1");
+    let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() == Ok("1");
     let do_readback = name.is_some() || force_readback;
 
     let mut renderer =
@@ -322,6 +323,11 @@ pub fn draw(
     let mut samples = Vec::with_capacity(frames as usize);
 
     for refresh_index in 0..frames {
+        if skip_emu_top && drawn > 0 {
+            system
+                .gpu
+                .set_extra_unseen_target(Some(zakuro_core::aim_mouse::LEFT_EYE));
+        }
         let frame_start = Instant::now();
         watch::start();
         let made = refresh(system, probe, input, frame)?;
@@ -355,11 +361,12 @@ pub fn draw(
                 None => continue,
             };
             total_reclaimed += renderer.reclaim_retired(&mut live.feed.store);
-            renderer
-                .resize((if is_top { 400 } else { 320 }) * scale, 240 * scale)
-                .map_err(|error| error.to_string())?;
+            let target_size = [(if is_top { 400 } else { 320 }) * scale, 240 * scale];
             let draw_start = Instant::now();
             if do_readback {
+                renderer
+                    .resize(target_size[0], target_size[1])
+                    .map_err(|error| error.to_string())?;
                 let picture = renderer
                     .render_eye_with_mode(
                         &mut live.feed.store,
@@ -395,11 +402,14 @@ pub fn draw(
                                 None,
                             )
                             .map_err(|error| error.to_string())?;
-                        write_pfm(&file.replace(".ppm", ".pfm"), renderer.dimensions().into(), &light)
+                        write_pfm(&file.replace(".ppm", ".pfm"), target_size, &light)
                             .map_err(|error| error.to_string())?;
                     }
                 }
-            } else {
+            } else if is_top {
+                renderer
+                    .resize(target_size[0], target_size[1])
+                    .map_err(|error| error.to_string())?;
                 renderer
                     .render_eye_headless(
                         &mut live.feed.store,
@@ -409,11 +419,30 @@ pub fn draw(
                         ProjectionMode::PicaPivoted,
                     )
                     .map_err(|error| error.to_string())?;
+            } else {
+                // Use the renderer's dedicated secondary target (`Sampled::Beside`) so dual-screen
+                // runs do not tear down and recreate top-screen render targets every frame.
+                renderer
+                    .draw_for_shaders(
+                        &mut live.feed.store,
+                        &snapshot,
+                        Eye::Left,
+                        CLEAR,
+                        ProjectionMode::PicaPivoted,
+                        Sampled::Beside,
+                        target_size,
+                    )
+                    .map_err(|error| error.to_string())?;
+                renderer.finish().map_err(|error| error.to_string())?;
             }
             let draw_wall_ms = draw_start.elapsed().as_secs_f64() * 1000.0;
             live.fence = renderer.last_fence();
             let cpu = renderer.last_cpu_timings();
-            let gpu = renderer.last_gpu_timings();
+            let gpu = if is_top || do_readback {
+                renderer.last_gpu_timings()
+            } else {
+                renderer.last_beside_gpu_timings()
+            };
             if is_top {
                 drew.push(draw_wall_ms);
                 sample.top_drawn = true;
@@ -720,6 +749,9 @@ pub fn draw(
         }
     }
 
+    if skip_emu_top {
+        system.gpu.set_extra_unseen_target(None);
+    }
     // the renderer and what it uploaded go together
     probe.resources = None;
     Ok(())
