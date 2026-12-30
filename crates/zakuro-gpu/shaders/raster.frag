@@ -161,13 +161,14 @@ vec4 sample_unit(uint unit, vec2 uv) {
 // set 0 kept half a texel inside a sprite's rectangle: the PICA samples a sprite drawn 1:1 at its texels'
 // centres, upscaled the fragments by its edges sample nearer it, and filtering blends in the texels outside
 // it, a transparent border or the atlas' next sprite, as a sliver along the edge
+// a rectangle under a texel across (the ramps the pause menu's bars stretch are a point across) keeps to its middle
 vec2 inside_sprite(vec2 uv) {
     if (SPRITE_BOUNDS == 0u || in_bounds.x > in_bounds.z) {
         return uv;
     }
     vec2 half_texel = 0.5 / vec2(textureSize(texture0, 0));
-    vec2 low = in_bounds.xy + half_texel;
-    return clamp(uv, low, max(in_bounds.zw - half_texel, low));
+    vec2 middle = (in_bounds.xy + in_bounds.zw) * 0.5;
+    return clamp(uv, min(in_bounds.xy + half_texel, middle), max(in_bounds.zw - half_texel, middle));
 }
 
 precise float lookup(uint table, uint entry, float delta) {

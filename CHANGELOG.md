@@ -83,6 +83,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 - Long hints in **Solo Pause → Options**, such as Guide Arrow's, no longer run over the Back arrow.
 - Fixed Pit’s mouth splitting and his face flashing white during dialogue in High Refresh Mode on the USA build.
+- The bars in the battle Pause menu have their full light-to-dark shading again; they were drawn too pale.
 - With **Walk by default** on, holding **Run (hold)** while moving in a Land Battle now dashes into a sprint whether pressed before or after the movement keys (even with **Flick to Dash** off), and letting go returns Pit to walking; Air Battles keep full movement speed instead of walking, and pressing **Run (hold)** in either key order dashes.
 - **Controls** shows a scrollbar beside long lists and draws two-line hints once. Control Configuration opens the PC bindings for the last input device used. Closing the window returns to Controls.
 

@@ -6706,6 +6706,65 @@ mod tests {
         }
     }
 
+    /// a sprite's samples stay inside its texture rectangle, and a rectangle a point across (like the ramps the
+    /// pause menu stretches along its bars) samples that point, not half a texel past it
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn sprites_sample_inside_their_rectangle_however_thin() {
+        const TEXTURE: u32 = 0x8_0000;
+        for scale in [1, 3] {
+            let Ok(mut gpu) = hardware::Hardware::new() else { return };
+            assert_eq!(gpu.set_scale(scale), scale);
+            let mut resources = Resources { hardware: Some(gpu), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            // columns 4 to 7 white, black on either side
+            let mut texels = vec![0; 64 * 64 * 4];
+            for y in 0..64 {
+                for x in 0..64 {
+                    let value = if (4..8).contains(&x) { 255 } else { 0 };
+                    let at = crate::format::morton_offset(x, y, 64, 4) as usize;
+                    ColorFormat::Rgba8.encode([value, value, value, 255], &mut texels[at..at + 4]);
+                }
+            }
+            memory.write(TEXTURE, &texels);
+            let mut registers = target_registers();
+            registers[REG_TEXTURE_CONFIG] = 1;
+            registers[REG_TEXTURE0_ADDRESS] = TEXTURE >> 3;
+            registers[REG_TEXTURE0_DIMENSIONS] = 64 | (64 << 16);
+            registers[TEXTURE_UNIT_BASES[0] + 2] = 0x2206;
+            registers[0x0C0] = 0x0003_0003;
+            for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+                registers[stage] = 0x000F_000F;
+            }
+            // the first and last white columns' middles, a point across, then a stretch of the last one under a texel across
+            for (left, right) in [(4.5, 4.5), (7.5, 7.5), (7.4, 7.6)] {
+                let mut triangle = cover(-0.5, [1.0; 4]);
+                let clip: Vec<f32> = triangle.iter().map(|v| v.clip[0]).collect();
+                let (low, high) = (clip.iter().copied().fold(f32::MAX, f32::min), clip.iter().copied().fold(f32::MIN, f32::max));
+                for v in &mut triangle {
+                    let along = (v.clip[0] - low) / (high - low);
+                    v.texcoords[0] = [(left + (right - left) * along) / 64.0, (v.clip[1] + 1.0) / 32.0 + 0.25];
+                }
+                rasterize_shaded(&registers, &mut memory, &mut resources, &triangle);
+                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+                for pixel in pixels(&mut memory) {
+                    assert!(pixel[0] >= 254, "scale {scale}, columns {left} to {right}: {pixel:?}");
+                }
+            }
+            // a rectangle of whole texels, stretched: no black from beside it
+            let mut triangle = cover(-0.5, [1.0; 4]);
+            for v in &mut triangle {
+                let along = if v.clip[0] < 0.0 { 4.0 } else { 8.0 };
+                v.texcoords[0] = [along / 64.0, (v.clip[1] + 1.0) / 32.0 + 0.25];
+            }
+            rasterize_shaded(&registers, &mut memory, &mut resources, &triangle);
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            for pixel in pixels(&mut memory) {
+                assert!(pixel[0] >= 254, "scale {scale}, whole texels: {pixel:?}");
+            }
+        }
+    }
+
     /// a texture that is rows of a buffer the GPU just drew samples the
     /// same from a copy the GPU makes as from memory once it has the buffer,
     /// whether the buffer holds colors or depth and stencil.
