@@ -1968,3 +1968,37 @@
         }
         assert!(checked > 1000, "every Screen's layers were checked, {checked} answers");
     }
+
+    #[test]
+    fn idols_view_takes_pointer_across_the_full_screen_off_controls() {
+        let mut mouse = shown(26);
+        mouse.widen = 16.0 / 9.0 / (400.0 / 240.0);
+        let width = 400.0 * mouse.widen;
+        mouse.menu_top.parts = layout(26, width).1;
+        mouse.menu_top.drawn.as_mut().unwrap().3 = mouse.widen;
+        // Shrink the Idol placement to a small bottom-left box, as in menu-layout.toml.
+        for part in &mut mouse.menu_top.parts {
+            if part.top && matches!(part.model, Some(IDOL_VIEW_LAYER | "Shadow")) {
+                part.place.to = [30.0, 90.0, 220.0, 132.0];
+            }
+        }
+        // Upper-center is outside the nominal Idol box and off every Control:
+        // hover, pan, and wheel zoom all work across the expanded full-screen viewport.
+        let top_open = [200.0, 20.0];
+        mouse.menus_top_touch(11, top_open[0], top_open[1], false);
+        assert_eq!(mouse.idol_view_pointer(11), Some(IdolPointer::Hover));
+        assert!(mouse.idol_view_wheel(11, -1.0));
+        assert!(mouse.idol_view_pan(11, top_open[0], top_open[1], true));
+        assert_eq!(mouse.idol_view_pointer(11), Some(IdolPointer::Pan));
+        assert!(mouse.idol_view_pan(11, top_open[0], top_open[1], false));
+        // Over Back (a bottom Control), the Control wins over Idol View pan and zoom.
+        let back = mouse.menu_top.parts.iter()
+            .find(|part| !part.top && part.model == Some("MenColViewerBt9999"))
+            .unwrap().place.to;
+        let on_back = [(back[0] + back[2] * 0.5) / mouse.widen, back[1] + back[3] * 0.5];
+        mouse.menus_top_touch(11, on_back[0], on_back[1], false);
+        assert!(!mouse.menu_top.candidates.is_empty());
+        assert_eq!(mouse.idol_view_pointer(11), None);
+        assert!(!mouse.idol_view_pan(11, on_back[0], on_back[1], true));
+        assert!(!mouse.idol_view_wheel(11, -1.0));
+    }

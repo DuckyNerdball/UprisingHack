@@ -52,7 +52,7 @@ use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
 };
-use kiu_engine::surface::{Receiver, Role, Surface};
+use kiu_engine::surface::{Receiver, Role, StableId, Surface};
 use kiu_engine::ui::Composition;
 use thiserror::Error;
 
@@ -597,6 +597,12 @@ impl SceneSun {
 
 const FALLBACK_SUN: [f32; 3] = [0.36, 0.78, 0.51];
 
+/// The sun by whatever is lit in this picture.
+fn sun_of_all(lights: &[(Role, [f32; 3], f32)]) -> [f32; 3] {
+    let all = lights.iter().map(|&(_, direction, lum)| (direction, lum));
+    select_world_sun(all).unwrap_or(FALLBACK_SUN)
+}
+
 /// Picks the dominant world-space sun direction from opaque draws' directional lights.
 /// Clusters nearby directions (`dot > 0.90`) and takes the one with the most brightness in all, so
 /// neither a handful of bright rim lights nor many dim ones can hijack the stage sun. Ignores
@@ -688,6 +694,8 @@ struct Planned {
     shape: Shape,
     casts_shadow: bool,
     visible_to_rays: bool,
+    /// Flat menu page mesh or inline menu overlay drawn after 3D models.
+    is_menu_ui: bool,
 }
 
 enum Shape {
@@ -3134,6 +3142,48 @@ impl UnlitRenderer {
             }
         }
         let proj_col_major = shader::transpose_4x4(&proj_row_major);
+        // The Idols menu renders a real 3D perspective figure (`Role::Idol`, plus one
+        // `Wpn*` idol in `us/doll/124.zrc` paired with the `MenColViewerUp0000` backdrop)
+        // behind flat menu UI panels, often in a separate layer viewport from the first
+        // draw in the snapshot. Enable world effects on the Idol using its own camera.
+        let idol_camera = (snapshot.is_menu && !self.in_beside)
+            .then(|| {
+                let is_idols_viewer = (0..eye_view.draws.len()).any(|place| {
+                    eye_view.surface(place).model == Some(StableId::model("MenColViewerUp0000"))
+                });
+                eye_view.draws.iter().enumerate().find_map(|(place, draw)| {
+                    let role = eye_view.surface(place).role.value;
+                    let is_idol = role == Role::Idol || (is_idols_viewer && role.is_figure());
+                    if !is_idol {
+                        return None;
+                    }
+                    let own = snapshot
+                        .environment(draw.environment)
+                        .and_then(|e| e.camera.as_ref())
+                        .filter(|_| inspection_camera.is_none());
+                    let projection = own.map_or(active_camera.projection, |c| c.projection);
+                    if kiu_engine::ui::is_flat(&projection) {
+                        return None;
+                    }
+                    let view = own.map_or(active_camera.view, |c| c.view);
+                    Some((view, projection))
+                })
+            })
+            .flatten();
+        let idol_menu = idol_camera.is_some();
+        let world_effects = !snapshot.is_menu || idol_menu;
+        let (effects_view, effects_proj_row_major, effects_proj_col_major) = match idol_camera {
+            Some((view, projection)) => {
+                let mut row = to_vulkan(&projection);
+                if inspection_camera.is_some() {
+                    for v in &mut row[4..8] {
+                        *v = -*v;
+                    }
+                }
+                (view, row, shader::transpose_4x4(&row))
+            }
+            None => (active_camera.view, proj_row_major, proj_col_major),
+        };
 
         // Assemble per-frame bone SSBO (f64 view*model) and material SSBO.
         let mut frame_bones: Vec<[f32; 16]> = Vec::new();
@@ -3147,7 +3197,7 @@ impl UnlitRenderer {
                 && !snapshot.is_menu;
         let encode_rt_meta = (self.rt_shadows || self.rt_reflections > 0.0)
             && self.ray_tracing
-            && !snapshot.is_menu;
+            && world_effects;
         let active_samples = if self.in_beside {
             vk::SampleCountFlags::TYPE_1
         } else {
@@ -3258,6 +3308,7 @@ impl UnlitRenderer {
                         shape,
                         casts_shadow: false,
                         visible_to_rays: false,
+                        is_menu_ui: true,
                     });
                     frame_bones.push(IDENTITY);
                     continue;
@@ -3419,7 +3470,13 @@ impl UnlitRenderer {
                 Drawn::Effect(batch) => batch.surface,
                 Drawn::Flat(_) => Surface::UNKNOWN,
             };
-            let is_opaque_surface = surface.receives_shadow.value == Receiver::Solid;
+            let is_idol_draw = matches!(
+                item,
+                Drawn::Mesh(_, s) if s.role.value.is_figure() || s.role.value == Role::Effect
+            ) && !is_page;
+            let is_effects_subject = !idol_menu || is_idol_draw;
+            let is_opaque_surface =
+                surface.receives_shadow.value == Receiver::Solid && is_effects_subject;
             let is_floor = effects_read_depth && surface.receives_shadow.value == Receiver::Floor;
             let surface_data = (encode_rt_meta && (is_opaque_surface || is_floor)).then(|| {
                 let is_wanted = self.rt_reflections > 0.0;
@@ -3468,6 +3525,12 @@ impl UnlitRenderer {
 
             let smooths = smoothing != ui::Smoothing::Sampler;
             let has_light = light.is_some_and(|l| !l.sources.is_empty());
+            // Keep the Idols studio backdrop (`Role::Menu`, unlit) from populating depth so
+            // screen-space RT shadows, shadow maps, and AO only shade the 3D Idol itself.
+            let suppress_backdrop_depth = idol_menu
+                && !is_idol_draw
+                && !has_light
+                && matches!(item, Drawn::Mesh(_, s) if s.role.value == Role::Menu);
             let path = if smooths {
                 shader::ShaderPath::FullSmooth
             } else if can_use_scene_unlit(mat, has_tex, has_light, smooths) {
@@ -3487,7 +3550,7 @@ impl UnlitRenderer {
                         PipelineKey {
                             cull: m.cull_mode,
                             depth_test: m.depth_test,
-                            depth_write: m.depth_write,
+                            depth_write: m.depth_write && !suppress_backdrop_depth,
                             stencil: m.stencil,
                             color_write: [!is_depth_only; 4],
                             blend,
@@ -3504,7 +3567,7 @@ impl UnlitRenderer {
                         PipelineKey {
                             cull: CullMode::None,
                             depth_test: Some(CompareOp::LessEqual),
-                            depth_write: !is_trans,
+                            depth_write: !is_trans && !suppress_backdrop_depth,
                             stencil: None,
                             color_write: [!is_depth_only; 4],
                             blend: if is_trans {
@@ -3530,8 +3593,11 @@ impl UnlitRenderer {
                     .and_then(|camera| camera.clip)
                     .map(|part| share_in(part, [self.width, self.height])),
                 shape,
-                casts_shadow: surface.casts_shadow.value,
-                visible_to_rays: surface.visible_to_rays.value,
+                casts_shadow: surface.casts_shadow.value && is_effects_subject,
+                visible_to_rays: surface.visible_to_rays.value && is_effects_subject,
+                is_menu_ui: is_page
+                    || (idol_menu
+                        && matches!(item, Drawn::Mesh(_, s) if s.role.value == Role::Menu)),
             });
         }
         let scene_draws = planned.len();
@@ -3703,6 +3769,7 @@ impl UnlitRenderer {
                 },
                 casts_shadow: false,
                 visible_to_rays: false,
+                is_menu_ui: false,
             });
         }
 
@@ -3729,6 +3796,7 @@ impl UnlitRenderer {
                 clip: floor.clip,
                 casts_shadow: false,
                 visible_to_rays: false,
+                is_menu_ui: false,
                 shape: match floor.shape {
                     Shape::Mesh(key) => Shape::Mesh(key),
                     Shape::Vertices { first, count } => Shape::Vertices { first, count },
@@ -3797,6 +3865,7 @@ impl UnlitRenderer {
                     shape,
                     casts_shadow: false,
                     visible_to_rays: false,
+                    is_menu_ui: false,
                 });
             }
             word_steps.push((*key, size, from..planned.len()));
@@ -3961,26 +4030,36 @@ impl UnlitRenderer {
 
         // The sun is the game's own light on the stage, with its elevation kept down to 0.35, so
         // that dynamic shadows match the stage's baked ones.
-        let mut lights = Vec::new();
-        for (at, draw) in eye_view.draws.iter().enumerate() {
-            if draw.pass_kind != RenderPassKind::Opaque {
-                continue;
+        let world_sun = if world_effects {
+            let mut lights = Vec::new();
+            for (at, draw) in eye_view.draws.iter().enumerate() {
+                if draw.pass_kind != RenderPassKind::Opaque {
+                    continue;
+                }
+                let environment = snapshot.environment(draw.environment);
+                let Some(light) = environment.and_then(|environment| environment.light.as_ref())
+                else {
+                    continue;
+                };
+                let role = eye_view.surface(at).role.value;
+                for source in light.sources.iter().filter(|source| source.place.is_none()) {
+                    let lum = source.diffuse[0] * 0.299
+                        + source.diffuse[1] * 0.587
+                        + source.diffuse[2] * 0.114;
+                    lights.push((role, source.direction, lum));
+                }
             }
-            let environment = snapshot.environment(draw.environment);
-            let Some(light) = environment.and_then(|environment| environment.light.as_ref()) else {
-                continue;
-            };
-            let role = eye_view.surface(at).role.value;
-            for source in light.sources.iter().filter(|source| source.place.is_none()) {
-                let lum = source.diffuse[0] * 0.299
-                    + source.diffuse[1] * 0.587
-                    + source.diffuse[2] * 0.114;
-                lights.push((role, source.direction, lum));
+            // An Idol has its own light, and the next one is shown in the same scene.
+            if idol_menu {
+                sun_of_all(&lights)
+            } else {
+                self.sun.of(snapshot.scene_generation, &lights)
             }
-        }
-        let world_sun = self.sun.of(snapshot.scene_generation, &lights);
+        } else {
+            sun_of_all(&[])
+        };
         let rotate_world_to_view = |w: [f32; 3]| -> [f32; 3] {
-            let v = &active_camera.view;
+            let v = &effects_view;
             let vx = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
             let vy = v[4] * w[0] + v[5] * w[1] + v[6] * w[2];
             let vz = v[8] * w[0] + v[9] * w[1] + v[10] * w[2];
@@ -3991,24 +4070,29 @@ impl UnlitRenderer {
         let world_north_view = rotate_world_to_view([0.0, 0.0, -1.0]);
         let sun_dir_view = rotate_world_to_view(world_sun);
         let want_rt_shadows =
-            self.rt_shadows && self.ray_tracing && scene_draws > 0 && !snapshot.is_menu;
+            self.rt_shadows && self.ray_tracing && scene_draws > 0 && world_effects;
         let want_rt_refl = self.rt_reflections > 0.0
             && self.ray_tracing
             && scene_draws > 0
-            && !snapshot.is_menu;
+            && world_effects;
         let want_rt = want_rt_shadows || want_rt_refl;
         let shadow_vp = if !want_rt_shadows
             && self.shadow_resolution > 0
             && scene_draws > 0
-            && !snapshot.is_menu
+            && world_effects
         {
+            let (center, half_extent, depth_half) = if idol_menu {
+                ([effects_view[3], effects_view[7], effects_view[11]], 60.0, 180.0)
+            } else {
+                ([0.0, 0.0, -140.0], 180.0, 450.0)
+            };
             shadow::build_light_vp(
                 sun_dir_view,
                 world_up_view,
                 world_north_view,
-                [0.0, 0.0, -140.0],
-                180.0,
-                450.0,
+                center,
+                half_extent,
+                depth_half,
                 self.shadow_resolution,
             )
         } else {
@@ -4092,26 +4176,38 @@ impl UnlitRenderer {
         };
         let active_hdr = self.active_hdr();
         let run_shadows = shadow_vp.is_some() && !shadow_caster_specs.is_empty();
-        let run_ao = self.ao_strength > 0.0 && scene_draws > 0 && !snapshot.is_menu;
-        let world_effects = !snapshot.is_menu;
+        let run_ao = self.ao_strength > 0.0 && scene_draws > 0 && world_effects;
         let run_post = ((self.motion_blur || self.chromatic_aberration || self.film_grain)
             && scene_draws > 0
             && world_effects)
             || active_hdr;
         let any_post_rt = run_shadows || run_rt;
-        let opaque_end = if any_post_rt || run_ao {
-            effects_from
+        let any_scene_fx = any_post_rt || run_ao;
+        // On the Idols menu, split trailing 2D menu panels and text after post-processing so
+        // motion blur, chromatic aberration, film grain, and HDR world grading stay on the 3D Idol and backdrop.
+        let ui_start = if idol_menu && run_post {
+            planned[..scene_draws]
+                .iter()
+                .rposition(|p| !p.is_menu_ui)
+                .map_or(0, |last| last + 1)
         } else {
             scene_draws
         };
-        let split_translucent = (any_post_rt || run_ao) && opaque_end < scene_draws;
+        let opaque_end = if any_scene_fx {
+            effects_from.min(ui_start)
+        } else {
+            ui_start
+        };
+        let split_translucent = any_scene_fx && opaque_end < ui_start;
+        let split_ui = ui_start < scene_draws;
+        let need_translucent = split_translucent || split_ui;
 
         // Share a single full-resolution scratch copy of `color_image` sequentially across
         // RT reflections, MSAA translucent seeding, and post-processing.
         if !self.in_beside {
             let need_scratch_now = (run_rt && want_rt_refl)
                 || run_post
-                || (split_translucent && self.samples != vk::SampleCountFlags::TYPE_1);
+                || (need_translucent && self.samples != vk::SampleCountFlags::TYPE_1);
             let need_scratch_config = (self.rt_reflections > 0.0 && self.ray_tracing)
                 || self.motion_blur
                 || self.chromatic_aberration
@@ -4261,7 +4357,7 @@ impl UnlitRenderer {
                 }
             }
             if self.motion_blur && world_effects {
-                let curr_vp = post::mul_proj_view_f64(&proj_row_major, &active_camera.view);
+                let curr_vp = post::mul_proj_view_f64(&effects_proj_row_major, &effects_view);
                 if let Some(prev) = self.prev_camera.filter(|p| {
                     p.generation == snapshot.scene_generation
                         && p.shot == snapshot.shot
@@ -4298,7 +4394,7 @@ impl UnlitRenderer {
         // screen-space shadows or AO are active so solid floors and characters drawn after
         // distant blended sky/cloud layers (as in the Boss Arena) still receive shadows and AO,
         // while trailing flames, particles, and faded depth-only silhouettes draw afterwards.
-        let translucent_fb = if split_translucent {
+        let translucent_fb = if need_translucent {
             if self
                 .translucent_pass
                 .as_ref()
@@ -4335,8 +4431,8 @@ impl UnlitRenderer {
         };
 
         // With one sample, what is drawn after the effects is tested against the same depth.
-        let run_floors = !floors.is_empty() && (any_post_rt || run_ao);
-        let keep_depth = split_translucent && self.samples == vk::SampleCountFlags::TYPE_1;
+        let run_floors = !floors.is_empty() && any_scene_fx;
+        let keep_depth = need_translucent && self.samples == vk::SampleCountFlags::TYPE_1;
         if let Some(surface) = self.surface_pass.as_mut().filter(|_| run_floors) {
             let format = depth_format(&self.instance, self.physical_device);
             let norm_view = self.normal.expect("normal target active for surface pass").2;
@@ -4621,7 +4717,7 @@ impl UnlitRenderer {
                         self.command_buffer,
                         self.color_image,
                         self.depth_image,
-                        &proj_col_major,
+                        &effects_proj_col_major,
                         light_vp,
                         sun_dir_view,
                     );
@@ -4641,7 +4737,7 @@ impl UnlitRenderer {
                         self.command_buffer,
                         self.color_image,
                         self.depth_image,
-                        &proj_col_major,
+                        &effects_proj_col_major,
                         sun_dir_view,
                         want_rt_shadows,
                         if want_rt_refl { self.rt_reflections } else { 0.0 },
@@ -4663,7 +4759,7 @@ impl UnlitRenderer {
                         self.command_buffer,
                         self.color_image,
                         self.depth_image,
-                        &proj_col_major,
+                        &effects_proj_col_major,
                         self.ao_strength,
                         layouts.depth_is_read_only(),
                     );
@@ -4682,48 +4778,70 @@ impl UnlitRenderer {
                 );
                 layouts.mark_depth_read_only();
             }
-            if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
-                if let Some(timer) = &mut self.gpu_timer {
-                    timer.begin_pass(&self.device, self.command_buffer, GpuPass::Translucent);
-                }
-                tp.record_pre_copy(
-                    &self.device,
-                    self.command_buffer,
-                    self.color_image,
-                    [self.width, self.height],
-                );
-                let tp_begin = vk::RenderPassBeginInfo::default()
-                    .render_pass(tp.render_pass)
-                    .framebuffer(fb)
-                    .render_area(vk::Rect2D {
-                        offset: vk::Offset2D { x: 0, y: 0 },
-                        extent: vk::Extent2D {
-                            width: self.width,
-                            height: self.height,
-                        },
-                    });
-                self.device.cmd_begin_render_pass(
-                    self.command_buffer,
-                    &tp_begin,
-                    vk::SubpassContents::INLINE,
-                );
-                pass_util::set_fullscreen_viewport_scissor(
-                    &self.device,
-                    self.command_buffer,
-                    [self.width, self.height],
-                );
-                tp.record_seed_draw(&self.device, self.command_buffer);
-                bound = Bound::default();
-                for (i, plan) in scene[opaque_end..].iter().enumerate() {
-                    self.record(plan, opaque_end + i, &mut bound, world_hdr_flags, 1.0);
-                    draws_submitted += 1;
-                }
-                self.device.cmd_end_render_pass(self.command_buffer);
-                if self.samples == vk::SampleCountFlags::TYPE_1 {
-                    layouts.mark_depth_attachment();
-                }
-                if let Some(timer) = &mut self.gpu_timer {
-                    timer.end_pass(&self.device, self.command_buffer, GpuPass::Translucent);
+            if split_translucent {
+                if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
+                    if let Some(timer) = &mut self.gpu_timer {
+                        timer.begin_pass(&self.device, self.command_buffer, GpuPass::Translucent);
+                    }
+                    if self.samples == vk::SampleCountFlags::TYPE_1 && !layouts.depth_is_read_only() {
+                        let barrier = pass_util::image_barrier(
+                            self.depth_image,
+                            vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                            vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                            vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+                            pass_util::DEPTH_STENCIL_RANGE,
+                        );
+                        self.device.cmd_pipeline_barrier(
+                            self.command_buffer,
+                            vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                            vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                            vk::DependencyFlags::empty(),
+                            &[],
+                            &[],
+                            &[barrier],
+                        );
+                        layouts.mark_depth_read_only();
+                    }
+                    tp.record_pre_copy(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        [self.width, self.height],
+                    );
+                    let tp_begin = vk::RenderPassBeginInfo::default()
+                        .render_pass(tp.render_pass)
+                        .framebuffer(fb)
+                        .render_area(vk::Rect2D {
+                            offset: vk::Offset2D { x: 0, y: 0 },
+                            extent: vk::Extent2D {
+                                width: self.width,
+                                height: self.height,
+                            },
+                        });
+                    self.device.cmd_begin_render_pass(
+                        self.command_buffer,
+                        &tp_begin,
+                        vk::SubpassContents::INLINE,
+                    );
+                    pass_util::set_fullscreen_viewport_scissor(
+                        &self.device,
+                        self.command_buffer,
+                        [self.width, self.height],
+                    );
+                    tp.record_seed_draw(&self.device, self.command_buffer);
+                    bound = Bound::default();
+                    for (i, plan) in scene[opaque_end..ui_start].iter().enumerate() {
+                        self.record(plan, opaque_end + i, &mut bound, world_hdr_flags, 1.0);
+                        draws_submitted += 1;
+                    }
+                    self.device.cmd_end_render_pass(self.command_buffer);
+                    if self.samples == vk::SampleCountFlags::TYPE_1 {
+                        layouts.mark_depth_attachment();
+                    }
+                    if let Some(timer) = &mut self.gpu_timer {
+                        timer.end_pass(&self.device, self.command_buffer, GpuPass::Translucent);
+                    }
                 }
             }
             if let Some(mut images) = self.filter_images.take_if(|_| scene_filter_end > 0) {
@@ -4843,6 +4961,77 @@ impl UnlitRenderer {
                 }
                 if let Some(timer) = &mut self.gpu_timer {
                     timer.end_pass(&self.device, self.command_buffer, GpuPass::Post);
+                }
+            }
+            if split_ui {
+                if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
+                    let time_as_overlays = scene_filter_end == passes.len();
+                    if time_as_overlays {
+                        if let Some(timer) = &mut self.gpu_timer {
+                            timer.begin_pass(&self.device, self.command_buffer, GpuPass::Overlays);
+                        }
+                    }
+                    if self.samples == vk::SampleCountFlags::TYPE_1 && !layouts.depth_is_read_only() {
+                        let barrier = pass_util::image_barrier(
+                            self.depth_image,
+                            vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                            vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                            vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+                            pass_util::DEPTH_STENCIL_RANGE,
+                        );
+                        self.device.cmd_pipeline_barrier(
+                            self.command_buffer,
+                            vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                            vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                            vk::DependencyFlags::empty(),
+                            &[],
+                            &[],
+                            &[barrier],
+                        );
+                        layouts.mark_depth_read_only();
+                    }
+                    tp.record_pre_copy(
+                        &self.device,
+                        self.command_buffer,
+                        self.color_image,
+                        [self.width, self.height],
+                    );
+                    let tp_begin = vk::RenderPassBeginInfo::default()
+                        .render_pass(tp.render_pass)
+                        .framebuffer(fb)
+                        .render_area(vk::Rect2D {
+                            offset: vk::Offset2D { x: 0, y: 0 },
+                            extent: vk::Extent2D {
+                                width: self.width,
+                                height: self.height,
+                            },
+                        });
+                    self.device.cmd_begin_render_pass(
+                        self.command_buffer,
+                        &tp_begin,
+                        vk::SubpassContents::INLINE,
+                    );
+                    pass_util::set_fullscreen_viewport_scissor(
+                        &self.device,
+                        self.command_buffer,
+                        [self.width, self.height],
+                    );
+                    tp.record_seed_draw(&self.device, self.command_buffer);
+                    bound = Bound::default();
+                    for (i, plan) in scene[ui_start..].iter().enumerate() {
+                        self.record(plan, ui_start + i, &mut bound, overlay_hdr_flags, overlay_ui_scale);
+                        draws_submitted += 1;
+                    }
+                    self.device.cmd_end_render_pass(self.command_buffer);
+                    if self.samples == vk::SampleCountFlags::TYPE_1 {
+                        layouts.mark_depth_attachment();
+                    }
+                    if time_as_overlays {
+                        if let Some(timer) = &mut self.gpu_timer {
+                            timer.end_pass(&self.device, self.command_buffer, GpuPass::Overlays);
+                        }
+                    }
                 }
             }
             if let Some(mut images) =
@@ -5578,7 +5767,8 @@ impl UnlitRenderer {
     fn wanted_attachments(&self) -> [bool; 3] {
         let material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
         let normal = material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
-        [normal, material, normal || self.motion_blur]
+        let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain;
+        [normal, material, normal || has_post]
     }
 
     /// Has threads make every pipeline that the game can need with the settings as they are. Call it again when

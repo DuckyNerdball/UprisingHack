@@ -74,7 +74,7 @@ cargo run --release -p kiu-census -- kiu/dumps/kiu.cci --surfaces surfaces.tsv
 - **It gives the same answers** as the rules that the renderer had. A temporary build of the renderer worked out its own answers beside these for every mesh it drew: solid, floor, skinned, reflectivity (to the bit) and caster. All 17,974 agreed. They came from two moments in each of the 88 parts of the chapters, with both battles, bosses and cutscenes, from 35 menus, and from the saved states. So reading them changes no picture, as long as the limits below stay. With the renderer reading them, 300 pictures of nine saved states are the same to the bit: ray-traced shadows, reflections, both with ambient occlusion at eight samples, and the shadow map.
 - **It costs** about 0.05 ms for each picture (0.51 to 0.57 ms and 0.56 to 0.60 ms of the adapter's time, in slots 1 and 6).
 - **It is decided when a draw is added** to the snapshot, from the materials and packs of that moment. A material changed later needs a new snapshot, which live play builds for every picture.
-- **What stays with the renderer:** its limits of size for casters (2,000 units for ray tracing, 300 for the shadow map), the least alpha of a floor (0.5), and menus, which no effect touches (`SceneSnapshot::is_menu`).
+- **What stays with the renderer:** its limits of size for casters (2,000 units for ray tracing, 300 for the shadow map), the least alpha of a floor (0.5), and flat menus, which no effect touches (`SceneSnapshot::is_menu`, except the Idols menu's 3D figure).
 - **Particles** have theirs in `EffectBatch::surface`, which `SceneSnapshotBuilder::classify_effects` sets. Flat pictures are `UNKNOWN`.
 - Keep the reflectivity numbers in the engine. A second copy in the renderer would drift.
 

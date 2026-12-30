@@ -1439,14 +1439,19 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         // the screen's edge draws, and its words keep their place on it.
         let from = CARD_BAND;
         place_scene(system, top, drawing, Placement { from, to: part.place.to_box(from) }, false, true, &mut moved);
-    } else if !node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
-        && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
+    } else if (part.top
+        && index < ScreenTransform::scripted_len()
+        && ScreenTransform::scripted(index).id == super::screen_transform::Screen::Idols
+        && matches!(part.model, Some(IDOL_VIEW_LAYER | "Shadow")))
+        || (!node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
+            && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()))
+    {
         let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();
         let scale = [part.place.to[2] / part.place.from[2], part.place.to[3] / part.place.from[3]];
         let source = [part.place.from[0] + (canvas[0] - part.place.to[0]) / scale[0],
             part.place.from[1] + (canvas[1] - part.place.to[1]) / scale[1], canvas[2] / scale[0], canvas[3] / scale[1]];
         // Put the transform in the projection so the viewport never cuts
-        // an animated mesh at its original screen or nominal button box.
+        // an animated mesh or zoomed/panned Idol at its nominal box.
         place_scene(system, top, drawing, Placement { from: source, to: canvas }, part.top, true, &mut moved);
     } else {
         // Node groups keep the native viewport mapping; enlarging it for a

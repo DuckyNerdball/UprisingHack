@@ -632,3 +632,355 @@ fn settings_for_the_world_leave_pages_and_overlays_alone() {
         assert_eq!(pixel(&last, x, y), pixel(&before[1], x, y));
     }
 }
+
+#[test]
+fn idols_menu_runs_world_effects_on_the_idol_without_touching_backdrop_or_ui() {
+    use kiu_engine::lighting::{DrawCamera, DrawEnvironment, Light, LightSource};
+    use kiu_engine::surface::{Override, Overrides, StableId, Told};
+
+    let mut renderer = match UnlitRenderer::new(200, 120) {
+        Ok(renderer) => renderer,
+        Err(error) if error.is_device_unavailable() => return,
+        Err(error) => panic!("{error}"),
+    };
+    let mut store = ResourceStore::new();
+
+    let quad_mesh = |store: &mut ResourceStore,
+                     id: u64,
+                     positions: Vec<[f32; 3]>,
+                     normal: [f32; 3]|
+     -> MeshKey {
+        let key = MeshKey {
+            asset: AssetKey(id),
+            part: MeshPart(0),
+        };
+        let mesh = MeshGeometry::new(MeshGeometryDesc {
+            key,
+            version: ResourceVersion(0),
+            coordinate_space: CoordinateSpace::Local,
+            topology: Topology::Triangles,
+            positions,
+            normals: Some(vec![normal; 4]),
+            uv0: None,
+            colors: Some(vec![[1.0; 4]; 4]),
+            skin_weights: None,
+            indices: vec![0, 1, 2, 1, 3, 2],
+        })
+        .unwrap();
+        store.upsert_mesh(GENERATION, mesh, GpuFenceToken(0));
+        key
+    };
+    let solid_mat = |store: &mut ResourceStore,
+                     id: u64,
+                     color: [f32; 4],
+                     mode: AlphaMode,
+                     depth_write: bool|
+     -> MaterialKey {
+        let key = MaterialKey(id);
+        let mut mat = MaterialResource::new(
+            key,
+            ResourceVersion(0),
+            color,
+            None,
+            mode,
+            CullMode::None,
+            depth_write,
+        )
+        .unwrap();
+        if mode == AlphaMode::Blend {
+            mat.depth_test = None;
+        }
+        store.upsert_material(GENERATION, mat, GpuFenceToken(0));
+        key
+    };
+
+    // Unlit studio backdrop (Role::Menu) behind the Idol.
+    let backdrop_mesh = quad_mesh(
+        &mut store,
+        10,
+        vec![
+            [-1.0, -1.0, 0.9],
+            [1.0, -1.0, 0.9],
+            [-1.0, 1.0, 0.9],
+            [1.0, 1.0, 0.9],
+        ],
+        [0.0, 0.0, 1.0],
+    );
+    let backdrop_mat = solid_mat(&mut store, 10, [0.15, 0.15, 0.25, 1.0], AlphaMode::Opaque, true);
+
+    // 3D Idol: a receiver plate + a smaller caster plate in front of it toward the light.
+    let receiver_mesh = quad_mesh(
+        &mut store,
+        11,
+        vec![
+            [-6.0, -6.0, -20.0],
+            [6.0, -6.0, -20.0],
+            [-6.0, 6.0, -20.0],
+            [6.0, 6.0, -20.0],
+        ],
+        [0.0, 0.0, 1.0],
+    );
+    let receiver_mat = solid_mat(&mut store, 11, [0.75, 0.75, 0.75, 1.0], AlphaMode::Opaque, true);
+
+    let caster_mesh = quad_mesh(
+        &mut store,
+        12,
+        vec![
+            [-1.5, 0.5, -16.0],
+            [1.5, 0.5, -16.0],
+            [-1.5, 3.5, -16.0],
+            [1.5, 3.5, -16.0],
+        ],
+        [0.0, 0.0, 1.0],
+    );
+    let caster_mat = solid_mat(&mut store, 12, [0.95, 0.2, 0.2, 1.0], AlphaMode::Opaque, true);
+
+    // Trailing 2D menu UI panel (Role::Menu) on the bottom-right corner.
+    let ui_mesh = quad_mesh(
+        &mut store,
+        13,
+        vec![
+            [0.45, 0.45, 0.1],
+            [0.95, 0.45, 0.1],
+            [0.45, 0.95, 0.1],
+            [0.95, 0.95, 0.1],
+        ],
+        [0.0, 0.0, 1.0],
+    );
+    let ui_mat = solid_mat(&mut store, 13, [1.0, 1.0, 1.0, 1.0], AlphaMode::Blend, false);
+
+    let identity3x4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let ortho: [f32; 16] = std::array::from_fn(|i| f32::from(u8::from(i % 5 == 0)));
+    // Perspective projection (Vulkan NDC z in [0, 1], +Y down) for the Idol layer,
+    // distinct from the snapshot's first-draw camera (`ortho`).
+    let (near, far, fy) = (1.0f32, 200.0f32, 1.732_050_8f32);
+    let fx = fy / (200.0 / 120.0);
+    let idol_proj = [
+        fx,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -fy,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        far / (near - far),
+        (near * far) / (near - far),
+        0.0,
+        0.0,
+        -1.0,
+        0.0,
+    ];
+    let idol_cam = DrawCamera {
+        view: identity3x4,
+        projection: idol_proj,
+        clip: None,
+    };
+    let idol_light = Light {
+        sources: vec![LightSource {
+            direction: [0.0, 0.45, 0.893],
+            place: None,
+            spot: [0.0, 0.0, -1.0],
+            attenuation: None,
+            diffuse: [0.9, 0.9, 0.9],
+            ambient: [0.2, 0.2, 0.2],
+            specular: [[0.0; 3]; 2],
+            geometric: [false; 2],
+            two_sided: false,
+        }],
+        global_ambient: [0.1; 3],
+        lookups: [None, None, None, None, None, None],
+        fresnel: [false; 2],
+        clamp_highlights: false,
+        normal_map: None,
+    };
+
+    let mut overrides = Overrides::default();
+    overrides.set_material(
+        StableId::material("DolTest00", "Receiver"),
+        Override {
+            reflectivity: Some(0.85),
+            ..Override::default()
+        },
+    );
+
+    let mut builder = SceneSnapshotBuilder::new(GENERATION, SHOT, 1);
+    builder.set_menu(true);
+    builder
+        .set_eye_camera(
+            Eye::Left,
+            CameraSample {
+                shot: SHOT,
+                tick: 1,
+                view: identity3x4,
+                projection: ortho,
+            },
+        )
+        .unwrap();
+    let idol_env = builder
+        .push_environment(DrawEnvironment {
+            camera: Some(idol_cam),
+            light: Some(idol_light),
+            ..DrawEnvironment::default()
+        })
+        .unwrap();
+    let make_draw = |id: u64,
+                     mesh: MeshKey,
+                     mat: MaterialKey,
+                     pass_kind: RenderPassKind,
+                     env: Option<kiu_engine::scene::EnvironmentIndex>| {
+        SceneInstanceDraw {
+            key: InstanceMeshKey {
+                instance: InstanceId(id),
+                mesh,
+            },
+            material: Some(mat),
+            transform: identity3x4,
+            world_bounds: None,
+            environment: env,
+            pass_index: 0,
+            previous_skin_palette: None,
+            pass_kind,
+            skin_palette: None,
+            motion: MotionHistory::Suppressed(HistoryInvalidation::NoPreviousSample),
+        }
+    };
+    let told = |model: &str, material: &str| Told {
+        model: Some(model.into()),
+        material: Some(material.into()),
+        ..Told::default()
+    };
+    builder
+        .push_told_draw(
+            Eye::Left,
+            make_draw(1, backdrop_mesh, backdrop_mat, RenderPassKind::Opaque, None),
+            Some(&store),
+            Some(&told("MenColViewerUp0000", "Dynamic_00")),
+            &overrides,
+        )
+        .unwrap();
+    builder
+        .push_told_draw(
+            Eye::Left,
+            make_draw(
+                2,
+                receiver_mesh,
+                receiver_mat,
+                RenderPassKind::Opaque,
+                Some(idol_env),
+            ),
+            Some(&store),
+            Some(&told("DolTest00", "Receiver")),
+            &overrides,
+        )
+        .unwrap();
+    builder
+        .push_told_draw(
+            Eye::Left,
+            make_draw(
+                3,
+                caster_mesh,
+                caster_mat,
+                RenderPassKind::Opaque,
+                Some(idol_env),
+            ),
+            Some(&store),
+            Some(&told("DolTest00", "Caster")),
+            &overrides,
+        )
+        .unwrap();
+    builder
+        .push_told_draw(
+            Eye::Left,
+            make_draw(4, ui_mesh, ui_mat, RenderPassKind::Translucent, None),
+            Some(&store),
+            Some(&told("MenColViewerBt0000", "base_Mat1")),
+            &overrides,
+        )
+        .unwrap();
+    let snapshot = builder.build().unwrap();
+
+    let mut render = |r: &mut UnlitRenderer| {
+        r.render_eye(
+            &mut store,
+            &snapshot,
+            Eye::Left,
+            [0.0, 0.0, 0.0, 1.0],
+            None,
+        )
+        .unwrap()
+    };
+    let baseline = render(&mut renderer);
+    let bg_px = [10, 10];
+    let ui_px = [170, 100];
+    assert_eq!(pixel(&baseline, ui_px[0], ui_px[1]), [255, 255, 255]);
+
+    // 1. Shadow map + AO shade the Idol using its own perspective camera while leaving
+    // the backdrop and UI panel untouched.
+    renderer.set_shadow_resolution(1024);
+    renderer.set_ambient_occlusion(1.0);
+    let smap_ao = render(&mut renderer);
+    let idol_darkened = (65..135)
+        .flat_map(|x| (45..95).map(move |y| (x, y)))
+        .filter(|&(x, y)| pixel(&smap_ao, x, y)[0] + 8 < pixel(&baseline, x, y)[0])
+        .count();
+    assert!(
+        idol_darkened > 20,
+        "expected shadow map + AO to darken Idol receiver pixels, got {idol_darkened}"
+    );
+    assert_eq!(pixel(&smap_ao, bg_px[0], bg_px[1]), pixel(&baseline, bg_px[0], bg_px[1]));
+    assert_eq!(pixel(&smap_ao, ui_px[0], ui_px[1]), [255, 255, 255]);
+    renderer.set_shadow_resolution(0);
+    renderer.set_ambient_occlusion(0.0);
+
+    // 2. Ray-traced shadows and reflections run on the Idol when supported.
+    if renderer.supports_ray_tracing() {
+        renderer.set_ray_traced_shadows(true);
+        let rt_sh = render(&mut renderer);
+        let rt_darkened = (65..135)
+            .flat_map(|x| (45..95).map(move |y| (x, y)))
+            .filter(|&(x, y)| pixel(&rt_sh, x, y)[0] + 8 < pixel(&baseline, x, y)[0])
+            .count();
+        assert!(
+            rt_darkened > 20,
+            "expected RT shadows to darken Idol receiver pixels, got {rt_darkened}"
+        );
+        assert_eq!(pixel(&rt_sh, bg_px[0], bg_px[1]), pixel(&baseline, bg_px[0], bg_px[1]));
+        assert_eq!(pixel(&rt_sh, ui_px[0], ui_px[1]), [255, 255, 255]);
+        renderer.set_ray_traced_shadows(false);
+
+        renderer.set_ray_traced_reflections(1.0);
+        let rt_rf = render(&mut renderer);
+        let rt_reflected = (60..140)
+            .flat_map(|x| (30..100).map(move |y| (x, y)))
+            .filter(|&(x, y)| pixel(&rt_rf, x, y) != pixel(&baseline, x, y))
+            .count();
+        assert!(
+            rt_reflected > 0,
+            "expected RT reflections to modify reflective Idol pixels"
+        );
+        assert_eq!(pixel(&rt_rf, bg_px[0], bg_px[1]), pixel(&baseline, bg_px[0], bg_px[1]));
+        assert_eq!(pixel(&rt_rf, ui_px[0], ui_px[1]), [255, 255, 255]);
+        renderer.set_ray_traced_reflections(0.0);
+    }
+
+    // 3. Post-processing (CA + film grain) affects the 3D scene while leaving the trailing
+    // Role::Menu UI panel byte-for-byte untouched (at both 1x and MSAA).
+    renderer.set_chromatic_aberration(true);
+    renderer.set_film_grain(true);
+    for samples in [1, 4] {
+        renderer.set_anti_aliasing(samples).unwrap();
+        let post = render(&mut renderer);
+        let bg_changed = (5..40)
+            .flat_map(|x| (5..40).map(move |y| (x, y)))
+            .any(|(x, y)| pixel(&post, x, y) != pixel(&baseline, x, y));
+        assert!(bg_changed, "expected post-processing to affect 3D scene at {samples}x");
+        assert_eq!(
+            pixel(&post, ui_px[0], ui_px[1]),
+            [255, 255, 255],
+            "expected menu UI panel to stay sharp after post-processing at {samples}x"
+        );
+    }
+}
