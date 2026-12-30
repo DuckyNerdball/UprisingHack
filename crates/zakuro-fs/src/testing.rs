@@ -1,5 +1,6 @@
 //! lil NCCH and CIA files for tests, shaped like the console's, for the crates that read them
 
+use crate::menu::{darc_write, lz11_compress};
 use crate::romfs_build::{self, BuildFile};
 
 fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
@@ -68,4 +69,10 @@ pub fn write(test: &str, name: &str, data: &[u8]) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("zakuro-{}-{test}-{name}", std::process::id()));
     std::fs::write(&path, data).unwrap();
     path
+}
+
+/// a stage as the game has them, with these files in its `TABLES`
+pub fn stage(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let files: Vec<_> = files.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect();
+    lz11_compress(&darc_write("stage", &[("bin.arc".to_owned(), darc_write("bin", &files)), ("mdl.arc".to_owned(), b"models".to_vec())]))
 }

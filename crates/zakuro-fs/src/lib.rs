@@ -2,6 +2,7 @@
 //! RomFS and the BLZ compression the CTR SDK applies to .code
 
 pub mod cia;
+pub mod dialogue;
 pub mod dlp;
 pub mod exefs;
 pub mod layered;
@@ -337,14 +338,19 @@ impl Title {
 
     /// lays the mods in dirs over the RomFS, the lowest in the load order first, returns what they changed if they changed anything
     pub fn lay_mod_stack(&mut self, dirs: &[&Path]) -> Result<Option<layered::Changes>, FsError> {
-        self.lay_mod_stack_with_edit(dirs, None)
+        self.lay_mod_stack_with_edit(dirs, None, None)
     }
 
-    pub fn lay_mod_stack_with_edit(&mut self, dirs: &[&Path], edit: Option<&layered::StockEdit<'_>>) -> Result<Option<layered::Changes>, FsError> {
+    pub fn lay_mod_stack_with_edit(
+        &mut self,
+        dirs: &[&Path],
+        language: Option<&layered::Language<'_>>,
+        edit: Option<&layered::StockEdit<'_>>,
+    ) -> Result<Option<layered::Changes>, FsError> {
         let Some(romfs) = &self.romfs else {
             return Ok(None);
         };
-        let layered = layered::Layered::stack_with_edit(romfs, self.image.data(), dirs, edit)?;
+        let layered = layered::Layered::stack_with_edit(romfs, self.image.data(), dirs, language, edit)?;
         let changes = layered.as_ref().map(|layered| layered.changes);
         self.layered = layered.map(std::sync::Arc::new);
         Ok(changes)

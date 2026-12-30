@@ -180,6 +180,8 @@ pub enum Action {
     SaveExport(u64),
     /// restore a previously created save backup
     SaveRestoreBackup(u64, PathBuf),
+    /// pick another region's dump and copy the languages this game lacks from it
+    ImportLanguages,
     /// pick a local ZIP archive to install as a voice pack
     VoicePackPickZip,
     /// pick a local folder to install as a voice pack
@@ -341,6 +343,24 @@ impl FpsReadout {
     }
 }
 
+/// the languages imported from other regions' dumps (`language_pack`)
+#[derive(Default)]
+pub struct ImportedLanguages {
+    pub installed: Vec<Language>,
+    /// one is being copied
+    pub importing: bool,
+}
+
+impl ImportedLanguages {
+    /// those the title can play in
+    fn of(&self, program_id: Option<u64>) -> &[Language] {
+        match program_id.and_then(zakuro_core::aim_mouse::language_folders) {
+            Some(_) => &self.installed,
+            None => &[],
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Menus {
     /// the menu over a running game
@@ -478,6 +498,8 @@ pub struct Menus {
     pub setup: Setup,
     /// installed local voice packs for the Settings Window Voice language Control
     pub voice_packs: Vec<crate::voice_pack::VoicePackInfo>,
+    /// the languages taken from other regions' dumps
+    pub languages: ImportedLanguages,
     /// true when changing voice language while a game is running requires a restart
     pub voice_pack_restart: bool,
     /// optional note or conflict summary for the active voice pack
@@ -1555,7 +1577,7 @@ impl Menus {
         let before = settings.clone();
         match tab {
             SettingsTab::Pc(page) => page.show(ui, settings),
-            SettingsTab::Game => game_tab(ui, settings, self.setup.program_id, actions),
+            SettingsTab::Game => game_tab(ui, settings, self.setup.program_id, &self.languages, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -1807,7 +1829,7 @@ mod host;
 mod pc;
 
 /// the Game tab: the dump and how the console is emulated
-fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>, actions: &mut Vec<Action>) {
+fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>, languages: &ImportedLanguages, actions: &mut Vec<Action>) {
     heading(ui, "Dump");
     ui.horizontal(|ui| {
         match &settings.dump {
@@ -1826,9 +1848,22 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             actions.push(Action::ExportAndroid);
         }
     });
-    host::show(ui, settings, host::Group::Startup, None, None);
+    host::show(ui, settings, host::Group::Startup, host::NO_DUMP, None);
     heading(ui, "Emulation");
-    host::show(ui, settings, host::Group::Emulation, program_id, None);
+    host::show(ui, settings, host::Group::Emulation, (program_id, languages.of(program_id)), None);
+    if program_id.is_some_and(|id| zakuro_core::aim_mouse::language_folders(id).is_some()) {
+        ui.horizontal(|ui| {
+            let button = ui.add_enabled(!languages.importing, egui::Button::new("Add languages from another dump…"));
+            let hover = "Takes the text of another region's Kid Icarus: Uprising dump for this game to play in: German and Italian from a European one, Japanese from a Japanese one. The voices and your saves stay this game's.";
+            if button.on_hover_text(hover).clicked() {
+                actions.push(Action::ImportLanguages);
+            }
+            if languages.importing {
+                ui.spinner();
+                ui.label(RichText::new("Copying the languages…").color(look::SOFT));
+            }
+        });
+    }
     if settings.camera == CameraSource::Picture {
         ui.horizontal(|ui| {
             ui.label("Picture");
@@ -1841,18 +1876,18 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             }
         });
     }
-    host::show(ui, settings, host::Group::Input, None, None);
+    host::show(ui, settings, host::Group::Input, host::NO_DUMP, None);
     ui.label(RichText::new("It changes with the next game started, or Reset.").color(look::SOFT));
 }
 
 /// the Display tab's emulator half: how the screens are drawn and laid out
 fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz: Option<f64>) {
     heading(ui, "Graphics");
-    host::show(ui, settings, host::Group::Graphics, None, frame_rate_display_hz);
+    host::show(ui, settings, host::Group::Graphics, host::NO_DUMP, frame_rate_display_hz);
     heading(ui, "Screens");
-    host::show(ui, settings, host::Group::Screens, None, frame_rate_display_hz);
+    host::show(ui, settings, host::Group::Screens, host::NO_DUMP, frame_rate_display_hz);
     heading(ui, "3D");
-    host::show(ui, settings, host::Group::Stereo, None, frame_rate_display_hz);
+    host::show(ui, settings, host::Group::Stereo, host::NO_DUMP, frame_rate_display_hz);
     ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone. The presenter changes the next time UprisingHack starts.").color(look::SOFT));
 }
 
@@ -1860,7 +1895,7 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
 impl Menus {
     fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
         heading(ui, "Sound");
-        host::show(ui, settings, host::Group::Sound, None, None);
+        host::show(ui, settings, host::Group::Sound, host::NO_DUMP, None);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             egui::ComboBox::from_label("Voice language")
@@ -1896,14 +1931,14 @@ impl Menus {
         }
 
         heading(ui, "Interface");
-        host::show(ui, settings, host::Group::Interface, None, None);
+        host::show(ui, settings, host::Group::Interface, host::NO_DUMP, None);
         heading(ui, "Updates");
         let management = crate::updater::InstallManagement::detect();
         if let Some(reason) = management.self_update_blocked_reason() {
             ui.label(RichText::new(reason).weak());
         } else {
             ui.horizontal(|ui| {
-                host::show(ui, settings, host::Group::Updates, None, None);
+                host::show(ui, settings, host::Group::Updates, host::NO_DUMP, None);
                 if ui.add_enabled(!self.update_checking, egui::Button::new("Check for updates")).clicked() {
                     actions.push(Action::CheckForUpdates);
                 }
@@ -2254,7 +2289,7 @@ impl Menus {
             .show(ctx, |ui| {
                 ui.label(RichText::new("Tick what this game is to have of its own. The rest follows the general settings.").weak());
                 ui.separator();
-                host::overrides(ui, &mut game, general, program_id);
+                host::overrides(ui, &mut game, general, program_id, self.languages.of(Some(program_id)));
                 ui.separator();
                 ui.label(RichText::new("Where the 3D is drawn, the texture packs, the language and what runs the code change the next time the game starts, or with Reset.").weak());
                 if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
@@ -2567,16 +2602,17 @@ fn depth_3d(ui: &mut egui::Ui, value: &mut u32) {
 
 /// the console's language, offering only the languages the Kid Icarus dump
 /// of program_id has text for; one it lacks shows the language it plays in
-fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>) {
-    let has = Language::of_title(program_id);
-    let plays = value.for_title(program_id);
+/// or that were imported for it from another one
+fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>, imported: &[Language]) {
+    let has: Vec<Language> = Language::of_title(program_id).iter().chain(imported).copied().collect();
+    let plays = value.for_title(program_id, imported);
     let shown = if plays == *value { plays.name().to_owned() } else { format!("{} (the game has no {})", plays.name(), value.name()) };
-    let hover = match has {
+    let hover = match has.as_slice() {
         [only] => format!("The Japanese game is always in {}.", only.name()),
         _ if has.len() < Language::ALL.len() => {
             let names: Vec<&str> = has.iter().map(|language| language.name()).collect();
             let (last, rest) = names.split_last().expect("a dump has a language");
-            format!("The console's system language. Your dump has text in {} and {last}. It changes with the next game started, or Reset.", rest.join(", "))
+            format!("The console's system language. Your game has text in {} and {last}. It changes with the next game started, or Reset.", rest.join(", "))
         }
         _ => "The console's system language, which titles pick their localised text and files by. It changes with the next game started, or Reset.".to_owned(),
     };
@@ -2584,7 +2620,7 @@ fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>) {
         egui::ComboBox::from_label("Language")
             .selected_text(shown)
             .show_ui(ui, |ui| {
-                for &language in has {
+                for &language in &has {
                     ui.selectable_value(value, language, language.name());
                 }
             })
