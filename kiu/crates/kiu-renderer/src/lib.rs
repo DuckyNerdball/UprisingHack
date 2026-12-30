@@ -44,7 +44,7 @@ use kiu_engine::geometry::{
     BlendFactor, BlendOp, BlendState, BorderColor, CompareOp, CoordinateSpace, CullMode,
     MaterialResource, ResourceVersion, TextureFilter, TextureKey, WrapMode,
 };
-use kiu_engine::identity::{Eye, MeshKey};
+use kiu_engine::identity::{Eye, MeshKey, SceneGeneration};
 use kiu_engine::lighting::{MOST_SOURCES, TABLES};
 use kiu_engine::material::{Mapping, Stencil, StencilOperation};
 use kiu_engine::overlay::{share_in, OverlayBatch};
@@ -52,7 +52,7 @@ use kiu_engine::scene::{
     GpuFenceToken, InspectionCamera, MissingResources, RenderPassKind, ResourceStore,
     RetiredResource, SceneInstanceDraw, SceneSnapshot,
 };
-use kiu_engine::surface::{Receiver, Surface};
+use kiu_engine::surface::{Receiver, Role, Surface};
 use kiu_engine::ui::Composition;
 use thiserror::Error;
 
@@ -505,16 +505,57 @@ fn last_surface(scene: &[Planned]) -> usize {
     scene.iter().rposition(is_solid).map_or(0, |last| last + 1)
 }
 
+/// The sun of a scene, in the world. The game draws only what is in view, so a sun chosen anew for
+/// each picture would turn with the camera.
+#[derive(Default)]
+struct SceneSun {
+    chosen: Option<ChosenSun>,
+}
+
+#[derive(Clone, Copy)]
+struct ChosenSun {
+    scene: SceneGeneration,
+    direction: [f32; 3],
+    lights_stage: bool,
+}
+
+impl SceneSun {
+    /// The first sun that lights the stage stays until the scene changes. Until there is one, the
+    /// first that lights anything does.
+    fn of(&mut self, scene: SceneGeneration, lights: &[(Role, [f32; 3], f32)]) -> [f32; 3] {
+        let kept = self.chosen.filter(|chosen| chosen.scene == scene);
+        if let Some(kept) = kept.filter(|kept| kept.lights_stage) {
+            return kept.direction;
+        }
+        let stage = lights.iter().filter(|(role, ..)| *role == Role::Stage);
+        let of_stage = select_world_sun(stage.map(|&(_, direction, lum)| (direction, lum)));
+        let chosen = |direction, lights_stage| ChosenSun {
+            scene,
+            direction,
+            lights_stage,
+        };
+        self.chosen = of_stage
+            .map(|direction| chosen(direction, true))
+            .or(kept)
+            .or_else(|| {
+                let all = lights.iter().map(|&(_, direction, lum)| (direction, lum));
+                select_world_sun(all).map(|direction| chosen(direction, false))
+            });
+        self.chosen.map_or(FALLBACK_SUN, |chosen| chosen.direction)
+    }
+}
+
+const FALLBACK_SUN: [f32; 3] = [0.36, 0.78, 0.51];
+
 /// Picks the dominant world-space sun direction from opaque draws' directional lights.
-/// Clusters nearby directions (`dot > 0.90`) so a handful of bright rim or prop lights
-/// cannot hijack the stage sun, ignores near-horizontal lights (`y <= 0.25`) and zero-diffuse
-/// lights, and clamps elevation to `0.35..=0.85` while preserving horizontal azimuth.
-fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 3] {
-    const FALLBACK: [f32; 3] = [0.36, 0.78, 0.51];
+/// Clusters nearby directions (`dot > 0.90`) and takes the one with the most brightness in all, so
+/// neither a handful of bright rim lights nor many dim ones can hijack the stage sun. Ignores
+/// near-horizontal lights (`y <= 0.25`) and zero-diffuse lights, and clamps elevation to
+/// `0.35..=0.85` while preserving horizontal azimuth.
+fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> Option<[f32; 3]> {
     struct Cluster {
         sum: [f32; 3],
         rep: [f32; 3],
-        count: u32,
         lum: f32,
     }
     let mut clusters: Vec<Cluster> = Vec::new();
@@ -537,28 +578,22 @@ fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 
             c.sum[0] += dir[0];
             c.sum[1] += dir[1];
             c.sum[2] += dir[2];
-            c.count += 1;
             c.lum += lum;
         } else {
             clusters.push(Cluster {
                 sum: dir,
                 rep: dir,
-                count: 1,
                 lum,
             });
         }
     }
-    let Some(best) = clusters.into_iter().max_by(|a, b| {
-        a.count
-            .cmp(&b.count)
-            .then_with(|| a.lum.total_cmp(&b.lum))
-    }) else {
-        return FALLBACK;
-    };
+    let best = clusters
+        .into_iter()
+        .max_by(|a, b| a.lum.total_cmp(&b.lum))?;
     let len = (best.sum[0] * best.sum[0] + best.sum[1] * best.sum[1] + best.sum[2] * best.sum[2])
         .sqrt();
     if len < 1e-4 {
-        return FALLBACK;
+        return None;
     }
     let dir = [best.sum[0] / len, best.sum[1] / len, best.sum[2] / len];
     let y = dir[1].clamp(0.35, 0.85);
@@ -566,9 +601,9 @@ fn select_world_sun(lights: impl IntoIterator<Item = ([f32; 3], f32)>) -> [f32; 
     let target_horiz = (1.0 - y * y).sqrt();
     if horiz > 1e-4 {
         let s = target_horiz / horiz;
-        [dir[0] * s, y, dir[2] * s]
+        Some([dir[0] * s, y, dir[2] * s])
     } else {
-        FALLBACK
+        None
     }
 }
 
@@ -871,6 +906,7 @@ pub struct UnlitRenderer {
     post_pass: Option<post::PostPass>,
     post_frame_counter: u32,
     prev_camera: Option<PrevCamera>,
+    sun: SceneSun,
     gpu_timer: Option<gpu_timer::GpuTimer>,
     translucent_pass: Option<TranslucentPass>,
     surface_pass: Option<surface::SurfacePass>,
@@ -1215,6 +1251,7 @@ impl UnlitRenderer {
             post_pass: None,
             post_frame_counter: 0,
             prev_camera: None,
+            sun: SceneSun::default(),
             gpu_timer,
             translucent_pass: None,
             surface_pass: None,
@@ -3687,24 +3724,26 @@ impl UnlitRenderer {
             vk::ClearValue::default(),
         ];
 
-        // Use the game's dominant world-space directional light across opaque draws so a
-        // handful of bright rim/prop lights cannot hijack the sun direction, and preserve
-        // its elevation down to 0.35 so dynamic shadows match baked stage shadows.
-        let world_sun = select_world_sun(
-            eye_view
-                .draws
-                .iter()
-                .filter(|draw| draw.pass_kind == RenderPassKind::Opaque)
-                .filter_map(|draw| snapshot.environment(draw.environment)?.light.as_ref())
-                .flat_map(|light| light.sources.iter())
-                .filter(|source| source.place.is_none())
-                .map(|source| {
-                    let lum = source.diffuse[0] * 0.299
-                        + source.diffuse[1] * 0.587
-                        + source.diffuse[2] * 0.114;
-                    (source.direction, lum)
-                }),
-        );
+        // The sun is the game's own light on the stage, with its elevation kept down to 0.35, so
+        // that dynamic shadows match the stage's baked ones.
+        let mut lights = Vec::new();
+        for (at, draw) in eye_view.draws.iter().enumerate() {
+            if draw.pass_kind != RenderPassKind::Opaque {
+                continue;
+            }
+            let environment = snapshot.environment(draw.environment);
+            let Some(light) = environment.and_then(|environment| environment.light.as_ref()) else {
+                continue;
+            };
+            let role = eye_view.surface(at).role.value;
+            for source in light.sources.iter().filter(|source| source.place.is_none()) {
+                let lum = source.diffuse[0] * 0.299
+                    + source.diffuse[1] * 0.587
+                    + source.diffuse[2] * 0.114;
+                lights.push((role, source.direction, lum));
+            }
+        }
+        let world_sun = self.sun.of(snapshot.scene_generation, &lights);
         let rotate_world_to_view = |w: [f32; 3]| -> [f32; 3] {
             let v = &active_camera.view;
             let vx = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
@@ -11005,9 +11044,42 @@ mod tests {
         for _ in 0..12 {
             lights.push(([0.12, 0.11, -0.99], 1.0));
         }
-        let sun = select_world_sun(lights);
+        let sun = select_world_sun(lights).expect("a sun");
         assert!(sun[0] < -0.65, "expected sun X near -0.74, got {sun:?}");
         assert!(sun[1] > 0.35 && sun[1] < 0.45, "expected sun Y near 0.40, got {sun:?}");
         assert!(sun[2] < -0.45, "expected sun Z near -0.54, got {sun:?}");
+    }
+
+    #[test]
+    fn the_sun_stays_when_the_camera_turns_and_other_draws_come_into_view() {
+        // The throne room of a saved battle: two draws of the room and four of Pit's bow, then one
+        // more of the room with the bow's light.
+        let (room, bow) = ([-0.81, 0.56, -0.18], [0.19, 0.42, -0.89]);
+        let mut view = vec![(Role::Stage, room, 1.0); 2];
+        view.extend([(Role::Weapon, bow, 0.3); 4]);
+        let mut sun = SceneSun::default();
+        let first = sun.of(SceneGeneration(1), &view);
+        assert!(first[0] < -0.7, "expected the room's light, got {first:?}");
+
+        view.push((Role::Stage, bow, 0.3));
+        assert_eq!(SceneSun::default().of(SceneGeneration(1), &view), first);
+        // even where only the other light is in view, or nothing lit
+        assert_eq!(sun.of(SceneGeneration(1), &view[2..]), first);
+        assert_eq!(sun.of(SceneGeneration(1), &[]), first);
+
+        let next = sun.of(SceneGeneration(2), &view[2..]);
+        assert!(next[2] < -0.8, "expected the next scene's light, got {next:?}");
+    }
+
+    #[test]
+    fn a_sun_that_does_not_light_the_stage_gives_way_to_one_that_does() {
+        let (figure, room) = ([0.19, 0.42, -0.89], [-0.81, 0.56, -0.18]);
+        let mut sun = SceneSun::default();
+        assert_eq!(sun.of(SceneGeneration(1), &[]), FALLBACK_SUN);
+        let before = sun.of(SceneGeneration(1), &[(Role::Character, figure, 0.3)]);
+        assert!(before[2] < -0.8, "expected the figure's light, got {before:?}");
+        assert_eq!(sun.of(SceneGeneration(1), &[]), before, "the figure is out of view");
+        let lit = sun.of(SceneGeneration(1), &[(Role::Stage, room, 1.0)]);
+        assert!(lit[0] < -0.7, "expected the room's light, got {lit:?}");
     }
 }

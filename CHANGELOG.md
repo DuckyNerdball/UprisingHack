@@ -83,6 +83,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - The native renderer now uses the models’ smooth shading for ambient occlusion, shadows and ray-traced reflections, reducing triangular patches on curved surfaces.
 - The native renderer's shadows and ambient occlusion now fall on see-through floors and water, not on what is below them: the checkered floor in Chapter 18 no longer shows strange boxes, and the dog has a shadow on it.
 - Ray-traced shadows in the native renderer now appear under the girl in Chapter 18 and across her clothing as she moves.
+- Shadows and ray-traced reflections in the native renderer no longer change direction when you turn the camera.
 - Water and windows reflect their surroundings, as cube maps are now read in every direction: the river in Chapter 1's flight is blue, and windows in its town no longer show a pale reflection from the wrong angle.
 - Subtitles and other text in the stand-in system font no longer lose the bottoms of letters like g, p and y, or the tops of accented capitals. (#164)
 - On Together, the names and numbers of the Stats card stay on it when you moved, resized or hid the card in the Layout editor, instead of staying at the original place, also while the card slides in and out. (#161)

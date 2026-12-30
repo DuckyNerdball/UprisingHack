@@ -35,6 +35,8 @@ A draw with its lights off gives its combiners black with an alpha of 0, as the 
 
 A scene has one to four light directions, which stay fixed in the world. Only the game's registers are per view.
 
+Shadows and ray-traced reflections need one sun. `SceneSun` in `kiu-renderer` takes the brightest direction of the lights on the stage (`Role::Stage`) and keeps it until the `SceneGeneration` changes. It can't be chosen anew for each picture, as the game draws only what is in view. Until December 2026 it was the direction with the most draws, of any model: in one room of a saved battle that was a tie between the room and Pit's bow, and three degrees of the camera turned the sun by 80. In a stage without lights it is the first direction that lights anything.
+
 ## The color of a vertex
 
 One vertex shader draws every mesh. Uniform rows:
