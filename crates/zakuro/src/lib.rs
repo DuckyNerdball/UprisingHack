@@ -4507,7 +4507,7 @@ impl App {
             Ok(()) => {
                 log::info!("loaded the state from {}", path.display());
                 if let Some(native) = &mut self.native {
-                    native.restart();
+                    native.restart(&mut game.system);
                 }
                 if self.options.menu_editor {
                     if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
@@ -4770,7 +4770,8 @@ impl App {
             }
             // as large as the emulator's, so the presenter treats both the same
             let size = [screen.width() * scale, screen.height() * scale];
-            match native.picture(*screen, size) {
+            let is_old = *screen == Screen::Top && game.system.gpu.is_top_old();
+            match native.picture(*screen, size, is_old) {
                 Ok(Some(gpu)) => *picture = ((std::sync::Arc::new(Vec::new()), size[0], size[1]), Some(gpu)),
                 Ok(None) => {}
                 Err(error) => {

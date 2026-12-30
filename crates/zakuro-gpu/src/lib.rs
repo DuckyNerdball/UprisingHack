@@ -2,6 +2,7 @@
 
 pub mod backend;
 pub mod backdrop;
+mod left_out;
 pub mod blend;
 #[cfg(feature = "vulkan")]
 mod device;
@@ -234,6 +235,8 @@ pub struct Gpu {
     /// dropped: e.g. a 3D title's right eye with 3D off, or a surface replaced
     /// by the native preview.
     unseen_targets: [Option<UnseenTarget>; 2],
+    /// which pictures are old for the second one's sake, from its first use on
+    left_out: Option<left_out::LeftOut>,
 }
 
 /// a colour buffer at a size, as the title's draws set it: its physical
@@ -280,6 +283,7 @@ impl Gpu {
             scouting: false,
             ahead: std::collections::VecDeque::new(),
             unseen_targets: [None; 2],
+            left_out: None,
         }
     }
 
@@ -342,6 +346,9 @@ impl Gpu {
             1 => LCD_BOTTOM_BASE,
             _ => return,
         };
+        if let (0, Some(left_out)) = (screen, &mut self.left_out) {
+            left_out.swapped();
+        }
         let (left_offset, right_offset) = if active == 0 {
             (LCD_FB_A_LEFT, LCD_FB_A_RIGHT)
         } else {
@@ -428,6 +435,9 @@ impl Gpu {
         log::trace!(target: "vertex_sample", "transfer {input_paddr:08X} -> {output_paddr:08X}");
         let input_width = input_dimensions & 0xFFFF;
         let input_height = input_dimensions >> 16;
+        if let Some(left_out) = &mut self.left_out {
+            left_out.copied(input_paddr, output_paddr);
+        }
 
         // flag layout, from the transfer engine's register
         //   bit 0         flip the input vertically
@@ -867,6 +877,24 @@ impl Gpu {
     /// the native preview) without disturbing the primary unseen target.
     pub fn set_extra_unseen_target(&mut self, target: Option<UnseenTarget>) {
         self.unseen_targets[1] = target;
+        if let Some(target) = target.filter(|&target| self.left_out.as_ref().is_none_or(|left_out| left_out.target() != target)) {
+            self.left_out = Some(left_out::LeftOut::new(target));
+        }
+    }
+
+    /// whether the top screen's picture is from before draws into the extra
+    /// unseen target were dropped, and not what the title shows now.
+    pub fn is_top_old(&self) -> bool {
+        self.left_out.as_ref().is_some_and(|left_out| left_out.is_old(self.framebuffers[0].address_left()))
+    }
+
+    /// takes the top screen's pictures for old until the title draws one: a
+    /// state holds what was in memory, dropped draws and all.
+    pub fn distrust_top(&mut self, target: UnseenTarget) {
+        let shown = self.framebuffers[0];
+        let mut left_out = left_out::LeftOut::new(target);
+        left_out.distrust([shown.address_a_left, shown.address_b_left]);
+        self.left_out = Some(left_out);
     }
 
     /// the title's frame is done, its draws are the ones the next frame's
@@ -1243,7 +1271,9 @@ impl Gpu {
             self.ahead.push_back(handed);
             return;
         }
-        if self.unseen() {
+        let is_dropped = self.unseen();
+        self.follow_draw(is_dropped);
+        if is_dropped {
             // its place in what the walk ahead handed out, all the same
             self.ahead.pop_front();
             return;
@@ -1300,16 +1330,25 @@ impl Gpu {
         if self.unseen_targets[0].is_none() && self.unseen_targets[1].is_none() {
             return false;
         }
-        let target = UnseenTarget {
-            address: (self.internal[REG_COLOR_BUFFER_ADDRESS] & 0x0FFF_FFFF) << 3,
-            dimensions: self.internal[REG_FRAMEBUFFER_DIMENSIONS],
-        };
+        self.unseen_targets.into_iter().flatten().any(|unseen| self.draws_into(unseen))
+    }
+
+    /// whether the draws go into this target now.
+    fn draws_into(&self, target: UnseenTarget) -> bool {
         // only the size counts, not bit 24 (whether the buffer's upside down)
         let size = |dimensions: u32| dimensions & (0x7FF | 0x3FF << 12);
-        self.unseen_targets
-            .into_iter()
-            .flatten()
-            .any(|unseen| unseen.address == target.address && size(unseen.dimensions) == size(target.dimensions))
+        target.address == (self.internal[REG_COLOR_BUFFER_ADDRESS] & 0x0FFF_FFFF) << 3
+            && size(target.dimensions) == size(self.internal[REG_FRAMEBUFFER_DIMENSIONS])
+    }
+
+    /// notes a draw for the pictures it's part of or missing from.
+    fn follow_draw(&mut self, is_dropped: bool) {
+        let Some(target) = self.left_out.as_ref().map(left_out::LeftOut::target) else { return };
+        if self.draws_into(target) {
+            if let Some(left_out) = &mut self.left_out {
+                left_out.draw(is_dropped);
+            }
+        }
     }
 
     /// trades the vertex shader's float uniforms for the ones given, the
@@ -1326,7 +1365,9 @@ impl Gpu {
             // the real walk draws them, nothing is handed out for them
             return;
         }
-        if self.unseen() {
+        let is_dropped = self.unseen();
+        self.follow_draw(is_dropped);
+        if is_dropped {
             return;
         }
         self.draw_calls += 1;

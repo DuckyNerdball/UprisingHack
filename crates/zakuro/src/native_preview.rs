@@ -3,6 +3,10 @@
 //!
 //! The emulator draws all the same. Each screen shows its picture whenever
 //! there is no native one, and layouts, menus and touch stay the presenter's.
+//!
+//! But it leaves out the top screen's 3D while that has a native picture. When
+//! one can't be drawn, its last is old, and the last native one stays up until
+//! it has drawn the next.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +38,9 @@ struct Shown {
     picture: Option<SceneSnapshot>,
     /// that picture as it was drawn, and its size
     drawn: Option<(GpuScreen, [u32; 2])>,
+    /// the last one that was drawn, which the renderer keeps until it draws
+    /// another or at another size
+    last: Option<(GpuScreen, [u32; 2])>,
     /// the cycle of the last one
     since: u64,
     /// why there is none
@@ -42,7 +49,7 @@ struct Shown {
 
 impl Shown {
     fn new() -> Shown {
-        Shown { picture: None, drawn: None, since: 0, reason: NOTHING_YET.into() }
+        Shown { picture: None, drawn: None, last: None, since: 0, reason: NOTHING_YET.into() }
     }
 
     fn drop_picture(&mut self, reason: impl Into<String>) {
@@ -60,6 +67,12 @@ impl Shown {
             None if self.picture.is_some() && now.saturating_sub(self.since) > PATIENCE => self.drop_picture("no new native picture"),
             None => {}
         }
+    }
+
+    /// what shows without a native picture: the last one while the emulator's is
+    /// older still, or none for the emulator's
+    fn fallback(&self, is_emulator_old: bool, size: [u32; 2]) -> Option<GpuScreen> {
+        self.last.filter(|&(_, drawn)| is_emulator_old && drawn == size).map(|(drawn, _)| drawn)
     }
 }
 
@@ -259,9 +272,11 @@ impl NativePreview {
     }
 
     /// forgets the pictures, after the game's memory was replaced.
-    pub fn restart(&mut self) {
-        self.top = Shown::new();
+    pub fn restart(&mut self, system: &mut System) {
+        self.top = Shown { last: self.top.last, ..Shown::new() };
         self.bottom = Shown::new();
+        // the state may be from when the emulator left the top screen out
+        system.gpu.distrust_top(zakuro_core::aim_mouse::LEFT_EYE);
         self.probe.interrupted();
     }
 
@@ -359,9 +374,19 @@ impl NativePreview {
     }
 
     /// the native picture a screen shows, drawn at `size`, or none when the
-    /// emulator's shows. An error is the device's, and ends the preview.
-    pub fn picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2]) -> Result<Option<GpuScreen>, String> {
+    /// emulator's shows. `is_emulator_old` says that the emulator's is from
+    /// before it left the screen out. An error is the device's, and ends the preview.
+    pub fn picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2], is_emulator_old: bool) -> Result<Option<GpuScreen>, String> {
         let _span = slow_frames::span(slow_frames::Kind::Render, screen as u32, 0);
+        let drawn = self.count_picture(screen, size)?;
+        let shown = match screen {
+            zakuro_common::Screen::Top => &self.top,
+            zakuro_common::Screen::Bottom => &self.bottom,
+        };
+        Ok(drawn.or_else(|| shown.fallback(is_emulator_old, size)))
+    }
+
+    fn count_picture(&mut self, screen: zakuro_common::Screen, size: [u32; 2]) -> Result<Option<GpuScreen>, String> {
         let Some(_) = self.timing else { return self.draw_picture(screen, size) };
         let (index, shown) = match screen {
             zakuro_common::Screen::Top => (0, &self.top),
@@ -386,6 +411,8 @@ impl NativePreview {
             return Ok(Some(drawn));
         }
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
+        // another size takes the last one's place, drawn or not
+        shown.last = shown.last.filter(|&(_, last)| last == size);
         let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
         let waited = self.renderer.take_waits();
@@ -396,6 +423,7 @@ impl NativePreview {
             Ok(view) => {
                 let drawn = GpuScreen::whole(view, size);
                 shown.drawn = Some((drawn, size));
+                shown.last = shown.drawn;
                 Ok(Some(drawn))
             }
             Err(error @ (RenderError::MissingResources(_) | RenderError::MissingEye(_) | RenderError::InvalidBonePaletteRange)) => {
@@ -493,6 +521,20 @@ mod tests {
         // and the next good one brings it back at once
         shown.take(Some(Ok(picture())), 202 + PATIENCE);
         assert!(shown.picture.is_some());
+    }
+
+    #[test]
+    fn the_last_picture_stays_up_only_while_the_emulators_is_older() {
+        let size = [400, 240];
+        let mut shown = Shown::new();
+        assert!(shown.fallback(true, size).is_none());
+        shown.take(Some(Ok(picture())), 100);
+        shown.last = Some((GpuScreen::whole(Default::default(), size), size));
+        shown.take(Some(Err("a mesh was still loading".into())), 101);
+        assert!(shown.fallback(true, size).is_some());
+        assert!(shown.fallback(false, size).is_none());
+        // the renderer has none at another size
+        assert!(shown.fallback(true, [800, 480]).is_none());
     }
 
     #[test]
