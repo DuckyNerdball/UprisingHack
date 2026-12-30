@@ -573,10 +573,6 @@ size = [
 ]
 scale = "Fit"
 
-[[screens.layers]]
-key = "MenTopUp0000:NN_U0006"
-visible = false
-
 [[screens]]
 screen = "Options"
 order = [

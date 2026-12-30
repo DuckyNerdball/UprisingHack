@@ -5781,7 +5781,11 @@ mod tests {
             ("Vault", &["MenCollectionTopUp0002", "MenCollectionTopUp0003", "MenCollectionTopUp0004", "MenCollectionTopUp0007",
                 "MenCollectionTopUp0008", "MenCollectionTopUp0009", "MenCollectionTopUp0010"]),
         ].into_iter().map(|(name, keys)| (picture(name, keys[0]).0, keys.iter().map(|key| picture(name, key).1).collect())).collect();
-        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).chain(split_hidden).chain(split_hidden_pieces);
+        // and Medusa behind Solo's title, hidden once, which shows as in the game
+        let medusa = picture("Main Menu", "MenTopUp0000:NN_U0006");
+        assert!(!scripted.hidden.contains(&medusa), "Medusa shows");
+        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)))
+            .filter(|&layer| layer != medusa).chain(split_hidden).chain(split_hidden_pieces);
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
         let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
