@@ -222,6 +222,11 @@ impl Resources {
         }
     }
 
+    /// The first frame seen is over, see `Live::first_done`.
+    pub fn first_done(&mut self) {
+        self.live.iter_mut().for_each(Live::first_done);
+    }
+
     /// The game is done with the bottom screen's picture, if it began one. Menus draw it with several lists.
     pub fn finish_bottom(&mut self) {
         if std::mem::take(&mut self.below) {

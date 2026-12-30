@@ -674,6 +674,9 @@ impl Owners {
         let _within = enter(Part::Lists);
         if system.cpu.cycles.saturating_sub(self.kicked_at) >= BETWEEN_LISTS {
             self.resources.iter_mut().for_each(Resources::frame_done);
+            if self.kicked_at != 0 {
+                self.resources.iter_mut().for_each(Resources::first_done);
+            }
         }
         self.kicked_at = system.cpu.cycles;
         self.list += 1;

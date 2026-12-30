@@ -27,16 +27,17 @@ The emulator leaves the top screen's 3D out while that has a native picture, and
 
 ## Native only
 
-**Native only** in the Debug window (`native_only`, or `KIU_NATIVE_ONLY=1` for one launch) stops the emulated drawing. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. The game gets its interrupts as before.
+**Native only** in the Debug window (`native_only`, or `KIU_NATIVE_ONLY=1` for one launch) stops the emulated drawing of the screens. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. It also still draws into pictures of their own, such as the image with a menu's words: the game draws those once and uses them for as long as the menu is open. What is made from a screen's picture is left out with it. The game gets its interrupts as before.
 
 - **It starts** once shaders are made and both screens have a native picture. Until then the emulator draws, also after a state is loaded or a setting needs new shaders.
 - **A refused picture** leaves the last one up. The log says for how many frames and why. After half a second of the game's time the emulator draws again, until both screens are native.
 - **No emulated picture is missed.** `kiutrace` with `KIU_NATIVE_ONLY=1` drew 22,886 pictures of all 25 chapters and 2,968 of 36 menus the same to the bit as with the emulator drawing. In Land Battle the game shrinks its picture to 8 by 8 pixels in main memory, but the emulator never wrote that back where the game could read it.
-- **What is refused** there now: the bottom screen's first picture after a start, for `a depth test`. Two more reasons are gone:
+- **What was refused** there and no longer is:
 
 | Reason | Where | Cause and fix |
 | --- | --- | --- |
 | `Index(0)`, `NotFinite`, `Bone(0)` | 41 top pictures of the chapters, as models load | The game records a new model's draws while the copies of its buffers to VRAM still wait for the GPU. The probe read the mesh then. It now reads a new mesh again when the GPU gets the list (`Resources::settle`) |
+| `a depth test` (bottom), `a draw without an owner` (top) | The first picture of each screen after a start | The game recorded the models in it before the probe watched, so nobody knows them. The first frame's pictures may now be missing without counting as refused (`Live::first_done`), and the next ones are complete |
 | `a mesh reads a lost texture` | Every picture of File Select's top screen and of Profile | The first or last page of the texture also has a depth buffer that the host GPU holds, and `plain_page` refused all of that page. It now stops at the held bytes only |
 
   The 22,886 pictures drawn before are the same to the bit. Six of the new ones were held against the emulator's of the same moment: 0 to 1.8 of 255 apart on average.

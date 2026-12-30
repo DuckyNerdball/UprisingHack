@@ -151,6 +151,9 @@ pub struct Live {
     done: Option<Result<SceneSnapshot, String>>,
     /// the bottom screen's
     done_below: Option<Result<SceneSnapshot, String>>,
+    /// The first frame's lists were recorded before anything was observed, so
+    /// nobody knows the models in them. Its pictures may be missing then.
+    is_first: bool,
     /// the textures the current list read already
     seen: HashMap<Named, Option<u64>>,
     /// their bytes, to know them again in later lists
@@ -167,6 +170,14 @@ pub struct Live {
     pub cuts: u32,
 }
 
+/// A finished picture or why there is none, or neither if that is the first frame's.
+fn known<E: ToString>(made: Result<SceneSnapshot, E>, is_first: bool) -> Option<Result<SceneSnapshot, String>> {
+    match made {
+        Err(_) if is_first => None,
+        made => Some(made.map_err(|error| error.to_string())),
+    }
+}
+
 impl Default for Live {
     fn default() -> Live {
         Live::new()
@@ -180,6 +191,7 @@ impl Live {
             fence: GpuFenceToken(0),
             done: None,
             done_below: None,
+            is_first: true,
             seen: HashMap::new(),
             texels: Kept::default(),
             stand_ins: Default::default(),
@@ -199,6 +211,7 @@ impl Live {
         Live {
             done: None,
             done_below: None,
+            is_first: true,
             seen: HashMap::new(),
             texels: Kept::default(),
             composer: Composer::default(),
@@ -250,7 +263,7 @@ impl Live {
         self.feed.is_menu = false;
         let finished = made.is_some();
         if let Some(made) = made {
-            self.done = Some(made.map_err(|error| error.to_string()));
+            self.done = known(made, self.is_first);
             self.texels.picture_done();
         }
         finished
@@ -272,9 +285,14 @@ impl Live {
         let made = self.feed.finish(self.fence);
         let finished = made.is_some();
         if let Some(made) = made {
-            self.done_below = Some(made.map_err(|error| error.to_string()));
+            self.done_below = known(made, self.is_first);
         }
         finished
+    }
+
+    /// The frames from here on were recorded under observation.
+    pub fn first_done(&mut self) {
+        self.is_first = false;
     }
 
     pub fn list_done(&mut self) {
@@ -656,6 +674,17 @@ mod tests {
         // Stage flips to Land -> automatic Air-to-Land battle transition.
         assert_eq!(obs.update(Some(land), true), StageChange::BattleTransition(Battle::Land));
         assert_eq!(obs.update(Some(land), true), StageChange::None);
+    }
+
+    #[test]
+    fn only_the_first_frame_may_lack_a_picture_unsaid() {
+        let unknown = || Err::<SceneSnapshot, _>("a draw without an owner");
+        assert!(known(unknown(), true).is_none());
+        assert_eq!(known(unknown(), false).unwrap().unwrap_err(), "a draw without an owner");
+
+        let mut live = Live::new();
+        live.first_done();
+        assert!(!live.is_first && live.restart().is_first, "a loaded state starts over");
     }
 
     #[test]
