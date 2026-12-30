@@ -12,9 +12,13 @@ pub mod debug_tool;
 mod idol_view;
 pub mod layer_rule;
 pub mod layout_check;
+mod modern_aim;
+pub use modern_aim::ModernAim;
 mod command_lists;
 mod menu_top;
+mod native_menu;
 mod pause_settings;
+mod sprite_batch;
 mod generated_rows;
 mod hud_display;
 mod narration;
@@ -25,7 +29,7 @@ pub mod port_arena;
 pub use port_arena::PartitionInfo;
 pub(crate) use generated_rows::{find_after_load as find_generated_rows_after_load, MORE_CONTROLS_EDIT};
 pub use generated_rows::RowSettings;
-pub use pause_settings::{RowStep, BINDING_ROWS, SETTING_ROWS};
+pub use pause_settings::{Command as PauseCommand, RowStep, BINDING_ROWS, SETTING_ROWS};
 mod screen_transform;
 mod script_fades;
 mod top_dim;
@@ -89,8 +93,11 @@ pub const BOTTOM: zakuro_gpu::UnseenTarget = zakuro_gpu::UnseenTarget { address:
 /// Extra hook addresses that share a function with an entry in `PLACES`
 /// (historically omitted from `PLACES` because `interpret_at` interpreted whole
 /// functions, but required explicitly for per-instruction native `HOOK()` sites).
-const SHARED_FUNCTION_HOOKS: [u32; 15] = [
+const SHARED_FUNCTION_HOOKS: [u32; 18] = [
+    generated_rows::CONTROLS_DISPATCH,
+    PAUSE_BEFORE_TOP,
     PAUSE_MENU[0].place,
+    PAUSE_HINT,
     PAUSE_MENU[2].site,
     PAUSE_MENU[3].site,
     PAUSE_MENU[4].site,
@@ -149,7 +156,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
 /// places are in the top pass TOP_UI_AFTER_HUD is in, and the dialogs'
 /// in one function, their bottom sites in another, and the paused input's
 /// in one.
-pub const PLACES: [u32; 203] = [
+pub const PLACES: [u32; 204] = [
     dodge::LOCAL_PAD, dodge::LAND_FLICK, dodge::AIR_INPUT, dodge::AIR_REQUEST, dodge::AIR_RETURN,
     DRAW_MESSAGE_LINE, DRAW_MESSAGE_LINE_TOP,
     SOLO_CAMERA, SOLO_CAMERA_RET1, SOLO_CAMERA_RET2, APPLY_CONTROLS, INPUT_FRAME, MOVE_CHOICE_PICK,
@@ -171,6 +178,7 @@ pub const PLACES: [u32; 203] = [
     TIP_CAMERA,
     UI_COMMANDS,
     PAUSE_MENU[0].site,
+    PAUSE_HINT_BAR,
     PAUSE_MENU[1].site,
     PAUSE_MENU[1].place,
     MIRRORED[0].site,
@@ -1381,12 +1389,14 @@ const PAUSE_FIRST_PAGE: u32 = 0x00A0D22C;
 const PAUSE_OPTIONS_DIMMING: u32 = 0x00A01FC8;
 /// a row of buttons' frame, icon, words and end caps (the Options button on
 /// the first page, the Options page's rows), its Back arrow and the loot.
-const PAUSE_ROW: [u32; 4] = [0x00A04710, 0x00A04B34, 0x00A04D14, 0x00A04F00];
+const PAUSE_ROW: [u32; 4] = [0x00A04710, pause_settings::ICON_FLUSH, 0x00A04D14, 0x00A04F00];
 const PAUSE_BACK: u32 = 0x00A05C70;
 const PAUSE_LOOT: [u32; 3] = [0x00A0E290, 0x00A0E338, 0x00A01A4C];
 /// the top screen's own pause parts, by where their flushes return to: the
 /// Hint's bar and its words (Options pages), and the Paused label, flushed
-/// straight from the top battle pass.
+/// straight from the top battle pass. `PAUSE_BEFORE_TOP` is the `bl 0x00A0E6D8`
+/// in the top pass that draws them.
+const PAUSE_BEFORE_TOP: u32 = 0x0060D688;
 const PAUSE_HINT_BAR: u32 = 0x00A0CA34;
 const PAUSE_HINT: u32 = 0x00A0CC04;
 const PAUSED_LABEL: u32 = 0x0060D68C;
@@ -1555,6 +1565,11 @@ enum Drawing {
     Portraits,
     Mirrored(usize),
     Narration,
+    /// the Pause screen's dimming pass, drawn before the top screen's Hint bar.
+    PauseDimming,
+    /// the Pause screen's foreground pass (everything except dimming), drawn
+    /// after the Hint bar and before the Hint text and Paused label.
+    PauseForeground(u32),
     PauseMenu(usize),
     /// the Fiend's Cauldron's top picture's panel, its setup then its 3D,
     /// then the bottom screen, its bar, the bar's dial, Back, then the rest.
@@ -1580,6 +1595,8 @@ impl Drawing {
     /// where in the top pass it is drawn, and comes back to.
     fn place(self) -> u32 {
         match self {
+            Drawing::PauseDimming => PAUSE_BEFORE_TOP,
+            Drawing::PauseForeground(place) => place,
             Drawing::PauseMenu(index) => ScreenTransform::pause_call(index).place,
             Drawing::Cauldron(_) => TOP_SCENE_DRAWN,
             Drawing::CauldronRing => TOP_SCENE_3D,
@@ -1787,6 +1804,9 @@ pub struct AimMouse {
     /// how fast Stick Aim and Gyro Aim turn the aim now, which the game
     /// takes beside the mouse's movement.
     pub analog: AnalogAim,
+    /// Modern aiming mode (hidden neutral reticle, LT zoom/reticle, and
+    /// RDR2-style controller aim assist).
+    pub modern_aim: ModernAim,
     /// how far a pending pixel moves, in the air and on the ground: the
     /// PC Preferences' Air and Land Battle mouse sensitivity.
     pub sensitivity: [f32; 2],
@@ -1841,6 +1861,9 @@ pub struct AimMouse {
     /// whether the pause screen drawing now is its first page, with Resume
     /// and Retreat, rather than an Options page: its dimming says which.
     pause_first_page: bool,
+    /// the frame Pause's dimming pass (`Drawing::PauseDimming`) drew `Span`
+    /// ahead of the top screen's Hint bar.
+    pause_dimming_drawn: Option<u64>,
     pause_settings: pause_settings::PauseSettings,
     /// the frame the top screen's battle UI was last drawn in, which it is
     /// in every frame of a battle and in no menu's.
@@ -1890,6 +1913,9 @@ pub struct AimMouse {
     power_requested: Option<u64>,
     dodge: dodge::Dodge,
     pub flick_to_dash: bool,
+    /// whether the active battle is a Land Battle (`Some(true)`) or an Air
+    /// Battle (`Some(false)`), updated by the battle input and aim hooks.
+    land_battle: Option<bool>,
     /// the frame keyboard Delete was pressed in, to open File Select's native
     /// Delete Data confirmation Dialog when a populated book is outlined.
     file_delete_requested: Option<u64>,
@@ -1915,6 +1941,7 @@ pub struct AimMouse {
     row_call: Option<generated_rows::RowCall>,
     /// Options > Controls' submenus and what their Rows show
     submenus: generated_rows::submenus::Submenus,
+    open_bindings: bool,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -2007,6 +2034,7 @@ impl Default for AimMouse {
         AimMouse {
             pending: [0.0; 2],
             analog: AnalogAim::default(),
+            modern_aim: ModernAim::default(),
             sensitivity: [1.0; 2],
             captured: false,
             local_aim: None,
@@ -2028,6 +2056,7 @@ impl Default for AimMouse {
             edges_drawn: None,
             pause_drawn: [None; PAUSE_PARTS],
             pause_first_page: true,
+            pause_dimming_drawn: None,
             pause_settings: pause_settings::PauseSettings::default(),
             battle_drawn: None,
             cauldron_on_top: false,
@@ -2047,6 +2076,7 @@ impl Default for AimMouse {
             power_requested: None,
             dodge: dodge::Dodge::default(),
             flick_to_dash: true,
+            land_battle: None,
             file_delete_requested: None,
             file_delete_skip_chord: false,
             vehicle_available: None,
@@ -2057,6 +2087,7 @@ impl Default for AimMouse {
             row_settings_changed: false,
             generated_bodies: Vec::new(),
             submenus: Default::default(),
+            open_bindings: false,
             row_call: None,
             controls_call: None,
             menus_on_top: true,
@@ -2254,6 +2285,9 @@ impl AimMouse {
     pub fn add(&mut self, dx: f32, dy: f32) {
         self.pending[0] += dx;
         self.pending[1] += dy;
+        if dx.abs() + dy.abs() >= 2.0 {
+            self.modern_aim.controller_aiming = false;
+        }
     }
 
     /// whether the pause menu or a dialog over it was drawn on the top
@@ -2793,6 +2827,12 @@ impl AimMouse {
         self.power_requested = Some(frame);
     }
 
+    /// whether the active battle is a Land Battle rather than an Air Battle.
+    /// Defaults to true before a battle hook has reported one.
+    pub fn on_land(&self) -> bool {
+        self.land_battle.unwrap_or(true)
+    }
+
     /// Requests Dodge for the next game update.
     pub fn dodge(&mut self, frame: u64) {
         self.dodge.queue(frame);
@@ -2933,8 +2973,12 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
         }
         SPRITE_FLUSH => {
             let caller = region::usa(system, system.cpu.regs[14]);
-            if caller == pause_settings::BAND_FLUSH {
-                pause_settings::draw_scrollbar(system);
+            sprite_batch::guard(system);
+            if caller == pause_settings::BAND_FLUSH && drawing(system) != Some(Drawing::PauseDimming) {
+                pause_settings::draw_band_and_scrollbar(system);
+            }
+            if drawing(system) != Some(Drawing::PauseDimming) {
+                pause_settings::scale_row(system, caller);
             }
             if caller == SCORE_FLUSH_CALLER {
                 let context = system.cpu.regs[0];
@@ -2944,6 +2988,10 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
             }
             shrink_hud(system);
             top_dim::dim_narration(system);
+            let dropped = sprite_batch::drop_hidden(system);
+            if caller == pause_settings::ICON_FLUSH && dropped > 0 {
+                pause_settings::icon_hidden(system, dropped);
+            }
         }
         RETICLE_DRAW => shrink_reticle(system),
         TOP_UI_AFTER_HUD => top_screen_extras(system),
@@ -3084,6 +3132,8 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                 system.cpu.regs[5] = 0;
             }
         }
+        PAUSE_BEFORE_TOP => top_screen_pause_dimming(system),
+        PAUSE_HINT_BAR | PAUSE_HINT => top_screen_pause_foreground(system, pc),
         _ if ScreenTransform::pause_site(pc) => {
             if let Some(index) = ScreenTransform::pause_call_at(pc) {
                 let mut recorded = recorded_call(system, pc);
@@ -3097,6 +3147,9 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
                     recorded.matrices = Some(matrices);
                 }
                 if let Some(aim_mouse) = &mut system.aim_mouse {
+                    if index == 0 {
+                        aim_mouse.pause_dimming_drawn = None;
+                    }
                     aim_mouse.transform.record(index, recorded);
                 }
             }
@@ -3140,6 +3193,8 @@ pub(crate) fn rewiden_lenses(system: &mut System, widened: &[(u32, u32, f32)]) {
 impl AimMouse {
     pub(crate) fn reset_dodge_after_load(&mut self) {
         self.dodge = dodge::Dodge::default();
+        self.land_battle = None;
+        self.modern_aim.reset();
     }
 
     /// a state loaded: nothing it shows on the top screen is dimmed yet.
@@ -3213,7 +3268,9 @@ fn widen_view(system: &mut System) {
     // tolerance: missing it left the opening at the game's view until the
     // HUD's camera took over.
     let battle = aim_mouse.battle_drawn.is_some_and(|drawn| system.frames <= drawn + 3);
-    let scale = if battle { aim_mouse.field_of_view } else { 1.0 } * stretch;
+    let on_land = aim_mouse.land_battle.unwrap_or(false);
+    let modern_fov = if battle { aim_mouse.modern_aim.fov_multiplier(on_land) } else { 1.0 };
+    let scale = if battle { aim_mouse.field_of_view * modern_fov } else { 1.0 } * stretch;
     let wanted_fovy = match top_lens && scale != 1.0 && scale.is_finite() && scale > 0.0 {
         true => 2.0 * ((given_fovy * 0.5).tan() * scale).atan(),
         false => given_fovy,
@@ -3311,7 +3368,7 @@ fn widen_pitch(system: &mut System) {
 fn pull_back_land_camera(system: &mut System) {
     let Some(scale) = system.aim_mouse.as_mut().map(|mouse| {
         mouse.pulled_back = None;
-        mouse.land_camera_distance
+        mouse.land_camera_distance * mouse.modern_aim.camera_distance_multiplier(true)
     }) else {
         return;
     };
@@ -3353,20 +3410,33 @@ fn keep_zoom_unscaled(system: &mut System) {
 /// the time the step covers since the delta is a speed, and Stick Aim's
 /// and Gyro Aim's speed as it is.
 fn add_delta(system: &mut System) {
-    let Some(aim_mouse) = &mut system.aim_mouse else { return };
     let aim = system.cpu.regs[4];
-    if aim_mouse.local_aim != Some(aim) {
+    if !system.aim_mouse.as_ref().is_some_and(|aim_mouse| aim_mouse.local_aim == Some(aim)) {
         return;
     }
-    let [dx, dy] = std::mem::take(&mut aim_mouse.pending);
-    let (widen, half_width) = (aim_mouse.widen, aim_mouse.half_width);
-    let stretch = aim_mouse.top_size().stretch();
+    let dt = f32::from_bits(system.cpu.vfp.regs[16]);
+    if dt <= 0.0 {
+        return;
+    }
     let mut ground = [0u8];
     system.memory.read_bytes(aim + 0x81, &mut ground);
     let ground = ground[0] != 0;
+    let camera = system.cpu.regs[6];
+    let assist = modern_aim::step_battle_aim(system, aim, camera, ground, dt);
+    let Some(aim_mouse) = &mut system.aim_mouse else { return };
+    let [dx, dy] = std::mem::take(&mut aim_mouse.pending);
+    let (widen, half_width) = (aim_mouse.widen, aim_mouse.half_width);
+    let stretch = aim_mouse.top_size().stretch();
+    aim_mouse.land_battle = Some(ground);
     let sensitivity = aim_mouse.sensitivity[ground as usize];
-    // Stick Aim and Gyro Aim are already a speed, in reticle pixels a second
-    let [turn_x, turn_y] = aim_mouse.analog.turning(ground).map(|degrees| degrees * pixels_per_degree(half_width));
+    // Stick Aim and Gyro Aim are already a speed, in reticle pixels a second;
+    // Aim Assist applies stick friction only to the stick portion and adds
+    // exact angular assist velocity in degrees a second.
+    let mut analog = aim_mouse.analog;
+    analog.stick = [analog.stick[0] * assist.stick_scale, analog.stick[1] * assist.stick_scale];
+    let per_degree = pixels_per_degree(half_width);
+    let [base_x, base_y] = analog.turning(ground);
+    let [turn_x, turn_y] = [(base_x + assist.turn_deg[0]) * per_degree, (base_y + assist.turn_deg[1]) * per_degree];
     // on a wider top screen the mouse moves as far: in the air the reticle
     // as far across the window, on the ground the camera by as many degrees,
     // where the game turns by the reticle's share of the view's width
@@ -3384,10 +3454,6 @@ fn add_delta(system: &mut System) {
         (false, false) => dy / stretch,
     };
     let (dx, dy) = (widened(dx * sensitivity), vertical(dy * sensitivity));
-    let dt = f32::from_bits(system.cpu.vfp.regs[16]);
-    if dt <= 0.0 {
-        return;
-    }
     let out = system.cpu.regs[13] + 8;
     let mut delta = [0u8; 8];
     system.memory.read_bytes(out, &mut delta);
@@ -3695,6 +3761,8 @@ fn top_screen_extras(system: &mut System) {
             Drawing::Portraits => 0,
             Drawing::Mirrored(index) => index + 1,
             Drawing::Narration
+            | Drawing::PauseDimming
+            | Drawing::PauseForeground(_)
             | Drawing::PauseMenu(_)
             | Drawing::Cauldron(_)
             | Drawing::CauldronRing
@@ -3785,6 +3853,72 @@ fn recorded_call(system: &mut System, site: u32) -> Option<Recorded> {
         floats: cpu.vfp.regs[..8].try_into().unwrap(),
         matrices: None,
     })
+}
+
+/// draws Pause's full-screen dimming (`Span`) ahead of the top screen's own
+/// pause draw (`0x00A0E6D8`), so the Hint bar sits over the dimming rather
+/// than being washed out by it.
+fn top_screen_pause_dimming(system: &mut System) {
+    let frame = system.frames;
+    let Some(aim_mouse) = &mut system.aim_mouse else { return };
+    if let Some(back) = aim_mouse.saved.take_if(|saved| saved.drawing == Drawing::PauseDimming) {
+        system.cpu.regs = back.regs;
+        system.cpu.cpsr = back.cpsr;
+        system.cpu.vfp.regs = back.vfp;
+        return;
+    }
+    if !aim_mouse.pause_on_top || aim_mouse.pause_dimming_drawn == Some(frame) {
+        return;
+    }
+    let Some(recorded) = aim_mouse.transform.peek(0) else { return };
+    aim_mouse.transform.mark_drawn(frame, 0);
+    let layout = aim_mouse.transform.screen_layout(Screen::Pause, frame, aim_mouse.widen);
+    if layout.place(QuadRole::Span).is_none() {
+        return;
+    }
+    aim_mouse.pause_dimming_drawn = Some(frame);
+    call_here(system, recorded.target, recorded.regs[0], recorded.regs[1], Drawing::PauseDimming, Vec::new());
+    system.cpu.regs[2] = recorded.regs[2];
+    system.cpu.regs[3] = recorded.regs[3];
+    system.cpu.vfp.regs[..8].copy_from_slice(&recorded.floats);
+}
+
+/// draws Pause's foreground parts (everything except `Span`) inside
+/// `0x00A0E6D8`: after the Hint bar (`PAUSE_HINT_BAR`) when an Options page
+/// draws one, or before the Paused label (`PAUSE_HINT`) on pages without a
+/// Hint bar. That places Controls and panels over the Hint bar while keeping
+/// the Hint text and Paused label cleanly on top.
+fn top_screen_pause_foreground(system: &mut System, place: u32) {
+    let frame = system.frames;
+    let Some(aim_mouse) = &mut system.aim_mouse else { return };
+    if let Some(back) = aim_mouse.saved.take_if(|saved| saved.drawing == Drawing::PauseForeground(place)) {
+        system.cpu.regs = back.regs;
+        system.cpu.cpsr = back.cpsr;
+        system.cpu.vfp.regs = back.vfp;
+        return;
+    }
+    if !aim_mouse.pause_on_top || !aim_mouse.transform.has(0) {
+        return;
+    }
+    if place == PAUSE_HINT_BAR {
+        // Card/panel pages (Volume, Reticle/Camera, Control Configuration:
+        // page > 2) cover the bottom hint strip with their own opaque card,
+        // so defer them to PAUSE_HINT so the card sits over the hint text.
+        let pause = system.cpu.regs[6];
+        let page = read_word(system, pause + OPTIONS_PAGE);
+        let next = read_word(system, pause + OPTIONS_PAGE_NEXT);
+        if page > 2 || next > 2 {
+            return;
+        }
+    }
+    let Some(recorded) = system.aim_mouse.as_mut().and_then(|aim_mouse| aim_mouse.transform.take(0)) else { return };
+    if let Some(aim_mouse) = &mut system.aim_mouse {
+        aim_mouse.transform.mark_drawn(frame, 0);
+    }
+    call_here(system, recorded.target, recorded.regs[0], recorded.regs[1], Drawing::PauseForeground(place), Vec::new());
+    system.cpu.regs[2] = recorded.regs[2];
+    system.cpu.regs[3] = recorded.regs[3];
+    system.cpu.vfp.regs[..8].copy_from_slice(&recorded.floats);
 }
 
 /// draws the pause menu, or a dialog over it, on the top screen as well,
@@ -5419,7 +5553,7 @@ fn place_tip(system: &mut System) {
 /// the dimming and the band behind Options, spans the top screen, and
 /// Resume, Retreat and Remove Display go by its edges as they are by the
 /// bottom screen's.
-fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
+fn place_pause_menu(system: &mut System, widen: f32, index: usize, dimming_only: bool, skip_dimming: bool) {
     let caller = region::usa(system, system.cpu.regs[14]);
     let (buttons, corner) = (PAUSE_BUTTONS.contains(&caller), REMOVE_DISPLAY.contains(&caller));
     let Some((at, mut quads)) = flushed_quads(system) else { return };
@@ -5455,22 +5589,28 @@ fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
             if by_right { QuadRole::RightButton } else { QuadRole::LeftButton }
         } else if caller == pause_settings::BAND_FLUSH && left >= pause_settings::SCROLLBAR_LEFT {
             QuadRole::Scrollbar
-        } else if caller == PAUSE_BACK {
+        } else if caller == PAUSE_BACK && left < 10.0 && (190.0..=205.0).contains(&top) {
+            // Volume's (16, 177) and Control Configuration's (0, 216) back
+            // arrows sit inside their panels and follow `Center`.
             QuadRole::Back
         } else if PAUSE_LOOT.contains(&caller) {
             QuadRole::Loot
-        } else if let Some(slot) = aim_mouse.pause_settings.drawing_slot {
+        } else if let Some(slot) = aim_mouse.pause_settings.drawing_slot() {
             QuadRole::ROWS[slot]
         } else if PAUSE_ROW.contains(&caller) {
             if first_page {
                 QuadRole::OptionsButton
             } else {
                 let row = ((top + bottom) * 0.5 - OPTIONS_ROWS_TOP) / ROW_STEP;
-                QuadRole::ROWS[(row.max(0.0) as usize).min(3)]
+                QuadRole::ROWS[(row.max(0.0) as usize).min(6)]
             }
         } else {
             QuadRole::Center
         };
+        if (dimming_only && role != QuadRole::Span) || (skip_dimming && role == QuadRole::Span) {
+            hide_ui(&mut quads[quad..quad + 0x60]);
+            continue;
+        }
         if !dialog {
             aim_mouse.pause_seen(role, frame, bounds);
         }
@@ -5487,7 +5627,7 @@ fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
         }
     }
     system.memory.write_bytes(at, &quads);
-    if buttons || corner {
+    if !dimming_only && (buttons || corner) {
         if let Some(aim_mouse) = &mut system.aim_mouse {
             aim_mouse.edges_drawn = Some(frame);
         }
@@ -5496,8 +5636,8 @@ fn place_pause_menu(system: &mut System, widen: f32, index: usize) {
 
 /// the top of the Options page's first row, bottom screen pixels; the next
 /// rows are ROW_STEP lower.
-const OPTIONS_ROWS_TOP: f32 = 47.0;
-use screen_transform::ROW_STEP;
+const OPTIONS_ROWS_TOP: f32 = screen_transform::ROW_TOP_7;
+use screen_transform::{LIST_CENTER_Y, ROW_LEFT, ROW_SCALE, ROW_STEP, ROW_WIDTH};
 
 /// a quad's left, top, right and bottom.
 fn quad_bounds(quad: &[u8]) -> [f32; 4] {
@@ -5542,8 +5682,38 @@ fn place_pause_top(system: &mut System, widen: f32) -> bool {
             None => hide_ui(&mut quads[quad..quad + 0x60]),
         }
     }
+    if role == QuadRole::Hint && layout.place(role).is_some() {
+        let back = system.aim_mouse.as_ref().and_then(|aim_mouse| aim_mouse.pause_part_box(QuadRole::Back));
+        if let Some((place, [x, y, width, height])) = layout.place(QuadRole::Back).zip(back) {
+            let [left, top] = place.map_point([x, y]);
+            let [right, bottom] = place.map_point([x + width, y + height]);
+            clear_of_back(&mut quads, [left, top, right, bottom]);
+        }
+    }
     system.memory.write_bytes(at, &quads);
     true
+}
+
+/// Moves a Hint that reaches Back to Back's right, smaller if it wouldn't
+/// fit there. The game has them on different screens, so its long Hints
+/// run over Back once both are on the top screen.
+fn clear_of_back(quads: &mut [u8], back: [f32; 4]) {
+    let [left, top, right, bottom] = quads.chunks_exact(0x60).map(quad_bounds).fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |all, one| [all[0].min(one[0]), all[1].min(one[1]), all[2].max(one[2]), all[3].max(one[3])],
+    );
+    let overlaps = left < back[2] && right > back[0] && top < back[3] && bottom > back[1];
+    let room = 400.0 - back[2];
+    if !overlaps || room <= 0.0 {
+        return;
+    }
+    let scale = (room / (right - left)).min(1.0);
+    let middle = (top + bottom) * 0.5;
+    for corner in (0..quads.len()).step_by(0x18) {
+        let (x, y) = (get(quads, corner), get(quads, corner + 4));
+        set(quads, corner, back[2] + (x - left) * scale);
+        set(quads, corner + 4, middle + (y - middle) * scale);
+    }
 }
 
 /// puts the portraits, drawn for the bottom screen, in the top screen's
@@ -5660,7 +5830,13 @@ fn shrink_hud(system: &mut System) {
             fade_mirrored(system, index);
             return;
         }
-        Some(Drawing::PauseMenu(index)) => return place_pause_menu(system, widen, index),
+        Some(Drawing::PauseDimming) => return place_pause_menu(system, widen, 0, true, false),
+        Some(Drawing::PauseForeground(_)) => return place_pause_menu(system, widen, 0, false, true),
+        Some(Drawing::PauseMenu(index)) => {
+            let frame = system.frames;
+            let skip_dimming = index == 0 && system.aim_mouse.as_ref().is_some_and(|mouse| mouse.pause_dimming_drawn == Some(frame));
+            return place_pause_menu(system, widen, index, false, skip_dimming);
+        }
         _ => {}
     }
     if drawing(system).is_none() && region::usa(system, system.cpu.regs[14]) == TRAINING_HUD {
@@ -5754,10 +5930,12 @@ fn shrink_hud(system: &mut System) {
     system.memory.write_bytes(end - count * 0x60, &quads);
 }
 
-/// draws the reticle at the HUD's scale: its parts' size, made smaller once
-/// before the first is drawn.
+/// draws the reticle at the HUD's scale (and Modern aiming's reticle blend):
+/// its parts' size, scaled once before the first is drawn.
 fn shrink_reticle(system: &mut System) {
-    let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| aim_mouse.hud_scale);
+    let scale = system.aim_mouse.as_ref().map_or(1.0, |aim_mouse| {
+        aim_mouse.hud_scale * aim_mouse.modern_aim.reticle_scale(aim_mouse.land_battle.unwrap_or(false))
+    });
     if scale == 1.0 || system.cpu.regs[4] != 0 {
         return;
     }
@@ -6120,6 +6298,81 @@ mod tests {
         system.memory.write_bytes(stack + 8, &[0; 8]);
         apply(&mut system, AFTER_AIM_DELTA);
         assert_eq!([read_word(&mut system, stack + 8), read_word(&mut system, stack + 12)], [0, 0]);
+    }
+
+    #[test]
+    fn modern_aiming_hides_reticle_pulls_back_camera_and_zooms_fov_on_land() {
+        let mut system = armory_test_system();
+        let aim = 0x1400_0000u32;
+        let stack = 0x1400_1000u32;
+        let reticle_params = 0x1400_1200u32;
+        let camera = 0x1400_1400u32;
+        let lens = 0x1400_1500u32;
+
+        // Set up perspective lens (5:3, 45° fovy).
+        let base_fovy = std::f32::consts::FRAC_PI_4;
+        system.memory.write_bytes(aim + 0x81, &[1]); // on land
+        system.memory.write_bytes(aim, &AIM_VTABLES[2].to_le_bytes());
+        system.memory.write_bytes(camera + 4, &lens.to_le_bytes());
+        system.memory.write_bytes(camera + 8, &4u32.to_le_bytes());
+        system.memory.write_bytes(lens, &PERSPECTIVE_LENS.to_le_bytes());
+        system.memory.write_bytes(lens + LENS_FOVY, &base_fovy.to_le_bytes());
+        system.memory.write_bytes(lens + LENS_ASPECT, &TOP_ASPECT.to_le_bytes());
+
+        let mut mouse = AimMouse {
+            hud_scale: 0.7,
+            land_camera_distance: 1.25,
+            field_of_view: 1.0,
+            battle_drawn: Some(system.frames),
+            land_battle: Some(true),
+            ..AimMouse::default()
+        };
+        mouse.modern_aim.enabled = true;
+        system.aim_mouse = Some(mouse);
+
+        // Neutral: reticle size becomes 0.0, camera pulled out further, base FOV.
+        system.memory.write_bytes(reticle_params, &24.0f32.to_le_bytes());
+        system.cpu.regs[1] = reticle_params;
+        system.cpu.regs[4] = 0;
+        apply(&mut system, RETICLE_DRAW);
+        assert_eq!(f32::from_bits(read_word(&mut system, reticle_params)), 0.0);
+
+        system.cpu.regs[10] = aim;
+        system.cpu.regs[4] = camera + 0x278;
+        system.cpu.vfp.regs[0] = 34.0f32.to_bits();
+        apply(&mut system, CAMERA_DISTANCE);
+        let neutral_dist = f32::from_bits(system.cpu.vfp.regs[0]);
+        assert!(neutral_dist > 34.0 * 1.25 * 1.1, "neutral camera should pull further out, got {neutral_dist}");
+
+        // Hold Aim (LT) for 0.5 s through AFTER_AIM_DELTA: reticle appears, camera pulls in, FOV zooms in.
+        system.aim_mouse.as_mut().unwrap().modern_aim.aim_held = true;
+        system.cpu.regs[0] = 0;
+        system.cpu.regs[4] = aim;
+        apply(&mut system, AIM_OWNERSHIP);
+        system.cpu.regs[13] = stack;
+        system.cpu.vfp.regs[16] = (1.0f32 / 60.0).to_bits();
+        for _ in 0..30 {
+            apply(&mut system, AFTER_AIM_DELTA);
+        }
+
+        system.memory.write_bytes(reticle_params, &24.0f32.to_le_bytes());
+        system.cpu.regs[1] = reticle_params;
+        system.cpu.regs[4] = 0;
+        apply(&mut system, RETICLE_DRAW);
+        let aimed_reticle = f32::from_bits(read_word(&mut system, reticle_params));
+        assert!((aimed_reticle - 24.0 * 0.7).abs() < 0.2, "reticle should show when aiming, got {aimed_reticle}");
+
+        system.cpu.regs[10] = aim;
+        system.cpu.regs[4] = camera + 0x278;
+        system.cpu.vfp.regs[0] = 34.0f32.to_bits();
+        apply(&mut system, CAMERA_DISTANCE);
+        let aimed_dist = f32::from_bits(system.cpu.vfp.regs[0]);
+        assert!(aimed_dist < 34.0 * 1.25, "aimed camera should pull in closer, got {aimed_dist}");
+
+        system.cpu.regs[0] = camera;
+        apply(&mut system, PROJECTION);
+        let aimed_fovy = f32::from_bits(read_word(&mut system, lens + LENS_FOVY));
+        assert!(aimed_fovy < base_fovy * 0.9, "FOV should narrow/zoom in while aiming, got {aimed_fovy} vs {base_fovy}");
     }
 
     /// whatever the save says, the game applies the Circle Pad scheme, and
@@ -7038,6 +7291,31 @@ mod tests {
     /// on a top screen 1.4 times wider, what is by an edge is that much
     /// narrower toward it, the rest toward the middle, and a touch finds it
     /// there.
+    #[test]
+    fn a_hint_that_reaches_back_moves_beside_it() {
+        let hint = |[left, top, right, bottom]: [f32; 4]| {
+            let mut quad = vec![0; 0x60];
+            for (corner, (x, y)) in [(left, top), (right, top), (left, bottom), (right, bottom)].into_iter().enumerate() {
+                set(&mut quad, corner * 0x18, x);
+                set(&mut quad, corner * 0x18 + 4, y);
+            }
+            quad
+        };
+        let back = [42.0, 197.0, 92.0, 238.0];
+        let placed = |bounds| {
+            let mut quad = hint(bounds);
+            clear_of_back(&mut quad, back);
+            quad_bounds(&quad)
+        };
+        // Guide Arrow's keeps its size, a short one its place
+        assert_eq!(placed([60.0, 200.0, 340.0, 224.0]), [92.0, 200.0, 372.0, 224.0]);
+        assert_eq!(placed([110.0, 200.0, 290.0, 224.0]), [110.0, 200.0, 290.0, 224.0]);
+        // one above Back is left alone
+        assert_eq!(placed([60.0, 100.0, 340.0, 124.0]), [60.0, 100.0, 340.0, 124.0]);
+        // and one too wide for the room gets smaller
+        assert_eq!(placed([4.0, 200.0, 389.0, 220.0]), [92.0, 202.0, 400.0, 218.0]);
+    }
+
     #[test]
     fn pause_menu_touches_follow_a_wider_top_screen() {
         let mut transform = ScreenTransform::default();

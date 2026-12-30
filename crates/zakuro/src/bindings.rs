@@ -55,6 +55,8 @@ pub enum Action {
     AimDown,
     AimLeft,
     AimRight,
+    /// held, shows the reticle and zooms in when Modern aiming is on.
+    Aim,
     Attack,
     UsePower,
     /// the +Control Pad's left and right in a battle, which turn the Power
@@ -90,78 +92,26 @@ pub enum Action {
     IdolViewOrbit,
 }
 
-impl Action {
-    pub const ALL: [Action; 31] = [
-        Action::MoveUp,
-        Action::MoveDown,
-        Action::MoveLeft,
-        Action::MoveRight,
-        Action::Walk,
-        Action::Dodge,
-        Action::AimUp,
-        Action::AimDown,
-        Action::AimLeft,
-        Action::AimRight,
-        Action::Attack,
-        Action::UsePower,
-        Action::PreviousPower,
-        Action::NextPower,
-        Action::VehicleAbility,
-        Action::ExitVehicle,
-        Action::ChangeView,
-        Action::GyroAim,
-        Action::Pause,
-        Action::NavigateUp,
-        Action::NavigateDown,
-        Action::NavigateLeft,
-        Action::NavigateRight,
-        Action::Confirm,
-        Action::Back,
-        Action::Skip,
-        Action::PreviousIdol,
-        Action::NextIdol,
-        Action::ZoomIn,
-        Action::ZoomOut,
-        Action::IdolViewOrbit,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Action::MoveUp => "Move Forward",
-            Action::MoveDown => "Move Back",
-            Action::MoveLeft => "Move Left",
-            Action::MoveRight => "Move Right",
-            Action::Walk => "Walk (hold)",
-            Action::Dodge => "Dodge",
-            Action::AimUp => "Aim Up",
-            Action::AimDown => "Aim Down",
-            Action::AimLeft => "Aim Left",
-            Action::AimRight => "Aim Right",
-            Action::Attack => "Attack",
-            Action::UsePower => "Use Power",
-            Action::PreviousPower => "Previous Power",
-            Action::NextPower => "Next Power",
-            Action::VehicleAbility => "Vehicle Ability",
-            Action::ExitVehicle => "Exit Vehicle",
-            Action::ChangeView => "Change View",
-            Action::GyroAim => "Gyro Aim (hold)",
-            Action::Pause => "Pause",
-            Action::NavigateUp => "Menu Up",
-            Action::NavigateDown => "Menu Down",
-            Action::NavigateLeft => "Menu Left",
-            Action::NavigateRight => "Menu Right",
-            Action::Confirm => "Confirm",
-            Action::Back => "Back",
-            Action::Skip => "Skip Scene",
-            Action::PreviousIdol => "Previous Idol",
-            Action::NextIdol => "Next Idol",
-            Action::ZoomIn => "Zoom In",
-            Action::ZoomOut => "Zoom Out",
-            Action::IdolViewOrbit => "Idol View Orbit",
+macro_rules! actions {
+    ($($action:ident, $section:ident, [$($device:ident)?], $label:literal $(, ($index:literal, $key:literal, $short:literal, $icon:ident, $hint:literal))?;)*) => {
+        impl Action {
+            pub const ALL: [Action; [$(stringify!($action)),*].len()] = [$(Self::$action),*];
+            pub fn name(self) -> &'static str { match self { $(Self::$action => $label,)* } }
+            pub fn section(self) -> Section { match self { $(Self::$action => Section::$section,)* } }
+            pub fn on(self, device: Device) -> bool {
+                match self { $($(Self::$action => device == Device::$device,)?)*
+                    _ => true,
+                }
+            }
+            pub fn of_row(key: &str) -> Option<Action> {
+                match key { $($($key => Some(Self::$action),)?)* _ => None }
+            }
         }
-    }
+    };
+}
+zakuro_core::binding_catalogue!(actions);
 
-    /// the contexts the action does something in.
+impl Action {
     pub fn contexts(self) -> &'static [Context] {
         use Action::*;
         match self {
@@ -177,32 +127,13 @@ impl Action {
         self.contexts().contains(&context)
     }
 
-    /// whether a device can hold the action: Walk is the keyboard's alone,
-    /// Gyro Aim the controller's, whose gyroscope it turns on.
-    pub fn on(self, device: Device) -> bool {
-        match self {
-            Action::Walk => device == Device::KeyboardMouse,
-            Action::GyroAim | Action::IdolViewOrbit => device == Device::Controller,
-            _ => true,
-        }
-    }
-
-    /// the part of the UprisingHack Window the action is listed in.
-    pub fn section(self) -> Section {
-        use Action::*;
-        match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight | Walk | Dodge => Section::Movement,
-            AimUp | AimDown | AimLeft | AimRight | GyroAim => Section::Aim,
-            Attack | UsePower | PreviousPower | NextPower | ChangeView | Pause => Section::Combat,
-            VehicleAbility | ExitVehicle => Section::Vehicles,
-            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => Section::Screens,
-            PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => Section::Idols,
-        }
-    }
-
     /// whether two actions can be wanted at the same time, so cannot share
-    /// an input.
+    /// an input. Aim and GyroAim may share a trigger so holding LT both aims
+    /// and enables Hold-mode Gyro Aim.
     pub fn overlaps(self, other: Action) -> bool {
+        if matches!((self, other), (Action::Aim, Action::GyroAim) | (Action::GyroAim, Action::Aim)) {
+            return false;
+        }
         self.contexts().iter().any(|&context| other.active(context))
     }
 
@@ -221,15 +152,6 @@ impl Action {
     /// whether the action can take source at all, on its device.
     fn takes(self, source: Source) -> bool {
         self.on(source.device()) && self.stick() == matches!(source, Source::Stick(_)) && (self.tap() || !matches!(source, Source::Wheel(_)))
-    }
-
-    /// the action a Row of Solo Pause's Bindings page stands for, by the
-    /// Row's key, which is the action's saved name.
-    pub fn of_row(key: &str) -> Option<Action> {
-        use serde::de::IntoDeserializer;
-        let listed = zakuro_core::aim_mouse::BINDING_ROWS.iter().any(|&(row, _)| row == key);
-        let action: Result<Action, serde::de::value::Error> = Action::deserialize(key.into_deserializer());
-        action.ok().filter(|_| listed)
     }
 
     /// the console's button the action holds, if it holds one.
@@ -463,6 +385,7 @@ impl Default for ActionBindings {
             (MoveRight, vec![key(KeyCode::KeyD)]),
             (Walk, vec![key(KeyCode::ShiftLeft)]),
             (Dodge, vec![key(KeyCode::ControlLeft)]),
+            (Aim, vec![]),
             (Attack, vec![Source::Mouse(MouseButton::Left), key(KeyCode::Space)]),
             (UsePower, vec![key(KeyCode::KeyE), Source::Mouse(MouseButton::Right)]),
             (PreviousPower, vec![key(KeyCode::ArrowLeft), Source::Wheel(Wheel::Up)]),
@@ -485,6 +408,7 @@ impl Default for ActionBindings {
         ];
         let controller = [
             (Dodge, vec![pad(Button::South)]),
+            (Aim, vec![pad(Button::LeftTrigger2)]),
             (Attack, vec![pad(Button::RightTrigger2)]),
             (UsePower, vec![pad(Button::RightTrigger), pad(Button::DPadDown)]),
             (PreviousPower, vec![pad(Button::DPadLeft)]),
@@ -740,6 +664,7 @@ pub struct Held {
     pub buttons: PadState,
     pub circle: [f32; 2],
     pub c_stick: [f32; 2],
+    pub aim: bool,
     pub gyro_aim: bool,
     /// Walk is held: the circle pad is for walk to shorten.
     pub walk: bool,
@@ -800,6 +725,7 @@ impl Inputs {
             buttons,
             circle: [axis(Action::MoveRight, Action::MoveLeft), axis(Action::MoveUp, Action::MoveDown)],
             c_stick: [axis(Action::AimRight, Action::AimLeft), axis(Action::AimUp, Action::AimDown)],
+            aim: on(Action::Aim),
             gyro_aim: on(Action::GyroAim),
             walk: on(Action::Walk),
         }
@@ -1048,7 +974,23 @@ mod tests {
         }
         let combat: Vec<Action> = Section::Combat.actions(Device::Controller).collect();
         assert_eq!(combat.last(), Some(&Action::Pause), "Pause ends Combat");
-        assert_eq!(Section::Aim.actions(Device::KeyboardMouse).count(), 4, "no Gyro Aim on the keyboard");
+        assert_eq!(Section::Aim.actions(Device::KeyboardMouse).count(), 5, "no Gyro Aim on the keyboard");
+        assert_eq!(Section::Aim.actions(Device::Controller).count(), 6, "Aim and Gyro Aim on controller");
+    }
+
+    #[test]
+    fn aim_shares_left_trigger_with_gyro_aim() {
+        let bindings = ActionBindings::default();
+        let lt = Source::Pad(Button::LeftTrigger2);
+        assert_eq!(bindings.sources(Device::Controller, Action::Aim), &[lt]);
+        assert_eq!(bindings.sources(Device::Controller, Action::GyroAim), &[lt]);
+        assert!(bindings.conflicts(Action::Aim, lt).is_empty());
+        assert!(bindings.conflicts(Action::GyroAim, lt).is_empty());
+        let mut inputs = Inputs::default();
+        let started = inputs.press(&bindings, lt, Context::Gameplay);
+        assert!(started.contains(&Action::Aim) && started.contains(&Action::GyroAim));
+        let held = inputs.held(&bindings, Context::Gameplay);
+        assert!(held.aim && held.gyro_aim);
     }
 
     /// an input used in the same context is a conflict; one used only in
@@ -1226,6 +1168,7 @@ mod tests {
     fn the_pause_rows_are_battle_actions() {
         for (key, _) in zakuro_core::aim_mouse::BINDING_ROWS {
             let action = Action::of_row(key).unwrap_or_else(|| panic!("{key} is no action"));
+            assert_eq!(toml::Value::try_from(action).unwrap().as_str(), Some(key));
             assert!(action.active(Context::Gameplay) && action.on(Device::Controller), "{key}");
             assert_ne!(action.section(), Section::Screens);
         }

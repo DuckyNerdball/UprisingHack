@@ -10057,6 +10057,7 @@ parts = [
     "row4",
     "row5",
     "row6",
+    "row7",
     "scrollbar",
 ]
 linked = false
@@ -10207,11 +10208,11 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    47.0,
+    19.722221,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
@@ -10221,11 +10222,11 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    74.0,
+    42.72222,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
@@ -10235,11 +10236,11 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    101.0,
+    65.72222,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
@@ -10249,21 +10250,21 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    128.0,
+    88.72222,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
 [[screens.layers]]
 key = "back"
 role = "Control"
-anchor = "top-centre"
+anchor = "bottom-left"
 offset = [
-    -134.5,
-    197.0,
+    8.0,
+    -6.0,
 ]
 size = [
     47.0,
@@ -10319,11 +10320,11 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    128.0,
+    111.72222,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
@@ -10333,11 +10334,11 @@ role = "Control"
 anchor = "top-centre"
 offset = [
     0.0,
-    155.0,
+    134.72223,
 ]
 size = [
-    268.0,
-    30.0,
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 
@@ -10346,12 +10347,26 @@ key = "scrollbar"
 role = "Control"
 anchor = "top-centre"
 offset = [
-    149.0,
-    20.0,
+    128.0,
+    21.0,
 ]
 size = [
-    14.0,
-    162.0,
+    12.0,
+    161.0,
+]
+scale = "Fixed"
+
+[[screens.layers]]
+key = "row7"
+role = "Control"
+anchor = "top-centre"
+offset = [
+    0.0,
+    157.72223,
+]
+size = [
+    228.29631,
+    25.555557,
 ]
 scale = "Fixed"
 

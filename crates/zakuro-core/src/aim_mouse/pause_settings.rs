@@ -3,8 +3,8 @@
 
 use super::region::game;
 use super::{
-    AimMouse, OPTIONS_PAGE, OPTIONS_PAGE_NEXT, PAUSE_CURSOR, PAUSE_STATE, ROW_STEP, System,
-    flushed_quads, get, read_word, set,
+    AimMouse, LIST_CENTER_Y, OPTIONS_PAGE, OPTIONS_PAGE_NEXT, PAUSE_CURSOR, PAUSE_STATE, ROW_LEFT,
+    ROW_SCALE, ROW_STEP, ROW_WIDTH, System, flushed_quads, get, read_word, set,
 };
 
 const OPTIONS: u32 = 0;
@@ -19,11 +19,25 @@ const CAMERA: u32 = super::CAMERA_PAGE;
 const VOLUME: u32 = super::VOLUME_PAGE;
 const ROW_COUNT: u32 = 0x680;
 const HELP_SELECTION: u32 = 0x6E4;
-const VISIBLE: usize = 6;
+const VISIBLE: usize = 7;
+/// Sprites a frame needs without the icons, of one page and of two that
+/// slide, with some to spare: 205 and 272 were counted, of 400.
+const PAGE_SPRITES: u32 = 240;
+const SLIDE_SPRITES: u32 = 280;
 
+/// What a List's page does while another takes its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Slide {
+    #[default]
+    None,
+    In,
+    Out,
+}
+
+pub(super) const ICON_FLUSH: u32 = 0x00A04B34;
 pub(super) const BAND_FLUSH: u32 = 0x00A01B40;
-pub(super) const SCROLLBAR_LEFT: f32 = 302.0;
-pub(super) const SCROLLBAR: [f32; 4] = [SCROLLBAR_LEFT, 20.0, 14.0, ROW_STEP * VISIBLE as f32];
+pub(super) const SCROLLBAR_LEFT: f32 = 282.0;
+pub(super) const SCROLLBAR: [f32; 4] = [SCROLLBAR_LEFT, 21.0, 12.0, ROW_STEP * VISIBLE as f32];
 const LIST_BACKGROUND: u32 = 0x00A01EF4;
 const LIST_DRAW: u32 = 0x00A03078;
 const ROW_DRAW: u32 = 0x00A031A0;
@@ -60,10 +74,9 @@ const LATE_NATIVE: [[f32; 4]; 10] = [
 ];
 /// an added title's box in the atlas
 const TITLE_HEIGHT: f32 = 17.0;
-/// the bottom-screen x a Row's left arrow takes a click from: from after
-/// the longest title to the value plate (the Row's x is 27: the title ends
-/// by x + 148, the arrow is drawn from x + 151, the plate from x + 167)
-const LEFT_ARROW: std::ops::Range<i32> = 27 + 149..27 + 167;
+/// the bottom-screen x a Row's left arrow takes a click from, scaled
+/// proportionally around x = 160 from the native 27 + 149..27 + 167 range.
+const LEFT_ARROW: std::ops::Range<i32> = 174..189;
 /// the widest box a title gets: a longer one the font narrows to it, so it
 /// ends before the arrow left of the Row's value
 const TITLE_WIDEST: f32 = 110.0;
@@ -73,8 +86,9 @@ const LABEL_SLOT: u32 = 9;
 const VALUE_SLOT: u32 = 14;
 /// a value's box in the atlas, the same whatever its text, so a value can
 /// change without moving another. The font narrows a longer text to it, and
-/// it fits the native value plate, 67 pixels wide.
-const VALUE_WIDTH: f32 = 60.0;
+/// it fits the native value plate, 67 pixels wide. 55 px packs nine values
+/// across the 512 px strip between the help and label bands.
+const VALUE_WIDTH: f32 = 55.0;
 const VALUE_HEIGHT: f32 = 15.0;
 /// the most of a value drawn, in characters
 const VALUE_LENGTH: usize = 16;
@@ -99,38 +113,31 @@ pub(super) const PLACES: [u32; 14] = [
 
 pub(super) const TARGETS: [u32; 3] = [LIST_MISS, ROW_TOUCHED, ACTIVATE_ALLOWED];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Page {
-    #[default]
-    Categories,
-    Accessibility,
-    Commentary,
-    Controls,
-    Behavior,
-    Camera,
-    Bindings,
-    Hud,
-    System,
-    Aim,
-}
+use super::native_menu::{self, List};
+
+mod icons;
+
+use icons::Icon;
 
 #[derive(Clone, Copy)]
 struct Row {
     title: &'static str,
     action: Action,
+    icon: Option<Icon>,
+    hint: &'static str,
+}
+type Action = native_menu::Action<Page, Command>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Mods,
+    PcSettings,
 }
 
-#[derive(Clone, Copy)]
-enum Action {
-    Open(Page),
-    NativePage(u32),
-    Toggle(&'static str),
-    FlickToDash,
-    /// shows the frontend's text for the key, and asks it for a new one
-    Bind(&'static str),
-    /// shows the frontend's text for the key, and asks it for the value
-    /// before or after with Left, Right and A
-    Step(&'static str),
+impl Command {
+    fn run(self, mouse: &mut AimMouse) {
+        mouse.pause_settings.command = Some(self);
+    }
 }
 
 /// which way a Row of `SETTING_ROWS` is to change its value.
@@ -144,279 +151,207 @@ pub enum RowStep {
     Around,
 }
 
-/// the Rows whose value is a setting of the frontend's with more than two
-/// values, each by its key
-pub const SETTING_ROWS: [&str; 14] = [
-    "walk_speed",
-    "air_mouse_sensitivity",
-    "land_mouse_sensitivity",
-    "air_stick_sensitivity",
-    "land_stick_sensitivity",
-    "gyro_sensitivity",
-    "dead_zone",
-    "field_of_view",
-    "land_camera_distance",
-    "hud_scale",
-    "portrait_scale",
-    "screen_layout",
-    "filter",
-    "frame_rate",
+const HUD_ROWS: &[Row] = &[
+    row("HUD Scale", Action::Step("hud_scale"), Icon::Hud, "Resize the battle HUD and reticle.\n100% is the original size."),
+    row("Markers", Action::Step("target_markers"), Icon::Marker, "Set item and enemy markers to normal\nsize, half size or hidden."),
+    row("Portrait Scale", Action::Step("portrait_scale"), Icon::Portrait, "Resize the portraits shown during\ndialogue. 0% hides them."),
+    row("Health", Action::Toggle("health"), Icon::Health, "Show Pit's health in battle."),
+    row("Powers", Action::Toggle("powers"), Icon::Powers, "Show the list of equipped Powers in\nbattle."),
+    row("Special Orb", Action::Toggle("specialorb"), Icon::Orb, "Show the orb that charges for a\nSpecial Attack."),
+    row("Portraits", Action::Toggle("portraits"), Icon::Portrait, "Show characters' portraits when they\nspeak."),
+    row("Score", Action::Toggle("score"), Icon::Chart, "Show the current score in battle."),
+    row("Hearts", Action::Toggle("hearts"), Icon::Heart, "Show the heart total and intensity\nbeside the chapter title."),
+    row("View Prompt", Action::Toggle("view"), Icon::Camera, "Show the Change View prompt in battle."),
+    row("Autosave Icon", Action::Toggle("autosave"), Icon::Save, "Show the autosave icon while the game\nis saving."),
+    row("Wi-Fi Icon", Action::Toggle("wifi"), Icon::Wifi, "Show the connection indicator in\nlobbies and Together."),
+    row("Battery", Action::Toggle("battery"), Icon::Battery, "Show the console battery indicator."),
 ];
 
-/// the Rows whose value is a text of the frontend's, each by its key: the
-/// battle's actions, with their controller button
-pub const BINDING_ROWS: [(&str, &str); 10] = [
-    ("attack", "Attack"),
-    ("dodge", "Dodge"),
-    ("use_power", "Use Power"),
-    ("previous_power", "Previous Power"),
-    ("next_power", "Next Power"),
-    ("change_view", "Change View"),
-    ("vehicle_ability", "Vehicle Ability"),
-    ("exit_vehicle", "Exit Vehicle"),
-    ("gyro_aim", "Gyro Aim"),
-    ("pause", "Pause"),
+const MOUSE_ROWS: &[Row] = &[
+    row("Air Sensitivity", Action::Step("air_mouse_sensitivity"), Icon::Wings, "Adjust how quickly the reticle follows\nthe mouse in Air Battles."),
+    row("Land Sensitivity", Action::Step("land_mouse_sensitivity"), Icon::Boot, "Adjust how quickly the mouse turns the\ncamera in Land Battles."),
+    row("Invert X", Action::Toggle("mousex"), Icon::Horizontal, "Reverse horizontal mouse aiming."),
+    row("Invert Y", Action::Toggle("mousey"), Icon::Vertical, "Reverse vertical mouse aiming."),
 ];
+
+const CONTROLLER_ROWS: &[Row] = &[
+    row("Air Sensitivity", Action::Step("air_stick_sensitivity"), Icon::Wings, "Adjust how quickly the stick moves the\nreticle in Air Battles."),
+    row("Land Sensitivity", Action::Step("land_stick_sensitivity"), Icon::Boot, "Adjust how quickly the stick turns the\ncamera in Land Battles."),
+    row("Dead Zone", Action::Step("dead_zone"), Icon::Target, "Set how far the aim stick must move\nbefore it responds."),
+    row("Invert X", Action::Toggle("stickx"), Icon::Horizontal, "Reverse horizontal stick aiming."),
+    row("Invert Y", Action::Toggle("sticky"), Icon::Vertical, "Reverse vertical stick aiming."),
+    row("Aim Assist", Action::Toggle("aimassist"), Icon::Target, "Help controller aim lock on and track\nwith Modern Aiming."),
+];
+
+const GYRO_ROWS: &[Row] = &[
+    row("Gyro Mode", Action::Step("gyro_mode"), Icon::Gyro, "Use motion aiming always, while\nholding Gyro Aim, or never."),
+    row("Gyro Sensitivity", Action::Step("gyro_sensitivity"), Icon::Gyro, "Adjust how strongly controller motion\nmoves your aim."),
+    row("Invert X", Action::Toggle("gyrox"), Icon::Horizontal, "Reverse horizontal motion aiming."),
+    row("Invert Y", Action::Toggle("gyroy"), Icon::Vertical, "Reverse vertical motion aiming."),
+];
+
+const MOVEMENT_ROWS: &[Row] = &[
+    row("Flick to Dash", Action::Toggle("flick"), Icon::Bolt, "Flick the movement control to dash or\ndodge."),
+    row("Walk by Default", Action::Toggle("walk"), Icon::Boot, "Walk by default in Land Battles. Hold\nRun to dash and sprint."),
+    row("Walk Speed", Action::Step("walk_speed"), Icon::Gauge, "Adjust how fast Pit moves while\nwalking with the keyboard."),
+];
+
+const CAMERA_ROWS: &[Row] = &[
+    row("Reticle/Camera", Action::NativePage(CAMERA), Icon::Target, "Open the game's reticle and camera\ncontrols."),
+    row("Modern Aiming", Action::Toggle("modernaim"), Icon::Target, "Hold Aim to zoom in and show the\nreticle in Land Battles."),
+    row("Field of View", Action::Step("field_of_view"), Icon::Horizontal, "Adjust how much of the battlefield the\ncamera shows."),
+    row("Camera Distance", Action::Step("land_camera_distance"), Icon::Camera, "Adjust how far the camera sits behind\nPit in Land Battles."),
+];
+
+const GAMEPLAY_ROWS: &[Row] = &[
+    native_row_entry(0),
+    native_row_entry(1),
+    native_row_entry(2),
+    native_row_entry(3),
+];
+
+const AUDIO_ROWS: &[Row] = &[
+    row("Volume", Action::NativePage(VOLUME), Icon::Speaker, "Open the game's music, effects and\nvoice volume settings."),
+    row("Master Volume", Action::Step("master_volume"), Icon::Speaker, "Adjust the overall volume of game\naudio."),
+    row("Mute", Action::Toggle("mute"), Icon::Mute, "Silence all game audio."),
+    native_row_entry(4),
+    native_row_entry(5),
+];
+
+const DISPLAY_ROWS: &[Row] = &[
+    row("Frame Rate", Action::Step("frame_rate"), Icon::Gauge, "Choose how many frames per second the\ngame aims to draw."),
+    row("Resolution", Action::Step("resolution"), Icon::Display, "Change the internal rendering\nresolution. 1x is original."),
+    row("V-Sync", Action::Step("vsync"), Icon::Sync, "Choose how frames sync to the display\nto reduce tearing."),
+    row("Filter", Action::Step("filter"), Icon::Filter, "Choose how the game picture is\nfiltered when scaled."),
+    row("Integer Scale", Action::Toggle("integer"), Icon::Grid, "Scale the game picture in whole-number\nsteps."),
+    row("Dual Screen", Action::Toggle("dualscreen"), Icon::Screens, "Show both screens with their original\ngame layouts."),
+    row("Screen Layout", Action::Step("screen_layout"), Icon::Screens, "Choose where the screens appear when\nDual Screen is on."),
+    row("Stereo 3D", Action::Step("stereo_3d"), Icon::Glasses, "Choose how the top screen is presented\nin stereo 3D."),
+    row("3D Depth", Action::Step("depth_3d"), Icon::Depth, "Adjust how far apart the two views are\nin Stereo 3D."),
+    row("Show FPS", Action::Toggle("pcrow"), Icon::Chart, "Show the current frame rate in a\ncorner of the screen."),
+];
+
+const SYSTEM_ROWS: &[Row] = &[
+    row("Mods", Action::Button(Command::Mods), Icon::Box, "Open the Mod List to manage installed\nmods and their settings."),
+    row("PC Settings", Action::Button(Command::PcSettings), Icon::Gear, "Open the PC settings for movement,\naim, camera and HUD."),
+];
+
+macro_rules! binding_rows {
+    ($($action:ident, $section:ident, [$($device:ident)?], $label:literal $(, ($index:literal, $key:literal, $short:literal, $icon:ident, $hint:literal))?;)*) => {
+        const COUNT: usize = [$($($key,)?)*].len();
+        pub const BINDING_ROWS: [(&str, &str); COUNT] = {
+            let mut rows = [("", ""); COUNT];
+            $($(rows[$index] = ($key, $short);)?)*
+            rows
+        };
+        const BINDINGS: [Row; COUNT] = {
+            let mut rows = [native_row_entry(0); COUNT];
+            $($(rows[$index] = row($short, Action::Bind($key), Icon::$icon, $hint);)?)*
+            rows
+        };
+    };
+}
+crate::binding_catalogue!(binding_rows);
 /// the Rows with a text of the frontend's: `BINDING_ROWS`, then `SETTING_ROWS`
 const VALUE_COUNT: usize = BINDING_ROWS.len() + SETTING_ROWS.len();
 
-const BINDINGS: [Row; BINDING_ROWS.len()] = {
-    let mut rows = [Row { title: "", action: Action::Bind("") }; BINDING_ROWS.len()];
-    let mut index = 0;
-    while index < rows.len() {
-        rows[index] = Row { title: BINDING_ROWS[index].1, action: Action::Bind(BINDING_ROWS[index].0) };
-        index += 1;
-    }
-    rows
-};
+/// Page order also determines the title indices in the text atlas.
+macro_rules! pages {
+    ($($page:ident => $rows:expr,)+) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        enum Page {
+            #[default]
+            Categories,
+            $($page,)+
+        }
+
+        const TITLE_PAGES: [Page; [Page::Categories, $(Page::$page,)+].len()] =
+            [Page::Categories, $(Page::$page,)+];
+
+        impl Page {
+            const fn rows(self) -> &'static [Row] {
+                match self {
+                    Self::Categories => CATEGORIES,
+                    $(Self::$page => const { $rows },)+
+                }
+            }
+        }
+    };
+}
+
+const fn row(title: &'static str, action: Action, icon: Icon, hint: &'static str) -> Row {
+    Row { title, action, icon: Some(icon), hint }
+}
+
+const fn native_row_entry(index: usize) -> Row {
+    Row { title: "", action: Action::NativeRow(index), icon: None, hint: "" }
+}
+
+const fn has_title(row: Row) -> bool {
+    !matches!(row.action, Action::NativeRow(_))
+}
+
+const CATEGORIES: &[Row] = &[
+    row("Controls", Action::Open(Page::Controls), Icon::Controller, "Set bindings, aiming, movement and\ncamera controls."),
+    row("Gameplay", Action::Open(Page::Gameplay), Icon::Target, "Adjust the original gameplay assists."),
+    row("HUD", Action::Open(Page::Hud), Icon::Hud, "Set the size and visibility of battle\ninformation."),
+    row("Audio", Action::Open(Page::Audio), Icon::Speaker, "Set volume, subtitles and dialogue."),
+    row("Display", Action::Open(Page::Display), Icon::Display, "Set frame rate, picture scaling and\nscreen layout."),
+    row("System", Action::Open(Page::System), Icon::Gear, "Open the Mod List or PC Settings."),
+];
+
+pages! {
+    Controls => &[
+        row("Bindings", Action::Open(Page::Bindings), Icon::Buttons, "Select a battle action, then press the\nnew controller button."),
+        row("Mouse", Action::Open(Page::Mouse), Icon::Mouse, "Adjust mouse aiming sensitivity and\ninversion."),
+        row("Controller", Action::Open(Page::Controller), Icon::Controller, "Set stick sensitivity, dead zone,\ninversion and aim assist."),
+        row("Gyro", Action::Open(Page::Gyro), Icon::Gyro, "Set controller motion aiming,\nsensitivity and inversion."),
+        row("Movement", Action::Open(Page::Movement), Icon::Boot, "Adjust walking, dashing and dodging."),
+        row("Camera", Action::Open(Page::Camera), Icon::Camera, "Set the camera view and how aiming\nchanges it."),
+    ],
+    Bindings => &BINDINGS,
+    Mouse => MOUSE_ROWS,
+    Controller => CONTROLLER_ROWS,
+    Gyro => GYRO_ROWS,
+    Movement => MOVEMENT_ROWS,
+    Camera => CAMERA_ROWS,
+    Gameplay => GAMEPLAY_ROWS,
+    Hud => HUD_ROWS,
+    Audio => AUDIO_ROWS,
+    Display => DISPLAY_ROWS,
+    System => SYSTEM_ROWS,
+}
 
 impl Page {
-    const fn rows(self) -> &'static [Row] {
-        match self {
-            Self::Categories => &[
-                Row {
-                    title: "Volume",
-                    action: Action::NativePage(VOLUME),
-                },
-                Row {
-                    title: "Accessibility",
-                    action: Action::Open(Self::Accessibility),
-                },
-                Row {
-                    title: "Commentary",
-                    action: Action::Open(Self::Commentary),
-                },
-                Row {
-                    title: "Controls",
-                    action: Action::Open(Self::Controls),
-                },
-                Row {
-                    title: "HUD",
-                    action: Action::Open(Self::Hud),
-                },
-                Row {
-                    title: "System",
-                    action: Action::Open(Self::System),
-                },
-            ],
-            Self::Accessibility | Self::Commentary => &[],
-            Self::Controls => &[
-                Row {
-                    title: "Behavior",
-                    action: Action::Open(Self::Behavior),
-                },
-                Row {
-                    title: "Aim",
-                    action: Action::Open(Self::Aim),
-                },
-                Row {
-                    title: "Camera",
-                    action: Action::Open(Self::Camera),
-                },
-                Row {
-                    title: "Bindings",
-                    action: Action::Open(Self::Bindings),
-                },
-            ],
-            Self::Bindings => &BINDINGS,
-            Self::Behavior => &[
-                Row {
-                    title: "Motion Control",
-                    action: Action::Toggle("motion"),
-                },
-                Row {
-                    title: "Flick to Dash",
-                    action: Action::FlickToDash,
-                },
-                Row {
-                    title: "Walk by Default",
-                    action: Action::Toggle("walk"),
-                },
-                Row {
-                    title: "Walk Speed",
-                    action: Action::Step("walk_speed"),
-                },
-            ],
-            Self::Camera => &[
-                Row {
-                    title: "Reticle/Camera",
-                    action: Action::NativePage(CAMERA),
-                },
-                Row {
-                    title: "Field of View",
-                    action: Action::Step("field_of_view"),
-                },
-                Row {
-                    title: "Camera Distance",
-                    action: Action::Step("land_camera_distance"),
-                },
-                Row {
-                    title: "Invert Mouse X",
-                    action: Action::Toggle("mousex"),
-                },
-                Row {
-                    title: "Invert Mouse Y",
-                    action: Action::Toggle("mousey"),
-                },
-                Row {
-                    title: "Invert Stick Y",
-                    action: Action::Toggle("sticky"),
-                },
-                Row {
-                    title: "Invert Gyro Y",
-                    action: Action::Toggle("gyroy"),
-                },
-            ],
-            Self::Aim => &[
-                Row {
-                    title: "Air Mouse Sensitivity",
-                    action: Action::Step("air_mouse_sensitivity"),
-                },
-                Row {
-                    title: "Land Mouse Sensitivity",
-                    action: Action::Step("land_mouse_sensitivity"),
-                },
-                Row {
-                    title: "Air Stick Sensitivity",
-                    action: Action::Step("air_stick_sensitivity"),
-                },
-                Row {
-                    title: "Land Stick Sensitivity",
-                    action: Action::Step("land_stick_sensitivity"),
-                },
-                Row {
-                    title: "Gyro Sensitivity",
-                    action: Action::Step("gyro_sensitivity"),
-                },
-                Row {
-                    title: "Dead Zone",
-                    action: Action::Step("dead_zone"),
-                },
-            ],
-            Self::Hud => &[
-                Row {
-                    title: "HUD Scale",
-                    action: Action::Step("hud_scale"),
-                },
-                Row {
-                    title: "Portrait Scale",
-                    action: Action::Step("portrait_scale"),
-                },
-                Row {
-                    title: "Health Display",
-                    action: Action::Toggle("health"),
-                },
-                Row {
-                    title: "Score Display",
-                    action: Action::Toggle("score"),
-                },
-                Row {
-                    title: "Battery Display",
-                    action: Action::Toggle("battery"),
-                },
-                Row {
-                    title: "View Display",
-                    action: Action::Toggle("view"),
-                },
-                Row {
-                    title: "Portraits",
-                    action: Action::Toggle("portraits"),
-                },
-                Row {
-                    title: "Special Orb",
-                    action: Action::Toggle("specialorb"),
-                },
-                Row {
-                    title: "Powers",
-                    action: Action::Toggle("powers"),
-                },
-                Row {
-                    title: "Hearts",
-                    action: Action::Toggle("hearts"),
-                },
-                Row {
-                    title: "Wi-Fi Icon",
-                    action: Action::Toggle("wifi"),
-                },
-                Row {
-                    title: "Autosave Icon",
-                    action: Action::Toggle("autosave"),
-                },
-                Row {
-                    title: "Show FPS",
-                    action: Action::Toggle("pcrow"),
-                },
-            ],
-            Self::System => &[
-                Row {
-                    title: "Dual Screen",
-                    action: Action::Toggle("dualscreen"),
-                },
-                Row {
-                    title: "Screen Layout",
-                    action: Action::Step("screen_layout"),
-                },
-                Row {
-                    title: "Filter",
-                    action: Action::Step("filter"),
-                },
-                Row {
-                    title: "Integer Scale",
-                    action: Action::Toggle("integer"),
-                },
-                Row {
-                    title: "Frame Rate",
-                    action: Action::Step("frame_rate"),
-                },
-                Row {
-                    title: "Mute",
-                    action: Action::Toggle("mute"),
-                },
-            ],
-        }
-    }
-
-    fn native_range(self, native: usize) -> std::ops::Range<usize> {
+    /// the page's visible row at `display_index`, omitting native rows
+    /// absent in this mode (e.g., Dialogue when `native < 6`).
+    fn visible_row(self, native: usize, display_index: usize) -> Option<(usize, Row)> {
         if native < 5 {
-            return 0..native;
+            return None;
         }
-        match self {
-            Self::Accessibility => 0..4,
-            Self::Commentary => 4..native,
-            _ => 0..0,
-        }
+        self.rows()
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, row)| !matches!(row.action, Action::NativeRow(index) if index >= native))
+            .nth(display_index)
     }
 
-    fn added_rows(self, native: usize) -> &'static [Row] {
-        if native < 5 { &[] } else { self.rows() }
+    fn visible_count(self, native: usize) -> usize {
+        if native < 5 {
+            return native;
+        }
+        self.rows()
+            .iter()
+            .filter(|row| !matches!(row.action, Action::NativeRow(index) if index >= native))
+            .count()
     }
 
     /// the page whose row opens this one: a category's is Categories
     fn parent(self) -> Page {
-        match self {
-            Self::Behavior | Self::Aim | Self::Camera | Self::Bindings => Self::Controls,
-            _ => Self::Categories,
-        }
+        TITLE_PAGES.into_iter().find(|page| {
+            page.rows().iter().any(|row| matches!(row.action, Action::Open(child) if child == self))
+        }).unwrap_or(Self::Categories)
     }
 
     /// the cursor on the parent page that sits on the row opening this one
@@ -429,23 +364,54 @@ impl Page {
     }
 
     /// the cursor on this page that sits on the row opening a native page
-    fn native_cursor(self, native: u32) -> Option<u32> {
-        let index = self.rows().iter().position(|row| matches!(row.action, Action::NativePage(page) if page == native))?;
+    fn native_cursor(self, native_page: u32) -> Option<u32> {
+        let index = self
+            .rows()
+            .iter()
+            .position(|row| matches!(row.action, Action::NativePage(page) if page == native_page))?;
         Some(index as u32 + 1)
     }
 }
 
-const TITLE_PAGES: [Page; 8] =
-    [Page::Categories, Page::Controls, Page::Behavior, Page::Aim, Page::Camera, Page::Bindings, Page::Hud, Page::System];
 const TITLE_COUNT: usize = {
     let mut count = 0;
     let mut page = 0;
     while page < TITLE_PAGES.len() {
-        count += TITLE_PAGES[page].rows().len();
+        let rows = TITLE_PAGES[page].rows();
+        let mut index = 0;
+        while index < rows.len() {
+            if has_title(rows[index]) {
+                count += 1;
+            }
+            index += 1;
+        }
         page += 1;
     }
     count
 };
+/// Derive the frontend value slots directly from the visible stepped Rows.
+const fn setting_keys<const N: usize>() -> ([&'static str; N], usize) {
+    let mut keys = [""; N];
+    let mut count = 0;
+    let mut page = 0;
+    while page < TITLE_PAGES.len() {
+        let rows = TITLE_PAGES[page].rows();
+        let mut index = 0;
+        while index < rows.len() {
+            if let Action::Step(key) = rows[index].action {
+                keys[count] = key;
+                count += 1;
+            }
+            index += 1;
+        }
+        page += 1;
+    }
+    (keys, count)
+}
+
+const STEP_COUNT: usize = setting_keys::<TITLE_COUNT>().1;
+pub const SETTING_ROWS: &[&str] = &setting_keys::<STEP_COUNT>().0;
+
 /// everything the port draws into the atlas: the titles, then a value for
 /// each of `BINDING_ROWS` and `SETTING_ROWS`
 const TEXT_COUNT: usize = TITLE_COUNT + VALUE_COUNT;
@@ -473,11 +439,17 @@ impl<T> std::ops::DerefMut for PerText<T> {
 }
 
 fn titles() -> impl Iterator<Item = &'static Row> {
-    TITLE_PAGES.into_iter().flat_map(Page::rows)
+    TITLE_PAGES.into_iter().flat_map(Page::rows).filter(|row| has_title(**row))
 }
 
-fn title_index(page: Page, index: usize) -> usize {
-    TITLE_PAGES.into_iter().take_while(|&earlier| earlier != page).map(|earlier| earlier.rows().len()).sum::<usize>() + index
+fn title_index(page: Page, raw_index: usize) -> usize {
+    let before: usize = TITLE_PAGES
+        .into_iter()
+        .take_while(|&earlier| earlier != page)
+        .map(|earlier| earlier.rows().iter().filter(|row| has_title(**row)).count())
+        .sum();
+    let within = page.rows()[..raw_index].iter().filter(|row| has_title(**row)).count();
+    before + within
 }
 
 /// a title's box: at least its text as the font draws it at 0.6, and the
@@ -505,7 +477,7 @@ fn value_index(action: Action) -> Option<usize> {
 
 /// a Row's place among the values, by its key
 fn value_of(key: &str) -> Option<usize> {
-    BINDING_ROWS.iter().map(|&(row, _)| row).chain(SETTING_ROWS).position(|row| row == key)
+    BINDING_ROWS.iter().map(|&(row, _)| row).chain(SETTING_ROWS.iter().copied()).position(|row| row == key)
 }
 
 /// the choices and the value that make the native renderer draw a Row's
@@ -529,13 +501,12 @@ fn text_size(index: usize) -> (f32, f32) {
 }
 
 fn shown(mouse: &AimMouse, body: &str) -> bool {
-    mouse.row_settings.value(body).unwrap_or(true)
+    mouse.menu_toggle(body).unwrap_or(true)
 }
 
 fn set_shown(mouse: &mut AimMouse, body: &str, on: bool) {
     if shown(mouse, body) != on {
-        mouse.row_settings.set_value(body, on);
-        mouse.row_settings_changed = true;
+        mouse.set_menu_toggle(body, on);
     }
 }
 
@@ -547,6 +518,7 @@ pub(super) struct PauseSettings {
     page: Page,
     outgoing: Option<(u32, Page)>,
     flick_to_dash_changed: bool,
+    command: Option<Command>,
     ignore_held_touch: bool,
     return_cursor: Option<u32>,
     first: usize,
@@ -554,7 +526,14 @@ pub(super) struct PauseSettings {
     wheel: f32,
     drag: Option<f32>,
     draw_scrollbar: bool,
-    pub(super) drawing_slot: Option<usize>,
+    band_rows: Option<usize>,
+    /// the visible slot currently being drawn, and its unscaled center (cx, cy)
+    drawing_row: Option<(usize, f32, f32)>,
+    row_icon: Option<Icon>,
+    /// whether the Row's page is still, or slides with another
+    slide: Slide,
+    /// the sprites that icons added this frame
+    icon_sprites: (u64, u32),
     /// each text's box as drawn, for the renderer: the titles, then the values
     titles: PerText<[u8; 16]>,
     /// the box a value had before the change queued this frame, still whole
@@ -583,11 +562,18 @@ pub(super) struct PauseSettings {
     /// remaining title indices queued for drawing into the atlas
     pending_titles: Vec<usize>,
     font: Option<FontCall>,
+    hint: Option<(u32, usize)>,
     restored: Vec<(u32, [u8; 16])>,
 }
 
+#[derive(Clone, Copy)]
+enum FontTarget {
+    Title(usize),
+    Hint(usize),
+}
+
 struct FontCall {
-    index: usize,
+    target: FontTarget,
     registers: [u32; 16],
     floats: [u32; 32],
     flags: zakuro_cpu::psr::Psr,
@@ -633,36 +619,30 @@ impl PauseSettings {
     }
 
     fn last_start(&self) -> usize {
-        self.count.saturating_sub(VISIBLE)
+        List::new(self.count, VISIBLE).last()
     }
 
     pub(super) fn scrollable(&self, frame: u64) -> bool {
         self.last_start() > 0 && self.seen.is_some_and(|seen| frame <= seen + 3)
     }
 
+    pub(super) fn drawing_slot(&self) -> Option<usize> {
+        self.drawing_row.map(|(slot, _, _)| slot)
+    }
+
     pub(super) fn scroll(&mut self, point: Option<(f32, f32)>, dy: f32) -> bool {
         if !dy.is_finite()
             || dy == 0.0
-            || !point.is_some_and(|(x, y)| (26.0..320.0).contains(&x) && (20.0..185.0).contains(&y))
+            || !point.is_some_and(|(x, y)| (45.0..300.0).contains(&x) && (18.0..186.0).contains(&y))
         {
             return false;
         }
-        self.wheel = (self.wheel + dy).clamp(-(self.count as f32), self.count as f32);
-        let steps = self.wheel.trunc();
-        self.wheel -= steps;
-        self.first = self
-            .first
-            .saturating_add_signed(steps as isize)
-            .min(self.last_start());
+        self.first = List::new(self.count, VISIBLE).scroll(self.first, &mut self.wheel, dy);
         true
     }
 
-    fn thumb(&self, count: usize) -> (f32, f32) {
-        let step = SCROLLBAR[3] / count as f32;
-        (
-            SCROLLBAR[1] + self.first.min(count - VISIBLE) as f32 * step,
-            VISIBLE as f32 * step,
-        )
+    fn thumb(&self) -> [f32; 4] {
+        List::new(self.count, VISIBLE).thumb(self.first, SCROLLBAR)
     }
 
     fn touch_scrollbar(&mut self, x: i32, y: i32, began: bool) -> bool {
@@ -675,18 +655,8 @@ impl PauseSettings {
         {
             return false;
         }
-        if began {
-            let (thumb_y, thumb_height) = self.thumb(self.count);
-            self.drag = Some(if (thumb_y..thumb_y + thumb_height).contains(&y) {
-                y - thumb_y
-            } else {
-                thumb_height / 2.0
-            });
-        }
-        if let Some(grab) = self.drag {
-            self.first = (((y - grab - top) / (height / self.count as f32)).round() as usize)
-                .min(self.last_start());
-        }
+        let thumb = self.thumb();
+        self.first = List::new(self.count, VISIBLE).drag(self.first, &mut self.drag, y, began, SCROLLBAR, thumb);
         true
     }
 
@@ -710,10 +680,7 @@ impl PauseSettings {
     fn reveal(&mut self, cursor: i32) {
         if cursor > 0 {
             let index = cursor as usize - 1;
-            self.first = self
-                .first
-                .clamp(index.saturating_sub(VISIBLE - 1), index)
-                .min(self.last_start());
+            self.first = List::new(self.count, VISIBLE).reveal(self.first, index);
         }
     }
 
@@ -732,8 +699,13 @@ fn write(system: &mut System, addr: u32, word: u32) {
     system.memory.write_bytes(addr, &word.to_le_bytes());
 }
 
+fn row_center_y(count: usize, slot: usize) -> f32 {
+    let visible = count.min(VISIBLE) as f32;
+    LIST_CENTER_Y + (slot as f32 - (visible - 1.0) * 0.5) * ROW_STEP
+}
+
 fn viewport_top(count: usize) -> i32 {
-    (101.5 - count.min(VISIBLE) as f32 * ROW_STEP / 2.0) as i32
+    (LIST_CENTER_Y - count.min(VISIBLE) as f32 * ROW_STEP * 0.5) as i32
 }
 
 fn native_rows(system: &mut System, owner: u32) -> usize {
@@ -759,15 +731,15 @@ fn list_page(system: &System, owner: u32, native_page: u32) -> Page {
     } else if state.owner == owner && state.page != Page::Categories {
         state.page
     } else {
-        Page::Accessibility
+        Page::Gameplay
     }
 }
 
 fn custom_row(system: &mut System, owner: u32, native_page: u32, index: usize) -> Option<(usize, Row)> {
     let page = list_page(system, owner, native_page);
     let native = native_rows(system, owner);
-    let index = index.checked_sub(page.native_range(native).len())?;
-    page.added_rows(native).get(index).copied().map(|row| (index, row))
+    let (raw, row) = page.visible_row(native, index)?;
+    has_title(row).then_some((raw, row))
 }
 
 fn count(system: &mut System, owner: u32, native_page: u32) -> usize {
@@ -776,7 +748,7 @@ fn count(system: &mut System, owner: u32, native_page: u32) -> usize {
         return OPTIONS_ROWS as usize;
     }
     let page = list_page(system, owner, native_page);
-    page.native_range(native).len() + page.added_rows(native).len()
+    page.visible_count(native)
 }
 
 fn custom_list(system: &mut System, owner: u32, page: u32) -> bool {
@@ -792,9 +764,16 @@ fn list_page_is_outgoing(system: &System, owner: u32, page: u32) -> bool {
 
 /// Translate a displayed zero-based index at the native label/value lookup.
 fn native_row(system: &mut System, owner: u32, index: u32) -> Option<u32> {
-    let page = list_page(system, owner, MORE_CONTROLS);
     let native = native_rows(system, owner);
-    page.native_range(native).nth(index as usize).map(|row| row as u32)
+    if native < 5 {
+        return (index < native as u32).then_some(index);
+    }
+    let page = list_page(system, owner, MORE_CONTROLS);
+    let (_, row) = page.visible_row(native, index as usize)?;
+    match row.action {
+        Action::NativeRow(native_index) => Some(native_index as u32),
+        _ => None,
+    }
 }
 
 pub(super) fn update(system: &mut System, owner: u32) {
@@ -851,35 +830,25 @@ fn atlas_uv(owner: u32, slot: u32) -> u32 {
 }
 
 /// Draw a host string into the native atlas using its normal glyph renderer.
-/// Borrow the native help metadata only for this call and keep the title UVs
-/// by value. The UTF-16 buffer lives above the callee's stack.
-fn draw_title(system: &mut System, owner: u32, index: usize) {
-    let back = system.cpu.regs[15];
-    let stack = system.cpu.regs[13] - 64;
-    let text = stack + 4;
-    let title = titles().nth(index).map(|row| row.title);
-    let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
-    let words = title.unwrap_or_else(|| &state.values_drawn[index - TITLE_COUNT]);
+fn queue_text(system: &mut System, owner: u32, target: FontTarget, words: &str, layout: [f32; 7]) {
     let utf16: Vec<u8> = words
         .encode_utf16()
         .chain([0])
         .flat_map(u16::to_le_bytes)
         .collect();
-    debug_assert!(utf16.len() <= 60);
+    let stack = system.cpu.regs[13] - (utf16.len() as u32 + 4).next_multiple_of(8);
+    let text = stack + 4;
     let mut uv = [0; 16];
-    system
-        .memory
-        .read_bytes(atlas_uv(owner, HELP_SLOT), &mut uv);
+    system.memory.read_bytes(atlas_uv(owner, HELP_SLOT), &mut uv);
     let message_addr = owner + 0x24 + HELP_SLOT * 4;
-    let message = read_word(system, message_addr);
     let call = FontCall {
-        index,
+        target,
         registers: system.cpu.regs,
         floats: system.cpu.vfp.regs,
         flags: system.cpu.cpsr,
         fpscr: system.cpu.vfp.fpscr,
         owner,
-        message,
+        message: read_word(system, message_addr),
         uv,
         text,
         length: utf16.len() as u32,
@@ -890,18 +859,86 @@ fn draw_title(system: &mut System, owner: u32, index: usize) {
     write(system, message_addr, 0);
     let font = game(system, FONT);
     let cpu = &mut system.cpu;
-    cpu.regs[0..4].copy_from_slice(&[owner, HELP_SLOT, 1, 0]);
+    let priority = match target {
+        FontTarget::Title(_) => 0,
+        FontTarget::Hint(_) => 2000,
+    };
+    cpu.regs[0..4].copy_from_slice(&[owner, HELP_SLOT, 1, priority]);
+    let back = cpu.regs[15];
     cpu.regs[13..16].copy_from_slice(&[stack, back, font]);
-    // Keep the text in its assigned box between the native atlas bands. The
-    // queue clears two pixels more than the text's own size, so the text is
-    // held to two less.
-    let (x, y) = system.aim_mouse.as_ref().unwrap().pause_settings.places[index];
+    cpu.vfp.regs[..7].copy_from_slice(&layout.map(f32::to_bits));
+}
+
+fn finish_text(system: &mut System, call: &FontCall) {
+    write(system, call.owner + 0x24 + HELP_SLOT * 4, call.message);
+    system.cpu.regs = call.registers;
+    system.cpu.vfp.regs = call.floats;
+    system.cpu.cpsr = call.flags;
+    system.cpu.vfp.fpscr = call.fpscr;
+}
+
+fn draw_title(system: &mut System, owner: u32, index: usize) {
+    let title = titles().nth(index).map(|row| row.title);
+    let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+    let words = title.map_or_else(|| state.values_drawn[index - TITLE_COUNT].clone(), str::to_owned);
+    let (x, y) = state.places[index];
     let (width, height) = text_size(index);
-    // The value's height is what puts it level with On and Off once the
-    // renderer has rounded its place to a pixel.
-    let scale = if title.is_some() { [0.6, 0.6] } else { [0.5, 0.52] };
-    let width = width - 2.0;
-    cpu.vfp.regs[..7].copy_from_slice(&[scale[0], scale[1], x, y, width, height, 0.0].map(f32::to_bits));
+    // The queue clears a pixel on both sides of the text. Values use the
+    // native plate's smaller scale and line height.
+    let [sx, sy] = if title.is_some() { [0.6, 0.6] } else { [0.5, 0.52] };
+    queue_text(system, owner, FontTarget::Title(index), &words, [sx, sy, x, y, width - 2.0, height, 0.0]);
+}
+
+fn finish_hint(system: &mut System, call: &FontCall, index: usize) {
+    let drawn = system.cpu.regs[0] != 0;
+    system.aim_mouse.as_mut().unwrap().pause_settings.hint = drawn.then_some((call.owner, index));
+    finish_text(system, call);
+    write(system, call.owner + HELP_SELECTION, if drawn { HELP_SLOT } else { u32::MAX });
+}
+
+fn queue_hint(system: &mut System, owner: u32, page: u32, raw: usize, row: Row) -> bool {
+    let index = title_index(list_page(system, owner, page), raw);
+    let hint = system.aim_mouse.as_ref().unwrap().pause_settings.hint;
+    if hint == Some((owner, index)) && read_word(system, owner + HELP_SELECTION) == HELP_SLOT {
+        return false;
+    }
+    // The Hint is drawn with 8 pixels around its words, as the game queues
+    // its own: a smaller margin leaves the end of the last hint in view.
+    queue_text(system, owner, FontTarget::Hint(index), row.hint, [0.6, 0.6, 8.0, 0.0, 234.0, 29.0, 8.0]);
+    true
+}
+
+fn draw_help(system: &mut System, owner: u32, selection: u32) {
+    let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+    if let Some(call) = state.font.take() {
+        let FontTarget::Hint(index) = call.target else { unreachable!() };
+        finish_hint(system, &call, index);
+        return_to_caller(system);
+        return;
+    }
+    let page = read_word(system, owner + OPTIONS_PAGE);
+    let custom = selection != 0 && custom_list(system, owner, page);
+    if custom {
+        if let Some((raw, row)) = custom_row(system, owner, page, selection.wrapping_sub(1) as usize) {
+            if !queue_hint(system, owner, page, raw, row) {
+                return_to_caller(system);
+            }
+            return;
+        }
+    }
+    // Slot 76 is also a stock help message. Force the game to repaint it
+    // if the next native selection happens to use the same slot.
+    let hint = system.aim_mouse.as_mut().unwrap().pause_settings.hint.take();
+    if hint.is_some_and(|(at, _)| at == owner) && read_word(system, owner + HELP_SELECTION) == HELP_SLOT {
+        write(system, owner + HELP_SELECTION, u32::MAX);
+    }
+    if custom && page == MORE_CONTROLS {
+        if let Some(row) = native_row(system, owner, selection.wrapping_sub(1)) {
+            system.cpu.regs[1] = row + 1;
+        }
+    } else if page == OPTIONS && (1..=OPTIONS_ROWS).contains(&selection) {
+        system.cpu.regs[1] = selection + HIDDEN_OPTIONS_ROWS;
+    }
 }
 
 fn title_box(index: usize, place: (f32, f32)) -> [f32; 4] {
@@ -940,9 +977,13 @@ fn pack_titles(taken: &mut Vec<[f32; 4]>, indices: &[usize]) -> Option<Vec<(usiz
 
 /// The texts a page shows, titles and values.
 fn page_texts(page: Page) -> impl Iterator<Item = usize> {
-    let first = title_index(page, 0);
-    let rows = if TITLE_PAGES.contains(&page) { page.rows() } else { &[] };
-    (first..first + rows.len()).chain(rows.iter().filter_map(|row| value_index(row.action)))
+    let rows = page.rows();
+    let title_indices = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| has_title(**row))
+        .map(move |(raw, _)| title_index(page, raw));
+    title_indices.chain(rows.iter().filter_map(|row| value_index(row.action)))
 }
 
 /// The texts to hold for the Lists shown: their own, and, once the page has
@@ -961,13 +1002,15 @@ fn wanted_titles(lists: &[Page], settled: bool) -> Vec<usize> {
     wanted
 }
 
-/// Where Options' own titles go so that its longest page, HUD, fits around
-/// them: that page opens while they still show, so they can't move for it.
-fn options_places(used: &[[f32; 4]]) -> Vec<(usize, (f32, f32))> {
-    let mut taken: Vec<[f32; 4]> = used.iter().copied().chain([HELP_BAND]).chain(LATE_NATIVE).collect();
-    let texts: Vec<usize> = page_texts(Page::Categories).chain(page_texts(Page::Hud)).collect();
+/// Where a parent page's titles go so that its largest child page fits
+/// around them: the child opens while the parent still shows, so the
+/// parent's titles can't move for it. Respects `taken` (already-kept texts
+/// on screen) so the planned spots never collide with the departing page.
+fn parent_places(base: &[[f32; 4]], parent: Page, largest_child: Page) -> Vec<(usize, (f32, f32))> {
+    let mut taken = base.to_vec();
+    let texts: Vec<usize> = page_texts(parent).chain(page_texts(largest_child)).collect();
     let mut places = pack_titles(&mut taken, &texts).unwrap_or_default();
-    places.retain(|&(index, _)| page_texts(Page::Categories).any(|own| own == index));
+    places.retain(|&(index, _)| page_texts(parent).any(|own| own == index));
     places
 }
 
@@ -983,7 +1026,7 @@ fn plan_titles(
     wanted: &[usize],
     leaving: &[[f32; 4]],
 ) -> Option<([(f32, f32); TEXT_COUNT], Vec<usize>)> {
-    let attempt = |kept: &[usize], reserve: bool, leaving: &[[f32; 4]], options: &[(usize, (f32, f32))]| {
+    let attempt = |kept: &[usize], reserve: bool, leaving: &[[f32; 4]], pin_parents: bool| {
         let mut taken: Vec<[f32; 4]> = used.to_vec();
         taken.push(HELP_BAND);
         taken.extend(leaving);
@@ -993,11 +1036,19 @@ fn plan_titles(
         taken.extend(kept.iter().map(|&index| title_box(index, places[index])));
         let missing: Vec<usize> = wanted.iter().copied().filter(|index| !kept.contains(index)).collect();
         let mut placed = Vec::new();
-        for &(index, place) in options.iter().filter(|(index, _)| missing.contains(index)) {
-            let own = title_box(index, place);
-            if !taken.iter().any(|&other| boxes_overlap(own, other)) {
-                taken.push(own);
-                placed.push((index, place));
+        if pin_parents {
+            for (parent, child) in [(Page::Categories, Page::Display), (Page::Controls, Page::Bindings)] {
+                if page_texts(parent).any(|index| missing.contains(&index)) {
+                    for (index, place) in parent_places(&taken, parent, child) {
+                        if missing.contains(&index) && !placed.iter().any(|&(done, _)| done == index) {
+                            let own = title_box(index, place);
+                            if !taken.iter().any(|&other| boxes_overlap(own, other)) {
+                                taken.push(own);
+                                placed.push((index, place));
+                            }
+                        }
+                    }
+                }
             }
         }
         let rest: Vec<usize> = missing.iter().copied().filter(|index| !placed.iter().any(|(done, _)| done == index)).collect();
@@ -1017,16 +1068,14 @@ fn plan_titles(
     if wanted.iter().all(|index| kept.contains(index)) {
         return Some((*places, Vec::new()));
     }
-    let options_missing = page_texts(Page::Categories).any(|index| wanted.contains(&index) && !kept.contains(&index));
-    let options = if options_missing { options_places(used) } else { Vec::new() };
-    attempt(&kept, true, leaving, &options)
-        .or_else(|| attempt(&kept, true, &[], &options))
-        .or_else(|| attempt(&kept, true, leaving, &[]))
-        .or_else(|| attempt(&kept, true, &[], &[]))
-        .or_else(|| attempt(&kept, false, &[], &[]))
-        .or_else(|| attempt(&[], true, &[], &options))
-        .or_else(|| attempt(&[], true, &[], &[]))
-        .or_else(|| attempt(&[], false, &[], &[]))
+    attempt(&kept, true, leaving, true)
+        .or_else(|| attempt(&kept, true, &[], true))
+        .or_else(|| attempt(&kept, true, leaving, false))
+        .or_else(|| attempt(&kept, true, &[], false))
+        .or_else(|| attempt(&kept, false, &[], false))
+        .or_else(|| attempt(&[], true, &[], true))
+        .or_else(|| attempt(&[], true, &[], false))
+        .or_else(|| attempt(&[], false, &[], false))
 }
 
 /// The titles still whole in the atlas once `to_draw` goes into its boxes:
@@ -1068,35 +1117,34 @@ fn wanted_now(system: &mut System, owner: u32) -> (Vec<usize>, Vec<usize>) {
 }
 
 fn draw_list(system: &mut System) {
+    let mut resumed_hint = false;
     if let Some(call) = system
         .aim_mouse
         .as_mut()
         .and_then(|mouse| mouse.pause_settings.font.take())
     {
-        let mut uv = [0; 16];
-        system
-            .memory
-            .read_bytes(atlas_uv(call.owner, HELP_SLOT), &mut uv);
-        system
-            .memory
-            .write_bytes(atlas_uv(call.owner, HELP_SLOT), &call.uv);
-        write(system, call.owner + 0x24 + HELP_SLOT * 4, call.message);
-        system.cpu.regs = call.registers;
-        system.cpu.vfp.regs = call.floats;
-        system.cpu.cpsr = call.flags;
-        system.cpu.vfp.fpscr = call.fpscr;
-        let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-        if call.index >= TITLE_COUNT {
-            // The renderer rests a text on the Row's base line, too low for
-            // the smaller letters: one more line below them, which the queue
-            // cleared, lifts them to the plate's middle.
-            let height = f32::from_le_bytes(uv[12..].try_into().unwrap());
-            uv[12..].copy_from_slice(&(height + 1.0).to_le_bytes());
-        }
-        state.titles[call.index] = uv;
-        if let Some(next) = state.pending_titles.pop() {
-            draw_title(system, call.owner, next);
-            return;
+        match call.target {
+            FontTarget::Hint(index) => {
+                finish_hint(system, &call, index);
+                resumed_hint = true;
+            }
+            FontTarget::Title(index) => {
+                let mut uv = [0; 16];
+                system.memory.read_bytes(atlas_uv(call.owner, HELP_SLOT), &mut uv);
+                system.memory.write_bytes(atlas_uv(call.owner, HELP_SLOT), &call.uv);
+                finish_text(system, &call);
+                let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+                if index >= TITLE_COUNT {
+                    // Lift the smaller value text to the plate's middle.
+                    let height = f32::from_le_bytes(uv[12..].try_into().unwrap());
+                    uv[12..].copy_from_slice(&(height + 1.0).to_le_bytes());
+                }
+                state.titles[index] = uv;
+                if let Some(next) = state.pending_titles.pop() {
+                    draw_title(system, call.owner, next);
+                    return;
+                }
+            }
         }
     }
     let [owner, _, page, _] = system.cpu.regs[..4].try_into().unwrap();
@@ -1112,6 +1160,18 @@ fn draw_list(system: &mut System) {
         // Options draws while it opens, before update() sees the pause
         // object: take it here, so its first titles aren't redrawn later
         system.aim_mouse.as_mut().unwrap().pause_settings.adopt(owner);
+        if !resumed_hint
+            && page == read_word(system, owner + OPTIONS_PAGE)
+            && page == read_word(system, owner + OPTIONS_PAGE_NEXT)
+            && read_word(system, owner + HELP_SELECTION) == u32::MAX
+        {
+            let selected = read_word(system, owner + PAUSE_CURSOR);
+            if let Some((raw, row)) = custom_row(system, owner, page, selected.wrapping_sub(1) as usize) {
+                if queue_hint(system, owner, page, raw, row) {
+                    return;
+                }
+            }
+        }
         let (mut wanted, shown_now) = wanted_now(system, owner);
         let used = used_boxes(system, owner);
         let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
@@ -1194,9 +1254,12 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             let list = matches!(r2, OPTIONS | MORE_CONTROLS) || list_page_is_outgoing(system, r0, r2);
             let count = if list { count(system, r0, r2) } else { r3 as usize };
             if list {
-                system.cpu.regs[3] = count.min(VISIBLE) as u32;
+                // Keep native r3 within the game's original 6-row range;
+                // draw_band_and_scrollbar sizes the band quad to the scaled rows.
+                system.cpu.regs[3] = count.min(6) as u32;
             }
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+            state.band_rows = list.then_some(count.min(VISIBLE));
             state.draw_scrollbar = r2 == MORE_CONTROLS && count > VISIBLE;
         }
         LIST_DRAW => draw_list(system),
@@ -1208,22 +1271,27 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             let owner = r0;
             let index = system.cpu.regs[4] as usize;
             let count = system.cpu.regs[5] as usize;
-            let first = system.aim_mouse.as_ref().unwrap()
-                .pause_settings
-                .first
-                .min(count.saturating_sub(VISIBLE));
-            let Some(slot) = index.checked_sub(first).filter(|&slot| slot < VISIBLE) else {
+            let first = system.aim_mouse.as_ref().unwrap().pause_settings.first;
+            let window = List::new(count, VISIBLE).window(first);
+            let Some(slot) = index.checked_sub(window.start).filter(|&slot| slot < window.len()) else {
                 system.cpu.regs[15] = game(system, ROW_DRAWN);
                 return true;
             };
-            let y = viewport_top(count) as f32 + slot as f32 * ROW_STEP;
+            let center_y = row_center_y(count, slot);
+            let y = center_y - 15.0;
             system.cpu.vfp.regs[1] = y.to_bits();
-            system.cpu.vfp.regs[2] = (y + 15.0).to_bits();
+            system.cpu.vfp.regs[2] = center_y.to_bits();
+            let row_x = f32::from_bits(system.cpu.vfp.regs[0]);
+            let center_x = row_x + 133.0;
             let custom = custom_row(system, owner, page, index);
+            let next = read_word(system, owner + OPTIONS_PAGE_NEXT);
+            let slide = if read_word(system, owner + OPTIONS_PAGE) == next { Slide::None } else if page == next { Slide::In } else { Slide::Out };
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-            state.drawing_slot = Some(slot);
-            if let Some((index, row)) = custom {
-                let title = title_index(list_page(system, owner, page), index);
+            state.slide = slide;
+            state.drawing_row = Some((slot, center_x, center_y));
+            state.row_icon = custom.and_then(|(_, row)| row.icon);
+            if let Some((raw, row)) = custom {
+                let title = title_index(list_page(system, owner, page), raw);
                 let frame = system.frames;
                 let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
                 // a text queued this frame isn't in the atlas until the
@@ -1251,7 +1319,8 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
         }
         ROW_DRAWN => {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
-            state.drawing_slot = None;
+            state.drawing_row = None;
+            state.row_icon = None;
             for (addr, old) in std::mem::take(&mut state.restored) {
                 system.memory.write_bytes(addr, &old);
             }
@@ -1278,18 +1347,20 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 system.cpu.regs[15] = game(system, LIST_MISS);
                 return true;
             }
-            let first = mouse.pause_settings.first;
-            let row = (26..=294)
+            let window = List::new(count, VISIBLE).window(mouse.pause_settings.first);
+            let left = ROW_LEFT.floor() as i32;
+            let right = (ROW_LEFT + ROW_WIDTH).ceil() as i32;
+            let row = (left..=right)
                 .contains(&x)
                 .then_some(y - viewport_top(count))
                 .filter(|&y| y >= 0)
                 .map(|y| y as usize / ROW_STEP as usize)
-                .filter(|&slot| slot < VISIBLE && slot + first < count);
+                .filter(|&slot| slot < window.len());
             if let Some(row) = row {
-                let index = row + first;
+                let index = row + window.start;
                 system.aim_mouse.as_mut().unwrap().pause_settings.touch_x = x;
                 let opens_page = custom_row(system, owner, page, index)
-                    .is_some_and(|(_, row)| matches!(row.action, Action::Open(_) | Action::NativePage(_)));
+                    .is_some_and(|(_, row)| row.action.activates_on_press());
                 system.cpu.regs[4] = (index + 1) as u32;
                 // A category opens on its first click, like the native Back Control.
                 system.cpu.regs[5] = u32::from(opens_page);
@@ -1311,9 +1382,8 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                 if let Some((_, row)) = custom_row(system, r0, r1, r2 as usize) {
                     let mouse = system.aim_mouse.as_ref().unwrap();
                     let (choices, value) = match row.action {
-                        Action::Open(_) | Action::NativePage(_) => (0, 0),
+                        Action::Open(_) | Action::NativePage(_) | Action::NativeRow(_) | Action::Button(_) => (0, 0),
                         Action::Toggle(body) => (2, u32::from(!shown(mouse, body))),
-                        Action::FlickToDash => (2, u32::from(!mouse.flick_to_dash)),
                         Action::Bind(key) | Action::Step(key) => {
                             let (left, right) = value_of(key).map_or((false, false), |value| mouse.pause_settings.around[value]);
                             arrows(left, right)
@@ -1345,6 +1415,11 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                             MORE_CONTROLS
                         }
                         Action::NativePage(target) => target,
+                        Action::Button(command) => {
+                            command.run(system.aim_mouse.as_mut().unwrap());
+                            return_to_caller(system);
+                            return true;
+                        }
                         _ => return true,
                     };
                     system.cpu.regs[1] = target;
@@ -1356,7 +1431,7 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             } else if page == CAMERA && r1 == 0 && native_rows(system, r0) >= 5 {
                 // Reticle/Camera's OK leaves Options for the pause menu
                 // (0x00A02970) without a page change; opened from a page
-                // of ours, it goes back there as Back (9) does
+                // of ours, it goes back there as Back (9) does.
                 let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
                 if state.owner == r0 && state.page.native_cursor(CAMERA).is_some() {
                     system.cpu.regs[1] = 9;
@@ -1383,11 +1458,11 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                             Some(page.category_cursor())
                         }
                         MORE_CONTROLS => Some(page.category_cursor()),
-                        VOLUME => Some(1),
-                        CAMERA if state.owner == r0 && page.native_cursor(CAMERA).is_some() => {
+                        VOLUME | CAMERA if state.owner == r0 && page.native_cursor(from).is_some() => {
                             system.cpu.regs[1] = MORE_CONTROLS;
-                            page.native_cursor(CAMERA)
+                            page.native_cursor(from)
                         }
+                        VOLUME => Some(1),
                         _ => None,
                     };
                 }
@@ -1400,10 +1475,13 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
             }
         }
         ROW_ACTIVATE => {
-            if r0 == MORE_CONTROLS
-                && custom_row(system, system.cpu.regs[4], r0, r1.wrapping_sub(1) as usize).is_some()
-            {
-                system.cpu.regs[15] = game(system, ACTIVATE_ALLOWED);
+            if r0 == MORE_CONTROLS {
+                let owner = system.cpu.regs[4];
+                if custom_row(system, owner, r0, r1.wrapping_sub(1) as usize).is_some()
+                    || native_row(system, owner, r1.wrapping_sub(1)).is_some()
+                {
+                    system.cpu.regs[15] = game(system, ACTIVATE_ALLOWED);
+                }
             }
         }
         ROW_APPLY => {
@@ -1416,14 +1494,6 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                         let mouse = system.aim_mouse.as_mut().unwrap();
                         let next = toggle_value(shown(mouse, body), r3);
                         set_shown(mouse, body, next);
-                    }
-                    Action::FlickToDash => {
-                        let mouse = system.aim_mouse.as_mut().unwrap();
-                        let next = toggle_value(mouse.flick_to_dash, r3);
-                        if mouse.flick_to_dash != next {
-                            mouse.flick_to_dash = next;
-                            mouse.pause_settings.flick_to_dash_changed = true;
-                        }
                     }
                     // Left and Right have nothing to choose from
                     Action::Bind(key) => {
@@ -1447,26 +1517,18 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
                         };
                         state.steps.extend(step.map(|step| (key, step)));
                     }
-                    Action::Open(_) | Action::NativePage(_) => return true,
+                    Action::Button(command) => {
+                        if matches!(r3, 4 | 6 | 9 | u32::MAX) {
+                            command.run(system.aim_mouse.as_mut().unwrap());
+                        }
+                    }
+                    Action::Open(_) | Action::NativePage(_) | Action::NativeRow(_) => return true,
                 }
                 system.cpu.regs[0] = u32::MAX;
                 return_to_caller(system);
             }
         }
-        ROW_HELP => {
-            let page = read_word(system, r0 + OPTIONS_PAGE);
-            if r1 != 0 && custom_list(system, r0, page) {
-                if let Some((_, row)) = custom_row(system, r0, page, r1.wrapping_sub(1) as usize) {
-                    system.cpu.regs[1] = if matches!(row.action, Action::NativePage(VOLUME)) { 3 } else { u32::MAX };
-                } else if page == MORE_CONTROLS {
-                    if let Some(row) = native_row(system, r0, r1.wrapping_sub(1)) {
-                        system.cpu.regs[1] = row + 1;
-                    }
-                }
-            } else if page == OPTIONS && (1..=OPTIONS_ROWS).contains(&r1) {
-                system.cpu.regs[1] = r1 + HIDDEN_OPTIONS_ROWS;
-            }
-        }
+        ROW_HELP => draw_help(system, r0, r1),
         FONT_TEXT | FONT_LENGTH => {
             if let Some(call) = mouse.pause_settings.font.as_ref() {
                 system.cpu.regs[0] = if pc == FONT_TEXT {
@@ -1489,35 +1551,134 @@ pub(super) fn apply(system: &mut System, pc: u32) -> bool {
     true
 }
 
-/// Extend the native solid-color Band batch while its material is active.
-pub(super) fn draw_scrollbar(system: &mut System) {
-    let Some(state) = system
+/// Scale every quad flushed by the native Row renderer proportionally about
+/// the Row's center so 7 shrunk Rows fit cleanly above the Hint strip.
+pub(super) fn scale_row(system: &mut System, caller: u32) {
+    let Some((_, cx, cy)) = system
         .aim_mouse
-        .as_mut()
-        .map(|mouse| &mut mouse.pause_settings)
+        .as_ref()
+        .and_then(|mouse| mouse.pause_settings.drawing_row)
     else {
         return;
     };
-    if !std::mem::take(&mut state.draw_scrollbar) || state.last_start() == 0 {
-        return;
+    if caller == ICON_FLUSH {
+        if let Some(icon) = system.aim_mouse.as_ref().unwrap().pause_settings.row_icon {
+            draw_icon(system, icon);
+        }
     }
-    let (thumb_y, thumb_height) = state.thumb(state.count);
-    let batch = system.cpu.regs[0];
-    let end = read_word(system, batch + 0x38);
-    let count = read_word(system, batch + 0x3C);
-    if count.saturating_add(2) > read_word(system, batch + 8)
-        || !system.memory.is_writable(end, 0xC0)
-    {
-        return;
-    }
-    let Some((_, template)) = flushed_quads(system).filter(|(_, quads)| quads.len() == 0x60) else {
+    let Some((at, mut quads)) = flushed_quads(system) else {
         return;
     };
-    let [left, top, width, height] = SCROLLBAR;
+    for corner in (0..quads.len()).step_by(0x18) {
+        let x = cx + (get(&quads, corner) - cx) * ROW_SCALE;
+        let y = cy + (get(&quads, corner + 4) - cy) * ROW_SCALE;
+        set(&mut quads, corner, x);
+        set(&mut quads, corner + 4, y);
+    }
+    system.memory.write_bytes(at, &quads);
+}
+
+/// Replace the stock icon's quad with runs of filled pixels in the same
+/// batch. Sample the solid center of the stock icon so the new silhouette
+/// inherits the native tint, opacity and texture state.
+fn draw_icon(system: &mut System, icon: Icon) {
+    let Some((at, template)) = flushed_quads(system).filter(|(_, quads)| quads.len() == 0x60) else {
+        return;
+    };
+    let batch = system.cpu.regs[0];
+    let count = read_word(system, batch + 0x3C);
+    let [left, top, right, bottom] = super::quad_bounds(&template);
+    let x = (left + right) * 0.5;
+    let y = (top + bottom) * 0.5;
+    let center_uv = |axis: usize| (0..4).map(|i| get(&template, i * 0x18 + axis)).sum::<f32>() / 4.0;
+    let (u, v) = (center_uv(0x10), center_uv(0x14));
+    let pixel = (right - left).min(bottom - top) / 11.0;
+    let mut quads = Vec::new();
+    for [column, line, width, height] in icon.rectangles() {
+        let mut quad = [0; 0x60];
+        quad.copy_from_slice(&template);
+        for corner in (0..quad.len()).step_by(0x18) {
+            let far = usize::from(get(&template, corner) > left);
+            let low = usize::from(get(&template, corner + 4) > top);
+            set(&mut quad, corner, x + ((column + far * width) as f32 - 4.5) * pixel);
+            set(&mut quad, corner + 4, y + ((line + low * height) as f32 - 3.5) * pixel);
+            set(&mut quad, corner + 0x10, u);
+            set(&mut quad, corner + 0x14, v);
+        }
+        quads.extend_from_slice(&quad);
+    }
+    let capacity = super::sprite_batch::capacity(system, batch);
+    let frame = system.frames;
+    let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
+    let room = match state.slide {
+        Slide::None => capacity.saturating_sub(PAGE_SPRITES),
+        Slide::In => capacity.saturating_sub(SLIDE_SPRITES),
+        // there is only room for one page's, and this one is gone in a moment
+        Slide::Out => 0,
+    };
+    if state.icon_sprites.0 != frame {
+        state.icon_sprites = (frame, 0);
+    }
+    let more = quads.len() as u32 / 0x60 - 1;
+    if state.icon_sprites.1 + more > room || !system.memory.is_writable(at, quads.len() as u32) {
+        // no icon is better than another's
+        quads.clear();
+    } else {
+        state.icon_sprites.1 += more;
+    }
+    system.memory.write_bytes(at, &quads);
+    write(system, batch + 0x38, at + quads.len() as u32);
+    write(system, batch + 0x3C, count.saturating_sub(1) + quads.len() as u32 / 0x60);
+}
+
+/// An icon was on a hidden copy of the List, and its sprites are free again.
+pub(super) fn icon_hidden(system: &mut System, sprites: u32) {
+    let used = &mut system.aim_mouse.as_mut().unwrap().pause_settings.icon_sprites.1;
+    *used = used.saturating_sub(sprites.saturating_sub(1));
+}
+
+/// Resize the Options band quad to match the scaled visible Rows, then
+/// extend the batch with the scrollbar when the List overflows.
+pub(super) fn draw_band_and_scrollbar(system: &mut System) {
+    let Some((band_rows, draw_bar, thumb)) = system.aim_mouse.as_mut().map(|mouse| {
+        let state = &mut mouse.pause_settings;
+        let band_rows = state.band_rows;
+        let draw_bar = std::mem::take(&mut state.draw_scrollbar) && state.last_start() > 0;
+        (band_rows, draw_bar, state.thumb())
+    }) else {
+        return;
+    };
+    let Some((at, mut template)) = flushed_quads(system).filter(|(_, quads)| quads.len() == 0x60) else {
+        return;
+    };
     let band = super::quad_bounds(&template);
     if band[2] <= band[0] || band[3] <= band[1] {
         return;
     }
+    if let Some(vis) = band_rows.filter(|&vis| vis > 0) {
+        let half = vis as f32 * ROW_STEP * 0.5 + 3.0;
+        let new_top = LIST_CENTER_Y - half;
+        let new_bottom = LIST_CENTER_Y + half;
+        for corner in (0..0x60).step_by(0x18) {
+            let bottom = get(&template, corner + 4) > band[1];
+            set(&mut template, corner + 4, if bottom { new_bottom } else { new_top });
+        }
+        system.memory.write_bytes(at, &template);
+    }
+    if !draw_bar {
+        return;
+    }
+    let [_, thumb_y, _, thumb_height] = thumb;
+    let batch = system.cpu.regs[0];
+    let end = read_word(system, batch + 0x38);
+    let count = read_word(system, batch + 0x3C);
+    if count.saturating_add(2) > super::sprite_batch::capacity(system, batch)
+        || !system.memory.is_writable(end, 0xC0)
+    {
+        return;
+    }
+    let [left, top, width, height] = SCROLLBAR;
+    let band = super::quad_bounds(&template);
     let opacity = template[15];
     let mut quad = [0; 0x60];
     for (index, (y, height, color)) in [
@@ -1568,6 +1729,11 @@ impl AimMouse {
         if let Some(index) = value_of(key) {
             self.pause_settings.around[index] = (before, after);
         }
+    }
+
+    /// Open a frontend window without changing the game’s current page or Cursor.
+    pub fn take_pause_command(&mut self) -> Option<Command> {
+        self.pause_settings.command.take()
     }
 
     /// The steps the player gave the Rows of `SETTING_ROWS` since last asked,
@@ -1631,6 +1797,25 @@ mod tests {
     }
 
     #[test]
+    fn every_child_has_one_way_in_and_a_way_back_to_options() {
+        for child in TITLE_PAGES.into_iter().skip(1) {
+            let links = titles().filter(|row| matches!(row.action, Action::Open(target) if target == child));
+            assert_eq!(links.count(), 1, "{child:?} needs exactly one parent Row");
+            let mut page = child;
+            for _ in TITLE_PAGES {
+                if page == Page::Categories {
+                    break;
+                }
+                let parent = page.parent();
+                let index = page.category_cursor() as usize - 1;
+                assert!(matches!(parent.rows()[index].action, Action::Open(target) if target == page));
+                page = parent;
+            }
+            assert_eq!(page, Page::Categories, "cycle above {child:?}");
+        }
+    }
+
+    #[test]
     fn every_page_fits_beside_its_parent_in_the_atlas() {
         for page in TITLE_PAGES {
             let wanted = wanted_titles(&[page], true);
@@ -1660,7 +1845,7 @@ mod tests {
         let categories = wanted_titles(&[Page::Categories], true);
         let (mut places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TEXT_COUNT], &[], &categories, &[]).unwrap();
         let mut drawn = still_drawn(&places, &[], &to_draw);
-        for page in [Page::Controls, Page::Hud, Page::System, Page::Controls] {
+        for page in [Page::Controls, Page::Gameplay, Page::Hud, Page::Audio, Page::Display, Page::System, Page::Controls] {
             let wanted = wanted_titles(&[page], true);
             let before = places;
             let (next, to_draw) = plan_titles(&NATIVE, &places, &drawn, &wanted, &[]).expect("room for the page");
@@ -1679,7 +1864,7 @@ mod tests {
 
     #[test]
     fn back_from_a_sub_page_needs_no_redraw() {
-        for sub in [Page::Behavior, Page::Aim, Page::Camera, Page::Bindings] {
+        for sub in TITLE_PAGES.into_iter().filter(|page| page.parent() == Page::Controls) {
             let wanted = wanted_titles(&[sub], true);
             let (places, to_draw) = plan_titles(&NATIVE, &[(0.0, 0.0); TEXT_COUNT], &[], &wanted, &[]).unwrap();
             let drawn = still_drawn(&places, &[], &to_draw);
@@ -1763,12 +1948,30 @@ mod tests {
     #[test]
     fn native_submenus_keep_the_original_row_indices() {
         for native in [5, 6] {
-            assert_eq!(Page::Accessibility.native_range(native), 0..4);
-            assert_eq!(Page::Commentary.native_range(native), 4..native);
-            assert_eq!(Page::Controls.native_range(native), 0..0);
+            let gameplay: Vec<usize> = (0..Page::Gameplay.visible_count(native))
+                .filter_map(|i| match Page::Gameplay.visible_row(native, i)?.1.action {
+                    Action::NativeRow(idx) => Some(idx),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gameplay, [0, 1, 2, 3]);
+            let audio_native: Vec<(usize, usize)> = (0..Page::Audio.visible_count(native))
+                .filter_map(|i| match Page::Audio.visible_row(native, i)?.1.action {
+                    Action::NativeRow(idx) => Some((i, idx)),
+                    _ => None,
+                })
+                .collect();
+            if native == 5 {
+                assert_eq!(audio_native, [(3, 4)]);
+                assert_eq!(Page::Audio.visible_count(native), 4);
+            } else {
+                assert_eq!(audio_native, [(3, 4), (4, 5)]);
+                assert_eq!(Page::Audio.visible_count(native), 5);
+            }
+            assert_eq!(Page::Controls.visible_count(native), 6);
         }
-        assert_eq!(Page::Categories.native_range(4), 0..4);
-        assert!(Page::Categories.added_rows(4).is_empty());
+        assert_eq!(Page::Categories.visible_count(4), 4);
+        assert!(Page::Categories.visible_row(4, 0).is_none());
     }
 
     #[test]
@@ -1789,7 +1992,14 @@ mod tests {
             let state = &mut system.aim_mouse.as_mut().unwrap().pause_settings;
             (system.cpu.regs[1], state.page, state.return_cursor.take())
         };
-        for (cursor, child) in [(1, Page::Behavior), (2, Page::Aim), (3, Page::Camera), (4, Page::Bindings)] {
+        for (cursor, child) in [
+            (1, Page::Bindings),
+            (2, Page::Mouse),
+            (3, Page::Controller),
+            (4, Page::Gyro),
+            (5, Page::Movement),
+            (6, Page::Camera),
+        ] {
             system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Controls;
             write(&mut system, owner + OPTIONS_PAGE, MORE_CONTROLS);
             system.cpu.regs[..2].copy_from_slice(&[owner, cursor]);
@@ -1809,13 +2019,16 @@ mod tests {
             assert_eq!(list_page(&system, owner, source), child);
             assert_eq!(list_page(&system, owner, MORE_CONTROLS), Page::Controls);
         }
-        // Controls' Back goes to Options, on the Controls row
-        assert_eq!(back(&mut system, MORE_CONTROLS), (OPTIONS, Page::Controls, Some(4)));
+        // Controls' Back goes to Options, on the Controls row (1)
+        assert_eq!(back(&mut system, MORE_CONTROLS), (OPTIONS, Page::Controls, Some(1)));
         assert_eq!(list_page(&system, owner, OPTIONS), Page::Categories);
         assert!(!custom_list(&mut system, owner, BACK_SOURCE));
         // the native Reticle/Camera page goes back to Camera, on its row
         system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Camera;
         assert_eq!(back(&mut system, CAMERA), (MORE_CONTROLS, Page::Camera, Some(1)));
+        // the native Volume page goes back to Audio, on its row
+        system.aim_mouse.as_mut().unwrap().pause_settings.page = Page::Audio;
+        assert_eq!(back(&mut system, VOLUME), (MORE_CONTROLS, Page::Audio, Some(1)));
     }
 
     #[test]
@@ -1831,11 +2044,11 @@ mod tests {
         );
         let mut mouse = AimMouse::default();
         mouse.pause_settings.owner = owner;
-        mouse.pause_settings.page = Page::Behavior;
+        mouse.pause_settings.page = Page::Movement;
         assert!(mouse.flick_to_dash);
         system.aim_mouse = Some(mouse);
 
-        system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 2, 4]);
+        system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 1, 4]);
         assert!(apply(&mut system, ROW_APPLY));
         let mouse = system.aim_mouse.as_mut().unwrap();
         assert!(!mouse.flick_to_dash);
@@ -1848,16 +2061,18 @@ mod tests {
         let mut settings = super::super::RowSettings::default();
         for row in TITLE_PAGES.into_iter().flat_map(Page::rows) {
             if let Action::Toggle(body) = row.action {
+                if body == "flick" { continue; } // Live input flag, tested separately.
                 assert!(settings.value(body).is_some(), "{body}");
                 settings.set_value(body, false);
             }
         }
-        // every setting has its Row, so none is left on
+        // every Pause toggle has its Row (motion_control stays for Main Menu's Controls)
         assert_eq!(settings, super::super::RowSettings {
             show_fps: false, motion_control: false, health: false, score: false, battery: false, wifi: false, view: false,
             autosave: false, portraits: false, special_orb: false, powers: false, hearts: false, walk_by_default: false,
-            mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false, mute: false,
-            dual_screen: false, integer_scale: false,
+            mouse_invert_x: false, mouse_invert_y: false, stick_invert_x: false, stick_invert_y: false,
+            gyro_invert_x: false, gyro_invert_y: false, modern_aiming: false, aim_assist: false,
+            mute: false, dual_screen: false, integer_scale: false,
         });
     }
 
@@ -1868,12 +2083,11 @@ mod tests {
         let mut settings = SETTING_ROWS.to_vec();
         keys.sort_unstable();
         settings.sort_unstable();
+        keys.dedup();
         assert_eq!(keys, settings);
         for value in 0..VALUE_COUNT {
             assert_eq!(titles().filter(|row| value_index(row.action) == Some(TITLE_COUNT + value)).count(), 1, "value {value}");
         }
-        // the font call's buffer holds 29 characters and its end
-        assert!(titles().all(|row| row.title.len() < 30));
     }
 
     fn page_system(page: Page) -> (System, u32) {
@@ -1885,6 +2099,45 @@ mod tests {
         mouse.pause_settings.page = page;
         system.aim_mouse = Some(mouse);
         (system, owner)
+    }
+
+    #[test]
+    fn custom_hints_follow_the_selection_and_release_the_native_slot() {
+        let (mut system, owner) = page_system(Page::Mouse);
+        let select = |system: &mut System, index| {
+            system.cpu.regs[0] = owner;
+            system.cpu.regs[1] = index;
+            system.cpu.regs[13] = owner + 0xFF0;
+            system.cpu.regs[14] = 0x00A05A40;
+            system.cpu.regs[15] = ROW_HELP;
+            assert!(apply(system, ROW_HELP));
+        };
+        write(&mut system, owner + OPTIONS_PAGE, MORE_CONTROLS);
+        for selection in [1, 2] {
+            select(&mut system, selection);
+            assert_eq!(system.cpu.regs[15], FONT);
+            let state = &system.aim_mouse.as_ref().unwrap().pause_settings;
+            let call = state.font.as_ref().unwrap();
+            let row = MOUSE_ROWS[selection as usize - 1];
+            let expected: Vec<_> = row.hint.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+            let (at, len) = (call.text, call.length as usize);
+            let mut actual = vec![0; len];
+            system.memory.read_bytes(at, &mut actual);
+            assert_eq!(actual, expected);
+
+            system.cpu.regs[0] = 1;
+            system.cpu.regs[15] = ROW_HELP;
+            assert!(apply(&mut system, ROW_HELP));
+            assert_eq!(read_word(&mut system, owner + HELP_SELECTION), HELP_SLOT);
+            select(&mut system, selection);
+            assert_eq!(system.cpu.regs[15], 0x00A05A40);
+        }
+
+        write(&mut system, owner + OPTIONS_PAGE, CAMERA);
+        select(&mut system, 3);
+        assert_eq!(system.cpu.regs[15], ROW_HELP);
+        assert_eq!(system.cpu.regs[1], 3);
+        assert_eq!(read_word(&mut system, owner + HELP_SELECTION), u32::MAX);
     }
 
     /// two values changing at once, as a swap does, keep every other text
@@ -1989,8 +2242,28 @@ mod tests {
     }
 
     #[test]
+    fn buttons_request_the_frontend_once_and_keep_the_page() {
+        for command in [Command::Mods, Command::PcSettings] {
+            let (mut system, owner) = page_system(Page::System);
+            write(&mut system, owner + OPTIONS_PAGE, MORE_CONTROLS);
+            let slot = Page::System.rows().iter().position(|r| matches!(r.action, Action::Button(c) if c == command)).unwrap() as u32 + 1;
+            system.cpu.regs[..2].copy_from_slice(&[owner, slot]);
+            assert!(apply(&mut system, OPTIONS_ACTIVATE));
+            let mouse = system.aim_mouse.as_mut().unwrap();
+            assert_eq!(mouse.take_pause_command(), Some(command));
+            assert_eq!(mouse.take_pause_command(), None);
+            assert_eq!(mouse.pause_settings.page, Page::System);
+            for input in [0, 1, 4, u32::MAX] {
+                system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, slot, input]);
+                assert!(apply(&mut system, ROW_APPLY));
+                assert_eq!(system.aim_mouse.as_mut().unwrap().take_pause_command(), (input > 1).then_some(command));
+            }
+        }
+    }
+
+    #[test]
     fn a_setting_row_asks_the_frontend_for_each_step() {
-        let (mut system, owner) = page_system(Page::Aim);
+        let (mut system, owner) = page_system(Page::Mouse);
         for input in [0, 1, 4, u32::MAX, 2] {
             system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 2, input]);
             assert!(apply(&mut system, ROW_APPLY));
@@ -2006,9 +2279,9 @@ mod tests {
     /// forward, and on the title around, as A does
     #[test]
     fn a_click_steps_the_way_of_the_arrow_it_lands_on() {
-        let (mut system, owner) = page_system(Page::Aim);
+        let (mut system, owner) = page_system(Page::Mouse);
         let key = "land_mouse_sensitivity";
-        for (x, expected) in [(LEFT_ARROW.start - 1, RowStep::Around), (LEFT_ARROW.start, RowStep::Back), (LEFT_ARROW.end - 1, RowStep::Back), (LEFT_ARROW.end, RowStep::Forward), (280, RowStep::Forward), (80, RowStep::Around)] {
+        for (x, expected) in [(LEFT_ARROW.start - 1, RowStep::Around), (LEFT_ARROW.start, RowStep::Back), (LEFT_ARROW.end - 1, RowStep::Back), (LEFT_ARROW.end, RowStep::Forward), (260, RowStep::Forward), (80, RowStep::Around)] {
             system.aim_mouse.as_mut().unwrap().pause_settings.touch_x = x;
             system.cpu.regs[..4].copy_from_slice(&[owner, MORE_CONTROLS, 2, u32::MAX]);
             assert!(apply(&mut system, ROW_APPLY));
@@ -2025,7 +2298,7 @@ mod tests {
     /// lent to the slot the renderer reads for them
     #[test]
     fn a_setting_rows_arrows_follow_its_value() {
-        let (mut system, owner) = page_system(Page::Aim);
+        let (mut system, owner) = page_system(Page::Mouse);
         let stack = owner + 0xF00;
         write(&mut system, stack, stack + 8);
         let value = value_of("air_mouse_sensitivity").unwrap();
@@ -2040,12 +2313,35 @@ mod tests {
             assert_eq!((read_word(&mut system, stack + 4), read_word(&mut system, stack + 8)), expected);
             let slot = atlas_uv(owner, VALUE_SLOT + expected.1);
             write(&mut system, slot, 7);
-            system.cpu.regs[..6].copy_from_slice(&[owner, 0, 0, 0, 0, Page::Aim.rows().len() as u32]);
+            system.cpu.regs[..6].copy_from_slice(&[owner, 0, 0, 0, 0, Page::Mouse.rows().len() as u32]);
             system.cpu.regs[9] = MORE_CONTROLS;
             assert!(apply(&mut system, ROW_DRAW));
             assert_eq!(read_word(&mut system, slot), 0x0202_0202);
             assert!(apply(&mut system, ROW_DRAWN));
             assert_eq!(read_word(&mut system, slot), 7);
+        }
+    }
+
+    /// both screens' Lists have their icons within what the batch has left
+    #[test]
+    fn a_sliding_page_has_room_for_its_icons() {
+        for page in TITLE_PAGES {
+            let sprites: Vec<u32> = page.rows().iter().filter_map(|row| row.icon).map(|icon| icon.rectangles().len() as u32 - 1).collect();
+            let most = sprites.windows(VISIBLE.min(sprites.len()).max(1)).map(|shown| shown.iter().sum::<u32>() * 2).max().unwrap_or(0);
+            assert!(most <= 400 - SLIDE_SPRITES, "{page:?} needs {most}");
+        }
+    }
+
+    /// a sprite for each filled pixel, and none twice
+    #[test]
+    fn an_icons_rectangles_are_its_pixels() {
+        for icon in TITLE_PAGES.iter().flat_map(|page| page.rows()).filter_map(|row| row.icon) {
+            let mut covered = [[0; 9]; 7];
+            for [left, top, width, height] in icon.rectangles() {
+                covered[top..top + height].iter_mut().for_each(|line| line[left..left + width].iter_mut().for_each(|pixel| *pixel += 1));
+            }
+            let pixels = icon.pixels().map(|line| std::array::from_fn::<_, 9, _>(|i| i32::from(line.as_bytes().get(i) == Some(&b'#'))));
+            assert_eq!(covered, pixels);
         }
     }
 

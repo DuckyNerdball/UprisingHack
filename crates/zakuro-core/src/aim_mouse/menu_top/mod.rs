@@ -1,6 +1,7 @@
 //! Scripted menus drawn by the game's scene renderer, with the same boxes
 //! used to place their controls and to undo that placement for input.
 
+pub(super) mod controls;
 use super::*;
 use super::screen_transform::LayoutKind;
 use super::layer_rule::{Edge, Horizontal, Room, Vertical};
@@ -871,9 +872,9 @@ pub(super) fn button_hash(model: &str) -> Option<u32> {
         "MenOptionOtherBt0002" => 0xF28BAA60,
         "MenOptionOtherBt0003" => 0x817C63BB,
         "MenOptionOtherBt0004" => 0x9E610C53,
-        "MenOptionControlBt0001" => 0xDE4F96DF,
-        "MenOptionControlBt0002" => 0x56866028,
-        "MenOptionControlBt0006" => 0xFB565F88,
+        model if model == controls::CONFIGURATION.model => controls::CONFIGURATION.hash,
+        model if model == controls::CAMERA.model => controls::CAMERA.hash,
+        model if model == controls::MORE.model => controls::MORE.hash,
         "MenOptionControlBt0003" => 0x4A0F894B,
         "MenOptionControlBt0004" => 0x8D79D12E,
         "MenOptionControlBt0007" => 0x4A0C9579,
@@ -1011,38 +1012,31 @@ struct ControlsList {
 }
 
 impl ControlsList {
+    fn list(&self) -> native_menu::List {
+        native_menu::List::new(self.rows.len(), MORE_CONTROLS_ROWS.len())
+    }
+
     fn last(&self) -> usize {
-        self.rows.len().saturating_sub(MORE_CONTROLS_ROWS.len())
+        self.list().last()
     }
 
     fn offscreen(&self, model: &str) -> bool {
         self.rows.iter().position(|&row| row == model)
-            .is_some_and(|row| !(self.shown..self.shown + MORE_CONTROLS_ROWS.len()).contains(&row))
+            .is_some_and(|row| !self.list().window(self.shown).contains(&row))
     }
 
     fn scrollbar(&self) -> Option<[[f32; 4]; 2]> {
         let track = self.track?;
-        let height = track[3] * MORE_CONTROLS_ROWS.len() as f32 / self.rows.len() as f32;
-        let travel = track[3] - height;
-        let thumb = [track[0], track[1] + travel * self.shown as f32 / self.last() as f32, track[2], height];
+        let thumb = self.list().thumb(self.shown, track);
         Some([track, thumb])
     }
 
     fn drag(&mut self, y: f32, began: bool, track: [f32; 4], thumb: [f32; 4]) {
-        if began {
-            self.grabbed = Some(if (thumb[1]..thumb[1] + thumb[3]).contains(&y) { y - thumb[1] } else { thumb[3] * 0.5 });
-        }
-        if let Some(grab) = self.grabbed {
-            let fraction = ((y - track[1] - grab) / (track[3] - thumb[3])).clamp(0.0, 1.0);
-            self.offset = (fraction * self.last() as f32).round() as usize;
-        }
+        self.offset = self.list().drag(self.offset, &mut self.grabbed, y, began, track, thumb);
     }
 
     fn scroll(&mut self, delta: f32) {
-        self.wheel = (self.wheel + delta).clamp(-(self.last() as f32), self.last() as f32);
-        let steps = self.wheel.trunc();
-        self.wheel -= steps;
-        self.offset = self.offset.saturating_add_signed(steps as isize).min(self.last());
+        self.offset = self.list().scroll(self.offset, &mut self.wheel, delta);
     }
 
     /// The four native slots form the window. Each visible Row keeps its
@@ -1067,8 +1061,7 @@ impl ControlsList {
             self.outlined = Some(outlined);
             if self.grabbed.is_none() {
                 if let Some(row) = self.rows.iter().position(|model| button_hash(model) == Some(outlined)) {
-                    let first = row.saturating_sub(slots.len() - 1);
-                    self.offset = self.offset.clamp(first, row).min(last);
+                    self.offset = self.list().reveal(self.offset, row);
                 }
             }
         }
@@ -1100,6 +1093,10 @@ pub(super) struct ControlsPage {
 
 impl ControlsPage {
     fn build(parts: &[Part], menus: &generated_rows::submenus::Submenus, more: bool) -> Self {
+        Self::from_buttons(parts, menus, more, controls::buttons())
+    }
+
+    fn from_buttons(parts: &[Part], menus: &generated_rows::submenus::Submenus, more: bool, buttons: &[&'static str]) -> Self {
         let visible = |model: &&str| parts.iter().any(|part| part.visible && part.model == Some(*model));
         let mut page = Self::default();
         if more {
@@ -1112,7 +1109,7 @@ impl ControlsPage {
             page.rows = page.models.len();
             page.models.extend([TRY_IT].into_iter().filter(visible));
         } else {
-            page.models.extend(CONTROLS_BUTTONS.into_iter().filter(visible));
+            page.models.extend(buttons.iter().copied().filter(visible));
         }
         page.models.extend([CONTROLS_BACK].into_iter().filter(visible));
         page
@@ -1143,11 +1140,6 @@ impl MenuTop {
         ControlsPage::build(&self.parts, menus, true)
     }
 }
-
-/// Controls' first page, from its top
-const CONTROLS_BUTTONS: [&str; 5] = [
-    "MenOptionControlBt0001", "MenOptionControlBt0002", "MenOptionControlBt0006", "MenOptionControlBt0022", "MenOptionControlBt0021",
-];
 
 fn hint_of(index: usize) -> Option<[f32; 4]> {
     match index.checked_sub(ScreenTransform::scripted_len()) {

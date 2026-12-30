@@ -26,7 +26,7 @@ use zakuro_core::services::keyboard::Request;
 use crate::library::{Game, Library, ICON_SIZE};
 use crate::recompile::{Job, Stage, Wanted};
 use crate::settings::{
-    game_key, CameraSource, Filter, FrameRate, GameSettings, Language, MicrophoneSource, Orientation, Presentation, Renderer, Screens, Settings, Stereo3d, TopShape,
+    game_key, CameraSource, Filter, GameSettings, Language, MicrophoneSource, Orientation, Presentation, Renderer, Screens, Settings, Stereo3d, TopShape,
 };
 
 /// what the Debug window shows of the running game
@@ -34,6 +34,8 @@ pub struct DebugView {
     pub live: zakuro_core::aim_mouse::debug_tool::Live,
     pub invincible: bool,
     pub full_health: bool,
+    pub paused: bool,
+    pub frame: u64,
     /// each story chapter's parts, Chapter 1's first
     pub parts: Vec<Vec<zakuro_core::aim_mouse::debug_tool::Stage>>,
     /// the chapter the Fiend's Cauldron will start, while it's up
@@ -100,6 +102,7 @@ pub struct ModList {
     pub name: String,
     /// top of the Load Order first
     pub mods: Vec<zakuro_core::mods::Mod>,
+    panels: HashMap<String, Result<crate::settings_registry::Panel, String>>,
     pub conflicts: Vec<zakuro_core::mods::Conflict>,
     /// the enabled Mods changing the code when the list was opened or last recompiled, to tell when a recompile is wanted
     pub code_at_open: Vec<String>,
@@ -110,10 +113,14 @@ pub struct ModList {
 }
 
 impl ModList {
-    pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>) -> ModList {
+    pub fn new(wanted: Wanted, name: String, mods: Vec<zakuro_core::mods::Mod>, data: &Path) -> ModList {
+        let panels = mods.iter().filter_map(|item| {
+            let panel = zakuro_core::settings_schema::ModSettings::load(data, wanted.program_id, item).transpose()?;
+            Some((item.name.clone(), panel.map(crate::settings_registry::Panel::new)))
+        }).collect();
         let conflicts = zakuro_core::mods::conflicts(&mods);
         let code_at_open = code_mods(&mods);
-        ModList { wanted, name, mods, conflicts, code_at_open, gather_name: String::new(), pending_import: None }
+        ModList { wanted, name, mods, panels, conflicts, code_at_open, gather_name: String::new(), pending_import: None }
     }
 }
 
@@ -187,6 +194,8 @@ pub enum Action {
     Mods(Wanted),
     /// show the mods folder of the game w/ this program id
     ModsFolder(u64),
+    RunningMods,
+    RefreshModTextures(u64),
     /// keep these mods, top first, as the Load Order of the game w/ this program id
     SaveMods(u64, Vec<zakuro_core::mods::Mod>),
     /// move the loose files of this game's mods folder into a Mod of this name
@@ -243,6 +252,8 @@ pub enum Action {
     /// the Debug window's invincibility, full health, banked hearts and warp
     DebugInvincible(bool),
     DebugFullHealth(bool),
+    DebugPause(bool),
+    DebugStepFrames(u32),
     DebugHearts(u32),
     DebugWarp(zakuro_core::aim_mouse::debug_tool::Stage),
     DebugCauldronChapter(u8),
@@ -578,6 +589,7 @@ fn cover(area: Vec2, picture: [usize; 2]) -> egui::Rect {
 /// the tabs of the Settings window, down its side.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum SettingsTab {
+    Pc(pc::Page),
     /// over the game only: resume, save states, quit
     Paused,
     #[default]
@@ -611,7 +623,7 @@ impl SettingsTab {
     ];
 
     fn name(self) -> &'static str {
-        Self::PAUSED.iter().find(|(tab, _)| *tab == self).map_or("", |(_, name)| name)
+        Self::PAUSED.iter().chain(pc::TABS).find(|(tab, _)| *tab == self).map_or("", |(_, name)| name)
     }
 
     /// a game's own settings can go over this tab's
@@ -621,6 +633,23 @@ impl SettingsTab {
 }
 
 impl Menus {
+    fn open_general_settings(&mut self) {
+        if matches!(self.settings_tab, SettingsTab::Pc(_)) {
+            self.settings_tab = SettingsTab::Game;
+        }
+        self.settings_open = true;
+    }
+
+    pub(crate) fn open_pc_settings(&mut self) {
+        self.settings_tab = pc::TABS[0].0;
+        self.settings_open = true;
+    }
+
+    pub(crate) fn open_bindings(&mut self, controller: bool) {
+        self.settings_tab = if controller { SettingsTab::Controller } else { SettingsTab::KeyboardMouse };
+        self.settings_open = true;
+    }
+
     /// is something open that stops the game while it is
     pub fn over_game(&self) -> bool {
         self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some() || self.save_manager.is_some()
@@ -629,7 +658,7 @@ impl Menus {
     /// whether a window the Frontend Menu opens is open, which hides the
     /// menu until it closes, so a controller moves around that window alone.
     pub fn child_open(&self) -> bool {
-        self.settings_open || self.game_settings.is_some() || self.cheats_open || self.multiplayer_open
+        self.settings_open || self.game_settings.is_some() || self.mod_list.is_some() || self.cheats_open || self.multiplayer_open
     }
 
     /// Back on a controller: closes what is on top, a binding conflict's
@@ -654,6 +683,7 @@ impl Menus {
         self.menu_open = false;
         self.settings_open = false;
         self.game_settings = None;
+        self.mod_list = None;
         self.cheats_open = false;
         self.multiplayer_open = false;
     }
@@ -683,7 +713,7 @@ impl Menus {
                 };
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Settings").clicked() {
-                        self.settings_open = true;
+                        self.open_general_settings();
                     }
                     if ui.button("Multiplayer").clicked() {
                         self.multiplayer_open = true;
@@ -920,6 +950,9 @@ impl Menus {
                     if look::button(ui, "Fullscreen", wide, false).clicked() {
                         actions.push(Action::Fullscreen);
                     }
+                    if program_id.is_some() && look::button(ui, "Mods", wide, false).clicked() {
+                        actions.push(Action::RunningMods);
+                    }
                     heading(ui, "Save states");
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut menus.slot).range(1..=9).prefix("Slot "));
@@ -1132,6 +1165,19 @@ impl Menus {
                 (Some(total), None) => ui.label(format!("Hearts {total}")),
                 _ => ui.label(""),
             };
+            heading(ui, "Execution");
+            ui.horizontal(|ui| {
+                if ui.button(if view.paused { "Resume" } else { "Pause" }).clicked() {
+                    actions.push(Action::DebugPause(!view.paused));
+                }
+                if ui.button("Step 1").on_hover_text("Pause if running, then advance 1 console frame.").clicked() {
+                    actions.push(Action::DebugStepFrames(1));
+                }
+                if ui.button("Step 5").on_hover_text("Pause if running, then advance 5 console frames.").clicked() {
+                    actions.push(Action::DebugStepFrames(5));
+                }
+                ui.label(RichText::new(format!("Frame {}", view.frame)).weak().small());
+            });
             heading(ui, "Cheats");
             let mut invincible = view.invincible;
             if ui.checkbox(&mut invincible, "Invincible").on_hover_text("Pit takes no damage.").changed() {
@@ -1487,7 +1533,8 @@ impl Menus {
             self.settings_tab = SettingsTab::Game;
         }
         let before = settings.clone();
-        if self.tabbed(ctx, &SettingsTab::ALL, "Done", own, |menus, ui, tab| {
+        let tabs = if matches!(self.settings_tab, SettingsTab::Pc(_)) { pc::TABS } else { &SettingsTab::ALL };
+        if self.tabbed(ctx, tabs, "Done", own, |menus, ui, tab| {
             menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions)
         }) {
             self.settings_open = false;
@@ -1507,6 +1554,7 @@ impl Menus {
     fn settings_page(&mut self, ui: &mut egui::Ui, settings: &mut Settings, tab: SettingsTab, frame_rate_display_hz: Option<f64>, actions: &mut Vec<Action>) {
         let before = settings.clone();
         match tab {
+            SettingsTab::Pc(page) => page.show(ui, settings),
             SettingsTab::Game => game_tab(ui, settings, self.setup.program_id, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
@@ -1547,7 +1595,12 @@ impl Menus {
                 ui.allocate_rect(egui::Rect::from_min_size(whole.min, size), egui::Sense::hover());
                 // the tabs, down the side
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left.shrink2(Vec2::new(10.0, 16.0))).layout(Layout::top_down(Align::Min)), |ui| {
-                    ui.label(RichText::new(if tabs.len() > SettingsTab::ALL.len() { "Menu" } else { "Settings" }).strong().size(20.0));
+                    let title = match self.settings_tab {
+                        SettingsTab::Pc(_) => "PC Settings",
+                        _ if tabs.len() > SettingsTab::ALL.len() => "Menu",
+                        _ => "Settings",
+                    };
+                    ui.label(RichText::new(title).strong().size(20.0));
                     ui.add_space(10.0);
                     for &(tab, name) in tabs {
                         if look::tab(ui, name, self.settings_tab == tab).clicked() && self.settings_tab != tab {
@@ -1571,7 +1624,7 @@ impl Menus {
                         ui.label(RichText::new("This game has settings of its own, which go over these. They are in More, Settings for this game.").color(look::SOFT));
                     }
                     ui.add_space(6.0);
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt(self.settings_tab.name()).auto_shrink([false, false]).show(ui, |ui| {
                         let tab = self.settings_tab;
                         page(self, ui, tab);
                     });
@@ -1631,10 +1684,6 @@ impl Menus {
                 .open(Some(!folded))
                 .show(ui, |ui| {
                     self.binding_rows(ui, settings, device, section, &id);
-                    if matches!(section, Section::Movement) {
-                        ui.checkbox(&mut settings.pc.movement.flick_to_dash, "Flick to Dash")
-                            .on_hover_text("Turn off to dash and dodge only with the Dodge binding.");
-                    }
                     self.section_settings(ui, settings, device, section);
                 });
             // the folds are kept with the settings, across runs
@@ -1652,35 +1701,11 @@ impl Menus {
 
     /// Kid Icarus's Presentation preferences: HUD, portraits, camera
     fn presentation(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
-        use crate::preferences::{Category, Presentation};
+        use crate::preferences::Category;
         heading(ui, "Kid Icarus: Uprising");
         let shown = &mut settings.pc.presentation;
-        ui.add(egui::Slider::new(&mut shown.hud_scale, Presentation::HUD.0..=Presentation::HUD.1).text("HUD and reticle size"));
-        ui.add(egui::Slider::new(&mut shown.portrait_scale, Presentation::PORTRAIT.0..=Presentation::PORTRAIT.1).text("Portrait size"));
-        ui.add(
-            egui::Slider::new(&mut shown.land_camera_distance, Presentation::LAND_CAMERA.0..=Presentation::LAND_CAMERA.1)
-                .text("Land Battle camera distance")
-                .custom_formatter(|scale, _| format!("{:.0}%", scale * 100.0)),
-        )
-        .on_hover_text("How far behind Pit the camera stays on the ground. 100% is the game's own.");
-        ui.add(
-            egui::Slider::new(&mut shown.field_of_view, Presentation::FIELD_OF_VIEW.0..=Presentation::FIELD_OF_VIEW.1)
-                .text("Field of view")
-                .custom_formatter(|scale, _| format!("{:.0}%", scale * 100.0)),
-        )
-        .on_hover_text("How much of the scene the top screen's 3D view takes in during battles; menus keep the game's. 100% is the game's own; the game's zooms still apply on top.");
-        let shown = &mut settings.pc.presentation;
-        ui.label("Battle display (also on the game's More Controls)");
-        ui.checkbox(&mut shown.show_health, "Health").on_hover_text("Pit's health and, in Together, your name with it.");
-        ui.checkbox(&mut shown.show_score, "Score").on_hover_text("The score's label and number. Points still count.");
-        ui.checkbox(&mut shown.show_battery, "Battery").on_hover_text("The console's battery indicator.");
-        ui.checkbox(&mut shown.show_wifi, "Wi-Fi").on_hover_text("The console's Wi-Fi connection indicator, in lobbies, transitions and Together.");
-        ui.checkbox(&mut shown.show_view, "Change View prompt");
-        ui.checkbox(&mut shown.show_autosave, "Autosave").on_hover_text("The yellow autosave indicator. The game still saves.");
-        ui.checkbox(&mut shown.show_portraits, "Portraits").on_hover_text("The talking characters' portraits, on either screen. Their lines still show.");
-        ui.checkbox(&mut shown.show_special_orb, "Special Attack orb").on_hover_text("The blue orb that fills for a Special Attack. It still charges and fires.");
-        ui.checkbox(&mut shown.show_powers, "Powers list").on_hover_text("The list of Powers on the bottom screen. Only its drawing is hidden.");
-        ui.checkbox(&mut shown.show_hearts, "Hearts").on_hover_text("The box beside the chapter title with the intensity and the hearts collected, on either screen. Hearts are still collected.");
+        crate::settings_registry::hud(ui, shown);
+        crate::row_settings::controls(ui, settings, crate::row_settings::Group::Camera);
         self.reset_button(ui, settings, Category::Presentation, "Default presentation");
     }
 
@@ -1724,57 +1749,26 @@ impl Menus {
     /// Idol View's orbit in the keyboard's Idols.
     fn section_settings(&mut self, ui: &mut egui::Ui, settings: &mut Settings, device: crate::bindings::Device, section: crate::bindings::Section) {
         use crate::bindings::{Device, Section};
-        use crate::preferences::{Aim, GyroMode, Movement};
-        let aim = &mut settings.pc.aim;
+        use crate::row_settings::{Group, controls};
+        if section == Section::Movement {
+            controls(ui, settings, Group::Both);
+        }
+        if section == Section::Aim {
+            controls(ui, settings, Group::AimMode);
+        }
         match (device, section) {
-            (Device::KeyboardMouse, Section::Movement) => {
-                let (low, high) = Movement::WALK_LEAN;
-                ui.add(
-                    egui::Slider::new(&mut settings.pc.movement.walk_lean, low..=high)
-                        .text("Walk speed")
-                        .custom_formatter(|lean, _| format!("{:.0}%", lean * 100.0)),
-                )
-                .on_hover_text("How far the movement keys push the stick while walking. Higher is faster; Pit never dashes while walking.");
-                ui.checkbox(&mut settings.pc.movement.walk_by_default, "Walk by default")
-                    .on_hover_text("The movement keys walk by themselves, and holding Run makes Pit run, dash and sprint.");
-            }
-            (Device::KeyboardMouse, Section::Aim) => {
-                ui.add(egui::Slider::new(&mut aim.air_mouse_sensitivity, Aim::MOUSE_SENSITIVITY.0..=Aim::MOUSE_SENSITIVITY.1).text("Air Battle mouse sensitivity"));
-                ui.add(egui::Slider::new(&mut aim.land_mouse_sensitivity, Aim::MOUSE_SENSITIVITY.0..=Aim::MOUSE_SENSITIVITY.1).text("Land Battle mouse sensitivity"));
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut aim.mouse_invert_x, "Invert mouse horizontally");
-                    ui.checkbox(&mut aim.mouse_invert_y, "Invert mouse vertically");
-                });
-            }
-            (Device::KeyboardMouse, Section::Idols) => {
-                ui.add(egui::Slider::new(&mut aim.idol_view_sensitivity, 0.25..=3.0).text("Idol View orbit sensitivity"));
-            }
+            (Device::KeyboardMouse, Section::Movement) => controls(ui, settings, Group::Movement),
+            (Device::KeyboardMouse, Section::Aim) => controls(ui, settings, Group::Mouse),
+            (Device::KeyboardMouse, Section::Idols) => controls(ui, settings, Group::Idols),
             (Device::Controller, Section::Movement) => {
                 ui.label(RichText::new("The left stick always moves Pit. These add buttons that move him too.").weak());
             }
             (Device::Controller, Section::Aim) => {
                 ui.label(RichText::new("The right stick always aims. These add buttons that aim too.").weak());
-                ui.add(egui::Slider::new(&mut aim.air_stick_sensitivity, Aim::STICK_SENSITIVITY.0..=Aim::STICK_SENSITIVITY.1).text("Air Battle stick sensitivity"));
-                ui.add(egui::Slider::new(&mut aim.land_stick_sensitivity, Aim::STICK_SENSITIVITY.0..=Aim::STICK_SENSITIVITY.1).text("Land Battle stick sensitivity"));
-                ui.add(egui::Slider::new(&mut aim.dead_zone, Aim::DEAD_ZONE.0..=Aim::DEAD_ZONE.1).text("Stick dead zone"));
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut aim.stick_invert_x, "Invert right stick horizontally");
-                    ui.checkbox(&mut aim.stick_invert_y, "Invert right stick vertically");
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Gyro aim");
-                    for (mode, name) in [(GyroMode::Off, "Off"), (GyroMode::Always, "Always on"), (GyroMode::Hold, "Hold to aim")] {
-                        ui.radio_value(&mut aim.gyro, mode, name);
-                    }
-                });
-                ui.add_enabled(aim.gyro != GyroMode::Off, egui::Slider::new(&mut aim.gyro_sensitivity, Aim::GYRO_SENSITIVITY.0..=Aim::GYRO_SENSITIVITY.1).text("Gyro sensitivity"));
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut aim.gyro_invert_x, "Invert gyro horizontally");
-                    ui.checkbox(&mut aim.gyro_invert_y, "Invert gyro vertically");
-                    if ui.button("Calibrate").on_hover_text("Lay the controller still for a second").clicked() {
-                        self.calibrate_gyro = true;
-                    }
-                });
+                controls(ui, settings, Group::Stick);
+                if ui.button("Calibrate").on_hover_text("Lay the controller still for a second").clicked() {
+                    self.calibrate_gyro = true;
+                }
                 ui.label(RichText::new(&self.gyro_status).weak());
             }
             _ => {}
@@ -1809,6 +1803,9 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong().size(15.0).color(look::SKY));
 }
 
+mod host;
+mod pc;
+
 /// the Game tab: the dump and how the console is emulated
 fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>, actions: &mut Vec<Action>) {
     heading(ui, "Dump");
@@ -1829,19 +1826,9 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             actions.push(Action::ExportAndroid);
         }
     });
-    ui.checkbox(&mut settings.recompile_on_startup, "Automatically recompile on startup")
-        .on_hover_text("When off, startup uses a compatible build or opens the Setup Screen, where you can recompile manually.");
+    host::show(ui, settings, host::Group::Startup, None, None);
     heading(ui, "Emulation");
-    language(ui, &mut settings.language, program_id);
-    egui::ComboBox::from_label("Cameras")
-        .selected_text(settings.camera.name())
-        .show_ui(ui, |ui| {
-            for source in CameraSource::ALL {
-                ui.selectable_value(&mut settings.camera, source, source.name());
-            }
-        })
-        .response
-        .on_hover_text("What the console's cameras see. The computer's camera turns on only while a game takes pictures.");
+    host::show(ui, settings, host::Group::Emulation, program_id, None);
     if settings.camera == CameraSource::Picture {
         ui.horizontal(|ui| {
             ui.label("Picture");
@@ -1854,71 +1841,18 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
             }
         });
     }
-    egui::ComboBox::from_label("Microphone")
-        .selected_text(settings.microphone.name())
-        .show_ui(ui, |ui| {
-            for source in MicrophoneSource::ALL {
-                ui.selectable_value(&mut settings.microphone, source, source.name());
-            }
-        })
-        .response
-        .on_hover_text("What the console's microphone hears. The computer's microphone is open only while the game listens. Holding M blows into it either way.");
-    code(ui, &mut settings.recompiled);
+    host::show(ui, settings, host::Group::Input, None, None);
     ui.label(RichText::new("It changes with the next game started, or Reset.").color(look::SOFT));
 }
 
 /// the Display tab's emulator half: how the screens are drawn and laid out
 fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz: Option<f64>) {
     heading(ui, "Graphics");
-    egui::ComboBox::from_label("Presented with")
-        .selected_text(match settings.renderer {
-            Renderer::Vulkan => "Vulkan",
-            Renderer::OpenGl => "OpenGL",
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut settings.renderer, Renderer::Vulkan, "Vulkan");
-            ui.selectable_value(&mut settings.renderer, Renderer::OpenGl, "OpenGL");
-        });
-    rasterizer(ui, &mut settings.hardware_rasterizer);
-    ui.add_enabled_ui(settings.hardware_rasterizer, |ui| {
-        resolution(ui, &mut settings.resolution);
-        texture_packs(ui, &mut settings.texture_packs);
-    });
-    egui::ComboBox::from_label("Presentation")
-        .selected_text(settings.presentation.name())
-        .show_ui(ui, |ui| {
-            for presentation in Presentation::ALL {
-                ui.selectable_value(&mut settings.presentation, presentation, presentation.name());
-            }
-        })
-        .response
-        .on_hover_text("V-Sync waits for each refresh. Adaptive V-Sync lets a late picture through at once and can tear. Fast V-Sync shows the newest picture at each refresh without waiting. Off shows each picture at once and can tear. Auto chooses based on the frame rate when High Refresh Mode is active. OpenGL supports V-Sync on or off.");
-    if let Some(display_hz) = frame_rate_display_hz {
-        egui::ComboBox::from_label("Frame rate")
-            .selected_text(settings.frame_rate.name(display_hz))
-            .show_ui(ui, |ui| {
-                // a lock under 30 fps would slow the game, the step being at most two console frames
-                for rate in FrameRate::ALL.into_iter().filter(|rate| rate.fits(display_hz)) {
-                    ui.selectable_value(&mut settings.frame_rate, rate, rate.name(display_hz));
-                }
-            })
-            .response
-            .on_hover_text("How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks. A cap or Uncapped can judder on displays without variable refresh.");
-    }
+    host::show(ui, settings, host::Group::Graphics, None, frame_rate_display_hz);
     heading(ui, "Screens");
-    dual_screen(ui, settings);
-    window_scale(ui, &mut settings.scale);
-    screens(ui, &mut settings.layout);
-    rotation(ui, &mut settings.orientation);
-    filter(ui, &mut settings.filter);
-    integer_scale(ui, &mut settings.integer_scale);
-    top_shape(ui, &mut settings.top_shape);
+    host::show(ui, settings, host::Group::Screens, None, frame_rate_display_hz);
     heading(ui, "3D");
-    stereo_3d(ui, &mut settings.stereo);
-    ui.add_enabled_ui(settings.stereo != Stereo3d::Off, |ui| {
-        depth_3d(ui, &mut settings.depth_3d);
-        ui.checkbox(&mut settings.swap_eyes, "Swap eyes").on_hover_text("Each eye gets the other's picture, for cross-eyed viewing, glasses worn backwards or a display that counts its halves or rows the other way.");
-    });
+    host::show(ui, settings, host::Group::Stereo, None, frame_rate_display_hz);
     ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone. The presenter changes the next time UprisingHack starts.").color(look::SOFT));
 }
 
@@ -1926,9 +1860,7 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
 impl Menus {
     fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
         heading(ui, "Sound");
-        ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
-        ui.checkbox(&mut settings.mute, "Mute");
-
+        host::show(ui, settings, host::Group::Sound, None, None);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             egui::ComboBox::from_label("Voice language")
@@ -1964,26 +1896,14 @@ impl Menus {
         }
 
         heading(ui, "Interface");
-        ui.checkbox(&mut settings.show_fps, "Show the frame rate");
-        ui.checkbox(&mut settings.developer_tools, "Developer tools")
-            .on_hover_text("The Debug window, on F7 while playing: warp to any part of a chapter, invincibility and hearts. The game saves what it changes.");
-        if cfg!(windows) {
-            ui.checkbox(&mut settings.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
-        }
-
+        host::show(ui, settings, host::Group::Interface, None, None);
         heading(ui, "Updates");
         let management = crate::updater::InstallManagement::detect();
         if let Some(reason) = management.self_update_blocked_reason() {
             ui.label(RichText::new(reason).weak());
         } else {
             ui.horizontal(|ui| {
-                egui::ComboBox::from_label("Update channel")
-                    .selected_text(settings.update_channel.name())
-                    .show_ui(ui, |ui| {
-                        for channel in crate::updater::UpdateChannel::ALL {
-                            ui.selectable_value(&mut settings.update_channel, channel, channel.name());
-                        }
-                    });
+                host::show(ui, settings, host::Group::Updates, None, None);
                 if ui.add_enabled(!self.update_checking, egui::Button::new("Check for updates")).clicked() {
                     actions.push(Action::CheckForUpdates);
                 }
@@ -2020,10 +1940,12 @@ fn binding_refused(error: crate::bindings::BindError) -> String {
 impl Menus {
 
     /// the Mod List, when open: each Mod switched on or off and moved in the Load Order, the top one winning
-    pub fn mod_list(&mut self, ctx: &egui::Context) -> Vec<Action> {
+    pub fn mod_list(&mut self, ctx: &egui::Context, settings: &Settings) -> Vec<Action> {
         let mut actions = Vec::new();
         let Some(list) = self.mod_list.as_mut() else { return actions };
         let before = list.mods.clone();
+        let id = list.wanted.program_id;
+        let language = settings.per_game.get(&game_key(id)).and_then(|game| game.language).unwrap_or(settings.language);
         let mut open = true;
         let room = ctx.content_rect().height() - 16.0;
         egui::Window::new(format!("Mods for {}", list.name))
@@ -2055,6 +1977,16 @@ impl Menus {
                             ui.label(RichText::new("code").color(Color32::from_rgb(220, 180, 100))).on_hover_text("Changes the game's code, so switching it on or off asks for a recompile.");
                         }
                     });
+                    if let Some(panel) = list.panels.get_mut(&each.name) {
+                        ui.push_id(&each.name, |ui| match panel {
+                            Ok(panel) => {
+                                if panel.show(ui, language) && each.enabled {
+                                    actions.push(Action::RefreshModTextures(id));
+                                }
+                            }
+                            Err(error) => { ui.colored_label(Color32::LIGHT_RED, format!("Invalid settings.toml — {error}")); }
+                        });
+                    }
                 }
                 if let Some((from, to)) = moved {
                     list.mods.swap(from, to);
@@ -2322,22 +2254,7 @@ impl Menus {
             .show(ctx, |ui| {
                 ui.label(RichText::new("Tick what this game is to have of its own. The rest follows the general settings.").weak());
                 ui.separator();
-                ui.heading("Graphics");
-                own(ui, &mut game.hardware_rasterizer, &general.hardware_rasterizer, rasterizer);
-                own(ui, &mut game.resolution, &general.resolution, resolution);
-                own(ui, &mut game.texture_packs, &general.texture_packs, texture_packs);
-                own(ui, &mut game.scale, &general.scale, window_scale);
-                own(ui, &mut game.layout, &general.layout, screens);
-                own(ui, &mut game.orientation, &general.orientation, rotation);
-                own(ui, &mut game.filter, &general.filter, filter);
-                own(ui, &mut game.integer_scale, &general.integer_scale, integer_scale);
-                own(ui, &mut game.top_shape, &general.top_shape, top_shape);
-                own(ui, &mut game.stereo, &general.stereo, stereo_3d);
-                own(ui, &mut game.depth_3d, &general.depth_3d, depth_3d);
-                ui.separator();
-                ui.heading("Emulation");
-                own(ui, &mut game.language, &general.language, |ui, value| language(ui, value, Some(program_id)));
-                own(ui, &mut game.recompiled, &general.recompiled, code);
+                host::overrides(ui, &mut game, general, program_id);
                 ui.separator();
                 ui.label(RichText::new("Where the 3D is drawn, the texture packs, the language and what runs the code change the next time the game starts, or with Reset.").weak());
                 if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
@@ -2577,11 +2494,7 @@ fn dual_screen(ui: &mut egui::Ui, settings: &mut Settings) {
         .checkbox(&mut settings.dual_screen, "Dual screen mode")
         .on_hover_text("Shows both screens as the 3DS does: the menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them. The top screen stays as wide as before. Turning it on shows the top over the bottom, and Screens picks another arrangement.");
     if response.changed() {
-        settings.layout = match (settings.dual_screen, settings.layout) {
-            (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
-            (false, _) => Screens::TopOnly,
-            (true, both) => both,
-        };
+        settings.set_dual_screen(settings.dual_screen);
     }
 }
 
@@ -2744,6 +2657,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn controls_opens_the_active_device_and_back_returns_to_the_game() {
+        let mut menus = Menus::default();
+        for controller in [true, false] {
+            menus.open_bindings(controller);
+            assert!(menus.over_game());
+            assert!(menus.settings_tab == if controller { SettingsTab::Controller } else { SettingsTab::KeyboardMouse });
+            assert!(menus.back());
+            assert!(!menus.over_game());
+        }
+    }
+
+    #[test]
     fn a_background_fills_the_area_without_stretching() {
         // a square picture in a wide area loses its top and bottom
         let wide = cover(Vec2::new(200.0, 100.0), [100, 100]);
@@ -2767,7 +2692,45 @@ mod tests {
         assert!(decode(Path::new("/nowhere/at/all.png")).is_err());
     }
 
-    /// the settings stay inside a short screen, scrolling in it instead of running past its bottom
+    #[test]
+    fn the_mod_list_owns_focus_until_closed() {
+        let mut menus = Menus::default();
+        let wanted = Wanted { program_id: 1, path: PathBuf::new() };
+        menus.mod_list = Some(ModList::new(wanted, "Game".into(), Vec::new(), Path::new(".")));
+        assert!(menus.over_game() && menus.child_open());
+        assert!(menus.back());
+        assert!(!menus.over_game());
+    }
+
+    #[test]
+    fn pc_pages_fit_a_short_screen_and_return_to_the_game() {
+        let ctx = egui::Context::default();
+        let mut menus = Menus::default();
+        let mut settings = Settings::default();
+        let before = settings.clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 360.0));
+        menus.open_pc_settings();
+        assert!(menus.over_game() && menus.child_open());
+        assert!(menus.settings_tab == pc::TABS[0].0);
+        for &(tab, title) in pc::TABS {
+            assert_eq!(tab.name(), title);
+            menus.settings_tab = tab;
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    assert!(menus.settings(ui.ctx(), &mut settings, false, None).is_empty());
+                }).drop_without_applying_deltas();
+            }
+            let window = ctx.memory(|memory| memory.area_rect(egui::Id::new("settings"))).unwrap();
+            assert!(screen.contains_rect(window), "{title} at {window:?}");
+        }
+        assert!(settings == before);
+        assert!(menus.back());
+        assert!(!menus.over_game());
+        menus.open_general_settings();
+        assert!(menus.settings_tab == SettingsTab::Game);
+    }
+
     #[test]
     fn the_settings_fit_a_short_screen() {
         let ctx = egui::Context::default();

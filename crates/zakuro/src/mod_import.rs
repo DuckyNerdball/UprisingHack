@@ -533,6 +533,7 @@ impl DirNode {
     }
 
     fn is_standard_root(&self) -> bool {
+        if self.files.iter().any(|f| f == "settings.toml") && self.subdirs.contains_key("variants") { return true; }
         let has_part_dir = self
             .subdirs
             .iter()
@@ -700,6 +701,8 @@ fn build_candidate(
                     if is_code_module_path(romfs_ext_rel) {
                         changes_code = true;
                     }
+                } else if lower.starts_with("variants/") && lower.contains("/textures/") {
+                    has_textures = true;
                 } else if let Some(tex_rel) = strip_prefix_ignore_case(&norm, "textures/") {
                     has_textures = true;
                     let conflict_path = format!("textures/{tex_rel}");
@@ -1312,6 +1315,20 @@ mod tests {
         assert!(leftover.is_empty(), "leftover staging dirs: {leftover:?}");
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn variant_only_pack_keeps_its_manifest_and_folders() {
+        let (root, data) = test_env("variant-pack");
+        let src = root.join("MyPack");
+        put(&src, "settings.toml", include_bytes!("../../../kiu/examples/marker-pack/settings.toml"));
+        put(&src, "variants/contrast/textures/tex1.png", b"png");
+        let preview = preview_import(&src, &data, PROGRAM_ID).unwrap();
+        let report = install_mod(&preview, &InstallChoice::default(), &data, PROGRAM_ID).unwrap();
+        assert!(report.reload_textures);
+        assert!(report.installed_dir.join("settings.toml").is_file());
+        assert!(report.installed_dir.join("variants/contrast/textures/tex1.png").is_file());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

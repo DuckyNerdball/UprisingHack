@@ -929,6 +929,21 @@ box the native slots hold and of the help band. The widest titles are
 placed first so the font queue can blend into the atlas without
 overprinting a title from another page.
 
+Custom Solo Pause Rows draw a Hint strip message when `0x00A05798` receives
+their selection. The native font queue fills its help band through slot 76,
+and the native Hint reads that slot through `+0x6E4`. Selecting a native
+Row invalidates the custom use of slot 76 so the original message is queued
+even if it needs the same slot. The icon flush returns to `0x00A04B34`.
+Custom icons replace that flush's stock quad with filled rectangles in the
+same box, using the opaque center of the stock icon as a flat texture sample.
+The Row Placement and selected tint apply to the resulting icon.
+
+`0x00A05798` queues each Hint at (8, 0) with a margin of 8, and the Hint is
+drawn with that margin around its words. A smaller one clears too little of
+the atlas and shows the end of the last Hint. The game has the Hint on the
+top screen and Back on the bottom one, so with both on the top screen
+`place_pause_top` moves a Hint that reaches Back to its right.
+
 Motion Control and the HUD Rows share the generated More Controls
 Rows' settings by body. Flick to Dash updates the live movement setting and
 the existing PC preference. On these pages START acts as A.
@@ -4197,3 +4212,60 @@ USA ARM, 28 December 2026, by disassembly, over all files (`kiu-census
 - CMDL and MTOB have a count of notes at +0x10 and their dictionary at +0x14.
   All are empty in the game's files. Those of meshes were not looked at.
 
+
+### Battle target triangles
+
+USA Chapter 1 playthrough states 5 and 6, three refreshes with the overlay probe.
+Geometry entry 0xB6 uses a 256 × 256 ETC1A4 sheet. The yellow triangle
+uses texel endpoints (63,79) to (95,57) in shader UV order. Its corners
+are (0.7273,-1) and (-0.7273,0), so halving the corners about the tip keeps it
+at the same place. Enemy triangles on this sheet use (63,57) to (78,42)
+and corners (7.5,-18) and (-7.5,-3). Shot glows also use entry 0xB6
+with another sheet. The texture address and color are unnecessary for
+identification.
+
+### Active enemy and boss target lists (Modern aiming aim assist)
+
+The reticle raycast `0x006CFED0` (called from `0x006CF9DC`) walks the live
+actor lists stored in two BSS singletons:
+
+- `0x00D6370C` (USA; JPN `-0x68` = `0x00D636A4`): regular enemy list (bit 3).
+- `0x00D63714` (USA; JPN `-0x68` = `0x00D636AC`): boss / large-enemy list (bit 4).
+
+Each manager holds its sentinel at `+0x00` and list head at `+0x04`; each
+node holds `[actor, next]`. `0x005FE508` caches the actor's targetable
+hurtbox wrapper at `actor + 0x1F0` and returns the hurtbox component at
+`[wrapper + 0x20]`: `+0x38` bit 0 marks an active targetable hurtbox, and
+`+0x34` bit 2 marks a populated bounding sphere `(x, y, z, radius)` at
+`+0x6C` (fallback bounding-sphere component cached at `actor + 0x200` by
+`0x004EE6D4` with `(x, y, z, radius)` at `+0x64`, or actor position at
+`actor + 0x54`). Combined with the battle camera matrix at
+`camera + 0x278` (`r6` in `0x006D269C`, eye at `+0x00`, unit forward at
+`+0x0C`), `crates/zakuro-core/src/aim_mouse/modern_aim.rs` projects active
+enemies without adding new hook addresses.
+
+At `RETICLE_DRAW` (`0x007C4DC0`), `0x0071A99C` copies eight floats from
+`[r1]` into the reticle drawable without dividing by size, so scaling `[r1]`
+to `0.0` cleanly hides both reticle parts while preserving `reticle + 0x5C`
+and all targeting/homing logic.
+
+## The 2D sprite batch's bounds
+
+The 2D context (r0 at the flush `0x0092F408`) holds the batch that every 2D
+sprite goes through, 0x60 bytes each. In battle one half holds 400.
+
+| Field | What |
+| --- | --- |
+| +0x08 | most sprites in one draw, 199 in battle. Not the capacity |
+| +0x18 | sprites a half can hold |
+| +0x20, +0x24, +0x28 | where the two halves and the index table are, from the buffer's start |
+| +0x2C, +0x34 | address of the first and second half |
+| +0x38, +0x3C, +0x40 | where the next sprite goes, sprites this frame, sprites flushed |
+
+- The game never checks the capacity. The index table (`0 1 2 1 3 2`, plus 4
+  for each sprite) lies right behind the second half and is written only
+  once, so a frame with too many sprites breaks all later 2D.
+- With both pages of a sliding Options List drawn, a battle's frame needs
+  about 270 sprites. The Row icons once took it to 440.
+- `crates/zakuro-core/src/aim_mouse/sprite_batch.rs` keeps to the capacity and
+  mends the table, also in a state saved while it was broken.

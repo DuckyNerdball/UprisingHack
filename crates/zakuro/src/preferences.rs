@@ -50,6 +50,12 @@ pub struct Aim {
     /// and the right stick's.
     pub stick_invert_x: bool,
     pub stick_invert_y: bool,
+    /// in Land Battles, hide the reticle until Aim (hold) is pressed, pull the
+    /// neutral camera further out, and zoom in while aiming.
+    pub modern_aiming: bool,
+    /// with Modern aiming on, RDR2-style snap-on and gentle tracking for
+    /// controller aiming.
+    pub aim_assist: bool,
 }
 
 /// aiming as saved, which may have one mouse sensitivity for both kinds
@@ -73,6 +79,8 @@ struct StoredAim {
     mouse_invert_y: bool,
     stick_invert_x: bool,
     stick_invert_y: bool,
+    modern_aiming: bool,
+    aim_assist: bool,
 }
 
 impl Default for StoredAim {
@@ -95,6 +103,8 @@ impl Default for StoredAim {
             mouse_invert_y: aim.mouse_invert_y,
             stick_invert_x: aim.stick_invert_x,
             stick_invert_y: aim.stick_invert_y,
+            modern_aiming: aim.modern_aiming,
+            aim_assist: aim.aim_assist,
         }
     }
 }
@@ -121,6 +131,8 @@ impl From<StoredAim> for Aim {
             mouse_invert_y: stored.mouse_invert_y,
             stick_invert_x: stored.stick_invert_x,
             stick_invert_y: stored.stick_invert_y,
+            modern_aiming: stored.modern_aiming,
+            aim_assist: stored.aim_assist,
         }
     }
 }
@@ -149,56 +161,43 @@ impl Default for Aim {
             mouse_invert_y: false,
             stick_invert_x: false,
             stick_invert_y: false,
+            modern_aiming: false,
+            aim_assist: true,
         }
     }
 }
 
-/// how the top screen shows the game's HUD and portraits.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Presentation {
-    /// the HUD and reticle, 1 as the game draws them.
-    pub hud_scale: f32,
-    /// the portraits on the top screen, 0 for none.
-    pub portrait_scale: f32,
-    /// how many times further from Pit the camera stays in a Land Battle,
-    /// 1 as the game has it.
-    pub land_camera_distance: f32,
-    /// how many times wider the top screen's 3D view is, 1 as the game
-    /// has it.
-    pub field_of_view: f32,
-    /// the battle HUD's parts, each drawn while true; the game's More
-    /// Controls shows them as Darkshade's display Rows
-    pub show_health: bool,
-    pub show_score: bool,
-    /// the console's battery, which the port has always hidden
-    pub show_battery: bool,
-    /// the console's Wi-Fi connection icon, across lobbies, transitions and Together
-    pub show_wifi: bool,
-    /// the Change View prompt
-    pub show_view: bool,
-    /// the yellow autosave indicator, not the saving
-    pub show_autosave: bool,
-    /// the bottom screen's battle UI, also on More Controls: the speakers'
-    /// portraits (wherever they are drawn), the Special Attack orb and the
-    /// Powers list
-    pub show_portraits: bool,
-    pub show_special_orb: bool,
-    pub show_powers: bool,
-    /// the hearts box beside the chapter title (the intensity, the
-    /// chapter's hearts and the hearts held), also on More Controls
-    pub show_hearts: bool,
+macro_rules! preference_type {
+    (slider $args:tt) => { f32 };
+    (choice($ty:ident)) => { zakuro_gpu::$ty };
 }
 
-impl Default for Presentation {
-    fn default() -> Self {
-        Presentation {
-            hud_scale: 0.7, portrait_scale: 0.5, land_camera_distance: 1.25, field_of_view: 1.0,
-            show_health: true, show_score: true, show_battery: false, show_wifi: true, show_view: true, show_autosave: true,
-            show_portraits: true, show_special_orb: true, show_powers: true, show_hearts: true,
+macro_rules! presentation_preferences {
+    (steps { $($step:ident : $kind:ident $args:tt, $initial:expr, $short:literal, $label:literal, $help:literal;)* }
+     toggles { $($field:ident : $flag:ident, $default:literal, $key:literal, $title:literal, $long:literal, $hint:literal, $art:expr;)* }) => {
+        /// The HUD and camera. Field names remain the keys in existing settings files.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct Presentation {
+            $(#[doc = $help] pub $step: preference_type!($kind $args),)*
+            pub land_camera_distance: f32,
+            pub field_of_view: f32,
+            $(#[doc = $hint] pub $field: bool,)*
         }
-    }
+
+        impl Default for Presentation {
+            fn default() -> Self {
+                Self {
+                    $($step: $initial,)*
+                    land_camera_distance: 1.25,
+                    field_of_view: 1.0,
+                    $($field: $default,)*
+                }
+            }
+        }
+    };
 }
+zakuro_core::hud_settings!(presentation_preferences);
 
 impl Presentation {
     /// the smallest and largest HUD the top screen draws legibly.
@@ -292,6 +291,7 @@ impl Category {
                 aim.idol_view_sensitivity = defaults.pc.aim.idol_view_sensitivity;
                 aim.mouse_invert_x = defaults.pc.aim.mouse_invert_x;
                 aim.mouse_invert_y = defaults.pc.aim.mouse_invert_y;
+                aim.modern_aiming = defaults.pc.aim.modern_aiming;
                 settings.pc.movement.walk_lean = defaults.pc.movement.walk_lean;
                 settings.pc.movement.walk_by_default = defaults.pc.movement.walk_by_default;
             }

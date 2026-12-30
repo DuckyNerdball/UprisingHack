@@ -728,9 +728,9 @@ const OTHER: &[(&str, [f32; 4])] = &[
     ("MenOptionOtherBt0003", [88.0, 190.0, 232.0, 50.0]),
 ];
 const CONTROLS: &[(&str, [f32; 4])] = &[
-    ("MenOptionControlBt0001", [0.0, 12.0, 320.0, 62.0]),
-    ("MenOptionControlBt0002", [0.0, 74.0, 320.0, 62.0]),
-    ("MenOptionControlBt0006", [0.0, 136.0, 320.0, 62.0]),
+    super::menu_top::controls::CONFIGURATION.source(),
+    super::menu_top::controls::CAMERA.source(),
+    super::menu_top::controls::MORE.source(),
     ("MenOptionControlBt9999", [0.0, 196.0, 52.0, 44.0]),
     ("MenOptionControlBt0003", [0.0, 154.0, 320.0, 46.0]),
     ("MenOptionControlBt0004", [0.0, 0.0, 320.0, 58.0]),
@@ -1691,27 +1691,31 @@ pub enum QuadRole {
     Row5 = 16,
     Row6 = 17,
     Scrollbar = 18,
+    Row7 = 19,
 }
 
 /// how many parts the pause screen has.
-pub const PAUSE_PARTS: usize = 19;
+pub const PAUSE_PARTS: usize = 20;
 
 impl QuadRole {
     pub const ALL: [QuadRole; PAUSE_PARTS] = [
         QuadRole::Span, QuadRole::Center, QuadRole::LeftButton, QuadRole::RightButton, QuadRole::Corner,
         QuadRole::Band, QuadRole::OptionsButton, QuadRole::Loot, QuadRole::Row1, QuadRole::Row2,
         QuadRole::Row3, QuadRole::Row4, QuadRole::Back, QuadRole::HintBar, QuadRole::Hint, QuadRole::PausedLabel,
-        QuadRole::Row5, QuadRole::Row6, QuadRole::Scrollbar,
+        QuadRole::Row5, QuadRole::Row6, QuadRole::Scrollbar, QuadRole::Row7,
     ];
 
     /// the Options page's rows, top to bottom.
-    pub const ROWS: [QuadRole; 6] = [QuadRole::Row1, QuadRole::Row2, QuadRole::Row3, QuadRole::Row4, QuadRole::Row5, QuadRole::Row6];
+    pub const ROWS: [QuadRole; 7] = [
+        QuadRole::Row1, QuadRole::Row2, QuadRole::Row3, QuadRole::Row4,
+        QuadRole::Row5, QuadRole::Row6, QuadRole::Row7,
+    ];
 
     /// the name in the rules' Rust, change requests and saved layouts.
     pub fn name(self) -> &'static str {
         [
             "span", "center", "left", "right", "corner", "band", "options", "loot",
-            "row1", "row2", "row3", "row4", "back", "hint_bar", "hint", "label", "row5", "row6", "scrollbar",
+            "row1", "row2", "row3", "row4", "back", "hint_bar", "hint", "label", "row5", "row6", "scrollbar", "row7",
         ][self as usize]
     }
 
@@ -1719,7 +1723,7 @@ impl QuadRole {
     pub fn label(self) -> &'static str {
         [
             "Dimming", "Panel", "Resume", "Retreat", "Remove Display", "Band", "Options", "Loot",
-            "Option row 1", "Option row 2", "Option row 3", "Option row 4", "Back", "Hint bar", "Hint", "Paused label", "Option row 5", "Option row 6", "Scrollbar",
+            "Option row 1", "Option row 2", "Option row 3", "Option row 4", "Back", "Hint bar", "Hint", "Paused label", "Option row 5", "Option row 6", "Scrollbar", "Option row 7",
         ][self as usize]
     }
 
@@ -1727,7 +1731,7 @@ impl QuadRole {
     /// dimming, the panel and the band, the part's box for the rest.
     pub fn from(self) -> [f32; 4] {
         let whole = [0.0, 0.0, 320.0, 240.0];
-        let row = |index: f32| [ROW_BOX[0], ROW_BOX[1] + index * ROW_STEP, ROW_BOX[2], ROW_BOX[3]];
+        let row = |index: f32| [ROW_LEFT, ROW_TOP_7 + index * ROW_STEP, ROW_WIDTH, ROW_HEIGHT];
         match self {
             QuadRole::Span | QuadRole::Center | QuadRole::Band => whole,
             QuadRole::LeftButton => RESUME_BOX,
@@ -1739,8 +1743,9 @@ impl QuadRole {
             QuadRole::Row2 => row(1.0),
             QuadRole::Row3 => row(2.0),
             QuadRole::Row4 => row(3.0),
-            QuadRole::Row5 => row(3.0),
-            QuadRole::Row6 => row(4.0),
+            QuadRole::Row5 => row(4.0),
+            QuadRole::Row6 => row(5.0),
+            QuadRole::Row7 => row(6.0),
             QuadRole::Scrollbar => super::pause_settings::SCROLLBAR,
             QuadRole::Back => BACK_BOX,
             QuadRole::HintBar => HINT_BAR_BOX,
@@ -1774,7 +1779,7 @@ impl QuadRole {
         matches!(
             self,
             QuadRole::LeftButton | QuadRole::RightButton | QuadRole::Corner | QuadRole::OptionsButton
-                | QuadRole::Row1 | QuadRole::Row2 | QuadRole::Row3 | QuadRole::Row4 | QuadRole::Row5 | QuadRole::Row6
+                | QuadRole::Row1 | QuadRole::Row2 | QuadRole::Row3 | QuadRole::Row4 | QuadRole::Row5 | QuadRole::Row6 | QuadRole::Row7
                 | QuadRole::Back | QuadRole::Scrollbar
         )
     }
@@ -2024,9 +2029,16 @@ pub(super) const RETREAT_BOX: [f32; 4] = [172.0, 55.0, 148.0, 56.0];
 pub(super) const REMOVE_DISPLAY_BOX: [f32; 4] = [193.0, 204.0, 127.0, 36.0];
 const OPTIONS_BOX: [f32; 4] = [26.0, 119.0, 268.0, 30.0];
 const LOOT_BOX: [f32; 4] = [3.0, 157.0, 71.0, 36.0];
-/// the Options page's first row; the next are ROW_STEP lower.
-const ROW_BOX: [f32; 4] = [26.0, 47.0, 268.0, 30.0];
-pub(super) const ROW_STEP: f32 = 27.0;
+/// the Options page's first row, shrunk proportionally from native 268x30 (step 27)
+/// so 7 rows fit above the hint bar.
+const NATIVE_ROW_BOX: [f32; 4] = [26.0, 47.0, 268.0, 30.0];
+pub(super) const ROW_STEP: f32 = 23.0;
+pub(super) const ROW_SCALE: f32 = ROW_STEP / 27.0;
+pub(super) const ROW_WIDTH: f32 = NATIVE_ROW_BOX[2] * ROW_SCALE;
+pub(super) const ROW_HEIGHT: f32 = NATIVE_ROW_BOX[3] * ROW_SCALE;
+pub(super) const ROW_LEFT: f32 = 160.0 - ROW_WIDTH * 0.5;
+pub(super) const LIST_CENTER_Y: f32 = 101.5;
+pub(super) const ROW_TOP_7: f32 = LIST_CENTER_Y - 3.0 * ROW_STEP - ROW_HEIGHT * 0.5;
 const BACK_BOX: [f32; 4] = [2.0, 197.0, 47.0, 41.0];
 /// and the top screen's own: the Hint's bar across its foot, the Hint's
 /// words on it, and the Paused label in the top left corner.
@@ -2049,7 +2061,7 @@ impl Default for LegacyPauseRules {
             visible: true,
         };
         let middle = |from| part(from, PAUSE_MENU_OFFSET, 160.0);
-        let row = |index: f32| middle([ROW_BOX[0], ROW_BOX[1] + index * ROW_STEP, ROW_BOX[2], ROW_BOX[3]]);
+        let row = |index: f32| middle([ROW_LEFT, ROW_TOP_7 + index * ROW_STEP, ROW_WIDTH, ROW_HEIGHT]);
         // the top screen's own parts stay where the game draws them, and
         // narrow on a wider one as its other 2D does: the Hint about the
         // middle, the Paused label by the left edge, the bar not at all
@@ -2090,7 +2102,7 @@ impl LegacyPauseRules {
             QuadRole::Row2 => self.row2,
             QuadRole::Row3 => self.row3,
             QuadRole::Row4 => self.row4,
-            QuadRole::Row5 | QuadRole::Row6 | QuadRole::Scrollbar => {
+            QuadRole::Row5 | QuadRole::Row6 | QuadRole::Row7 | QuadRole::Scrollbar => {
                 let from = role.from();
                 PlacementRule {
                     from,
@@ -2144,6 +2156,7 @@ impl RuledLayers for PauseRules {
         ("band", "Band"), ("options", "Options"), ("loot", "Loot"), ("row1", "Option row 1"), ("row2", "Option row 2"),
         ("row3", "Option row 3"), ("row4", "Option row 4"), ("back", "Back"), ("hint_bar", "Hint bar"), ("hint", "Hint"),
         ("label", "Paused label"), ("row5", "Option row 5"), ("row6", "Option row 6"), ("scrollbar", "Scrollbar"),
+        ("row7", "Option row 7"),
     ];
 
     fn rule(&self, index: usize) -> LayerRule {
@@ -3002,6 +3015,10 @@ impl ScreenTransform {
 
     pub fn has(&self, index: usize) -> bool {
         self.recorded[index].is_some()
+    }
+
+    pub fn peek(&self, index: usize) -> Option<Recorded> {
+        self.recorded[index]
     }
 
     pub fn take(&mut self, index: usize) -> Option<Recorded> {

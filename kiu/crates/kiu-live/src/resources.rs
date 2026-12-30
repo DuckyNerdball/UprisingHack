@@ -516,7 +516,10 @@ impl Resources {
                 Shape::Ground(ground(system, registers), self.environment(registers, [false; 2], GROUND_MATRICES.0, GROUND_MATRICES.1))
             } else if let Some((view, depth)) = sprites::matrices(entry) {
                 let uniform = |number| self.uniform_at(number);
-                let shapes = self.inputs(system, registers, indexed);
+                let mut shapes = self.inputs(system, registers, indexed);
+                if let Ok(points) = &mut shapes {
+                    system.gpu.target_markers().apply(registers, points);
+                }
                 let shapes = shapes.and_then(|inputs| sprites::decode(entry, &inputs, uniform, registers[0x2B0]));
                 Shape::Effect(shapes, self.environment(registers, [false; 2], view, depth))
             } else {

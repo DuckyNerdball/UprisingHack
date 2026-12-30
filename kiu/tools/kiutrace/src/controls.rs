@@ -135,6 +135,7 @@ impl Controls {
     /// Reads the controllers, and gives the input of the game's next refresh. `context` is what the game shows.
     pub fn next(&mut self, mouse: &mut AimMouse, frame: u64, context: Context) -> InputState {
         self.held.set_context(context);
+        self.held.set_on_land(mouse.on_land());
         if let Some(gamepads) = &mut self.gamepads {
             let events = gamepads.poll();
             let gyro_sample = gamepads.gyroscope();

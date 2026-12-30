@@ -194,7 +194,19 @@ pub fn laid(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
 
 /// the texture pack folders of the title's enabled mods, the lowest first
 pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
-    laid(data_dir, program_id).into_iter().map(|dir| dir.join("textures")).filter(|dir| dir.is_dir()).collect()
+    let mut paths = Vec::new();
+    for item in list(data_dir, program_id).into_iter().rev().filter(|item| item.enabled) {
+        let base = item.dir.join("textures");
+        if base.is_dir() {
+            paths.push(base);
+        }
+        match crate::settings_schema::ModSettings::load(data_dir, program_id, &item) {
+            Ok(Some(settings)) => paths.extend(settings.packs(&item.dir)),
+            Ok(None) => {}
+            Err(error) => log::warn!("Mod settings for {}: {error}", item.name),
+        }
+    }
+    paths
 }
 
 /// the Dynamic Input Textures folders of the title's enabled mods, the lowest first
@@ -408,6 +420,42 @@ mod tests {
 
     fn names(mods: &[Mod]) -> Vec<(&str, bool)> {
         mods.iter().map(|each| (each.name.as_str(), each.enabled)).collect()
+    }
+
+    #[test]
+    fn mod_settings_follow_the_installed_folder_and_load_order() {
+        use crate::settings_schema::{ModSettings, Value};
+        let data = data_dir("declarative");
+        let root = dir(&data, PROGRAM_ID);
+        for name in ["A", "B"] {
+            let base = root.join(name);
+            put(&base, "settings.toml", include_bytes!("../../../kiu/examples/marker-pack/settings.toml"));
+            put(&base, "textures/pack.json", b"{}");
+            put(&base, "variants/contrast/textures/pack.json", b"{}");
+            put(&base, "variants/bright/textures/pack.json", b"{}");
+        }
+        let mut order = list(&data, PROGRAM_ID);
+        let load = |item: &Mod| ModSettings::load(&data, PROGRAM_ID, item).unwrap().unwrap();
+        let mut a = load(&order[0]);
+        a.values.insert("style".into(), Value::Choice("High contrast".into()));
+        a.values.insert("brightness".into(), Value::Number(1.0));
+        a.save().unwrap();
+        assert_eq!(load(&order[0]).values, a.values);
+        assert_ne!(load(&order[1]).values, a.values);
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [
+            root.join("B/textures"), root.join("A/textures"),
+            root.join("A/variants/contrast/textures"), root.join("A/variants/bright/textures"),
+        ]);
+        order[0].enabled = false;
+        save(&data, PROGRAM_ID, &order).unwrap();
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [root.join("B/textures")]);
+        order[0].enabled = true;
+        save(&data, PROGRAM_ID, &order).unwrap();
+        a.values.insert("custom".into(), Value::Toggle(false));
+        a.save().unwrap();
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [root.join("B/textures"), root.join("A/textures")]);
+        assert_eq!(load(&order[0]).values["brightness"], Value::Number(1.0));
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     /// new mods go to the top enabled, the listed ones keep their order and state, and the loose files sit at the bottom

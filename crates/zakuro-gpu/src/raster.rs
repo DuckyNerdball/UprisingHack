@@ -858,7 +858,7 @@ pub(crate) fn hand_out<M: GpuMemory>(
     indexed: bool,
 ) -> Option<Handed> {
     let vertex_count = registers[REG_VERTEX_COUNT];
-    if vertex_count < HAND_OUT_FROM || vertex_count > 0x1_0000 {
+    if vertex_count < HAND_OUT_FROM || vertex_count > 0x1_0000 || resources.target_markers.matches_draw(registers) {
         return None;
     }
     let writes = memory.writes();
@@ -1617,6 +1617,7 @@ pub(crate) enum Pass {
 /// what draws keep from one to the next
 #[derive(Default)]
 pub struct Resources {
+    pub(crate) target_markers: crate::TargetMarkers,
     pub textures: TextureCache,
     pub light_tables: Tables,
     pub proctex_tables: crate::proctex::Tables,
@@ -3143,6 +3144,7 @@ pub fn draw<M: GpuMemory>(
     }
     fetch(registers, memory, &mut scratch, indexed);
     crate::backdrop::widen(&mut scratch.inputs);
+    resources.target_markers.apply(registers, &mut scratch.inputs);
     let order = indexed.then_some(&scratch.order[..]);
     let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &scratch.inputs, order };
     rasterize(registers, memory, resources, vertices);

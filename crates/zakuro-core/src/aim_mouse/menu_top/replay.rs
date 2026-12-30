@@ -54,7 +54,7 @@ pub(super) fn bottom_slots(parts: &mut [Part], count: usize) {
     for part in parts {
         part.place.to = part.place.from;
         if let Some(model) = part.model {
-            if let Some(i) = CONTROLS_BUTTONS.iter().position(|&button| button == model) {
+            if let Some(i) = controls::buttons().iter().position(|&button| button == model) {
                 let width = if count > 3 { 256.0 } else { 320.0 };
                 part.place.to = [(320.0 - width) * 0.5, 12.0 + i as f32 * pitch, width, pitch];
             } else if MORE_CONTROLS_ROWS.contains(&model) {
@@ -75,7 +75,7 @@ pub(crate) fn begin_bottom_controls(system: &mut System, bottom: u32) {
     if !models.iter().any(|(name, _)| generated_row(name).is_some()) { return; }
     let more = read_word(system, object + 0x11C) & 0x100 != 0;
     let mut parts = layout(5, 400.0).1;
-    let count = CONTROLS_BUTTONS.iter().filter(|&&model| models.iter().any(|(name, _)| name == model)).count();
+    let count = controls::buttons().iter().filter(|&&model| models.iter().any(|(name, _)| name == model)).count();
     bottom_slots(&mut parts, count);
     prepare_controls(system, object, &mut parts, more, Some(&models));
     let mut moved = Vec::new();
@@ -874,7 +874,9 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
                 mouse.menu_top.part(step / 8).is_some_and(|part|
                     top_layers(index).iter().any(|&(layer, ..)| Some(layer) == part.model)
                     // the heart counter's part owns its number, as in the native pass
-                    || (part.backdrop && heart_layout(index))))) {
+                    // Controls has only hint text. Multiline glyphs can extend
+                    // above the stock hint band, so clipping alone leaks a copy.
+                    || (part.backdrop && (heart_layout(index) || index == 5))))) {
                 // Mesh-only layers must not allocate another copy of the details text.
                 system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
                 return true;
@@ -944,7 +946,7 @@ pub(crate) fn font(system: &mut System) {
     if let Some(Drawing::MenuTop(step)) = replay {
         if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.active.is_some_and(|(index, ..)|
             mouse.menu_top.part(step / 8).is_some_and(|part| part.top
-                && part.model.is_some_and(|name| top_layers(index).iter().any(|&(layer, ..)| layer == name))))) {
+                && ((index == 5 && part.backdrop) || part.model.is_some_and(|name| top_layers(index).iter().any(|&(layer, ..)| layer == name)))))) {
             // These layers own meshes only; native Details and Hint own glyphs.
             system.cpu.regs[15] += 4;
             return;

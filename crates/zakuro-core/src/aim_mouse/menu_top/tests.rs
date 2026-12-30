@@ -72,6 +72,22 @@
     }
 
     #[test]
+    fn controls_hint_has_one_text_pass_even_for_two_lines() {
+        let mut system = System::new(crate::Config::default());
+        for backdrop in [true, false] {
+            let mut mouse = shown(5);
+            mouse.menu_top.active = Some((5, 0x14050000, 0, false));
+            let at = mouse.menu_top.parts.iter().position(|p| if backdrop { p.backdrop } else { is_hint(p) }).unwrap();
+            mouse.menu_top.draw_order = vec![at];
+            mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(0), moved: Vec::new() });
+            system.aim_mouse = Some(mouse);
+            system.cpu.regs[15] = TOP_TEXT;
+            text(&mut system, TOP_TEXT);
+            assert_eq!(system.cpu.regs[15] == TOP_TEXT_DRAWN, backdrop);
+        }
+    }
+
+    #[test]
     fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
         let rows = more_rows(7);
@@ -168,7 +184,7 @@
                     bottom_slots(&mut mouse.menu_top.parts, 5);
                 }
                 mouse.menu_top.controls_page = ControlsPage::build(&mouse.menu_top.parts, &mouse.submenus, false);
-                let part = mouse.menu_top.parts.iter().find(|part| part.model == Some(CONTROLS_BUTTONS[3])).unwrap();
+                let part = mouse.menu_top.parts.iter().find(|part| part.model == Some(controls::EXTENDED[3])).unwrap();
                 let [x, y, w, h] = part.place.to;
                 let point = (x + w * 0.5, y + h * 0.5);
                 let hover = |mouse: &mut AimMouse| {
@@ -191,6 +207,39 @@
     }
 
     #[test]
+    fn original_controls_share_their_buttons_with_navigation_and_hit_testing() {
+        for top in [true, false] {
+            let mut mouse = shown(5);
+            mouse.menus_on_top = top;
+            if !top {
+                mouse.menu_top.bottom_controls = Some((10, 0x14050000));
+                bottom_slots(&mut mouse.menu_top.parts, 3);
+            }
+            let page = ControlsPage::from_buttons(&mouse.menu_top.parts, &mouse.submenus, false, &controls::ORIGINAL);
+            let order = [controls::CONFIGURATION.model, controls::CAMERA.model, controls::MORE.model, CONTROLS_BACK];
+            assert_eq!(page.models, order);
+            for i in 0..order.len() {
+                let hash = button_hash(order[i]).unwrap();
+                assert_eq!(page.step(hash, NavigationDirection::Down), button_hash(order[(i + 1) % order.len()]));
+                assert_eq!(page.step(hash, NavigationDirection::Up), button_hash(order[(i + 3) % order.len()]));
+            }
+            mouse.menu_top.controls_page = page;
+            for model in controls::ORIGINAL {
+                let part = mouse.menu_top.parts.iter().find(|p| p.model == Some(model)).unwrap();
+                let [x, y, w, h] = part.place.to;
+                mouse.menus_top_touch(10, x + w / 2.0, y + h / 2.0, false).unwrap();
+                let hit = mouse.menu_top.candidates[0].0;
+                assert_eq!(mouse.menu_top.parts[hit].model, Some(model));
+            }
+            for part in &mouse.menu_top.parts {
+                if part.model.is_some_and(|m| controls::EXTENDED[3..].contains(&m)) {
+                    assert!(!mouse.menu_top.enabled(part));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dual_controls_hit_the_buttons_and_scroll_the_same_slots() {
         let mut mouse = AimMouse { menus_on_top: false, menu_screen: Some((5, 42, 10)), ..AimMouse::default() };
         mouse.menu_top.bottom_controls = Some((10, 42));
@@ -199,7 +248,7 @@
         mouse.menu_top.controls_page = ControlsPage::build(&parts, &mouse.submenus, false);
         mouse.menu_top.parts = parts;
         assert!(!mouse.menus_on_top_shown(10));
-        for (index, model) in CONTROLS_BUTTONS.into_iter().enumerate() {
+        for (index, model) in controls::EXTENDED.into_iter().enumerate() {
             let y = 12.0 + (index as f32 + 0.5) * 37.2;
             mouse.menus_top_touch(10, 160.0, y, false).unwrap();
             let part = mouse.menu_top.candidates[0].0;
@@ -270,7 +319,7 @@
             (anchor.strip_prefix("share:").unwrap().parse::<f64>().unwrap() * (240.0 - height), height)
         };
         let mut bottom = 0.0;
-        for key in CONTROLS_BUTTONS.into_iter().chain(["MenOptionControlBt9999"]) {
+        for key in controls::EXTENDED.into_iter().chain(["MenOptionControlBt9999"]) {
             let (y, height) = top(key);
             assert!(y >= bottom - 0.5, "{key} at {y} over {bottom}");
             bottom = y + height;

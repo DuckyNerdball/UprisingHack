@@ -31,6 +31,12 @@ pub struct Keyboard {
     walk_lean: f32,
     /// the movement keys walk unless Walk is held, which then runs.
     walk_by_default: bool,
+    /// whether the active battle is an Air Battle, where Walk by default does
+    /// not shorten the movement keys.
+    air_battle: bool,
+    /// whether Walk by default's Run (hold) is actively engaging a movement
+    /// direction in a battle right now.
+    running: bool,
     /// Wheel Notches waiting to tap their actions, oldest first.
     notches: std::collections::VecDeque<Source>,
     /// the notch tapping now, and the frames left of its tap.
@@ -72,6 +78,7 @@ impl Keyboard {
     /// inputs pressed from now on.
     pub fn set_context(&mut self, context: Context) {
         self.context = context;
+        self.running = self.is_running();
     }
 
     /// how far the movement keys lean the circle pad while walking, and
@@ -79,6 +86,34 @@ impl Keyboard {
     pub fn set_walk(&mut self, lean: f32, by_default: bool) {
         self.walk_lean = lean;
         self.walk_by_default = by_default;
+        self.running = self.is_running();
+    }
+
+    /// whether the active battle is a Land Battle rather than an Air Battle.
+    /// Walk by default only shortens movement on land so Air Battles keep full
+    /// flight speed.
+    pub fn set_on_land(&mut self, on_land: bool) {
+        self.air_battle = !on_land;
+    }
+
+    /// whether Walk by default's Run (hold) is actively engaging a movement
+    /// direction in a battle right now.
+    fn is_running(&self) -> bool {
+        if self.context != Context::Gameplay || !self.walk_by_default {
+            return false;
+        }
+        let Some(bindings) = &self.bindings else { return false };
+        let held = self.actions.held(bindings, self.context);
+        held.walk && held.circle != [0.0, 0.0]
+    }
+
+    /// updates `running` after an input change; returns true on the edge that
+    /// starts a run/dash (Run (hold) + movement in either order).
+    fn update_running(&mut self) -> bool {
+        let now = self.is_running();
+        let started = now && !self.running;
+        self.running = now;
+        started
     }
 
     /// lets go of everything, when the game stops seeing the keyboard.
@@ -89,6 +124,7 @@ impl Keyboard {
         self.touch = None;
         self.mouse_buttons = PadState::default();
         self.tilt = [0.0; 2];
+        self.running = false;
         self.actions.release_all();
         self.release_notches();
     }
@@ -146,14 +182,20 @@ impl Keyboard {
         let Some(bindings) = &self.bindings else { return Vec::new() };
         if !pressed {
             self.actions.release(source);
+            self.running = self.is_running();
             return Vec::new();
         }
-        self.actions.press(bindings, source, self.context)
+        let mut started = self.actions.press(bindings, source, self.context);
+        if self.update_running() && !started.contains(&Action::Dodge) {
+            started.push(Action::Dodge);
+        }
+        started
     }
 
     /// lets go of the Action Bindings' inputs of one kind.
     pub fn release_where(&mut self, gone: impl Fn(Source) -> bool) {
         self.actions.release_where(gone);
+        self.running = self.is_running();
     }
 
     fn button_for(&self, key: KeyCode) -> Option<PadState> {
@@ -227,8 +269,10 @@ impl Keyboard {
         if let Some(bindings) = &self.bindings {
             let held = self.actions.held(bindings, self.context);
             state.buttons = held.buttons;
-            // a Screen's movement is never shortened
-            let walking = self.context == Context::Gameplay && held.walk != self.walk_by_default;
+            // a Screen's movement is never shortened, and Walk by default only
+            // shortens Land Battle movement so Air Battles keep full speed
+            let walking = self.context == Context::Gameplay
+                && if self.walk_by_default { !self.air_battle && !held.walk } else { held.walk };
             [state.circle_x, state.circle_y] = match walking {
                 true => crate::bindings::walk(held.circle, self.walk_lean),
                 false => held.circle,
@@ -236,6 +280,11 @@ impl Keyboard {
             [state.c_stick_x, state.c_stick_y] = held.c_stick;
         }
         state
+    }
+
+    /// whether the Aim (hold) action is held.
+    pub fn aim_held(&self) -> bool {
+        self.bindings.as_ref().is_some_and(|bindings| self.actions.held(bindings, self.context).aim)
     }
 
     /// whether the Gyro Aim action is held.
@@ -355,14 +404,60 @@ mod tests {
         keyboard.set_bindings(Some(ActionBindings::default()));
         keyboard.set_context(Context::Gameplay);
         keyboard.set_walk(0.6, true);
-        keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true), vec![Action::MoveUp]);
         assert_eq!(keyboard.state().circle_y, 0.6);
-        keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true);
+        // Pressing Run (hold) while already moving starts a dash/sprint
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk, Action::Dodge]);
+        assert_eq!(keyboard.state().circle_y, 1.0);
+        // Steering while holding Run (hold) does not re-trigger Dodge
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyD), true), vec![Action::MoveRight]);
+        // Letting go of Run (hold) drops back to walking without dashing
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), false), Vec::new());
+        let state = keyboard.state();
+        assert!((state.circle_x.hypot(state.circle_y) - 0.6).abs() < 1e-5);
+        // Pressing Run (hold) again while moving starts a dash/sprint again
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk, Action::Dodge]);
+        keyboard.release();
+        // Pressing Run (hold) before movement waits for movement and then dashes
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk]);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true), vec![Action::MoveUp, Action::Dodge]);
         assert_eq!(keyboard.state().circle_y, 1.0);
         keyboard.release();
         keyboard.set_context(Context::Screens);
-        keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyW), true), vec![Action::MoveUp]);
         assert_eq!(keyboard.state().circle_y, 1.0);
+    }
+
+    /// in an Air Battle, Walk by default keeps the movement keys at full
+    /// flight speed and Run (hold) dashes in either key order.
+    #[test]
+    fn walking_by_default_keeps_air_battles_at_full_speed() {
+        let mut keyboard = Keyboard::new(Keys::default());
+        keyboard.set_bindings(Some(ActionBindings::default()));
+        keyboard.set_context(Context::Gameplay);
+        keyboard.set_walk(0.5, true);
+        keyboard.set_on_land(false);
+
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyA), true), vec![Action::MoveLeft]);
+        assert_eq!(keyboard.state().circle_x, -1.0);
+        // Pressing Run (hold) after movement air-dodges
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk, Action::Dodge]);
+        assert_eq!(keyboard.state().circle_x, -1.0);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), false), Vec::new());
+        assert_eq!(keyboard.state().circle_x, -1.0);
+
+        keyboard.release();
+        // Pressing Run (hold) before movement also air-dodges once a direction is pressed
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk]);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyD), true), vec![Action::MoveRight, Action::Dodge]);
+        assert_eq!(keyboard.state().circle_x, 1.0);
+
+        // With Walk by default off, holding Walk explicitly still slows movement
+        keyboard.release();
+        keyboard.set_walk(0.5, false);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::KeyA), true), vec![Action::MoveLeft]);
+        assert_eq!(keyboard.key(PhysicalKey::Code(KeyCode::ShiftLeft), true), vec![Action::Walk]);
+        assert_eq!(keyboard.state().circle_x, -0.5);
     }
 
     /// each Wheel Notch in a battle holds its action two frames and lets

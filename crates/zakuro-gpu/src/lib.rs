@@ -3,6 +3,8 @@
 pub mod backend;
 pub mod backdrop;
 mod left_out;
+mod target_markers;
+pub use target_markers::TargetMarkers;
 pub mod blend;
 #[cfg(feature = "vulkan")]
 mod device;
@@ -763,6 +765,14 @@ impl Gpu {
         let name = format!("{} at {scale}x{shaded}{direct}", hardware.name());
         self.resources.hardware = Some(hardware);
         Ok(name)
+    }
+
+    pub fn target_markers(&self) -> TargetMarkers {
+        self.resources.target_markers
+    }
+
+    pub fn set_target_markers(&mut self, mode: TargetMarkers) {
+        self.resources.target_markers = mode;
     }
 
     /// draws the texture pack's pictures in place of the textures they replace, or no pack's

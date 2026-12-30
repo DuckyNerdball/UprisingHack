@@ -232,9 +232,12 @@ pub(super) fn apply(system: &mut System, pc: u32) {
     // as widen_view has the lens
     let (widen, stretch, hud) = (aim_mouse.widen, aim_mouse.top_size().stretch(), aim_mouse.hud_scale);
     let mut boxes = boxes.map(|edges| fit_width(edges, widen / stretch));
+    let on_land = aim_mouse.land_battle.unwrap_or(false);
+    let reticle_scale = aim_mouse.modern_aim.reticle_scale(on_land);
+    let count = if count == 2 && reticle_scale == 0.0 { 1 } else { count };
     // the player's comes first, and is there whenever they are in view
     if count == 2 {
-        boxes[1] = cut(boxes[1], RETICLE * hud);
+        boxes[1] = cut(boxes[1], RETICLE * hud * reticle_scale);
     }
     let boxes = &boxes[..count];
     aim_mouse.top_dim.advance(boxes, seconds);

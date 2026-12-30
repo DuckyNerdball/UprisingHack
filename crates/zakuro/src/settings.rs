@@ -1040,23 +1040,47 @@ where
     Ok(T::deserialize(value).unwrap_or_default())
 }
 
+// Group [general controls before] { overridable field => editor, ... } [general controls after].
+// Order within each group is shared by the window and the per-game editor.
+macro_rules! host_fields {
+    ($consume:ident) => { $consume! {
+        Graphics [renderer] {
+            hardware_rasterizer => rasterizer,
+            resolution => resolution,
+            texture_packs => texture_packs,
+        } [presentation, frame_rate]
+        Screens [dual_screen] {
+            scale => window_scale,
+            layout => screens,
+            orientation => rotation,
+            filter => filter,
+            integer_scale => integer_scale,
+            top_shape => top_shape,
+        } []
+        Stereo [] {
+            stereo => stereo_3d,
+            depth_3d => depth_3d,
+        } [swap_eyes]
+        Startup [] {} [recompile_on_startup]
+        Emulation [] { language => language, } [camera]
+        Input [microphone] { recompiled => code, } []
+        Sound [] {} [volume, mute]
+        Interface [] {} [show_fps, developer_tools, show_log]
+        Updates [] {} [update_channel]
+    }};
+}
+pub(crate) use host_fields;
+
 impl GameSettings {
     /// the settings w/ these over them
     fn over(&self, settings: &mut Settings) {
-        settings.hardware_rasterizer = self.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer);
-        settings.resolution = self.resolution.unwrap_or(settings.resolution);
-        settings.texture_packs = self.texture_packs.unwrap_or(settings.texture_packs);
-        // frame_interpolation is kept for files that have it, but High Refresh Mode, which took its place, is never saved
-        settings.scale = self.scale.unwrap_or(settings.scale);
-        settings.layout = self.layout.unwrap_or(settings.layout);
-        settings.orientation = self.orientation.unwrap_or(settings.orientation);
-        settings.filter = self.filter.unwrap_or(settings.filter);
-        settings.integer_scale = self.integer_scale.unwrap_or(settings.integer_scale);
-        settings.top_shape = self.top_shape.unwrap_or(settings.top_shape);
-        settings.stereo = self.stereo.unwrap_or(settings.stereo);
-        settings.depth_3d = self.depth_3d.unwrap_or(settings.depth_3d);
-        settings.language = self.language.unwrap_or(settings.language);
-        settings.recompiled = self.recompiled.unwrap_or(settings.recompiled);
+        // Legacy frame_interpolation remains readable but has no active editor.
+        macro_rules! apply {
+            ($($group:ident $before:tt { $($field:ident => $editor:ident,)* } $after:tt)*) => {
+                $($(if let Some(value) = self.$field { settings.$field = value; })*)*
+            };
+        }
+        host_fields!(apply);
     }
 }
 
@@ -1066,6 +1090,15 @@ pub fn game_key(program_id: u64) -> String {
 }
 
 impl Settings {
+    pub(crate) fn set_dual_screen(&mut self, on: bool) {
+        self.dual_screen = on;
+        self.layout = match (on, self.layout) {
+            (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+            (false, _) => Screens::TopOnly,
+            (true, both) => both,
+        };
+    }
+
     /// the settings a game plays w/, or the general ones w/o a game
     pub fn for_game(&self, program_id: Option<u64>) -> Settings {
         let mut settings = self.clone();
@@ -1114,6 +1147,7 @@ impl Settings {
     /// meaning, and the rest listed for the player to review.
     pub fn parse(text: &str) -> Result<Settings, toml::de::Error> {
         let mut settings: Settings = toml::from_str(text)?;
+        crate::settings_registry::validate(&mut settings.pc.presentation);
         let older = text.parse::<toml::Table>().is_ok_and(|table| !table.contains_key("pc"));
         if older {
             settings.pc.bindings = crate::bindings::migrate(&settings.keys, &settings.pad);

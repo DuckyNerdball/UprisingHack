@@ -3,9 +3,11 @@
 //! after it. The ranges are the UprisingHack Window's own.
 
 use zakuro_core::aim_mouse::RowStep;
+use zakuro_core::settings_schema::{Control, Value};
+use crate::settings_registry::lookup;
 
 use crate::preferences::{Aim, Movement, Presentation};
-use crate::settings::{self, Filter, FrameRate, GameSettings, Screens, Settings};
+use crate::settings::{self, Filter, FrameRate, GameSettings, Presentation as VSyncMode, Screens, Settings, Stereo3d};
 
 /// what a Row says, and whether it has a value before and after that one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +32,7 @@ pub enum Effect {
 struct Slider {
     get: fn(&Settings) -> f32,
     set: fn(&mut Settings) -> &mut f32,
-    range: (f32, f32),
-    step: f32,
+    scale: Scale,
     percent: bool,
     effect: Effect,
 }
@@ -39,37 +40,116 @@ struct Slider {
 /// near enough to a step to be on it
 const ON_STEP: f32 = 0.01;
 
-impl Slider {
-    fn of(row: &str) -> Option<Slider> {
-        macro_rules! slider {
-            ($($field:ident).+, $range:expr, $step:expr, $percent:expr, $effect:expr) => {
-                Slider {
-                    get: |settings| settings.pc.$($field).+,
-                    set: |settings| &mut settings.pc.$($field).+,
-                    range: $range,
-                    step: $step,
-                    percent: $percent,
-                    effect: $effect,
-                }
-            };
-        }
-        use Effect::{Saved, View};
-        Some(match row {
-            "walk_speed" => slider!(movement.walk_lean, Movement::WALK_LEAN, 0.05, true, Saved),
-            "air_mouse_sensitivity" => slider!(aim.air_mouse_sensitivity, Aim::MOUSE_SENSITIVITY, 0.05, false, Saved),
-            "land_mouse_sensitivity" => slider!(aim.land_mouse_sensitivity, Aim::MOUSE_SENSITIVITY, 0.05, false, Saved),
-            "air_stick_sensitivity" => slider!(aim.air_stick_sensitivity, Aim::STICK_SENSITIVITY, 0.05, false, Saved),
-            "land_stick_sensitivity" => slider!(aim.land_stick_sensitivity, Aim::STICK_SENSITIVITY, 0.05, false, Saved),
-            "gyro_sensitivity" => slider!(aim.gyro_sensitivity, Aim::GYRO_SENSITIVITY, 0.05, false, Saved),
-            "dead_zone" => slider!(aim.dead_zone, Aim::DEAD_ZONE, 0.01, false, Saved),
-            "field_of_view" => slider!(presentation.field_of_view, Presentation::FIELD_OF_VIEW, 0.05, true, View),
-            "land_camera_distance" => slider!(presentation.land_camera_distance, Presentation::LAND_CAMERA, 0.05, true, View),
-            "hud_scale" => slider!(presentation.hud_scale, Presentation::HUD, 0.05, false, View),
-            "portrait_scale" => slider!(presentation.portrait_scale, Presentation::PORTRAIT, 0.05, false, View),
-            _ => return None,
-        })
-    }
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Group { Camera, Movement, Both, Mouse, Stick, AimMode, Idols }
 
+macro_rules! preferences {
+    ($($page:ident { $($key:ident, $part:ident.$field:ident, $range:expr, $step:expr, $percent:expr, $effect:ident, $group:ident, $short:literal, $label:literal, $help:literal;)* })* ; Toggles {
+        $($where:ident, $section:ident.$toggle:ident, $title:literal, $hint:literal $(, ($body:literal, $native:literal))?;)*
+    }) => {
+        pub(crate) fn send(p: &crate::preferences::PcPreferences, rows: &mut zakuro_core::aim_mouse::RowSettings) {
+            $($(rows.set_value($body, p.$section.$toggle);)?)*
+            rows.stick_invert_x = p.aim.stick_invert_x;
+            rows.gyro_invert_x = p.aim.gyro_invert_x;
+            rows.modern_aiming = p.aim.modern_aiming;
+            rows.aim_assist = p.aim.aim_assist;
+        }
+
+        pub(crate) fn receive(p: &mut crate::preferences::PcPreferences, rows: &zakuro_core::aim_mouse::RowSettings) -> bool {
+            let mut changed = false;
+            $($(if let Some(value) = rows.value($body) {
+                changed |= std::mem::replace(&mut p.$section.$toggle, value) != value;
+            })?)*
+            changed |= std::mem::replace(&mut p.aim.stick_invert_x, rows.stick_invert_x) != rows.stick_invert_x;
+            changed |= std::mem::replace(&mut p.aim.gyro_invert_x, rows.gyro_invert_x) != rows.gyro_invert_x;
+            changed |= std::mem::replace(&mut p.aim.modern_aiming, rows.modern_aiming) != rows.modern_aiming;
+            changed |= std::mem::replace(&mut p.aim.aim_assist, rows.aim_assist) != rows.aim_assist;
+            changed
+        }
+
+        impl Slider {
+            fn of(row: &str) -> Option<Self> {
+                Some(match row {
+                    $($(stringify!($key) => Self {
+                        get: |s| s.pc.$part.$field,
+                        set: |s| &mut s.pc.$part.$field,
+                        scale: Scale { range: $range, step: $step },
+                        percent: $percent,
+                        effect: Effect::$effect,
+                    },)*)*
+                    _ => return None,
+                })
+            }
+        }
+
+        pub(crate) fn controls(ui: &mut egui::Ui, settings: &mut Settings, group: Group) {
+            use crate::preferences::GyroMode;
+            $($(if group == Group::$group {
+                let enabled = stringify!($key) != "gyro_sensitivity" || settings.pc.aim.gyro != GyroMode::Off;
+                let (low, high) = $range;
+                let mut slider = egui::Slider::new(&mut settings.pc.$part.$field, low..=high)
+                    .clamping(egui::SliderClamping::Edits).text($label);
+                if $percent {
+                    slider = slider.custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+                }
+                let response = ui.add_enabled(enabled, slider);
+                if !$help.is_empty() { response.on_hover_text($help); }
+            })*)*
+            $(if group == Group::$where {
+                let enabled = stringify!($toggle) != "aim_assist" || settings.pc.aim.modern_aiming;
+                let response = ui.add_enabled(enabled, egui::Checkbox::new(&mut settings.pc.$section.$toggle, $title));
+                if !$hint.is_empty() { response.on_hover_text($hint); }
+            })*
+            if group == Group::Stick {
+                ui.horizontal(|ui| {
+                    ui.label("Gyro aim");
+                    for (mode, name) in GYRO {
+                        ui.radio_value(&mut settings.pc.aim.gyro, mode, name);
+                    }
+                });
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn launcher_controls() -> Vec<serde_json::Value> {
+            use serde_json::json;
+            let s = Settings::default();
+            let mut items = Vec::new();
+            $($( {
+                let (min,max): (f32,f32) = $range;
+                let key = concat!("pc.",stringify!($part),"/",stringify!($field));
+                items.push(json!({"id":stringify!($key),"label":$label,"help":$help,
+                    "group":if Group::$group == Group::Camera {"Presentation"} else {"Controls"},
+                    "defaults":{(key):format!("{:?}",s.pc.$part.$field)},
+                    "slider":{"key":key,"min":min.to_string().parse::<f64>().unwrap(),"max":max.to_string().parse::<f64>().unwrap(),"step":$step,"format":"%.2f"}}));
+            } )*)*
+            $( {
+                let key = concat!("pc.",stringify!($section),"/",stringify!($toggle));
+                items.push(json!({"id":stringify!($toggle),"label":$title,"help":$hint,"group":"Controls",
+                    "defaults":{(key):s.pc.$section.$toggle.to_string()},
+                    "choices":[{"label":"Off","set":{(key):"false"}},{"label":"On","set":{(key):"true"}}]}));
+            } )*
+            let choices = GYRO.map(|(v,label)|json!({"label":label,"set":{"pc.aim/gyro":toml::Value::try_from(v).unwrap().to_string()}}));
+            items.push(json!({"id":"gyro","label":"Gyro aim","help":"Aim by turning a controller that has a gyro.","group":"Controls","choices":choices,
+                "defaults":{"pc.aim/gyro":toml::Value::try_from(s.pc.aim.gyro).unwrap().to_string()}}));
+            for item in &mut items {
+                if matches!(item["id"].as_str(), Some("air_stick_sensitivity" | "land_stick_sensitivity" | "gyro_sensitivity" | "dead_zone")) { item["advanced"] = json!(true); }
+                if item["help"] == "" { item.as_object_mut().unwrap().remove("help"); }
+            }
+            items
+        }
+    };
+}
+use crate::preferences::GyroMode;
+const GYRO: [(GyroMode,&str);3] = [(GyroMode::Off,"Off"),(GyroMode::Always,"Always on"),(GyroMode::Hold,"Hold to aim")];
+zakuro_core::preference_catalogue!(preferences);
+
+struct Scale {
+    range: (f32, f32),
+    step: f32,
+}
+
+impl Scale {
     fn last(&self) -> f32 {
         ((self.range.1 - self.range.0) / self.step).round()
     }
@@ -79,11 +159,11 @@ impl Slider {
         ((value - self.range.0) / self.step).clamp(0.0, self.last())
     }
 
-    fn shown(&self, settings: &Settings) -> Shown {
-        let value = (self.get)(settings).clamp(self.range.0, self.range.1);
+    fn shown(&self, value: f32, percent: bool) -> Shown {
+        let value = value.clamp(self.range.0, self.range.1);
         let at = self.at(value);
         Shown {
-            text: if self.percent { format!("{:.0}%", value * 100.0) } else { format!("{value:.2}") },
+            text: if percent { format!("{:.0}%", value * 100.0) } else { format!("{value:.2}") },
             before: at > ON_STEP,
             after: at < self.last() - ON_STEP,
         }
@@ -110,7 +190,7 @@ fn arrangements(dual_screen: bool) -> &'static [Screens] {
     if dual_screen { &[Screens::Stacked, Screens::SideBySide, Screens::LargeTop] } else { &[Screens::TopOnly] }
 }
 
-fn rates(display_hz: f64) -> Vec<FrameRate> {
+pub(crate) fn rates(display_hz: f64) -> Vec<FrameRate> {
     FrameRate::ALL.into_iter().filter(|rate| rate.fits(display_hz)).collect()
 }
 
@@ -132,31 +212,93 @@ fn rate_name(rate: FrameRate, display_hz: f64) -> String {
     }
 }
 
+const GYRO_MODES: [GyroMode; 3] = [GyroMode::Off, GyroMode::Always, GyroMode::Hold];
+const RESOLUTIONS: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+const DEPTH_STEPS: [u32; 21] = [
+    0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+];
+const MASTER_VOLUME: Scale = Scale { range: (0.0, 1.0), step: 0.05 };
+
+fn gyro_mode_name(mode: GyroMode) -> &'static str {
+    match mode {
+        GyroMode::Off => "Off",
+        GyroMode::Always => "Always",
+        GyroMode::Hold => "Hold",
+    }
+}
+
+fn vsync_name(mode: VSyncMode) -> &'static str {
+    match mode {
+        VSyncMode::Auto => "Auto",
+        VSyncMode::VSync => "V-Sync",
+        VSyncMode::AdaptiveVSync => "Adaptive",
+        VSyncMode::FastVSync => "Fast",
+        VSyncMode::Off => "Off",
+    }
+}
+
+fn stereo_name(mode: Stereo3d) -> &'static str {
+    match mode {
+        Stereo3d::Off => "Off",
+        Stereo3d::Anaglyph => "Anaglyph",
+        Stereo3d::SideBySide => "Side by Side",
+        Stereo3d::HalfSideBySide => "Half SBS",
+        Stereo3d::TopAndBottom => "Top/Bottom",
+        Stereo3d::HalfTopAndBottom => "Half T/B",
+        Stereo3d::Interlaced => "Interlaced",
+    }
+}
+
+fn nearest_depth(depth: u32) -> u32 {
+    ((depth.min(100) + 2) / 5 * 5).min(100)
+}
+
 fn choice<T: Copy + PartialEq>(choices: &[T], now: T, text: String) -> Shown {
     let at = choices.iter().position(|&choice| choice == now);
     Shown { text, before: at.is_some_and(|at| at > 0), after: at.is_none_or(|at| at + 1 < choices.len()) }
 }
 
 /// the choice a step gives; from one that is none of them, the first.
-fn chosen<T: Copy + PartialEq>(choices: &[T], now: T, step: RowStep) -> T {
-    let Some(at) = choices.iter().position(|&choice| choice == now) else { return choices[0] };
+fn chosen<T: Clone + PartialEq>(choices: &[T], now: T, step: RowStep) -> T {
+    let Some(at) = choices.iter().position(|choice| *choice == now) else { return choices[0].clone() };
     choices[match step {
         RowStep::Back => at.saturating_sub(1),
         RowStep::Forward => (at + 1).min(choices.len() - 1),
         RowStep::Around => (at + 1) % choices.len(),
-    }]
+    }].clone()
 }
 
 /// what a Row says. `active` are the settings the running game plays with,
 /// its own among them.
 pub fn shown(row: &str, settings: &Settings, active: &Settings, display_hz: f64) -> Option<Shown> {
     if let Some(slider) = Slider::of(row) {
-        return Some(slider.shown(settings));
+        return Some(slider.scale.shown((slider.get)(settings), slider.percent));
+    }
+    if let Some(binding) = lookup(row) {
+        return match (&binding.field.control, (binding.read)(&settings.pc.presentation)) {
+            (Control::Choice { choices }, Value::Choice(name)) => {
+                let at = choices.iter().position(|v| v == &name)?;
+                Some(Shown { text: name, before: at > 0, after: at + 1 < choices.len() })
+            }
+            (&Control::Slider { min, max, step }, Value::Number(n)) => {
+                Some(Scale { range: (min as f32, max as f32), step: step as f32 }.shown(n as f32, false))
+            }
+            _ => None,
+        };
     }
     Some(match row {
+        "gyro_mode" => choice(&GYRO_MODES, settings.pc.aim.gyro, gyro_mode_name(settings.pc.aim.gyro).to_owned()),
+        "master_volume" => MASTER_VOLUME.shown(settings.volume, true),
         "screen_layout" => choice(arrangements(settings.dual_screen), active.layout, screens_name(active.layout).to_owned()),
         "filter" => choice(&Filter::ALL, active.filter, active.filter.name().to_owned()),
         "frame_rate" => choice(&rates(display_hz), settings.frame_rate, rate_name(settings.frame_rate, display_hz)),
+        "resolution" => choice(&RESOLUTIONS, active.resolution.clamp(1, 8), format!("{}x", active.resolution.clamp(1, 8))),
+        "vsync" => choice(&VSyncMode::ALL, settings.presentation, vsync_name(settings.presentation).to_owned()),
+        "stereo_3d" => choice(&Stereo3d::ALL, active.stereo, stereo_name(active.stereo).to_owned()),
+        "depth_3d" => {
+            let depth = active.depth_3d.min(100);
+            choice(&DEPTH_STEPS, nearest_depth(depth), format!("{depth}%"))
+        }
         _ => return None,
     })
 }
@@ -167,14 +309,39 @@ pub fn shown(row: &str, settings: &Settings, active: &Settings, display_hz: f64)
 pub fn step(row: &str, step: RowStep, settings: &mut Settings, program_id: Option<u64>, display_hz: f64) -> Option<Effect> {
     if let Some(slider) = Slider::of(row) {
         let value = (slider.set)(settings);
-        let next = slider.stepped(*value, step);
+        let next = slider.scale.stepped(*value, step);
         return (std::mem::replace(value, next) != next).then_some(slider.effect);
     }
     fn give<T: PartialEq>(setting: &mut T, next: T) -> Option<Effect> {
         (std::mem::replace(setting, next) != *setting).then_some(Effect::Everything)
     }
+    if let Some(binding) = lookup(row) {
+        let p = &mut settings.pc.presentation;
+        let current = (binding.read)(p);
+        let (next, effect) = match (&binding.field.control, &current) {
+            (Control::Choice { choices }, Value::Choice(name)) => {
+                (Value::Choice(chosen(choices, name.clone(), step)), Effect::Everything)
+            }
+            (&Control::Slider { min, max, step: stride }, Value::Number(n)) => {
+                let scale = Scale { range: (min as f32, max as f32), step: stride as f32 };
+                (Value::Number(scale.stepped(*n as f32, step).into()), Effect::View)
+            }
+            _ => return None,
+        };
+        if next == current { return None; }
+        (binding.write)(p, next);
+        return Some(effect);
+    }
     let key = program_id.map(settings::game_key).unwrap_or_default();
     match row {
+        "gyro_mode" => {
+            let next = chosen(&GYRO_MODES, settings.pc.aim.gyro, step);
+            (std::mem::replace(&mut settings.pc.aim.gyro, next) != next).then_some(Effect::Saved)
+        }
+        "master_volume" => {
+            let next = MASTER_VOLUME.stepped(settings.volume, step);
+            give(&mut settings.volume, next)
+        }
         "screen_layout" => {
             let choices = arrangements(settings.dual_screen);
             let layout = own(&mut settings.per_game, &key, |own| &mut own.layout).unwrap_or(&mut settings.layout);
@@ -189,6 +356,25 @@ pub fn step(row: &str, step: RowStep, settings: &mut Settings, program_id: Optio
         "frame_rate" => {
             let next = chosen(&rates(display_hz), settings.frame_rate, step);
             give(&mut settings.frame_rate, next)
+        }
+        "resolution" => {
+            let res = own(&mut settings.per_game, &key, |own| &mut own.resolution).unwrap_or(&mut settings.resolution);
+            let next = chosen(&RESOLUTIONS, (*res).clamp(1, 8), step);
+            give(res, next)
+        }
+        "vsync" => {
+            let next = chosen(&VSyncMode::ALL, settings.presentation, step);
+            give(&mut settings.presentation, next)
+        }
+        "stereo_3d" => {
+            let stereo = own(&mut settings.per_game, &key, |own| &mut own.stereo).unwrap_or(&mut settings.stereo);
+            let next = chosen(&Stereo3d::ALL, *stereo, step);
+            give(stereo, next)
+        }
+        "depth_3d" => {
+            let depth = own(&mut settings.per_game, &key, |own| &mut own.depth_3d).unwrap_or(&mut settings.depth_3d);
+            let next = chosen(&DEPTH_STEPS, nearest_depth(*depth), step);
+            give(depth, next)
         }
         _ => None,
     }
@@ -214,6 +400,24 @@ mod tests {
 
     /// Right goes from the first value to the last and stays there, Left
     /// goes back over the same values, and A goes round to the first.
+    #[test]
+    fn controls_round_trip_without_overwriting_desktop_only_values() {
+        let mut p = Settings::default().pc;
+        p.aim.stick_invert_x = true;
+        p.aim.mouse_invert_y = true;
+        let mut rows = zakuro_core::aim_mouse::RowSettings::default();
+        send(&p, &mut rows);
+        assert!(rows.mouse_invert_y);
+        assert!(!receive(&mut p, &rows));
+        rows.walk_by_default = !p.movement.walk_by_default;
+        rows.gyro_invert_y = !p.aim.gyro_invert_y;
+        assert!(receive(&mut p, &rows));
+        assert_eq!(p.movement.walk_by_default, rows.walk_by_default);
+        assert_eq!(p.aim.gyro_invert_y, rows.gyro_invert_y);
+        assert!(p.aim.stick_invert_x);
+        assert!(!receive(&mut p, &rows));
+    }
+
     #[test]
     fn every_row_steps_through_its_values_and_back() {
         for row in SETTING_ROWS {

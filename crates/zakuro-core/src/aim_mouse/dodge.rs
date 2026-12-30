@@ -58,8 +58,10 @@ pub(super) fn apply(system: &mut System, pc: u32) {
         LOCAL_PAD => {
             // This call builds the local player's virtual pad. Its r2 is
             // also passed to the input ring and selects the Land Battle format.
-            if system.cpu.regs[2] != 0 {
-                let mouse = system.aim_mouse.as_mut().unwrap();
+            let on_land = system.cpu.regs[2] != 0;
+            let mouse = system.aim_mouse.as_mut().unwrap();
+            mouse.land_battle = Some(on_land);
+            if on_land {
                 mouse.dodge.air = AirInput::default();
                 mouse.dodge.land_pad = (mouse.dodge.active || !mouse.flick_to_dash).then_some(system.cpu.regs[0]);
             }
@@ -125,7 +127,9 @@ fn track_air_input(system: &mut System) {
     let x = f32::from_bits(read_word(system, record + 8));
     let y = -f32::from_bits(read_word(system, record + 0xC));
     let firing = read_word(system, record + 0x10) & 0xFF != 0;
-    let air = &mut system.aim_mouse.as_mut().unwrap().dodge.air;
+    let mouse = system.aim_mouse.as_mut().unwrap();
+    mouse.land_battle = Some(false);
+    let air = &mut mouse.dodge.air;
     if air.controller != controller {
         *air = AirInput { controller, ..AirInput::default() };
     }
@@ -251,5 +255,27 @@ mod tests {
             apply(&mut system, AIR_RETURN);
             assert_eq!(read_word(&mut system, state + DODGE_REQUEST), 0);
         }
+    }
+
+    #[test]
+    fn battle_hooks_report_land_vs_air() {
+        let mut system = System::new(crate::Config::default());
+        system.memory.map(0x1400_0000, 0x2000_0000, 0x1000, Permission::RW, MemoryState::Private);
+        system.aim_mouse = Some(AimMouse::default());
+        assert!(system.aim_mouse.as_ref().unwrap().on_land());
+
+        system.cpu.regs[0] = 0x1400_0000;
+        system.cpu.regs[2] = 0;
+        apply(&mut system, LOCAL_PAD);
+        assert!(!system.aim_mouse.as_ref().unwrap().on_land());
+
+        system.cpu.regs[2] = 1;
+        apply(&mut system, LOCAL_PAD);
+        assert!(system.aim_mouse.as_ref().unwrap().on_land());
+
+        system.cpu.regs[5] = 0x1400_0200;
+        system.cpu.regs[8] = 0x1400_0800;
+        apply(&mut system, AIR_INPUT);
+        assert!(!system.aim_mouse.as_ref().unwrap().on_land());
     }
 }

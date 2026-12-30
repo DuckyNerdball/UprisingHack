@@ -125,6 +125,8 @@ Both are built in, so Darkshade's C-Stick & Gyro Patch isn't needed. If you inst
 
 ### Mods
 
+Mods can provide [settings and optional texture variants](docs/settings-registry.md). Open **Mods** from Setup, the paused Frontend Menu or Solo Pause → Options → System. Expand the settings under a Mod and choose **Apply**.
+
 The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`UserData` next to `UprisingHack.exe` with the Windows zip, `%APPDATA%\UprisingHack\` on Windows without `portable.txt`, `~/.local/share/UprisingHack/` on Linux, or the launcher's folder from RecompLauncher). Put each Mod in a folder of its own there:
 
 | In a Mod's folder | What it does |

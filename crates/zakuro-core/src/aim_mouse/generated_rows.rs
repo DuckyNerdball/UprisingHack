@@ -118,7 +118,7 @@ fn add_rows(path: &str, bytes: &[u8], stock: &dyn Fn(&str) -> Option<Vec<u8>>) -
     }
     // a Row's hint is its setting's (`submenus::HINT`), else Autofire's
     if hinted {
-        for setting in &SETTINGS {
+        for setting in SETTINGS {
             menu.add_hint(setting.key, &hints::label(setting.key))?;
         }
     }
@@ -134,6 +134,7 @@ const DESCRIPTOR_KEY: u32 = 0x0027_5CA0;
 pub(super) const LEFT_MISSED: u32 = 0x002E_1460;
 pub(super) const RIGHT_MISSED: u32 = 0x002E_1958;
 pub(super) const TOUCH_MISSED: u32 = 0x002E_16C4;
+pub(super) const CONTROLS_DISPATCH: u32 = 0x0031_87E4;
 pub(super) const A_MISSED: u32 = 0x0031_8748;
 pub(super) const REDRAWN: u32 = 0x0031_9068;
 /// where each handler goes on after its redraw (Left, Right) or toggle (touch)
@@ -154,124 +155,94 @@ const MN_G_OFF: u32 = 0x0031_9084;
 const MN_R_ON: u32 = 0x0031_9090;
 const MN_R_OFF: u32 = 0x0031_9098;
 
-/// the port's settings a generated Row shows, and whether the game changed
-/// them since the frontend last looked
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowSettings {
-    pub show_fps: bool,
-    /// Motion Control: On while the gyro aims at all (`pc.aim.gyro` not Off)
-    pub motion_control: bool,
-    /// the battle HUD's display toggles (`hud_display`), each true while
-    /// the element is drawn
-    pub health: bool,
-    pub score: bool,
-    pub battery: bool,
-    pub wifi: bool,
-    pub view: bool,
-    pub autosave: bool,
-    /// the bottom screen's battle UI (`hud_display`), each true while drawn:
-    /// the speakers' portraits, the Special Attack orb, the Powers list and
-    /// the hearts box beside the chapter title
-    pub portraits: bool,
-    pub special_orb: bool,
-    pub powers: bool,
-    pub hearts: bool,
-    /// the Solo pause menu's PC rows, each as its setting says: Walk by
-    /// default, the aim inversions, the PC's mute and the window's
-    /// Dual Screen and Integer Scale
-    pub walk_by_default: bool,
-    pub mouse_invert_x: bool,
-    pub mouse_invert_y: bool,
-    pub stick_invert_y: bool,
-    pub gyro_invert_y: bool,
-    pub mute: bool,
-    pub dual_screen: bool,
-    pub integer_scale: bool,
-}
-
-impl Default for RowSettings {
-    /// as the port draws the HUD without settings: all of it but the
-    /// console's battery, which it has always hidden
-    fn default() -> Self {
-        RowSettings {
-            show_fps: false, motion_control: false, health: true, score: true, battery: false, wifi: true, view: true, autosave: true,
-            portraits: true, special_orb: true, powers: true, hearts: true,
-            walk_by_default: false, mouse_invert_x: false, mouse_invert_y: false, stick_invert_y: false, gyro_invert_y: false,
-            mute: false, dual_screen: false, integer_scale: false,
+macro_rules! runtime_rows {
+    ({ $($pref:ident, $body:literal, $short:literal;)* } steps $steps:tt toggles { $($field:ident : $flag:ident, $default:literal, $key:literal, $title:literal, $long:literal, $hint:literal, $art:expr;)* }) => {
+        /// the port's settings a generated Row shows, and whether the game changed
+        /// them since the frontend last looked
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct RowSettings {
+            pub show_fps: bool,
+            /// Motion Control: On while the gyro aims at all (`pc.aim.gyro` not Off)
+            pub motion_control: bool,
+            $(#[doc = $hint] pub $flag: bool,)*
+            /// the Solo pause menu's PC rows, each as its setting says: Walk by
+            /// default, the aim inversions, modern aiming, controller aim assist,
+            /// the PC's mute and the window's Dual Screen and Integer Scale
+            $(pub $pref: bool,)*
+            pub stick_invert_x: bool,
+            pub gyro_invert_x: bool,
+            pub modern_aiming: bool,
+            pub aim_assist: bool,
+            pub mute: bool,
+            pub dual_screen: bool,
+            pub integer_scale: bool,
         }
-    }
-}
 
-impl RowSettings {
-    /// a generated Row's value, by its body's name
-    pub fn value(&self, body: &str) -> Option<bool> {
-        Some(match body {
-            "pcrow" => self.show_fps,
-            "motion" => self.motion_control,
-            "health" => self.health,
-            "score" => self.score,
-            "battery" => self.battery,
-            "wifi" => self.wifi,
-            "view" => self.view,
-            "autosave" => self.autosave,
-            "portraits" => self.portraits,
-            "specialorb" => self.special_orb,
-            "powers" => self.powers,
-            "hearts" => self.hearts,
-            "walk" => self.walk_by_default,
-            "mousex" => self.mouse_invert_x,
-            "mousey" => self.mouse_invert_y,
-            "sticky" => self.stick_invert_y,
-            "gyroy" => self.gyro_invert_y,
-            "mute" => self.mute,
-            "dualscreen" => self.dual_screen,
-            "integer" => self.integer_scale,
-            _ => return None,
-        })
-    }
+        impl Default for RowSettings {
+            /// as the port draws the HUD without settings: all of it but the
+            /// console's battery, which it has always hidden
+            fn default() -> Self {
+                RowSettings {
+                    show_fps: false, motion_control: false,
+                    $($flag: $default,)*
+                    $($pref: false,)*
+                    stick_invert_x: false, gyro_invert_x: false, modern_aiming: false, aim_assist: true,
+                    mute: false, dual_screen: false, integer_scale: false,
+                }
+            }
+        }
 
-    pub fn set_value(&mut self, body: &str, on: bool) {
-        let value = match body {
-            "pcrow" => &mut self.show_fps,
-            "motion" => &mut self.motion_control,
-            "health" => &mut self.health,
-            "score" => &mut self.score,
-            "battery" => &mut self.battery,
-            "wifi" => &mut self.wifi,
-            "view" => &mut self.view,
-            "autosave" => &mut self.autosave,
-            "portraits" => &mut self.portraits,
-            "specialorb" => &mut self.special_orb,
-            "powers" => &mut self.powers,
-            "hearts" => &mut self.hearts,
-            "walk" => &mut self.walk_by_default,
-            "mousex" => &mut self.mouse_invert_x,
-            "mousey" => &mut self.mouse_invert_y,
-            "sticky" => &mut self.stick_invert_y,
-            "gyroy" => &mut self.gyro_invert_y,
-            "mute" => &mut self.mute,
-            "dualscreen" => &mut self.dual_screen,
-            "integer" => &mut self.integer_scale,
-            _ => return,
-        };
-        *value = on;
-    }
+        impl RowSettings {
+            /// a generated Row's value, by its body's name
+            pub fn value(&self, body: &str) -> Option<bool> {
+                Some(match body {
+                    "pcrow" => self.show_fps,
+                    "motion" => self.motion_control,
+                    $($key => self.$flag,)*
+                    $($body => self.$pref,)*
+                    "stickx" => self.stick_invert_x,
+                    "gyrox" => self.gyro_invert_x,
+                    "modernaim" => self.modern_aiming,
+                    "aimassist" => self.aim_assist,
+                    "mute" => self.mute,
+                    "dualscreen" => self.dual_screen,
+                    "integer" => self.integer_scale,
+                    _ => return None,
+                })
+            }
+
+            pub fn set_value(&mut self, body: &str, on: bool) {
+                let value = match body {
+                    "pcrow" => &mut self.show_fps,
+                    "motion" => &mut self.motion_control,
+                    $($key => &mut self.$flag,)*
+                    $($body => &mut self.$pref,)*
+                    "stickx" => &mut self.stick_invert_x,
+                    "gyrox" => &mut self.gyro_invert_x,
+                    "modernaim" => &mut self.modern_aiming,
+                    "aimassist" => &mut self.aim_assist,
+                    "mute" => &mut self.mute,
+                    "dualscreen" => &mut self.dual_screen,
+                    "integer" => &mut self.integer_scale,
+                    _ => return,
+                };
+                *value = on;
+            }
+        }
+    };
 }
+use crate::settings_catalogue::native_toggles;
+crate::preference_catalogue!(native_toggles, runtime_rows);
 
 /// the value of the setting a generated Row shows, by its hash
 fn value(mouse: &AimMouse, hash: u32) -> Option<bool> {
     let key = mouse.submenus.setting(hash)?.key;
-    if key == "flick" { Some(mouse.flick_to_dash) } else { mouse.row_settings.value(key) }
+    mouse.menu_toggle(key)
 }
 
 fn set_value(mouse: &mut AimMouse, hash: u32, on: bool) {
     let Some(setting) = mouse.submenus.setting(hash) else { return };
-    if setting.key == "flick" {
-        mouse.set_flick_to_dash(on);
-    } else {
-        mouse.row_settings.set_value(setting.key, on);
-        mouse.row_settings_changed = true;
-    }
+    mouse.set_menu_toggle(setting.key, on);
 }
 
 /// the four nodes' shown flags, as the redraw sets a native Row's: the
@@ -300,8 +271,25 @@ fn generated(hash: u32) -> Option<&'static menu_top::GeneratedRow> {
     menu_top::GENERATED_ROWS.iter().find(|row| menu_top::name_hash(row.body) == hash)
 }
 
+impl AimMouse {
+    pub fn take_open_bindings(&mut self) -> bool {
+        std::mem::take(&mut self.open_bindings)
+    }
+}
+
 pub(super) fn apply(system: &mut System, pc: u32) {
     match pc {
+        // Both Confirm and touch reach the same dispatcher. Return before
+        // its prologue so the console configuration dialog never opens.
+        CONTROLS_DISPATCH => {
+            let selected = read_word(system, system.cpu.regs[0] + SELECTED);
+            if selected == menu_top::controls::CONFIGURATION.hash {
+                if let Some(mouse) = &mut system.aim_mouse {
+                    mouse.open_bindings = true;
+                    system.cpu.regs[15] = system.cpu.regs[14];
+                }
+            }
+        }
         BODY_FOUND => {
             let object = system.cpu.regs[5];
             submenus::set_up(system, object);
@@ -461,6 +449,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn control_configuration_opens_bindings_once_and_leaves_camera_alone() {
+        let mut system = System::new(crate::Config::default());
+        system.aim_mouse = Some(AimMouse::default());
+        let object = 0x14050000;
+        system.memory.map(object, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
+        system.cpu.regs[0] = object;
+        system.cpu.regs[14] = 0x123456;
+        for (model, opens) in [("MenOptionControlBt0001", true), ("MenOptionControlBt0002", false)] {
+            system.cpu.regs[15] = CONTROLS_DISPATCH;
+            system.memory.write_bytes(object + SELECTED, &menu_top::button_hash(model).unwrap().to_le_bytes());
+            apply(&mut system, CONTROLS_DISPATCH);
+            assert_eq!(system.cpu.regs[15], if opens { 0x123456 } else { CONTROLS_DISPATCH });
+            let mouse = system.aim_mouse.as_mut().unwrap();
+            assert_eq!(mouse.take_open_bindings(), opens);
+            assert!(!mouse.take_open_bindings());
+        }
+    }
+
+    #[test]
     fn the_copy_shows_its_value_as_a_native_row_does() {
         // On, not outlined: both red nodes, the green On hidden
         assert_eq!(nodes(true, false), [(MN_R_ON, true), (MN_R_OFF, true), (MN_G_ON, false), (MN_G_OFF, true)]);
@@ -491,7 +498,7 @@ mod tests {
     #[test]
     fn every_setting_has_a_value_and_a_hint() {
         let mouse = AimMouse::default();
-        for setting in &submenus::SETTINGS {
+        for setting in submenus::SETTINGS {
             assert!(setting.key == "flick" || mouse.row_settings.value(setting.key).is_some(), "{}", setting.key);
         }
     }

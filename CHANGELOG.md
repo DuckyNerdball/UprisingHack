@@ -10,8 +10,20 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ## [Unreleased]
 
+### Changed
+
+- **Revamped Solo Pause → Options**: proportionally shrunk Option Rows so seven fit on screen at once, reorganized categories into **Controls** (Bindings, Mouse, Controller, Gyro, Movement, Camera), **Gameplay**, **HUD** (reordered by usefulness), **Audio** (Volume, Master Volume, Mute, Subtitles, Dialogue), **Display** (Frame Rate, Resolution, V-Sync, Filter, Integer Scale, Dual Screen, Screen Layout, Stereo 3D, 3D Depth, Show FPS), and **System** (Mods, PC Settings), added Modern Aiming, Controller Aim Assist, 3-mode Gyro Mode (Off/Always/Hold), Invert Stick X, Invert Gyro X, Master Volume, Resolution, V-Sync, Stereo 3D, and 3D Depth, and removed Idol View Orbit from battle Pause.
+
 ### Added
 
+- Custom settings in **Solo Pause → Options** now have their own hints and icons.
+- **Modern aiming** (under Settings Window → Aim and Solo Pause → PC Settings → Aim): in Land Battles, hides the reticle until **Aim (hold)** (default LT on controller) is held, pulls the neutral camera further out, smoothly zooms in while aiming, keeps **Attack** (default RT) ready to fire or melee, and adds optional RDR2-style **Controller aim assist** (snap-on when pressing Aim plus gentle tracking and stick friction while aiming with a controller).
+- Launch with `KIU_ORIGINAL_CONTROLS=1` to try the three original buttons in **Options → Controls**. Solo Pause stays the same.
+- **PC Settings** in Solo Pause → Options → System opens scrollable Movement, Aim, Camera and HUD pages. Done or Back returns to System.
+- Adjust **Idol View Orbit** sensitivity from Solo Pause → Options → Controls → Camera.
+- **RecompLauncher** now offers Walk Speed, Flick to Dash, Idol View orbit sensitivity and horizontal and vertical inversion for mouse, stick and gyro.
+- **Mod settings** let you configure supported Mods from Setup or while paused. Mods can offer toggles, sliders, choices and optional texture packs.
+- **Item and enemy markers** can be shown at normal size, halved or hidden in Presentation or Solo Pause → Options → HUD.
 - **Native renderer** in the Debug window (F7, with Developer tools on), off by default: shows the port's own unfinished renderer in battles of the USA version, and the usual picture wherever it can't draw one. Its **Antialiasing** setting smooths the outlines of models, leaves and feathers (4x by default). Its **Shadows** setting adds sun shadows that follow each scene's own light, in place of the game's round ones (Off, or 1024 to 8192, 2048 by default). The HUD and its text stay sharp at high resolutions.
 - **HDR** under the native renderer in the Debug window, off by default: on a display with HDR turned on, the sun, sky, shots and explosions shine brighter than white, while menus, the HUD and subtitles keep their usual look. Sliders set the display's peak, the brightness of white and of the HUD, and a boost for highlights. Needs Vulkan.
 - **Native only** under the native renderer in the Debug window, off by default: the emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.
@@ -68,6 +80,10 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Save states now record the expanded memory layout while continuing to load older save states cleanly. (#140)
 
 ### Fixed
+
+- Long hints in **Solo Pause → Options**, such as Guide Arrow's, no longer run over the Back arrow.
+- With **Walk by default** on, holding **Run (hold)** while moving in a Land Battle now dashes into a sprint whether pressed before or after the movement keys (even with **Flick to Dash** off), and letting go returns Pit to walking; Air Battles keep full movement speed instead of walking, and pressing **Run (hold)** in either key order dashes.
+- **Controls** shows a scrollbar beside long lists and draws two-line hints once. Control Configuration opens the PC bindings for the last input device used. Closing the window returns to Controls.
 
 - The game no longer runs too fast above 240 updates a second, as it did with Every refresh on displays faster than 240 Hz and with Uncapped in light scenes: half again as fast on a 360 Hz display. It now updates 240 times a second at most.
 - Flicking the stick to dash works as easily above 100 Hz as at 60: the flick had to be more than twice as quick at 144 Hz.

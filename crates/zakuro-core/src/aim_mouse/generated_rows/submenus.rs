@@ -74,31 +74,24 @@ const fn setting(submenu: Submenu, key: &'static str, art: Art) -> Setting {
     Setting { key, submenu, art }
 }
 
-/// every setting, in the order its submenu lists it, as Pause's Options
-/// group them (`pause_settings::Page`)
-pub(in super::super) static SETTINGS: [Setting; 21] = [
-    setting(Submenu::MoreControls, "motion", Art::Darkshade(darkshade::MOTION_CONTROL)),
-    setting(Submenu::MoreControls, "flick", Art::Lettered(Word::Text("Flick to Dash"))),
-    setting(Submenu::MoreControls, "walk", Art::Lettered(Word::Text("Walk by Default"))),
-    setting(Submenu::MoreControls, "mousex", Art::Lettered(Word::Text("Invert Mouse X"))),
-    setting(Submenu::MoreControls, "mousey", Art::Lettered(Word::Text("Invert Mouse Y"))),
-    setting(Submenu::MoreControls, "sticky", Art::Lettered(Word::Text("Invert Stick Y"))),
-    setting(Submenu::MoreControls, "gyroy", Art::Lettered(Word::Text("Invert Gyro Y"))),
-    setting(Submenu::Hud, "health", Art::Darkshade(darkshade::HEALTH_DISPLAY)),
-    setting(Submenu::Hud, "score", Art::Darkshade(darkshade::SCORE_DISPLAY)),
-    setting(Submenu::Hud, "battery", Art::Darkshade(darkshade::BATTERY_DISPLAY)),
-    setting(Submenu::Hud, "view", Art::Darkshade(darkshade::VIEW_DISPLAY)),
-    setting(Submenu::Hud, "portraits", Art::Lettered(Word::Portraits)),
-    setting(Submenu::Hud, "specialorb", Art::Lettered(Word::SpecialOrb)),
-    setting(Submenu::Hud, "powers", Art::Lettered(Word::Powers)),
-    setting(Submenu::Hud, "hearts", Art::Lettered(Word::Hearts)),
-    setting(Submenu::Hud, "wifi", Art::Lettered(Word::Text("Wi-Fi Icon"))),
-    setting(Submenu::Hud, "autosave", Art::Darkshade(darkshade::AUTOSAVE_DISPLAY)),
-    setting(Submenu::Hud, "pcrow", Art::Lettered(Word::ShowFps)),
-    setting(Submenu::System, "dualscreen", Art::Lettered(Word::Text("Dual Screen"))),
-    setting(Submenu::System, "integer", Art::Lettered(Word::Text("Integer Scale"))),
-    setting(Submenu::System, "mute", Art::Lettered(Word::Text("Mute"))),
-];
+macro_rules! controls_hud {
+    ({ $($pref:ident, $body:literal, $short:literal;)* } steps $steps:tt toggles { $($field:ident : $flag:ident, $default:literal, $key:literal, $title:literal, $long:literal, $hint:literal, $art:expr;)* }) => {
+        /// every setting, in the order its submenu lists it, as Pause's Options
+        /// group them (`pause_settings::Page`)
+        pub(in super::super) static SETTINGS: &[Setting] = &[
+            setting(Submenu::MoreControls, "motion", Art::Darkshade(darkshade::MOTION_CONTROL)),
+            setting(Submenu::MoreControls, "flick", Art::Lettered(Word::Text("Flick to Dash"))),
+            $(setting(Submenu::MoreControls, $body, Art::Lettered(Word::Text($short))),)*
+            $(setting(Submenu::Hud, $key, $art),)*
+            setting(Submenu::Hud, "pcrow", Art::Lettered(Word::ShowFps)),
+            setting(Submenu::System, "dualscreen", Art::Lettered(Word::Text("Dual Screen"))),
+            setting(Submenu::System, "integer", Art::Lettered(Word::Text("Integer Scale"))),
+            setting(Submenu::System, "mute", Art::Lettered(Word::Text("Mute"))),
+        ];
+    };
+}
+use crate::settings_catalogue::native_toggles;
+crate::preference_catalogue!(native_toggles, controls_hud);
 
 /// the shared label atlases' texture names (26 characters, as the stock's)
 pub(super) const ATLASES: [&str; 3] = ["MenOptionKiuSubmenusA00000", "MenOptionKiuSubmenusB00000", "MenOptionKiuSubmenusC00000"];

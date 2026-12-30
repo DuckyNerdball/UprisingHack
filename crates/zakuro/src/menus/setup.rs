@@ -314,7 +314,7 @@ impl Menus {
                             }
                         }
                         if look::button(ui, "Settings", SMALL, false).clicked() {
-                            self.settings_open = true;
+                            self.open_general_settings();
                         }
                         if look::button(ui, "Quit", SMALL, false).clicked() {
                             actions.push(Action::Quit);

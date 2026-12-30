@@ -1,5 +1,9 @@
 # Reconstruction progress
 
+## Battle target markers
+
+The native and emulated draw paths share the target triangle size setting before sprite expansion. Chapter 1 Land supplies both item and enemy triangle fixtures. Check for alternate sheets in other chapters and regions.
+
 ## R5 text and flat pictures, 28 December 2026
 
 All text the game composes itself, not only dialogue, is now composed again at the picture's size, and flat art is read by a better curve. Texture packs and Dynamic Input Textures work in the native renderer. The world's anisotropy, LOD bias and cutouts no longer reach the pages of Scripted Menus. [ui-rendering.md](ui-rendering.md) has the causes, the rules, the comparisons and the limits.
