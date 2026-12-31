@@ -40,6 +40,10 @@ macro_rules! shared {
         pub(super) fn overrides(ui: &mut egui::Ui, game: &mut GameSettings, general: &Settings, id: u64, imported: &[Language]) {
             ui.heading("Graphics");
             $(
+                if Group::$group == Group::Display {
+                    ui.separator();
+                    ui.heading("Display");
+                }
                 if Group::$group == Group::Emulation {
                     ui.separator();
                     ui.heading("Emulation");
@@ -70,7 +74,7 @@ fn choice<T: Copy + PartialEq, L: Into<egui::WidgetText>>(
 macro_rules! local {
     ($ui:ident, $s:ident, $hz:ident, dual_screen) => { dual_screen($ui, $s) };
     ($ui:ident, $s:ident, $hz:ident, renderer) => {
-        choice($ui, &mut $s.renderer, "Presented with", [Renderer::Vulkan, Renderer::OpenGl],
+        choice($ui, &mut $s.renderer, "Graphics API", [Renderer::Vulkan, Renderer::OpenGl],
             |v| match v { Renderer::Vulkan => "Vulkan", Renderer::OpenGl => "OpenGL" })
     };
     ($ui:ident, $s:ident, $hz:ident, frame_rate) => {

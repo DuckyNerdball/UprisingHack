@@ -4,11 +4,10 @@ The port can show the native renderer's pictures in its own window. This is a de
 
 ## Turn it on
 
-1. Turn on **Developer tools** in the Settings Window.
-2. Open the Debug window with F7 during a battle.
-3. Tick **Native renderer**. The setting is `native_preview` in `settings.toml`.
+1. Open **Graphics** in the Settings Window or the pause menu.
+2. Tick **Native renderer**. The setting is `native_preview` in `settings.toml`.
 
-The Debug window names what each screen shows, and why it is not the native picture.
+The Graphics tab names what each screen shows, and why it is not the native picture.
 
 ## What it does
 
@@ -27,7 +26,7 @@ The emulator leaves the top screen's 3D out while that has a native picture, and
 
 ## Native only
 
-**Native only** in the Debug window (`native_only`) stops the emulated drawing of the screens. It is on unless the player turned it off, but does nothing without the native renderer, which is off by default. `KIU_NATIVE_ONLY=0` or `1` overrides it for one launch. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. It also still draws into pictures of their own, such as the image with a menu's words: the game draws those once and uses them for as long as the menu is open. What is made from a screen's picture is left out with it. The game gets its interrupts as before.
+**Native only** in the Graphics tab (`native_only`) stops the emulated drawing of the screens. It is on unless the player turned it off, but does nothing without the native renderer, which is off by default. `KIU_NATIVE_ONLY=0` or `1` overrides it for one launch. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. It also still draws into pictures of their own, such as the image with a menu's words: the game draws those once and uses them for as long as the menu is open. What is made from a screen's picture is left out with it. The game gets its interrupts as before.
 
 - **It starts** once shaders are made and both screens have a native picture. Until then the emulator draws, also after a state is loaded or a setting needs new shaders.
 - **A refused picture** leaves the last one up. The log says for how many frames and why. After half a second of the game's time the emulator draws again, until both screens are native.

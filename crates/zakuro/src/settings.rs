@@ -879,8 +879,7 @@ pub struct Settings {
     pub show_fps: bool,
     /// the Debug window on F7 (warp, invincibility, hearts), for testing
     pub developer_tools: bool,
-    /// the native renderer's pictures where it has them, with Developer tools
-    /// on (ADR 0023)
+    /// Use the native renderer where available (ADR 0023).
     pub native_preview: bool,
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
     #[serde(default = "default_native_anisotropy")]
@@ -1066,8 +1065,10 @@ macro_rules! host_fields {
     ($consume:ident) => { $consume! {
         Graphics [renderer] {
             hardware_rasterizer => rasterizer,
-            resolution => resolution,
             texture_packs => texture_packs,
+        } []
+        Display [] {
+            resolution => resolution,
         } [presentation, frame_rate]
         Screens [dual_screen] {
             scale => window_scale,

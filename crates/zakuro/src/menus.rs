@@ -1,5 +1,6 @@
 //! the Setup Screen, the menu over a game and the settings, drawn w/ egui
 
+mod graphics;
 mod look;
 mod move_data;
 mod setup;
@@ -43,29 +44,16 @@ pub struct DebugView {
     /// why Warp can't go now
     pub refused: Option<&'static str>,
     pub warping: bool,
-    /// is the native renderer's preview on, and what each screen shows or why it can't run
-    pub native: bool,
-    pub native_anisotropy: u8,
-    pub native_lod_bias: f32,
-    pub native_antialiasing: u32,
-    pub native_ao: f32,
-    pub native_shadows: u32,
-    pub native_rt_reflections: f32,
-    pub native_rt_supported: bool,
-    pub native_motion_blur: bool,
-    pub native_upscaling: kiu_renderer::Upscaling,
-    pub native_upscaling_supported: bool,
-    pub native_chromatic_aberration: bool,
-    pub native_film_grain: bool,
-    pub native_hdr: bool,
-    pub native_hdr_supported: bool,
-    pub native_hdr_mode: zakuro_gpu::HdrOutputMode,
-    pub native_hdr_peak_nits: f32,
-    pub native_hdr_paper_white_nits: f32,
-    pub native_hdr_ui_nits: f32,
-    pub native_hdr_boost: f32,
-    pub native_only: bool,
-    pub native_state: Vec<String>,
+}
+
+/// Capabilities and live status for the Graphics tab, including before a game starts.
+#[derive(Default)]
+pub struct GraphicsView {
+    pub ray_tracing: bool,
+    pub upscaling: bool,
+    pub hdr_supported: bool,
+    pub hdr_mode: zakuro_gpu::HdrOutputMode,
+    pub state: Vec<String>,
 }
 
 /// a pending local Mod import preview shown inside the Mod List window
@@ -262,34 +250,35 @@ pub enum Action {
     DebugWarp(zakuro_core::aim_mouse::debug_tool::Stage),
     DebugCauldronChapter(u8),
     /// the native renderer's preview on or off
-    DebugNative(bool),
+    Native(bool),
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
-    DebugNativeAnisotropy(u8),
+    NativeAnisotropy(u8),
     /// extra mipmap LOD bias for 3D textures (-3.0..=2.0, negative = sharper)
-    DebugNativeLodBias(f32),
+    NativeLodBias(f32),
     /// screen-space ambient occlusion strength for the native renderer (0.0..=2.0)
-    DebugNativeAo(f32),
+    NativeAo(f32),
     /// samples of each pixel the native renderer smooths outlines with
-    DebugNativeAntialiasing(u32),
+    NativeAntialiasing(u32),
     /// directional shadow map resolution for the native renderer (0 = Off, 1 = Ray traced, 1024, 2048, 4096, 8192)
-    DebugNativeShadows(u32),
+    NativeShadows(u32),
     /// hardware ray-traced reflection strength (0.0..=1.0)
-    DebugNativeRtReflections(f32),
+    NativeRtReflections(f32),
     /// camera-velocity motion blur toggle for the native renderer
-    DebugNativeMotionBlur(bool),
-    DebugNativeUpscaling(kiu_renderer::Upscaling),
+    NativeMotionBlur(bool),
+    /// how much smaller the native renderer draws battles before FSR 3.1 makes them full size
+    NativeUpscaling(kiu_renderer::Upscaling),
     /// radial chromatic aberration toggle for the native renderer
-    DebugNativeChromaticAberration(bool),
+    NativeChromaticAberration(bool),
     /// animated film grain toggle for the native renderer
-    DebugNativeFilmGrain(bool),
+    NativeFilmGrain(bool),
     /// FP16 HDR toggle and calibration sliders for the native renderer
-    DebugNativeHdr(bool),
-    DebugNativeHdrPeak(f32),
-    DebugNativeHdrPaperWhite(f32),
-    DebugNativeHdrUi(f32),
-    DebugNativeHdrBoost(f32),
+    NativeHdr(bool),
+    NativeHdrPeak(f32),
+    NativeHdrPaperWhite(f32),
+    NativeHdrUi(f32),
+    NativeHdrBoost(f32),
     /// the emulator draws nothing where the native renderer can
-    DebugNativeOnly(bool),
+    NativeOnly(bool),
     /// a Scripted Menu layer moved by the editor.
     EditorLayer(usize, [f32; 4]),
     /// a Scripted Menu layer's rule from the inspector, a snap or undo;
@@ -452,6 +441,7 @@ pub struct Menus {
     pub cheats_open: bool,
     /// the Debug window (Developer tools), and the chapter its Warp lists, Chapter 1 being 0.
     pub debug_open: bool,
+    pub graphics: GraphicsView,
     debug_chapter: u8,
     debug_hearts: u32,
     cheat_name: String,
@@ -623,6 +613,7 @@ enum SettingsTab {
     Paused,
     #[default]
     Game,
+    Graphics,
     Display,
     KeyboardMouse,
     Controller,
@@ -632,8 +623,9 @@ enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [(Self, &'static str); 5] = [
+    const ALL: [(Self, &'static str); 6] = [
         (Self::Game, "Game"),
+        (Self::Graphics, "Graphics"),
         (Self::Display, "Display"),
         (Self::KeyboardMouse, "Keyboard and mouse"),
         (Self::Controller, "Controller"),
@@ -641,9 +633,10 @@ impl SettingsTab {
     ];
 
     /// the Settings window's tabs w/ the Paused menu's around them
-    const PAUSED: [(Self, &'static str); 7] = [
+    const PAUSED: [(Self, &'static str); 8] = [
         (Self::Paused, "Paused"),
         (Self::Game, "Game"),
+        (Self::Graphics, "Graphics"),
         (Self::Display, "Display"),
         (Self::KeyboardMouse, "Keyboard and mouse"),
         (Self::Controller, "Controller"),
@@ -657,7 +650,7 @@ impl SettingsTab {
 
     /// a game's own settings can go over this tab's
     fn has_own(self) -> bool {
-        matches!(self, Self::Game | Self::Display)
+        matches!(self, Self::Game | Self::Graphics | Self::Display)
     }
 }
 
@@ -1222,204 +1215,6 @@ impl Menus {
                     actions.push(Action::DebugHearts(self.debug_hearts));
                 }
             });
-            heading(ui, "Renderer");
-            let mut native = view.native;
-            if ui.checkbox(&mut native, "Native renderer").on_hover_text("Shows the port's own renderer where it can draw what the game does, and the emulator's picture elsewhere.").changed() {
-                actions.push(Action::DebugNative(native));
-            }
-            if view.native {
-                let mut only = view.native_only;
-                if ui.checkbox(&mut only, "Native only").on_hover_text("The emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.").changed() {
-                    actions.push(Action::DebugNativeOnly(only));
-                }
-                let mut af = view.native_anisotropy;
-                let af_label = |level: u8| match level {
-                    1 => "Native",
-                    2 => "2x AF",
-                    4 => "4x AF",
-                    8 => "8x AF",
-                    _ => "16x AF",
-                };
-                ui.horizontal(|ui| {
-                    ui.label("Filtering");
-                    egui::ComboBox::from_id_salt("debug native af")
-                        .selected_text(af_label(af))
-                        .show_ui(ui, |ui| {
-                            for level in [1u8, 2, 4, 8, 16] {
-                                if ui.selectable_value(&mut af, level, af_label(level)).changed() {
-                                    actions.push(Action::DebugNativeAnisotropy(level));
-                                }
-                            }
-                        });
-                });
-                let mut aa = view.native_antialiasing;
-                let aa_label = |samples: u32| if samples <= 1 { "Off".to_owned() } else { format!("{samples}x") };
-                ui.horizontal(|ui| {
-                    ui.label("Antialiasing").on_hover_text("Smooths the outlines of models.");
-                    egui::ComboBox::from_id_salt("debug native antialiasing")
-                        .selected_text(aa_label(aa))
-                        .show_ui(ui, |ui| {
-                            for samples in [1u32, 2, 4, 8] {
-                                if ui.selectable_value(&mut aa, samples, aa_label(samples)).changed() {
-                                    actions.push(Action::DebugNativeAntialiasing(samples));
-                                }
-                            }
-                        });
-                });
-                if view.native_upscaling_supported {
-                    use kiu_renderer::Upscaling;
-                    let mut upscaling = view.native_upscaling;
-                    let label = |mode: Upscaling| match mode {
-                        Upscaling::Off => "Off",
-                        Upscaling::Quality => "Quality",
-                        Upscaling::Balanced => "Balanced",
-                        Upscaling::Performance => "Performance",
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label("Upscaling (FSR 3.1)").on_hover_text("Draws battles smaller and makes them as large again from several pictures, which costs the graphics card less. Antialiasing then only counts in menus, as it adds nothing you could see to an upscaled battle.");
-                        egui::ComboBox::from_id_salt("debug native upscaling").selected_text(label(upscaling)).show_ui(ui, |ui| {
-                            for mode in Upscaling::ALL {
-                                if ui.selectable_value(&mut upscaling, mode, label(mode)).changed() {
-                                    actions.push(Action::DebugNativeUpscaling(mode));
-                                }
-                            }
-                        });
-                    });
-                }
-                let mut ao = view.native_ao;
-                let mut lod = view.native_lod_bias;
-                let lod_slider = egui::Slider::new(&mut lod, -3.0..=2.0)
-                    .step_by(0.25)
-                    .custom_formatter(|v, _| if v.abs() < 0.01 { "Native".into() } else { format!("{v:+.2}") })
-                    .text("LOD bias");
-                if ui.add(lod_slider).on_hover_text("Texture mipmap LOD bias. Negative values keep distant textures sharper.").changed() {
-                    actions.push(Action::DebugNativeLodBias(lod));
-                }
-                let slider = egui::Slider::new(&mut ao, 0.0..=2.0)
-                    .step_by(0.05)
-                    .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{v:.2}") })
-                    .text("SSAO");
-                if ui.add(slider).on_hover_text("Screen-space ambient occlusion strength.").changed() {
-                    actions.push(Action::DebugNativeAo(ao));
-                }
-                let mut shadows = view.native_shadows;
-                let shadow_label = |res: u32| match res {
-                    0 => "Off",
-                    1 => "Ray traced",
-                    1024 => "1024",
-                    2048 => "2048",
-                    4096 => "4096",
-                    _ => "8192",
-                };
-                ui.horizontal(|ui| {
-                    ui.label("Shadows");
-                    egui::ComboBox::from_id_salt("debug native shadows")
-                        .selected_text(shadow_label(shadows))
-                        .show_ui(ui, |ui| {
-                            for res in [0u32, 1024, 2048, 4096, 8192] {
-                                if ui.selectable_value(&mut shadows, res, shadow_label(res)).changed() {
-                                    actions.push(Action::DebugNativeShadows(res));
-                                }
-                            }
-                            if view.native_rt_supported {
-                                if ui.selectable_value(&mut shadows, 1u32, shadow_label(1)).changed() {
-                                    actions.push(Action::DebugNativeShadows(1));
-                                }
-                            }
-                        });
-                });
-                if view.native_rt_supported {
-                    let mut refl = view.native_rt_reflections;
-                    let refl_slider = egui::Slider::new(&mut refl, 0.0..=1.0)
-                        .step_by(0.05)
-                        .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{v:.2}") })
-                        .text("RT Reflections");
-                    if ui.add(refl_slider).on_hover_text("Hardware ray-traced reflections on reflective materials and texture-pack roughness maps.").changed() {
-                        actions.push(Action::DebugNativeRtReflections(refl));
-                    }
-                }
-                let mut motion_blur = view.native_motion_blur;
-                if ui.checkbox(&mut motion_blur, "Motion blur").on_hover_text("Camera-velocity screen-space motion blur on the 3D scene.").changed() {
-                    actions.push(Action::DebugNativeMotionBlur(motion_blur));
-                }
-                let mut chromatic_aberration = view.native_chromatic_aberration;
-                if ui.checkbox(&mut chromatic_aberration, "Chromatic aberration").on_hover_text("Subtle radial RGB lens fringe toward the screen edges.").changed() {
-                    actions.push(Action::DebugNativeChromaticAberration(chromatic_aberration));
-                }
-                let mut film_grain = view.native_film_grain;
-                if ui.checkbox(&mut film_grain, "Film grain").on_hover_text("Subtle animated photographic film grain over the 3D scene.").changed() {
-                    actions.push(Action::DebugNativeFilmGrain(film_grain));
-                }
-                let mut hdr = view.native_hdr;
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(view.native_hdr_supported || hdr, |ui| {
-                        let tip = if view.native_hdr_supported {
-                            "FP16 high dynamic range rendering and HDR10/scRGB Vulkan swapchain output on the native renderer."
-                        } else {
-                            "The current Vulkan surface does not advertise an HDR10 or scRGB format (enable HDR in your OS/compositor display settings)."
-                        };
-                        if ui.checkbox(&mut hdr, "HDR").on_hover_text(tip).changed() {
-                            actions.push(Action::DebugNativeHdr(hdr));
-                        }
-                    });
-                    if hdr {
-                        ui.label(RichText::new(view.native_hdr_mode.label()).weak().small());
-                    }
-                });
-                if hdr {
-                    let mut peak = view.native_hdr_peak_nits;
-                    if ui.add(
-                        egui::Slider::new(&mut peak, 300.0..=2000.0)
-                            .step_by(50.0)
-                            .suffix(" nits")
-                            .text("Peak"),
-                    )
-                    .on_hover_text("Display peak luminance target for the HDR highlight roll-off and HDR10 metadata.")
-                    .changed()
-                    {
-                        actions.push(Action::DebugNativeHdrPeak(peak));
-                    }
-                    let mut paper = view.native_hdr_paper_white_nits;
-                    if ui.add(
-                        egui::Slider::new(&mut paper, 80.0..=400.0)
-                            .step_by(10.0)
-                            .suffix(" nits")
-                            .text("Paper white"),
-                    )
-                    .on_hover_text("SDR reference brightness for normal scene midtones and the bottom screen.")
-                    .changed()
-                    {
-                        actions.push(Action::DebugNativeHdrPaperWhite(paper));
-                    }
-                    let mut ui_nits = view.native_hdr_ui_nits;
-                    if ui.add(
-                        egui::Slider::new(&mut ui_nits, 80.0..=400.0)
-                            .step_by(10.0)
-                            .suffix(" nits")
-                            .text("UI brightness"),
-                    )
-                    .on_hover_text("Brightness of battle HUD overlays, subtitles, and host menus.")
-                    .changed()
-                    {
-                        actions.push(Action::DebugNativeHdrUi(ui_nits));
-                    }
-                    let mut boost = view.native_hdr_boost;
-                    if ui.add(
-                        egui::Slider::new(&mut boost, 0.0..=1.0)
-                            .step_by(0.05)
-                            .custom_formatter(|v, _| if v <= 0.001 { "Off".into() } else { format!("{:.0}%", v * 100.0) })
-                            .text("Highlight boost"),
-                    )
-                    .on_hover_text("Gentle hue-preserving expansion for bright authored 3D highlights (sun, sky, glow). 0% keeps only additive/bloom/specular HDR.")
-                    .changed()
-                    {
-                        actions.push(Action::DebugNativeHdrBoost(boost));
-                    }
-                }
-            }
-            for line in view.native_state.iter().filter(|_| view.native) {
-                ui.label(RichText::new(line).weak().small());
-            }
             heading(ui, "Warp");
             egui::ComboBox::from_id_salt("debug chapter")
                 .selected_text(format!("Chapter {}", self.debug_chapter + 1))
@@ -1570,6 +1365,10 @@ impl Menus {
         actions
     }
 
+    pub fn graphics_open(&self) -> bool {
+        (self.settings_open || self.menu_open) && self.settings_tab == SettingsTab::Graphics
+    }
+
     /// the Settings window, when open: the emulator's settings and Kid Icarus's
     /// PC Preferences together, a tab each down the side. own says the running
     /// game has settings of its own, which go over these
@@ -1605,6 +1404,7 @@ impl Menus {
         match tab {
             SettingsTab::Pc(page) => page.show(ui, settings),
             SettingsTab::Game => game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions),
+            SettingsTab::Graphics => graphics::show(ui, settings, &self.graphics, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -1651,15 +1451,18 @@ impl Menus {
                     };
                     ui.label(RichText::new(title).strong().size(20.0));
                     ui.add_space(10.0);
-                    for &(tab, name) in tabs {
-                        if look::tab(ui, name, self.settings_tab == tab).clicked() && self.settings_tab != tab {
-                            self.settings_tab = tab;
-                            self.rebinding_action = None;
-                            self.binding_conflict = None;
-                            self.pending_reset = None;
+                    let tab_height = (ui.available_height() - 44.0).max(0.0);
+                    egui::ScrollArea::vertical().id_salt("settings tabs").max_height(tab_height).show(ui, |ui| {
+                        for &(tab, name) in tabs {
+                            if look::tab(ui, name, self.settings_tab == tab).clicked() && self.settings_tab != tab {
+                                self.settings_tab = tab;
+                                self.rebinding_action = None;
+                                self.binding_conflict = None;
+                                self.pending_reset = None;
+                            }
+                            ui.add_space(2.0);
                         }
-                        ui.add_space(2.0);
-                    }
+                    });
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                         if look::button(ui, close, Vec2::new(ui.available_width(), 34.0), true).clicked() {
                             closed = true;
@@ -1898,13 +1701,13 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, languages: impl FnOnce(&
 
 /// the Display tab's emulator half: how the screens are drawn and laid out
 fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz: Option<f64>) {
-    heading(ui, "Graphics");
-    host::show(ui, settings, host::Group::Graphics, host::NO_DUMP, frame_rate_display_hz);
+    heading(ui, "Resolution and frame rate");
+    host::show(ui, settings, host::Group::Display, host::NO_DUMP, frame_rate_display_hz);
     heading(ui, "Screens");
     host::show(ui, settings, host::Group::Screens, host::NO_DUMP, frame_rate_display_hz);
     heading(ui, "3D");
     host::show(ui, settings, host::Group::Stereo, host::NO_DUMP, frame_rate_display_hz);
-    ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone. The presenter changes the next time UprisingHack starts.").color(look::SOFT));
+    ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone.").color(look::SOFT));
 }
 
 impl Menus {
@@ -2909,6 +2712,48 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn graphics_offers_upscaling_where_the_native_renderer_can_do_it() {
+        for (native_preview, upscaling) in [(true, true), (true, false), (false, true)] {
+            let ctx = egui::Context::default();
+            let graphics = GraphicsView { upscaling, ..Default::default() };
+            let mut menus = Menus { settings_open: true, settings_tab: SettingsTab::Graphics, graphics, ..Menus::default() };
+            let mut settings = Settings { native_preview, native_upscaling: kiu_renderer::Upscaling::Balanced, ..Settings::default() };
+            let mut page = Vec::new();
+            for _ in 0..3 {
+                page = words(&ctx, &mut menus, &mut settings, None);
+            }
+            for text in ["Upscaling (FSR 3.1)", "Balanced"] {
+                assert_eq!(page.iter().any(|(word, _)| word == text), native_preview && upscaling, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn graphics_and_display_have_separate_root_tabs_without_developer_tools() {
+        let ctx = egui::Context::default();
+        let mut menus = Menus { settings_open: true, ..Menus::default() };
+        let mut settings = Settings::default();
+        assert!(!settings.developer_tools);
+        for tabs in [&SettingsTab::ALL[..], &SettingsTab::PAUSED[..]] {
+            assert!(tabs.iter().any(|(tab, _)| *tab == SettingsTab::Graphics));
+        }
+        for (tab, expected, absent) in [
+            ("Graphics", "Native renderer", "Dual screen mode"),
+            ("Display", "Dual screen mode", "Native renderer"),
+        ] {
+            let mut labels = Vec::new();
+            for _ in 0..3 {
+                labels = words(&ctx, &mut menus, &mut settings, None);
+            }
+            let pos = labels.iter().find(|(text, _)| text == tab).expect(tab).1;
+            words(&ctx, &mut menus, &mut settings, Some(pos));
+            let page = words(&ctx, &mut menus, &mut settings, None);
+            assert!(page.iter().any(|(text, _)| text == expected), "{expected}");
+            assert!(!page.iter().any(|(text, _)| text == absent), "{absent}");
+        }
     }
 
     /// the text's language and the voices' are picked apart, on one tab, and

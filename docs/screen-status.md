@@ -96,8 +96,8 @@ at its target's depth.
 
 | Screen | Layerized | Controller | Mouse | Rearranged | Stereo | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Frontend Menu | — | — | — | — | — | The keyboard and controller Movement sections have a Flick to Dash checkbox. PC Settings groups Movement, Aim, Camera and HUD into scrollable pages opened from Solo Pause. |
-| Settings Window | — | — | — | — | — | The Game tab has an Automatically recompile on startup checkbox. Controls lists Dodge under Movement for keyboard and controller. |
+| Frontend Menu | — | — | — | — | — | The pause menu has a Graphics tab beside Display. The keyboard and controller Movement sections have a Flick to Dash checkbox. PC Settings groups Movement, Aim, Camera and HUD into scrollable pages opened from Solo Pause. |
+| Settings Window | — | — | — | — | — | Graphics holds the renderer, texture packs, image quality, lighting, post-processing and HDR. Display holds resolution, frame pacing, screen layout and stereo 3D. The Game tab has an Automatically recompile on startup checkbox. Controls lists Dodge under Movement for keyboard and controller. |
 
 ## Not registered yet
 

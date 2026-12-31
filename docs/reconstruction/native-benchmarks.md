@@ -17,7 +17,7 @@ Methodology, RX 6600 benchmark results, ranked architectural bottlenecks, optimi
 
 - **Simulation & probe** (`kiu-live/src/watch.rs`): Non-overlapping stopwatch buckets (`game`, `sites`, `models`, `materials`, `lists`, `sync`, `textures`, `adapter`).
 - **Renderer CPU & waits** (`kiu-renderer/src/lib.rs`, `RendererCpuTimings`): Separates CPU execution (`resource_upload_ms`, `scene_prep_ms`, `descriptors_ms`, `pipelines_ms`, `rt_prep_ms`, `cmd_record_ms`, `submit_ms`) from CPU waiting (`fence_wait_ms`, `acquire_wait_ms`, `present_wait_ms`), plus per-frame draw counts (`opaque`, `translucent`, `flat`, `filter`, `overlay`), upload counts, and pipeline/descriptor cache hits & misses.
-- **Runtime Debug View**: F7 Debug window (`NativePreview::routes()`) displays smoothed top/bottom GPU pass summaries and renderer CPU exec/wait/draw/cache-miss readouts with zero per-frame allocations.
+- **Runtime Debug View**: the Graphics tab (`NativePreview::routes()`) displays smoothed top/bottom GPU pass summaries and renderer CPU exec/wait/draw/cache-miss readouts with zero per-frame allocations.
 - **Machine-readable output**:
   - `kiutrace live`: `KIU_BENCH_JSON=<path>` (schema v1 summary JSON) and `KIU_BENCH_CSV=<path>` (per-frame time series).
   - `UprisingHack` live frontend: `KIU_PREVIEW_TIMING=1` + `KIU_PREVIEW_BENCH_JSON=<path>` (JSONL per interval).

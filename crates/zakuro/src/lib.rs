@@ -3604,109 +3604,109 @@ impl App {
                     mouse.debug.warp(stage);
                 }
             }
-            Action::DebugNative(on) => {
+            Action::Native(on) => {
                 self.settings.native_preview = on;
                 self.native_failure = None;
                 self.save_settings();
             }
-            Action::DebugNativeOnly(only) => {
+            Action::NativeOnly(only) => {
                 self.settings.native_only = only;
                 if let Some(native) = &mut self.native {
                     native.set_only(only);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeAnisotropy(af) => {
+            Action::NativeAnisotropy(af) => {
                 self.settings.native_anisotropy = af;
                 if let Some(native) = &mut self.native {
                     native.set_anisotropy(af);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeLodBias(bias) => {
+            Action::NativeLodBias(bias) => {
                 self.settings.native_lod_bias = bias;
                 if let Some(native) = &mut self.native {
                     native.set_lod_bias(bias);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeAo(ao) => {
+            Action::NativeAo(ao) => {
                 self.settings.native_ao = ao;
                 if let Some(native) = &mut self.native {
                     native.set_ao(ao);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeAntialiasing(samples) => {
+            Action::NativeAntialiasing(samples) => {
                 self.settings.native_antialiasing = samples;
                 if let Some(native) = &mut self.native {
                     native.set_antialiasing(samples);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeShadows(res) => {
+            Action::NativeShadows(res) => {
                 self.settings.native_shadows = res;
                 if let Some(native) = &mut self.native {
                     native.set_shadows(res);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeRtReflections(strength) => {
+            Action::NativeRtReflections(strength) => {
                 self.settings.native_rt_reflections = strength;
                 if let Some(native) = &mut self.native {
                     native.set_rt_reflections(strength);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeMotionBlur(enabled) => {
+            Action::NativeMotionBlur(enabled) => {
                 self.settings.native_motion_blur = enabled;
                 if let Some(native) = &mut self.native {
                     native.set_motion_blur(enabled);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeUpscaling(mode) => {
+            Action::NativeUpscaling(mode) => {
                 self.settings.native_upscaling = mode;
                 if let Some(native) = &mut self.native {
                     native.set_upscaling(mode);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeChromaticAberration(enabled) => {
+            Action::NativeChromaticAberration(enabled) => {
                 self.settings.native_chromatic_aberration = enabled;
                 if let Some(native) = &mut self.native {
                     native.set_chromatic_aberration(enabled);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeFilmGrain(enabled) => {
+            Action::NativeFilmGrain(enabled) => {
                 self.settings.native_film_grain = enabled;
                 if let Some(native) = &mut self.native {
                     native.set_film_grain(enabled);
                 }
                 self.save_settings();
             }
-            Action::DebugNativeHdr(enabled) => {
+            Action::NativeHdr(enabled) => {
                 self.settings.native_hdr = enabled;
                 self.apply_native_hdr();
                 self.save_settings();
             }
-            Action::DebugNativeHdrPeak(nits) => {
+            Action::NativeHdrPeak(nits) => {
                 self.settings.native_hdr_peak_nits = nits;
                 self.apply_native_hdr();
                 self.save_settings();
             }
-            Action::DebugNativeHdrPaperWhite(nits) => {
+            Action::NativeHdrPaperWhite(nits) => {
                 self.settings.native_hdr_paper_white_nits = nits;
                 self.apply_native_hdr();
                 self.save_settings();
             }
-            Action::DebugNativeHdrUi(nits) => {
+            Action::NativeHdrUi(nits) => {
                 self.settings.native_hdr_ui_nits = nits;
                 self.apply_native_hdr();
                 self.save_settings();
             }
-            Action::DebugNativeHdrBoost(boost) => {
+            Action::NativeHdrBoost(boost) => {
                 self.settings.native_hdr_boost = boost;
                 self.apply_native_hdr();
                 self.save_settings();
@@ -4244,7 +4244,7 @@ impl App {
     /// starts and stops the native renderer's preview between two frames, as
     /// the settings and what else is going on say.
     fn update_native(&mut self) {
-        let wanted = self.settings.developer_tools && self.settings.native_preview;
+        let wanted = self.settings.native_preview;
         if !wanted {
             self.native_failure = None;
         }
@@ -4317,7 +4317,7 @@ impl App {
         }
     }
 
-    /// what the Debug window says of the preview.
+    /// what the Graphics tab says of the preview.
     fn native_state(&self) -> Vec<String> {
         if let Some(native) = &self.native {
             return native.routes().into();
@@ -4759,7 +4759,21 @@ impl App {
             })
         };
         let program_id = self.program_id();
-        let (native, native_state) = (self.settings.native_preview, if self.menus.debug_open { self.native_state() } else { Vec::new() });
+        if self.menus.graphics_open() {
+            self.menus.graphics = menus::GraphicsView {
+                ray_tracing: self.native.as_ref().map_or_else(
+                    || self.backend.as_ref().and_then(Backend::shared_device).is_some_and(|device| device.raw().ray_tracing),
+                    native_preview::NativePreview::supports_ray_tracing,
+                ),
+                upscaling: self.native.as_ref().map_or_else(
+                    || self.backend.as_ref().and_then(Backend::shared_device).is_some_and(|device| device.raw().storage_formats),
+                    native_preview::NativePreview::supports_upscaling,
+                ),
+                hdr_supported: self.backend.as_ref().is_some_and(Backend::hdr_supported),
+                hdr_mode: self.backend.as_ref().map_or(zakuro_gpu::HdrOutputMode::Sdr, Backend::hdr_output_mode),
+                state: if self.game.is_some() && self.settings.native_preview { self.native_state() } else { Vec::new() },
+            };
+        }
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
@@ -4805,28 +4819,6 @@ impl App {
                 cauldron: debug_tool::cauldron_chapter(system),
                 refused: debug_tool::warp_refused(system),
                 warping,
-                native,
-                native_anisotropy: self.settings.native_anisotropy,
-                native_lod_bias: self.settings.native_lod_bias,
-                native_antialiasing: self.settings.native_antialiasing,
-                native_ao: self.settings.native_ao,
-                native_shadows: self.settings.native_shadows,
-                native_rt_reflections: self.settings.native_rt_reflections,
-                native_rt_supported: self.native.as_ref().is_some_and(native_preview::NativePreview::supports_ray_tracing),
-                native_motion_blur: self.settings.native_motion_blur,
-                native_upscaling: self.settings.native_upscaling,
-                native_upscaling_supported: self.native.as_ref().is_some_and(native_preview::NativePreview::supports_upscaling),
-                native_chromatic_aberration: self.settings.native_chromatic_aberration,
-                native_film_grain: self.settings.native_film_grain,
-                native_hdr: self.settings.native_hdr,
-                native_hdr_supported: self.backend.as_ref().is_some_and(Backend::hdr_supported),
-                native_hdr_mode: self.backend.as_ref().map_or(zakuro_gpu::HdrOutputMode::Sdr, Backend::hdr_output_mode),
-                native_hdr_peak_nits: self.settings.native_hdr_peak_nits,
-                native_hdr_paper_white_nits: self.settings.native_hdr_paper_white_nits,
-                native_hdr_ui_nits: self.settings.native_hdr_ui_nits,
-                native_hdr_boost: self.settings.native_hdr_boost,
-                native_only: self.settings.native_only,
-                native_state,
             })
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
