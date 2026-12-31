@@ -249,3 +249,25 @@ Tried and left out: building the characters' structures for fast tracing (saves 
 **What is left with the boss:** in 330 frames from slot 8, a third still take over 6.9 ms. The slowest tenth take 10.2 ms where the usual frame takes 6.6, and no one pass is behind it: drawing the scene, ray tracing and the effects all grow.
 
 Not tried: other graphics cards, and Vulkan's validation layer, which is not installed here. The list takes 4 bytes for each half-size pixel, 2.4 MB at 5×.
+
+## Upscaling with FSR 3.1 — December 31
+
+GPU time of a picture on the RX 6600, 5× with ambient occlusion, ray-traced shadows and reflections, p50 / p95 in ms. `kiutrace live` with 150 frames, the medians of three rounds in turn. Runs that another game or a build overlapped were thrown away, and the rounds agree to 0.3 ms.
+
+| Drawn | Air, slot 3 | Land, slot 6 | Boss, slot 8 | Upscaling alone |
+| --- | ---: | ---: | ---: | ---: |
+| 5×, 2x antialiasing, no upscaling | 3.8 / 4.6 | 4.8 / 5.4 | 6.9 / 8.2 | |
+| Quality | 3.4 / 4.1 | 3.9 / 4.2 | 5.0 / 5.8 | 1.0 to 1.2 |
+| Balanced | 3.0 / 3.8 | 3.5 / 3.8 | 4.3 / 5.6 | 1.0 |
+| Performance | 2.9 / 3.3 | 3.1 / 3.4 | 3.8 / 4.4 | 0.9 |
+
+**The picture**, as the root mean square difference from one drawn at 10× and made smaller, land / boss: 4.2 / 3.0 at 5× with 2x antialiasing, 7.7 / 5.4 with Quality, 7.7 / 6.2 drawn at 3× and stretched. So Quality is softer than the full size. On land about a third fewer pixels jump by over 16 steps and return than at full size. With the boss it is about the same.
+
+**Left out:**
+
+- FSR at full size ("Native AA"): 5.5, 6.5 and 8.4 ms, more than 2x antialiasing takes, and further from the 10× picture (5.6 / 4.3).
+- Antialiasing with upscaling: 0.2 to 0.3 ms more and no closer to the 10× picture.
+
+**In the program** at 144 Hz with the boss, one run of 17 seconds each: 144 FPS in the middle both ways, at the lowest half-second 118 without upscaling and 139 with Quality, and below 140 in 8 of 27 half-seconds against 1 of 26. That nothing else ran was only checked at their start, so repeat this before relying on it.
+
+Not measured: other graphics cards and other resolutions. Nobody has judged it in motion yet.

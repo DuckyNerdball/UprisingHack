@@ -12,6 +12,7 @@ mod ahead;
 mod ao;
 mod compiled;
 mod filter;
+mod fsr;
 pub mod gpu_timer;
 pub mod listed;
 pub mod material_surface;
@@ -57,6 +58,7 @@ use kiu_engine::surface::{Receiver, Role, StableId, Surface};
 use kiu_engine::ui::Composition;
 use thiserror::Error;
 
+pub use fsr::Upscaling;
 pub use gpu_timer::{
     DurationStats, GpuPass, GpuStatsAccumulator, GpuSummary, GpuTimings, PassStats,
 };
@@ -808,6 +810,8 @@ pub struct HostDevice {
     pub ray_tracing: bool,
     /// Whether the logical device enabled independentBlend.
     pub independent_blend: bool,
+    /// Whether the logical device enabled shaderStorageImageExtendedFormats, which upscaling needs.
+    pub storage_formats: bool,
 }
 
 /// Which of its two pictures the renderer draws.
@@ -948,6 +952,8 @@ pub struct UnlitRenderer {
     mip_lod_bias: f32,
     /// samples of each pixel the scene is drawn with, which smooth the outlines of models (1 = off, as on the 3DS)
     samples: vk::SampleCountFlags,
+    /// what [`Self::samples`] is when the scene is not upscaled
+    wanted_samples: vk::SampleCountFlags,
     /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
     ao_strength: f32,
     ao_pass: Option<ao::AoPass>,
@@ -963,6 +969,15 @@ pub struct UnlitRenderer {
     /// optional post-processing toggles (all default false for 3DS parity)
     motion_blur: bool,
     motion_vectors: bool,
+    storage_formats: bool,
+    upscaling: Upscaling,
+    upscaler: Option<fsr::Upscaler>,
+    /// The scene is drawn to the renderer's own images, `width` and `height` large, and the picture is the upscaler's.
+    is_upscaled: bool,
+    /// what [`Self::mip_lod_bias`] gets more, as fewer pixels are drawn
+    upscaled_bias: f32,
+    /// how large the picture is, which is more than what is drawn when it is upscaled
+    shown: [u32; 2],
     motion_pass: Option<motion::MotionPass>,
     chromatic_aberration: bool,
     film_grain: bool,
@@ -1137,6 +1152,7 @@ impl UnlitRenderer {
         let supported = unsafe { instance.get_physical_device_features(physical_device) };
         let features = vk::PhysicalDeviceFeatures::default()
             .independent_blend(supported.independent_blend == vk::TRUE)
+            .shader_storage_image_extended_formats(supported.shader_storage_image_extended_formats == vk::TRUE)
             .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
         let mut features12 =
             vk::PhysicalDeviceVulkan12Features::default().buffer_device_address(true);
@@ -1173,6 +1189,7 @@ impl UnlitRenderer {
             queue_family,
             ray_tracing,
             independent_blend: features.independent_blend == vk::TRUE,
+            storage_formats: features.shader_storage_image_extended_formats == vk::TRUE,
         };
         let mut made = match Self::with_device(opened, device_name, None, width, height) {
             Ok(made) => made,
@@ -1229,6 +1246,7 @@ impl UnlitRenderer {
             queue_family,
             ray_tracing,
             independent_blend,
+            storage_formats,
         } = opened;
         let res = unsafe {
             Self::create_resources(
@@ -1264,6 +1282,12 @@ impl UnlitRenderer {
         Ok(Self {
             _entry: entry,
             independent_blend,
+            storage_formats,
+            upscaling: Upscaling::Off,
+            upscaler: None,
+            is_upscaled: false,
+            upscaled_bias: 0.0,
+            shown: [width, height],
             host,
             instance,
             physical_device,
@@ -1301,6 +1325,7 @@ impl UnlitRenderer {
             max_anisotropy: 1.0,
             mip_lod_bias: 0.0,
             samples: vk::SampleCountFlags::TYPE_1,
+            wanted_samples: vk::SampleCountFlags::TYPE_1,
             ao_strength: 0.0,
             ao_pass: None,
             shadow_resolution: 0,
@@ -1494,7 +1519,11 @@ impl UnlitRenderer {
                 + self
                     .motion_pass
                     .as_ref()
-                    .map_or(0, |m| m.memory_bytes(&self.device));
+                    .map_or(0, |m| m.memory_bytes(&self.device))
+                + self
+                    .upscaler
+                    .as_ref()
+                    .map_or(0, |u| u.memory_bytes(&self.device));
             let rt_accel_bytes = self
                 .rt_pass
                 .as_ref()
@@ -1684,7 +1713,7 @@ impl UnlitRenderer {
                 self.resize(width, height)?;
                 let mode = projection_mode;
                 self.draw_eye(store, snapshot, eye, clear_color, mode, None, goes)?;
-                Ok(self.color_view)
+                Ok(self.picture().1)
             }
             Sampled::Beside => {
                 let (size, mode) = ([width, height], projection_mode);
@@ -1964,11 +1993,7 @@ impl UnlitRenderer {
         if (effective - self.max_anisotropy).abs() < f32::EPSILON {
             return Ok(self.max_anisotropy);
         }
-        self.finish()?;
-        self.free_sets(|_| true);
-        for sampler in std::mem::take(&mut self.samplers).into_values() {
-            unsafe { self.device.destroy_sampler(sampler, None) };
-        }
+        self.free_samplers()?;
         self.max_anisotropy = effective;
         Ok(self.max_anisotropy)
     }
@@ -1990,30 +2015,37 @@ impl UnlitRenderer {
         if (effective - self.mip_lod_bias).abs() < 1e-4 {
             return Ok(self.mip_lod_bias);
         }
+        self.free_samplers()?;
+        self.mip_lod_bias = effective;
+        Ok(self.mip_lod_bias)
+    }
+
+    fn free_samplers(&mut self) -> Result<(), RenderError> {
         self.finish()?;
         self.free_sets(|_| true);
         for sampler in std::mem::take(&mut self.samplers).into_values() {
             unsafe { self.device.destroy_sampler(sampler, None) };
         }
-        self.mip_lod_bias = effective;
-        Ok(self.mip_lod_bias)
+        Ok(())
     }
 
     /// Draws the scene with up to `requested` samples of each pixel (1, 2, 4 or 8), and gives how many it
-    /// became. What is flat, as the HUD, is drawn after the scene and stays as it is. Off by default, so
-    /// headless comparisons match the 3DS.
+    /// became. What is flat, as the HUD, is drawn after the scene and stays as it is, and so does what is
+    /// upscaled, which gains nothing from it. Off by default, so headless comparisons match the 3DS.
     pub fn set_anti_aliasing(&mut self, requested: u32) -> Result<u32, RenderError> {
         let samples = unsafe { self.most_samples(requested) };
-        if samples == self.samples {
-            return Ok(samples.as_raw());
+        if !self.is_upscaled {
+            self.fit_samples(samples)?;
         }
-        self.rebuild_scene_pass(
-            samples,
-            self.with_normal,
-            self.with_material,
-            self.with_depth_store,
-        )?;
-        Ok(self.samples.as_raw())
+        self.wanted_samples = samples;
+        Ok(samples.as_raw())
+    }
+
+    fn fit_samples(&mut self, samples: vk::SampleCountFlags) -> Result<(), RenderError> {
+        if samples == self.samples {
+            return Ok(());
+        }
+        self.rebuild_scene_pass(samples, self.with_normal, self.with_material, self.with_depth_store)
     }
 
     /// Lazily allocates or frees the smooth-normal and material G-buffers and rebuilds the scene
@@ -2290,8 +2322,33 @@ impl UnlitRenderer {
         self.motion_vectors
     }
 
+    /// Draws battles smaller and has FSR make them as large as the picture, and gives what it became: it stays off
+    /// where the device can't do it. Menus and the bottom screen are drawn as they are. The scenes must say where
+    /// their meshes were, as for [`Self::set_motion_vectors`].
+    pub fn set_upscaling(&mut self, requested: Upscaling) -> Result<Upscaling, RenderError> {
+        let mode = if self.storage_formats { requested } else { Upscaling::Off };
+        if mode != self.upscaling {
+            self.upscaling = mode;
+            if !self.follows_camera() {
+                self.prev_camera = None;
+            }
+            if mode == Upscaling::Off {
+                self.fit_targets(false)?;
+            }
+        }
+        Ok(mode)
+    }
+
+    pub fn supports_upscaling(&self) -> bool {
+        self.storage_formats
+    }
+
+    pub fn upscaling(&self) -> Upscaling {
+        self.upscaling
+    }
+
     fn follows_camera(&self) -> bool {
-        self.motion_blur || self.motion_vectors
+        self.motion_blur || self.motion_vectors || self.upscaling != Upscaling::Off
     }
 
     /// The motion vectors of the last picture, in rows from the top: what to add to a place in the picture, from 0 to
@@ -2450,6 +2507,9 @@ impl UnlitRenderer {
             if let Some(mut post) = self.post_pass.take() {
                 post.destroy(&self.device);
             }
+            if let Some(mut upscaler) = self.upscaler.take() {
+                upscaler.destroy(&self.device);
+            }
             if let Some(mut tp) = self.translucent_pass.take() {
                 tp.destroy(&self.device);
             }
@@ -2500,7 +2560,7 @@ impl UnlitRenderer {
     }
 
     pub fn dimensions(&self) -> (u32, u32) {
-        (self.width, self.height)
+        (self.shown[0], self.shown[1])
     }
 
     /// Resizes the offscreen color/depth attachments, framebuffer, and readback
@@ -2510,6 +2570,94 @@ impl UnlitRenderer {
         if width == 0 || height == 0 {
             return Err(RenderError::InvalidDimensions);
         }
+        if [width, height] != self.shown {
+            self.finish()?;
+            self.shown = [width, height];
+            if self.readback_buffer != vk::Buffer::null() {
+                unsafe {
+                    self.device.destroy_buffer(self.readback_buffer, None);
+                    self.device.free_memory(self.readback_memory, None);
+                }
+                self.readback_buffer = vk::Buffer::null();
+                self.readback_memory = vk::DeviceMemory::null();
+            }
+        }
+        if self.upscaling != Upscaling::Off {
+            // the next scene says how large it is drawn
+            return Ok(());
+        }
+        self.fit_targets(false)
+    }
+
+    /// The picture, its view and how large it is: what the scene is drawn to, or what was made of that.
+    fn picture(&self) -> (vk::Image, vk::ImageView, [u32; 2]) {
+        let upscaled = self.upscaler.as_ref().filter(|_| self.is_upscaled && !self.in_beside);
+        match upscaled.and_then(|upscaler| upscaler.output()) {
+            Some((image, view)) => (image, view, self.shown),
+            None => (self.color_image, self.color_view, [self.width, self.height]),
+        }
+    }
+
+    /// Makes what a scene is drawn to, for it to be upscaled or not. That changes between a battle and a menu.
+    fn fit_targets(&mut self, upscales: bool) -> Result<(), RenderError> {
+        let ratio = self.upscaling.ratio();
+        let drawn = if upscales { self.upscaling.drawn_size(self.shown) } else { self.shown };
+        if upscales != self.is_upscaled {
+            self.drop_picture()?;
+            if let Some(upscaler) = &mut self.upscaler {
+                unsafe { upscaler.drop_targets(&self.device) };
+            }
+            self.is_upscaled = upscales;
+        }
+        // never both large and smoothed when the picture is upscaled
+        if upscales {
+            self.fit_samples(vk::SampleCountFlags::TYPE_1)?;
+        }
+        self.resize_scene(drawn)?;
+        if !upscales {
+            self.fit_samples(self.wanted_samples)?;
+        }
+        // textures as sharp as in a picture drawn at full size
+        let bias = if upscales { -ratio.log2() } else { 0.0 };
+        if bias != self.upscaled_bias {
+            self.free_samplers()?;
+            self.upscaled_bias = bias;
+        }
+        if !upscales {
+            return Ok(());
+        }
+        if self.upscaler.is_none() {
+            let hdr = self.active_hdr();
+            if let Made::Upscaler(made) = self.ahead.take(Need::Upscaler(hdr), false, &mut self.frame_cpu)? {
+                self.upscaler = Some(*made);
+            }
+        }
+        if self.upscaler.as_ref().is_some_and(|upscaler| !upscaler.fits(drawn, self.shown)) {
+            self.drop_picture()?;
+            if let Some(upscaler) = &mut self.upscaler {
+                let (instance, physical_device) = (&self.instance, self.physical_device);
+                unsafe { upscaler.ensure_targets(instance, physical_device, &self.device, drawn, self.shown)? };
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets go of all that names the picture, which is to be another image.
+    fn drop_picture(&mut self) -> Result<(), RenderError> {
+        self.finish()?;
+        // whoever shows it may still read it
+        unsafe { self.device.device_wait_idle()? };
+        self.invalidate_image_sets();
+        if let Some(images) = self.filter_images.take() {
+            unsafe { images.destroy(&self.device) };
+        }
+        if let Some(post) = &mut self.post_pass {
+            unsafe { post.drop_targets(&self.device) };
+        }
+        Ok(())
+    }
+
+    fn resize_scene(&mut self, [width, height]: [u32; 2]) -> Result<(), RenderError> {
         if width == self.width && height == self.height {
             return Ok(());
         }
@@ -2566,10 +2714,6 @@ impl UnlitRenderer {
             if let Some(images) = self.filter_images.take() {
                 images.destroy(&self.device);
             }
-            if self.readback_buffer != vk::Buffer::null() {
-                self.device.destroy_buffer(self.readback_buffer, None);
-                self.device.free_memory(self.readback_memory, None);
-            }
             self.device.destroy_framebuffer(self.framebuffer, None);
             if let Some(smooth) = self.smooth.take() {
                 smooth.destroy(&self.device);
@@ -2597,8 +2741,6 @@ impl UnlitRenderer {
         self.depth_view = targets.depth_view;
         self.framebuffer = targets.framebuffer;
         self.smooth = targets.smooth;
-        self.readback_buffer = targets.readback_buffer;
-        self.readback_memory = targets.readback_memory;
         self.width = width;
         self.height = height;
         Ok(())
@@ -2793,8 +2935,8 @@ impl UnlitRenderer {
             return Ok(());
         }
         let bpp = if self.active_hdr() { 8 } else { 4 };
-        let readback_len = (self.width as usize)
-            .checked_mul(self.height as usize)
+        let readback_len = (self.shown[0] as usize)
+            .checked_mul(self.shown[1] as usize)
             .and_then(|pixels| pixels.checked_mul(bpp))
             .ok_or(RenderError::InvalidDimensions)?;
         let (buf, mem) = create_host_buffer(
@@ -2844,8 +2986,8 @@ impl UnlitRenderer {
         };
 
         Ok(RenderedFrame {
-            width: self.width,
-            height: self.height,
+            width: self.shown[0],
+            height: self.shown[1],
             rgba8,
             draws_submitted: drawn.draws_submitted,
             draws_skipped: drawn.draws_skipped,
@@ -2892,7 +3034,7 @@ impl UnlitRenderer {
     /// The bytes of the picture that was copied for the CPU, 4 a pixel, or 8 with HDR.
     fn read_picture(&self) -> Result<Vec<u8>, RenderError> {
         let bpp = if self.active_hdr() { 8 } else { 4 };
-        let byte_len = (self.width as usize) * (self.height as usize) * bpp;
+        let byte_len = (self.shown[0] as usize) * (self.shown[1] as usize) * bpp;
         let mut raw = vec![0u8; byte_len];
         unsafe {
             let ptr = self.device.map_memory(
@@ -2977,6 +3119,15 @@ impl UnlitRenderer {
         let fence_before = self.waits.fence;
         self.finish_own()?;
         self.frame_cpu.fence_wait_ms += (self.waits.fence - fence_before).as_secs_f64() * 1000.0;
+        // Menus are read, and lay their words out for the pixels there are.
+        let upscales = self.upscaling != Upscaling::Off
+            && !self.in_beside
+            && !snapshot.is_menu
+            && eye_view.overlays.iter().all(|batch| batch.after.is_none());
+        if !self.in_beside {
+            self.fit_targets(upscales)?;
+        }
+        let (picture_image, picture_view, picture_size) = self.picture();
 
         // Upload missing or bumped-version meshes.
         let uploading = std::time::Instant::now();
@@ -3242,7 +3393,14 @@ impl UnlitRenderer {
                 *v = -*v;
             }
         }
-        let proj_col_major = shader::transpose_4x4(&proj_row_major);
+        // An upscaled scene is drawn a part of a pixel aside, another one each time.
+        let jitter = self.upscaler.as_ref().filter(|_| upscales).map(|upscaler| upscaler.jitter());
+        let aside = jitter.map_or([0.0; 2], |[x, y]| [2.0 * x / self.width as f32, 2.0 * y / self.height as f32]);
+        let to_drawn = |projection: &[f32; 16]| match jitter {
+            Some(_) => fsr::shifted(projection, aside),
+            None => *projection,
+        };
+        let proj_col_major = shader::transpose_4x4(&to_drawn(&proj_row_major));
         // The Idols menu renders a real 3D perspective figure (`Role::Idol`, plus one
         // `Wpn*` idol in `us/doll/124.zrc` paired with the `MenColViewerUp0000` backdrop)
         // behind flat menu UI panels, often in a separate layer viewport from the first
@@ -3281,7 +3439,7 @@ impl UnlitRenderer {
                         *v = -*v;
                     }
                 }
-                (view, row, shader::transpose_4x4(&row))
+                (view, row, shader::transpose_4x4(&to_drawn(&row)))
             }
             None => (active_camera.view, proj_row_major, proj_col_major),
         };
@@ -3289,7 +3447,7 @@ impl UnlitRenderer {
         let camera_before = self.prev_camera.filter(|before| {
             before.generation == snapshot.scene_generation && before.shot == snapshot.shot && before.eye == eye
         });
-        let wants_motion = self.motion_vectors && !self.in_beside && !snapshot.is_menu;
+        let wants_motion = (self.motion_vectors || upscales) && !self.in_beside && !snapshot.is_menu;
         // the draws that are not where they were, with the place of their bones then
         let mut moved = Vec::<(usize, u32)>::new();
 
@@ -3353,7 +3511,7 @@ impl UnlitRenderer {
         let is_uploaded = |key| self.uploaded_textures.get(&key).is_some_and(|t| !t.cube);
         let words = ui::Wanted::of(
             eye_view.overlays.iter(),
-            [self.width, self.height],
+            picture_size,
             is_uploaded,
         );
 
@@ -3435,7 +3593,7 @@ impl UnlitRenderer {
             let camera = own.map_or(&active_camera.projection, |camera| &camera.projection);
             let is_page = snapshot.is_menu && kiu_engine::ui::is_flat(camera);
             let projection = own.map_or(proj_col_major, |camera| {
-                shader::transpose_4x4(&to_vulkan(&camera.projection))
+                shader::transpose_4x4(&to_drawn(&to_vulkan(&camera.projection)))
             });
             let has_unit = |m: &MaterialResource| {
                 std::array::from_fn(|number| {
@@ -3516,6 +3674,8 @@ impl UnlitRenderer {
                         .is_some_and(|mesh| mesh.coordinate_space() == CoordinateSpace::World);
                     before_bones(snapshot, draw, camera.tick, in_world, own.is_some()).map(|bones| {
                         let offset = frame_bones.len() as u32;
+                        // aside as the scene is, so that what stands still has not moved
+                        let projection = to_drawn(&projection);
                         frame_bones.extend(
                             bones.iter().map(|bone| shader::compose_mvp_col_major(&projection, &view, Some(bone))),
                         );
@@ -3773,7 +3933,7 @@ impl UnlitRenderer {
             .map(|pass| (pass, whole(pass), None))
             .collect();
         if let Some((flare, pass)) = flare.zip(flare_pass.as_ref()) {
-            let aspect = self.width as f32 / self.height as f32;
+            let aspect = picture_size[0] as f32 / picture_size[1] as f32;
             let quads = flare.quads(&active_camera.view, &proj_row_major, aspect);
             let quads = quads
                 .into_iter()
@@ -3781,7 +3941,7 @@ impl UnlitRenderer {
             passes.push((pass, quads.collect(), None));
         }
         let scene_filter_end = passes.len();
-        let target = [self.width, self.height];
+        let target = picture_size;
         for (batch, pass) in &overlays {
             let reading = ui::Reading::of(batch, target, &words, store);
             let quads = batch
@@ -3888,7 +4048,7 @@ impl UnlitRenderer {
                 bone_offset: filter_bone,
                 projection: IDENTITY,
                 clip: (limits.as_ref())
-                    .and_then(|(batch, _)| batch.clip_in([self.width, self.height])),
+                    .and_then(|(batch, _)| batch.clip_in(picture_size)),
                 shape: Shape::Vertices {
                     first,
                     count: if skip_quad_draw {
@@ -4323,12 +4483,12 @@ impl UnlitRenderer {
         } else {
             scene_draws
         };
-        let opaque_end = if any_scene_fx {
+        let opaque_end = if any_scene_fx || upscales {
             effects_from.min(ui_start)
         } else {
             ui_start
         };
-        let split_translucent = any_scene_fx && opaque_end < ui_start;
+        let split_translucent = (any_scene_fx || upscales) && opaque_end < ui_start;
         let split_ui = ui_start < scene_draws;
         let need_translucent = split_translucent || split_ui;
 
@@ -4336,7 +4496,7 @@ impl UnlitRenderer {
         // RT reflections, MSAA translucent seeding, and post-processing.
         if !self.in_beside {
             let need_scratch_now = (run_rt && want_rt_refl)
-                || run_post
+                || (run_post && !upscales)
                 || (need_translucent && self.samples != vk::SampleCountFlags::TYPE_1);
             let need_scratch_config = (self.rt_reflections > 0.0 && self.ray_tracing)
                 || self.motion_blur
@@ -4345,7 +4505,8 @@ impl UnlitRenderer {
                 || self.hdr.enabled
                 || ((((self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing)
                     || self.shadow_resolution > 0
-                    || self.ao_strength > 0.0)
+                    || self.ao_strength > 0.0
+                    || self.upscaling != Upscaling::Off)
                     && self.samples != vk::SampleCountFlags::TYPE_1);
             if need_scratch_now && self.scratch_color.is_none() {
                 let scratch_fmt = self.active_color_format();
@@ -4489,18 +4650,19 @@ impl UnlitRenderer {
                 }
             }
             if let Some(post_pass) = &mut self.post_pass {
+                let upscaled = self.upscaler.as_ref().filter(|_| upscales).and_then(|upscaler| upscaler.scratch());
                 let (scratch_img, scratch_view) =
-                    shared_scratch.expect("shared scratch active for post");
+                    upscaled.or(shared_scratch).expect("shared scratch active for post");
                 let d_fmt = depth_format(&self.instance, self.physical_device);
                 unsafe {
                     post_pass.ensure_targets(
                         &self.device,
-                        self.color_view,
+                        picture_view,
                         scratch_img,
                         scratch_view,
                         self.depth_image,
                         d_fmt,
-                        [self.width, self.height],
+                        picture_size,
                     )?;
                 }
             }
@@ -4510,7 +4672,7 @@ impl UnlitRenderer {
             }
             self.post_frame_counter = self.post_frame_counter.wrapping_add(1) & 0x3FF;
         }
-        let run_motion = wants_motion && scene_draws > 0;
+        let run_motion = wants_motion && (scene_draws > 0 || upscales);
         if run_motion {
             if self.motion_pass.is_none() {
                 if let Made::Motion(made) = self.ahead.take(Need::Motion, false, &mut self.frame_cpu)? {
@@ -4941,10 +5103,11 @@ impl UnlitRenderer {
                         })
                     })
                     .collect();
+                let now_to_before = now_to_before.unwrap_or(IDENTITY);
                 motion.record(
                     &self.device,
                     self.command_buffer,
-                    &now_to_before.unwrap_or(IDENTITY),
+                    &jitter.map_or(now_to_before, |_| fsr::between_shifted(&now_to_before, aside)),
                     &moved,
                     layouts.depth_is_read_only(),
                 );
@@ -4952,6 +5115,9 @@ impl UnlitRenderer {
                 if let Some(timer) = &mut self.gpu_timer {
                     timer.end_pass(&self.device, self.command_buffer, GpuPass::Motion);
                 }
+            }
+            if let Some(upscaler) = self.upscaler.as_ref().filter(|_| upscales && split_translucent) {
+                upscaler.record_keep_solid(&self.device, self.command_buffer, self.color_image);
             }
             if split_translucent {
                 if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
@@ -5017,6 +5183,28 @@ impl UnlitRenderer {
                     if let Some(timer) = &mut self.gpu_timer {
                         timer.end_pass(&self.device, self.command_buffer, GpuPass::Translucent);
                     }
+                }
+            }
+            if let (true, Some(upscaler), Some(motion_view)) =
+                (upscales, &mut self.upscaler, self.motion_pass.as_ref().and_then(|motion| motion.view()))
+            {
+                if let Some(timer) = &mut self.gpu_timer {
+                    timer.begin_pass(&self.device, self.command_buffer, GpuPass::Upscale);
+                }
+                let given = fsr::Given {
+                    color_image: self.color_image,
+                    depth_image: self.depth_image,
+                    depth_is_read_only: layouts.depth_is_read_only(),
+                    projection: proj_row_major,
+                    jitter: jitter.unwrap_or_default(),
+                    is_cut: camera_before.is_none_or(|before| fsr::has_jumped(&before.view, &effects_view)),
+                    has_solid: split_translucent,
+                };
+                let format = depth_format(&self.instance, self.physical_device);
+                upscaler.record(&self.device, self.command_buffer, self.color_view, motion_view, format, &given)?;
+                layouts.mark_depth_read_only();
+                if let Some(timer) = &mut self.gpu_timer {
+                    timer.end_pass(&self.device, self.command_buffer, GpuPass::Upscale);
                 }
             }
             if let Some(mut images) = self.filter_images.take_if(|_| scene_filter_end > 0) {
@@ -5113,7 +5301,7 @@ impl UnlitRenderer {
                     if post_pass.record(
                         &self.device,
                         self.command_buffer,
-                        self.color_image,
+                        picture_image,
                         self.depth_image,
                         &post_curr_to_prev,
                         if world_effects { post_mb_strength } else { 0.0 },
@@ -5249,8 +5437,8 @@ impl UnlitRenderer {
                     &self.device,
                     self.command_buffer,
                     image,
-                    self.color_image,
-                    [self.width, self.height],
+                    picture_image,
+                    picture_size,
                     place,
                 ),
                 (Goes::Nowhere, ..) => {}
@@ -5357,7 +5545,7 @@ impl UnlitRenderer {
             .dst_access_mask(vk::AccessFlags::SHADER_READ)
             .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(self.color_image)
+            .image(self.picture().0)
             .subresource_range(vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
                 base_mip_level: 0,
@@ -5379,9 +5567,10 @@ impl UnlitRenderer {
 
     /// Records the copy of the finished picture to the readback buffer.
     unsafe fn record_readback(&self) {
+        let (image, _, [width, height]) = self.picture();
         self.device.cmd_copy_image_to_buffer(
             self.command_buffer,
-            self.color_image,
+            image,
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             self.readback_buffer,
             &[vk::BufferImageCopy::default()
@@ -5392,8 +5581,8 @@ impl UnlitRenderer {
                     layer_count: 1,
                 })
                 .image_extent(vk::Extent3D {
-                    width: self.width,
-                    height: self.height,
+                    width,
+                    height,
                     depth: 1,
                 })],
         );
@@ -5468,7 +5657,9 @@ impl UnlitRenderer {
             }
         }
         if plan.clip.is_some() {
-            self.limit(0, 0, self.width, self.height);
+            let is_over = plan.pipeline.pass == TargetPass::Filter;
+            let [width, height] = if is_over { self.picture().2 } else { [self.width, self.height] };
+            self.limit(0, 0, width, height);
         }
     }
 
@@ -5539,14 +5730,15 @@ impl UnlitRenderer {
         let (instance, physical_device) = (&self.instance, self.physical_device);
         let active_hdr = self.active_hdr();
         let color_format = self.active_color_format();
+        let (image, view, size) = self.picture();
         if self.filter_images.is_none() {
             self.filter_images = Some(unsafe {
                 filter::FilterImages::new(
                     &self.device,
                     color_format,
-                    self.color_image,
-                    self.color_view,
-                    [self.width, self.height],
+                    image,
+                    view,
+                    size,
                 )?
             });
         }
@@ -5749,7 +5941,7 @@ impl UnlitRenderer {
                     })
                     .mip_lod_bias(
                         (f32::from(filter.bias) / 256.0
-                            + if allow_aniso { self.mip_lod_bias } else { 0.0 })
+                            + if allow_aniso { self.mip_lod_bias + self.upscaled_bias } else { 0.0 })
                         .clamp(-most_bias, most_bias),
                     )
                     .min_lod(f32::from(filter.levels[0]))
@@ -5943,7 +6135,7 @@ impl UnlitRenderer {
         let material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
         let normal = material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
         let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain;
-        [normal, material, normal || has_post || self.motion_vectors]
+        [normal, material, normal || has_post || self.motion_vectors || self.upscaling != Upscaling::Off]
     }
 
     /// Has threads make every pipeline that the game can need with the settings as they are. Call it again when
@@ -5951,21 +6143,28 @@ impl UnlitRenderer {
     pub fn make_pipelines_ahead(&mut self) {
         let [normal, material, depth_store] = self.wanted_attachments();
         let hdr = self.hdr.enabled;
-        let scene = Attachments { samples: self.samples, normal, material, depth_store, hdr };
+        let upscales = self.upscaling != Upscaling::Off;
+        // menus are drawn as without upscaling
+        let samples = if upscales { vk::SampleCountFlags::TYPE_1 } else { self.wanted_samples };
+        let scene = Attachments { samples, normal, material, depth_store, hdr };
+        let menu = Some(Attachments { samples: self.wanted_samples, ..scene }).filter(|menu| menu.samples != samples);
         let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain || hdr;
         let effects = [
             (material && self.rt_pass.is_none(), Need::RayTracing(hdr)),
             (self.ao_strength > 0.0 && self.ao_pass.is_none(), Need::Occlusion(hdr)),
             (self.shadow_resolution > 0 && self.shadow_pass.is_none(), Need::ShadowMap(hdr)),
             (has_post && self.post_pass.is_none(), Need::Post(hdr)),
-            (self.motion_vectors && self.motion_pass.is_none(), Need::Motion),
-            (normal || has_post, Need::Translucent(self.samples, hdr)),
+            ((self.motion_vectors || upscales) && self.motion_pass.is_none(), Need::Motion),
+            (upscales && self.upscaler.is_none(), Need::Upscaler(hdr)),
+            (normal || has_post || upscales, Need::Translucent(samples, hdr)),
+            (menu.is_some() && (normal || has_post), Need::Translucent(self.wanted_samples, hdr)),
             (true, Need::FusedBloom(hdr)),
             (true, Need::Inplace(hdr)),
         ];
         let effects = effects.into_iter().filter(|&(is_wanted, _)| is_wanted).map(|(_, need)| need);
-        let keys = listed::for_scene(scene).into_iter();
-        self.ahead.start(effects.chain(keys.map(|key| Need::pipeline(scene, key))));
+        let pipelines = |scene, splits| listed::for_scene(scene, splits).into_iter().map(move |key| Need::pipeline(scene, key));
+        let menus = menu.into_iter().flat_map(|menu| pipelines(menu, false));
+        self.ahead.start(effects.chain(pipelines(scene, upscales)).chain(menus));
     }
 
     /// How many of those are not made yet.
@@ -6279,6 +6478,9 @@ impl Drop for UnlitRenderer {
             }
             if let Some(mut motion) = self.motion_pass.take() {
                 motion.destroy(&self.device);
+            }
+            if let Some(mut upscaler) = self.upscaler.take() {
+                upscaler.destroy(&self.device);
             }
             if let Some(timer) = self.gpu_timer.take() {
                 timer.destroy(&self.device);
@@ -9317,6 +9519,7 @@ mod tests {
                 queue_family: family,
                 ray_tracing: owner.ray_tracing,
                 independent_blend: owner.independent_blend,
+                storage_formats: owner.storage_formats,
             };
             unsafe { UnlitRenderer::on_device(host, keep.clone(), 8, 8) }.unwrap()
         };
@@ -10104,7 +10307,7 @@ mod tests {
         };
         wait_for_pipelines(&canvas.renderer);
         let picture = draw(&mut canvas);
-        let listed = listed::for_scene(canvas.renderer.attachments());
+        let listed = listed::for_scene(canvas.renderer.attachments(), false);
         let unlisted = canvas.renderer.pipelines.keys().filter(|&&(_, key)| !listed.contains(&key)).count();
         assert_eq!(canvas.renderer.last_cpu_timings().pipeline_misses as usize, unlisted);
         // another size makes the compute filters anew, which the threads had ready

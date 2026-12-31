@@ -24,10 +24,11 @@ pub enum GpuPass {
     Overlays = 11,
     Present = 12,
     Motion = 13,
+    Upscale = 14,
 }
 
 impl GpuPass {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     pub const ALL: [GpuPass; Self::COUNT] = [
         Self::Upload,
@@ -44,6 +45,7 @@ impl GpuPass {
         Self::Overlays,
         Self::Present,
         Self::Motion,
+        Self::Upscale,
     ];
 
     /// Canonical snake_case identifier for machine-readable output (JSON/CSV).
@@ -63,6 +65,7 @@ impl GpuPass {
             Self::Overlays => "overlays",
             Self::Present => "present",
             Self::Motion => "motion",
+            Self::Upscale => "upscale",
         }
     }
 
@@ -83,6 +86,7 @@ impl GpuPass {
             Self::Overlays => "hud",
             Self::Present => "prs",
             Self::Motion => "mot",
+            Self::Upscale => "ups",
         }
     }
 }

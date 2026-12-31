@@ -26,6 +26,7 @@ pub struct SharedDevice {
     /// whether VK_EXT_hdr_metadata is enabled
     pub(crate) hdr_metadata: bool,
     pub(crate) independent_blend: bool,
+    pub(crate) storage_formats: bool,
 }
 
 impl SharedDevice {
@@ -46,6 +47,7 @@ impl SharedDevice {
             queue: self.queue,
             ray_tracing: self.ray_tracing,
             independent_blend: self.independent_blend,
+            storage_formats: self.storage_formats,
         }
     }
 }
@@ -60,6 +62,8 @@ pub struct RawDevice {
     pub queue: vk::Queue,
     pub ray_tracing: bool,
     pub independent_blend: bool,
+    /// shaderStorageImageExtendedFormats is enabled
+    pub storage_formats: bool,
 }
 
 impl std::fmt::Debug for SharedDevice {

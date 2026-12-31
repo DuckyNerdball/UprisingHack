@@ -53,6 +53,8 @@ pub struct DebugView {
     pub native_rt_reflections: f32,
     pub native_rt_supported: bool,
     pub native_motion_blur: bool,
+    pub native_upscaling: kiu_renderer::Upscaling,
+    pub native_upscaling_supported: bool,
     pub native_chromatic_aberration: bool,
     pub native_film_grain: bool,
     pub native_hdr: bool,
@@ -275,6 +277,7 @@ pub enum Action {
     DebugNativeRtReflections(f32),
     /// camera-velocity motion blur toggle for the native renderer
     DebugNativeMotionBlur(bool),
+    DebugNativeUpscaling(kiu_renderer::Upscaling),
     /// radial chromatic aberration toggle for the native renderer
     DebugNativeChromaticAberration(bool),
     /// animated film grain toggle for the native renderer
@@ -1263,6 +1266,26 @@ impl Menus {
                             }
                         });
                 });
+                if view.native_upscaling_supported {
+                    use kiu_renderer::Upscaling;
+                    let mut upscaling = view.native_upscaling;
+                    let label = |mode: Upscaling| match mode {
+                        Upscaling::Off => "Off",
+                        Upscaling::Quality => "Quality",
+                        Upscaling::Balanced => "Balanced",
+                        Upscaling::Performance => "Performance",
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label("Upscaling (FSR 3.1)").on_hover_text("Draws battles smaller and makes them as large again from several pictures, which costs the graphics card less. Antialiasing then only counts in menus, as it adds nothing you could see to an upscaled battle.");
+                        egui::ComboBox::from_id_salt("debug native upscaling").selected_text(label(upscaling)).show_ui(ui, |ui| {
+                            for mode in Upscaling::ALL {
+                                if ui.selectable_value(&mut upscaling, mode, label(mode)).changed() {
+                                    actions.push(Action::DebugNativeUpscaling(mode));
+                                }
+                            }
+                        });
+                    });
+                }
                 let mut ao = view.native_ao;
                 let mut lod = view.native_lod_bias;
                 let lod_slider = egui::Slider::new(&mut lod, -3.0..=2.0)

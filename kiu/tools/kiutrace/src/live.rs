@@ -10,7 +10,7 @@ pub use kiu_live::live::*;
 use kiu_live::watch::{self, Part, PARTS};
 use kiu_renderer::{
     DurationStats, GpuStatsAccumulator, HdrSettings, GpuSummary, GpuTimings, ProjectionMode,
-    RendererCpuTimings, Sampled, UnlitRenderer,
+    RendererCpuTimings, Sampled, UnlitRenderer, Upscaling,
 };
 use zakuro_core::services::hid::InputState;
 
@@ -276,6 +276,10 @@ pub fn configure(renderer: &mut UnlitRenderer) -> Result<Effects, String> {
         let hdr = HdrSettings { enabled: true, ..HdrSettings::default() };
         renderer.set_hdr(hdr).map_err(|error| error.to_string())?;
     }
+    if let Ok(name) = std::env::var("KIU_NATIVE_FSR") {
+        let mode = Upscaling::named(&name).ok_or(format!("KIU_NATIVE_FSR is not {name}"))?;
+        renderer.set_upscaling(mode).map_err(|error| error.to_string())?;
+    }
     Ok(Effects { active_af, active_lod, active_aa, active_ao, active_rt_shadows, active_shadow_res, active_rt_refl, active_mb, active_ca, active_grain })
 }
 
@@ -317,7 +321,7 @@ pub fn draw(
     if let Some(live) = live(probe) {
         total_reclaimed += live.feed.store.reclaim_completed(live.fence).len();
         live.fence = renderer.last_fence();
-        live.feed.follows_motion = renderer.set_motion_vectors(motion);
+        live.feed.follows_motion = renderer.set_motion_vectors(motion) || renderer.upscaling() != Upscaling::Off;
     }
     let (mut drawn, mut below_drawn, mut failures) = (0u32, 0u32, BTreeMap::<String, u32>::new());
     let mut ran = Vec::with_capacity(frames as usize);

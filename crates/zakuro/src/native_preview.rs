@@ -20,7 +20,7 @@ use kiu_engine::identity::Eye;
 use kiu_engine::scene::SceneSnapshot;
 use kiu_live::live::{self, Live};
 use kiu_live::owners::{self, Owners};
-use kiu_renderer::{HdrSettings, HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer, Waits};
+use kiu_renderer::{HdrSettings, HostDevice, ProjectionMode, RenderError, RendererCpuTimings, Sampled, UnlitRenderer, Upscaling, Waits};
 use zakuro_common::slow_frames;
 use zakuro_core::kernel::thread::CPU_CLOCK_HZ;
 use zakuro_core::{FrameOutcome, System};
@@ -162,6 +162,7 @@ impl NativePreview {
         shadows: u32,
         rt_reflections: f32,
         motion_blur: bool,
+        upscaling: Upscaling,
         chromatic_aberration: bool,
         film_grain: bool,
         hdr: HdrSettings,
@@ -177,6 +178,7 @@ impl NativePreview {
             queue_family: raw.family,
             ray_tracing: raw.ray_tracing,
             independent_blend: raw.independent_blend,
+            storage_formats: raw.storage_formats,
         };
         // SAFETY: the handles are the shared device's, which the renderer keeps, and everything that submits to its queue
         // runs on the window's thread
@@ -207,6 +209,8 @@ impl NativePreview {
             _ => fallback,
         };
         let active_mb = renderer.set_motion_blur(env_bool("KIU_NATIVE_MOTION_BLUR", motion_blur));
+        let requested_upscaling = std::env::var("KIU_NATIVE_FSR").ok().and_then(|name| Upscaling::named(&name)).unwrap_or(upscaling);
+        let active_upscaling = renderer.set_upscaling(requested_upscaling).map_err(|error| error.to_string())?;
         let active_ca = renderer.set_chromatic_aberration(env_bool("KIU_NATIVE_CHROMATIC_ABERRATION", chromatic_aberration));
         let active_grain = renderer.set_film_grain(env_bool("KIU_NATIVE_FILM_GRAIN", film_grain));
         let requested_hdr = HdrSettings {
@@ -215,9 +219,10 @@ impl NativePreview {
         };
         let active_hdr = renderer.set_hdr(requested_hdr).map_err(|error| error.to_string())?;
         log::info!(
-            "native preview: {active_af:.0}x AF, LOD={active_lod:+.2}, {active_aa}x AA, SSAO={active_ao:.2}, shadows={}, RT refl={active_rt_refl:.2} (RT supported={}), motion_blur={active_mb}, chromatic_aberration={active_ca}, film_grain={active_grain}, hdr={} (peak={:.0}, paper={:.0}, ui={:.0}, boost={:.2})",
+            "native preview: {active_af:.0}x AF, LOD={active_lod:+.2}, {active_aa}x AA, SSAO={active_ao:.2}, shadows={}, RT refl={active_rt_refl:.2} (RT supported={}), motion_blur={active_mb}, FSR={}, chromatic_aberration={active_ca}, film_grain={active_grain}, hdr={} (peak={:.0}, paper={:.0}, ui={:.0}, boost={:.2})",
             if active_rt { "ray-traced".to_owned() } else { active_shadows.to_string() },
             renderer.supports_ray_tracing(),
+            active_upscaling.name(),
             active_hdr.enabled,
             active_hdr.peak_nits,
             active_hdr.paper_white_nits,
@@ -317,6 +322,21 @@ impl NativePreview {
     pub fn set_motion_blur(&mut self, enabled: bool) {
         self.renderer.set_motion_blur(enabled);
         self.prepare();
+        self.top.drawn = None;
+        self.bottom.drawn = None;
+    }
+
+    pub fn supports_upscaling(&self) -> bool {
+        self.renderer.supports_upscaling()
+    }
+
+    pub fn set_upscaling(&mut self, mode: Upscaling) {
+        if let Err(error) = self.renderer.set_upscaling(mode) {
+            log::warn!("could not update native preview upscaling: {error}");
+        }
+        self.prepare();
+        // the last picture's image may be gone
+        self.top.last = None;
         self.top.drawn = None;
         self.bottom.drawn = None;
     }
@@ -439,6 +459,7 @@ impl NativePreview {
         let Some(live) = live::live(&mut self.probe) else { return outcome };
         // a transition from Air to Land and a loading screen end what was known of the scene
         live.observe_stage(system);
+        live.feed.follows_motion = self.renderer.upscaling() != Upscaling::Off;
         let identity = live.feed.view_identity();
         let (top, bottom) = (Live::take(live), Live::take_below(live));
         for (name, shown, made) in [("top", &mut self.top, top), ("bottom", &mut self.bottom, bottom)] {

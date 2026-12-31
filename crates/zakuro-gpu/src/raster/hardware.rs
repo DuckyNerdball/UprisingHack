@@ -6654,6 +6654,7 @@ pub(crate) fn render_device(
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics)
         .independent_blend(supported.independent_blend == vk::TRUE)
+        .shader_storage_image_extended_formats(supported.shader_storage_image_extended_formats == vk::TRUE)
         .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
@@ -6687,7 +6688,7 @@ pub(crate) fn render_device(
     // safe bc it's a queue the device was made w/
     let queue = unsafe { device.get_device_queue(family, 0) };
     let (_entry, instance) = (entry.clone(), instance.clone());
-    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic, ray_tracing, present_wait, hdr_metadata, independent_blend: features.independent_blend == vk::TRUE })
+    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, push_descriptors, statistics, dynamic, ray_tracing, present_wait, hdr_metadata, independent_blend: features.independent_blend == vk::TRUE, storage_formats: features.shader_storage_image_extended_formats == vk::TRUE })
 }
 
 /// can the device say when a picture was shown. ZAKURO_PRESENT_WAIT=0 has it not asked, to compare the two

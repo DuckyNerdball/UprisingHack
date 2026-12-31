@@ -3665,6 +3665,13 @@ impl App {
                 }
                 self.save_settings();
             }
+            Action::DebugNativeUpscaling(mode) => {
+                self.settings.native_upscaling = mode;
+                if let Some(native) = &mut self.native {
+                    native.set_upscaling(mode);
+                }
+                self.save_settings();
+            }
             Action::DebugNativeChromaticAberration(enabled) => {
                 self.settings.native_chromatic_aberration = enabled;
                 if let Some(native) = &mut self.native {
@@ -4270,6 +4277,7 @@ impl App {
             self.settings.native_shadows,
             self.settings.native_rt_reflections,
             self.settings.native_motion_blur,
+            self.settings.native_upscaling,
             self.settings.native_chromatic_aberration,
             self.settings.native_film_grain,
             hdr_settings,
@@ -4806,6 +4814,8 @@ impl App {
                 native_rt_reflections: self.settings.native_rt_reflections,
                 native_rt_supported: self.native.as_ref().is_some_and(native_preview::NativePreview::supports_ray_tracing),
                 native_motion_blur: self.settings.native_motion_blur,
+                native_upscaling: self.settings.native_upscaling,
+                native_upscaling_supported: self.native.as_ref().is_some_and(native_preview::NativePreview::supports_upscaling),
                 native_chromatic_aberration: self.settings.native_chromatic_aberration,
                 native_film_grain: self.settings.native_film_grain,
                 native_hdr: self.settings.native_hdr,
