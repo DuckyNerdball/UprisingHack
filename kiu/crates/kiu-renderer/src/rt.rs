@@ -319,12 +319,15 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) at: vec4<f32>) -> @loca
 }
 "#;
 
-/// At half its size, where a pixel's middle is on a border of the depth's pixels. All the passes
-/// work out `v_uv` alike, so that they read the same one.
+/// At half its size: the middle of the first of the two depth pixels each pixel covers. A pixel's own
+/// middle is on a border of the depth's pixels, where rounding picks one or the other from row to row
+/// and column to column, and a neighbor one pixel away can read the same as the middle, which flattens
+/// the normal and leaves lines across the shadows. All the passes work out `v_uv` alike, so that they
+/// read the same one.
 const RT_SHADOW_HALF_WGSL: &str = r#"
 fn half_uv(at: vec2<f32>) -> vec2<f32> {
-    let size = (vec2<f32>(textureDimensions(u_depth, 0)) + vec2<f32>(1.0)) * 0.5;
-    return at * (vec2<f32>(1.0) / floor(size));
+    let dims = vec2<f32>(textureDimensions(u_depth, 0));
+    return (floor(at) * 2.0 + vec2<f32>(0.5)) / dims;
 }
 "#;
 
@@ -498,7 +501,8 @@ void main() {
         for (int ox = -1; ox <= 1; ++ox) {
             vec2 cell = clamp(base_cell + vec2(float(ox), float(oy)), vec2(0.0), pc.params.zw - vec2(1.0));
             vec2 tap_center = cell + vec2(0.5);
-            vec2 tap_uv = tap_center * pc.params.xy;
+            // the depth pixel the half-size pass traced from (`half_uv`), not a border between two
+            vec2 tap_uv = (cell * 2.0 + vec2(0.5)) / vec2(textureSize(sampler2D(u_depth, u_nearest), 0));
 
             float s_val = texture(sampler2D(u_shadow, u_nearest), tap_uv).r;
             float tap_d = texture(sampler2D(u_depth, u_nearest), tap_uv).r;
