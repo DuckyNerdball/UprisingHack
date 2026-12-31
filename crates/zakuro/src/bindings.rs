@@ -478,7 +478,7 @@ impl ActionBindings {
     pub fn assign_row(&mut self, action: Action, button: Button) -> Result<(), BindError> {
         let source = Source::Pad(button);
         let listed = zakuro_core::aim_mouse::BINDING_ROWS.iter().filter_map(|&(key, _)| Action::of_row(key));
-        let conflicts = listed.filter(|&other| other != action && self.sources(Device::Controller, other).contains(&source)).collect();
+        let conflicts = listed.filter(|&other| other != action && action.overlaps(other) && self.sources(Device::Controller, other).contains(&source)).collect();
         self.assign_over(action, 0, source, Resolve::Swap, conflicts)
     }
 
@@ -1172,7 +1172,17 @@ mod tests {
             assert!(action.active(Context::Gameplay) && action.on(Device::Controller), "{key}");
             assert_ne!(action.section(), Section::Screens);
         }
+        assert_eq!(Action::of_row("aim"), Some(Action::Aim));
         assert_eq!(Action::of_row("confirm"), None);
+    }
+
+    #[test]
+    fn pause_row_allows_take_aim_and_gyro_aim_to_share_a_button() {
+        let mut bindings = ActionBindings::default();
+        bindings.assign_row(Action::Aim, Button::LeftTrigger).unwrap();
+        bindings.assign_row(Action::GyroAim, Button::LeftTrigger).unwrap();
+        assert_eq!(bindings.sources(Device::Controller, Action::Aim), &[Source::Pad(Button::LeftTrigger)]);
+        assert_eq!(bindings.sources(Device::Controller, Action::GyroAim), &[Source::Pad(Button::LeftTrigger)]);
     }
 
     #[test]

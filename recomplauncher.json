@@ -471,7 +471,7 @@
       "id": "modern_aiming",
       "label": "Modern aiming",
       "group": "Controls",
-      "help": "In Land Battles, hide the reticle until Aim (hold) is held, pull the neutral camera further back, and zoom in while aiming.",
+      "help": "In Land Battles, hide the reticle until Take Aim (hold) is held, pull the neutral camera further back, and zoom in while aiming.",
       "defaults": {"pc.aim/modern_aiming":"false"},
       "choices": [
         {"label":"Off","set":{"pc.aim/modern_aiming":"false"}},
@@ -482,7 +482,7 @@
       "id": "aim_assist",
       "label": "Controller aim assist",
       "group": "Controls",
-      "help": "With Modern aiming on, snap onto nearby enemies when pressing Aim (hold) and gently track them while aiming with a controller.",
+      "help": "With Modern aiming on, snap onto nearby enemies when pressing Take Aim (hold) and gently track them while aiming with a controller.",
       "defaults": {"pc.aim/aim_assist":"true"},
       "choices": [
         {"label":"Off","set":{"pc.aim/aim_assist":"false"}},

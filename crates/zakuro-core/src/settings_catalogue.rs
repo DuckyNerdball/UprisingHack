@@ -7,21 +7,21 @@ macro_rules! binding_catalogue {
         MoveLeft, Movement, [], "Move Left";
         MoveRight, Movement, [], "Move Right";
         Walk, Movement, [KeyboardMouse], "Walk (hold)";
-        Dodge, Movement, [], "Dodge", (1, "dodge", "Dodge", Boot, "Dodge in the direction you are moving.");
+        Dodge, Movement, [], "Dodge", (2, "dodge", "Dodge", Boot, "Dodge in the direction you are moving.");
         AimUp, Aim, [], "Aim Up";
         AimDown, Aim, [], "Aim Down";
         AimLeft, Aim, [], "Aim Left";
         AimRight, Aim, [], "Aim Right";
-        Aim, Aim, [], "Aim (hold)";
+        Aim, Aim, [], "Take Aim (hold)", (1, "aim", "Take Aim", Target, "Hold to show the reticle and zoom in\nwith Modern Aiming.");
         Attack, Combat, [], "Attack", (0, "attack", "Attack", Bolt, "Fire your weapon or strike a nearby\nfoe.");
-        UsePower, Combat, [], "Use Power", (2, "use_power", "Use Power", Powers, "Use the currently selected Power.");
-        PreviousPower, Combat, [], "Previous Power", (3, "previous_power", "Previous Power", Powers, "Select the previous Power in the list.");
-        NextPower, Combat, [], "Next Power", (4, "next_power", "Next Power", Powers, "Select the next Power in the list.");
-        VehicleAbility, Vehicles, [], "Vehicle Ability", (6, "vehicle_ability", "Vehicle Ability", Bolt, "Use the vehicle's special ability.");
-        ExitVehicle, Vehicles, [], "Exit Vehicle", (7, "exit_vehicle", "Exit Vehicle", Boot, "Get out of the current vehicle.");
-        ChangeView, Combat, [], "Change View", (5, "change_view", "Change View", Camera, "Use the Change View action during\nbattle.");
-        GyroAim, Aim, [Controller], "Gyro Aim (hold)", (8, "gyro_aim", "Gyro Aim", Gyro, "Hold to aim with motion when Gyro Mode\nis set to Hold.");
-        Pause, Combat, [], "Pause", (9, "pause", "Pause", Pause, "Open the Pause screen during battle.");
+        UsePower, Combat, [], "Use Power", (3, "use_power", "Use Power", Powers, "Use the currently selected Power.");
+        PreviousPower, Combat, [], "Previous Power", (4, "previous_power", "Previous Power", Powers, "Select the previous Power in the list.");
+        NextPower, Combat, [], "Next Power", (5, "next_power", "Next Power", Powers, "Select the next Power in the list.");
+        VehicleAbility, Vehicles, [], "Vehicle Ability", (7, "vehicle_ability", "Vehicle Ability", Bolt, "Use the vehicle's special ability.");
+        ExitVehicle, Vehicles, [], "Exit Vehicle", (8, "exit_vehicle", "Exit Vehicle", Boot, "Get out of the current vehicle.");
+        ChangeView, Combat, [], "Change View", (6, "change_view", "Change View", Camera, "Use the Change View action during\nbattle.");
+        GyroAim, Aim, [Controller], "Gyro Aim (hold)", (9, "gyro_aim", "Gyro Aim", Gyro, "Hold to aim with motion when Gyro Mode\nis set to Hold.");
+        Pause, Combat, [], "Pause", (10, "pause", "Pause", Pause, "Open the Pause screen during battle.");
         NavigateUp, Screens, [], "Menu Up";
         NavigateDown, Screens, [], "Menu Down";
         NavigateLeft, Screens, [], "Menu Left";
@@ -69,8 +69,8 @@ macro_rules! preference_catalogue {
             Stick, aim.stick_invert_y, "Invert right stick vertically", "", ("sticky", "Invert Stick Y");
             Stick, aim.gyro_invert_x, "Invert gyro horizontally", "";
             Stick, aim.gyro_invert_y, "Invert gyro vertically", "", ("gyroy", "Invert Gyro Y");
-            AimMode, aim.modern_aiming, "Modern aiming", "In Land Battles, hide the reticle until Aim (hold) is held, pull the neutral camera further back, and zoom in while aiming.";
-            Stick, aim.aim_assist, "Controller aim assist", "With Modern aiming on, snap onto nearby enemies when pressing Aim (hold) and gently track them while aiming with a controller.";
+            AimMode, aim.modern_aiming, "Modern aiming", "In Land Battles, hide the reticle until Take Aim (hold) is held, pull the neutral camera further back, and zoom in while aiming.";
+            Stick, aim.aim_assist, "Controller aim assist", "With Modern aiming on, snap onto nearby enemies when pressing Take Aim (hold) and gently track them while aiming with a controller.";
         }
     }};
 }

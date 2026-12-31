@@ -20,7 +20,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 - **Mouse acceleration** lets fast swipes turn farther in Air and Land Battles. Enable it under Keyboard and Mouse → Aim, Solo Pause → Options → Controls → Mouse, or RecompLauncher → Controls. It defaults to off.
 - Custom settings in **Solo Pause → Options** now have their own hints and icons.
-- **Modern aiming** (under Settings Window → Aim and Solo Pause → PC Settings → Aim): in Land Battles, hides the reticle until **Aim (hold)** (default LT on controller) is held, pulls the neutral camera further out, smoothly zooms in while aiming, keeps **Attack** (default RT) ready to fire or melee, and adds optional RDR2-style **Controller aim assist** (snap-on when pressing Aim plus gentle tracking and stick friction while aiming with a controller).
+- **Modern aiming** (under Settings Window → Aim and Solo Pause → Options → Controls → Camera): in Land Battles, hides the reticle until **Take Aim (hold)** (default LT on controller, also bindable in Solo Pause → Options → Controls → Bindings) is held, pulls the neutral camera further out, smoothly zooms in while aiming, keeps **Attack** (default RT) ready to fire or melee, and adds optional RDR2-style **Controller aim assist** (snap-on when pressing Take Aim plus gentle tracking and stick friction while aiming with a controller).
 - Launch with `KIU_ORIGINAL_CONTROLS=1` to try the three original buttons in **Options → Controls**. Solo Pause stays the same.
 - **PC Settings** in Solo Pause → Options → System opens scrollable Movement, Aim, Camera and HUD pages. Done or Back returns to System.
 - Adjust **Idol View Orbit** sensitivity from Solo Pause → Options → Controls → Camera.

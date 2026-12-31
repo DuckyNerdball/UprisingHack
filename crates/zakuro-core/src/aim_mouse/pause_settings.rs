@@ -86,9 +86,9 @@ const LABEL_SLOT: u32 = 9;
 const VALUE_SLOT: u32 = 14;
 /// a value's box in the atlas, the same whatever its text, so a value can
 /// change without moving another. The font narrows a longer text to it, and
-/// it fits the native value plate, 67 pixels wide. 55 px packs nine values
+/// it fits the native value plate, 67 pixels wide. 49 px packs ten values
 /// across the 512 px strip between the help and label bands.
-const VALUE_WIDTH: f32 = 55.0;
+const VALUE_WIDTH: f32 = 49.0;
 const VALUE_HEIGHT: f32 = 15.0;
 /// the most of a value drawn, in characters
 const VALUE_LENGTH: usize = 16;
@@ -199,7 +199,7 @@ const MOVEMENT_ROWS: &[Row] = &[
 
 const CAMERA_ROWS: &[Row] = &[
     row("Reticle/Camera", Action::NativePage(CAMERA), Icon::Target, "Open the game's reticle and camera\ncontrols."),
-    row("Modern Aiming", Action::Toggle("modernaim"), Icon::Target, "Hold Aim to zoom in and show the\nreticle in Land Battles."),
+    row("Modern Aiming", Action::Toggle("modernaim"), Icon::Target, "Hold Take Aim to zoom in and show\nthe reticle in Land Battles."),
     row("Field of View", Action::Step("field_of_view"), Icon::Horizontal, "Adjust how much of the battlefield the\ncamera shows."),
     row("Camera Distance", Action::Step("land_camera_distance"), Icon::Camera, "Adjust how far the camera sits behind\nPit in Land Battles."),
 ];
@@ -2198,13 +2198,13 @@ mod tests {
         // Left and Right choose nothing
         assert_eq!(used(&mut system, 0), None);
         assert_eq!(used(&mut system, 1), None);
-        // A, and a touch
-        assert_eq!(used(&mut system, 4), Some("use_power"));
+        // A, and a touch (cursor 3 is row index 2: Dodge)
+        assert_eq!(used(&mut system, 4), Some("dodge"));
         let mouse = system.aim_mouse.as_mut().unwrap();
         assert!(mouse.pause_settings.ignore_touch(true, true), "a touch is not the menu's while it waits");
         mouse.end_row_wait();
         assert!(!mouse.pause_settings.ignore_touch(true, true));
-        assert_eq!(used(&mut system, u32::MAX), Some("use_power"));
+        assert_eq!(used(&mut system, u32::MAX), Some("dodge"));
         // leaving Options gives it up
         write(&mut system, owner + PAUSE_STATE, 2);
         update(&mut system, owner);
