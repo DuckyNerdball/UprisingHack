@@ -62,6 +62,7 @@ macro_rules! preference_catalogue {
         ; Toggles {
             Both, movement.flick_to_dash, "Flick to Dash", "Turn off to dash and dodge only with the Dodge binding.";
             Movement, movement.walk_by_default, "Walk by default", "In Land Battles, the movement keys walk by themselves; holding Run dashes and sprints, and letting go returns to walking. Air Battles stay at full speed, where Run dashes.", ("walk", "Walk by Default");
+            Mouse, aim.mouse_acceleration, "Mouse acceleration", "Fast mouse swipes turn farther in Air and Land Battles. Slow movements keep your usual sensitivity.", ("mouseaccel", "Mouse acceleration");
             Mouse, aim.mouse_invert_x, "Invert mouse horizontally", "", ("mousex", "Invert Mouse X");
             Mouse, aim.mouse_invert_y, "Invert mouse vertically", "", ("mousey", "Invert Mouse Y");
             Stick, aim.stick_invert_x, "Invert right stick horizontally", "";

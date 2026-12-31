@@ -409,6 +409,10 @@ mod tests {
         send(&p, &mut rows);
         assert!(rows.mouse_invert_y);
         assert!(!receive(&mut p, &rows));
+        assert_eq!(rows.value("mouseaccel"), Some(false));
+        rows.set_value("mouseaccel", true);
+        assert!(receive(&mut p, &rows));
+        assert!(p.aim.mouse_acceleration);
         rows.walk_by_default = !p.movement.walk_by_default;
         rows.gyro_invert_y = !p.aim.gyro_invert_y;
         assert!(receive(&mut p, &rows));

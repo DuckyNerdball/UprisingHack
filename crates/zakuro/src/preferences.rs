@@ -43,6 +43,7 @@ pub struct Aim {
     pub gyro_sensitivity: f32,
     pub gyro_invert_x: bool,
     pub gyro_invert_y: bool,
+    pub mouse_acceleration: bool,
     /// the mouse's aim turned the other way, in both kinds of battle. the
     /// game's own Invert reaches only the stylus.
     pub mouse_invert_x: bool,
@@ -75,6 +76,7 @@ struct StoredAim {
     gyro_sensitivity: f32,
     gyro_invert_x: bool,
     gyro_invert_y: bool,
+    mouse_acceleration: bool,
     mouse_invert_x: bool,
     mouse_invert_y: bool,
     stick_invert_x: bool,
@@ -99,6 +101,7 @@ impl Default for StoredAim {
             gyro_sensitivity: aim.gyro_sensitivity,
             gyro_invert_x: aim.gyro_invert_x,
             gyro_invert_y: aim.gyro_invert_y,
+            mouse_acceleration: aim.mouse_acceleration,
             mouse_invert_x: aim.mouse_invert_x,
             mouse_invert_y: aim.mouse_invert_y,
             stick_invert_x: aim.stick_invert_x,
@@ -127,6 +130,7 @@ impl From<StoredAim> for Aim {
             gyro_sensitivity: stored.gyro_sensitivity,
             gyro_invert_x: stored.gyro_invert_x,
             gyro_invert_y: stored.gyro_invert_y,
+            mouse_acceleration: stored.mouse_acceleration,
             mouse_invert_x: stored.mouse_invert_x,
             mouse_invert_y: stored.mouse_invert_y,
             stick_invert_x: stored.stick_invert_x,
@@ -157,6 +161,7 @@ impl Default for Aim {
             gyro_sensitivity: 1.0,
             gyro_invert_x: false,
             gyro_invert_y: false,
+            mouse_acceleration: false,
             mouse_invert_x: false,
             mouse_invert_y: false,
             stick_invert_x: false,
@@ -289,6 +294,7 @@ impl Category {
                 aim.air_mouse_sensitivity = defaults.pc.aim.air_mouse_sensitivity;
                 aim.land_mouse_sensitivity = defaults.pc.aim.land_mouse_sensitivity;
                 aim.idol_view_sensitivity = defaults.pc.aim.idol_view_sensitivity;
+                aim.mouse_acceleration = defaults.pc.aim.mouse_acceleration;
                 aim.mouse_invert_x = defaults.pc.aim.mouse_invert_x;
                 aim.mouse_invert_y = defaults.pc.aim.mouse_invert_y;
                 aim.modern_aiming = defaults.pc.aim.modern_aiming;
@@ -303,6 +309,7 @@ impl Category {
                     air_mouse_sensitivity: aim.air_mouse_sensitivity,
                     land_mouse_sensitivity: aim.land_mouse_sensitivity,
                     idol_view_sensitivity: aim.idol_view_sensitivity,
+                    mouse_acceleration: aim.mouse_acceleration,
                     mouse_invert_x: aim.mouse_invert_x,
                     mouse_invert_y: aim.mouse_invert_y,
                     ..fresh
@@ -336,6 +343,7 @@ mod tests {
             dead_zone: 0.3,
             gyro: GyroMode::Hold,
             gyro_sensitivity: 2.0,
+            mouse_acceleration: true,
             mouse_invert_x: true,
             stick_invert_y: true,
             ..Aim::default()
@@ -368,6 +376,7 @@ mod tests {
         assert_eq!(settings.pc.aim.land_mouse_sensitivity, 0.5);
         assert_eq!(settings.pc.movement, Movement::default(), "Walk speed is the keyboard's");
         assert_eq!(settings.pc.aim.idol_view_sensitivity, 1.0);
+        assert!(!settings.pc.aim.mouse_acceleration);
         assert!(!settings.pc.aim.mouse_invert_x, "the mouse's inversion is the keyboard's");
         assert!(settings.pc.aim.stick_invert_y, "the stick's is the controller's");
         assert_eq!(attack(&settings, Device::Controller), Source::Pad(crate::gamepad::Button::West));
@@ -385,6 +394,7 @@ mod tests {
         assert_eq!(settings.pc.aim.gyro, GyroMode::Off, "the gyro is the controller's");
         assert_eq!(settings.pc.aim.gyro_sensitivity, 1.0);
         assert_eq!(settings.pc.aim.idol_view_sensitivity, 2.5, "the Idol View's orbit is the mouse's");
+        assert!(settings.pc.aim.mouse_acceleration);
         assert!(settings.pc.aim.mouse_invert_x);
         assert!(!settings.pc.aim.stick_invert_y);
         assert_eq!(settings.pc.movement.walk_lean, 0.7);

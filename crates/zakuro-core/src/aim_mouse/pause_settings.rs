@@ -170,6 +170,7 @@ const HUD_ROWS: &[Row] = &[
 const MOUSE_ROWS: &[Row] = &[
     row("Air Sensitivity", Action::Step("air_mouse_sensitivity"), Icon::Wings, "Adjust how quickly the reticle follows\nthe mouse in Air Battles."),
     row("Land Sensitivity", Action::Step("land_mouse_sensitivity"), Icon::Boot, "Adjust how quickly the mouse turns the\ncamera in Land Battles."),
+    row("Acceleration", Action::Toggle("mouseaccel"), Icon::Mouse, "Turn farther with fast mouse swipes.\nSlow movements stay precise."),
     row("Invert X", Action::Toggle("mousex"), Icon::Horizontal, "Reverse horizontal mouse aiming."),
     row("Invert Y", Action::Toggle("mousey"), Icon::Vertical, "Reverse vertical mouse aiming."),
 ];
@@ -303,7 +304,7 @@ const CATEGORIES: &[Row] = &[
 pages! {
     Controls => &[
         row("Bindings", Action::Open(Page::Bindings), Icon::Buttons, "Select a battle action, then press the\nnew controller button."),
-        row("Mouse", Action::Open(Page::Mouse), Icon::Mouse, "Adjust mouse aiming sensitivity and\ninversion."),
+        row("Mouse", Action::Open(Page::Mouse), Icon::Mouse, "Adjust mouse sensitivity, acceleration\nand inversion."),
         row("Controller", Action::Open(Page::Controller), Icon::Controller, "Set stick sensitivity, dead zone,\ninversion and aim assist."),
         row("Gyro", Action::Open(Page::Gyro), Icon::Gyro, "Set controller motion aiming,\nsensitivity and inversion."),
         row("Movement", Action::Open(Page::Movement), Icon::Boot, "Adjust walking, dashing and dodging."),
@@ -2070,7 +2071,7 @@ mod tests {
         assert_eq!(settings, super::super::RowSettings {
             show_fps: false, motion_control: false, health: false, score: false, battery: false, wifi: false, view: false,
             autosave: false, portraits: false, special_orb: false, powers: false, hearts: false, walk_by_default: false,
-            mouse_invert_x: false, mouse_invert_y: false, stick_invert_x: false, stick_invert_y: false,
+            mouse_acceleration: false, mouse_invert_x: false, mouse_invert_y: false, stick_invert_x: false, stick_invert_y: false,
             gyro_invert_x: false, gyro_invert_y: false, modern_aiming: false, aim_assist: false,
             mute: false, dual_screen: false, integer_scale: false,
         });

@@ -397,6 +397,17 @@
       ]
     },
     {
+      "id": "mouse_acceleration",
+      "label": "Mouse acceleration",
+      "group": "Controls",
+      "help": "Fast mouse swipes turn farther in Air and Land Battles. Slow movements keep your usual sensitivity.",
+      "defaults": {"pc.aim/mouse_acceleration":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/mouse_acceleration":"false"}},
+        {"label":"On","set":{"pc.aim/mouse_acceleration":"true"}}
+      ]
+    },
+    {
       "id": "mouse_invert_x",
       "label": "Invert mouse horizontally",
       "group": "Controls",

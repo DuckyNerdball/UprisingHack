@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn each_submenu_lists_its_own_settings() {
-        assert_eq!(keys(Submenu::MoreControls, ALL, true), ["motion", "flick", "walk", "mousex", "mousey", "sticky", "gyroy"]);
+        assert_eq!(keys(Submenu::MoreControls, ALL, true), ["motion", "flick", "walk", "mouseaccel", "mousex", "mousey", "sticky", "gyroy"]);
         assert_eq!(keys(Submenu::Hud, ALL, true),
             ["health", "score", "battery", "view", "portraits", "specialorb", "powers", "hearts", "wifi", "autosave", "pcrow"]);
         assert_eq!(keys(Submenu::System, ALL, true), ["dualscreen", "integer", "mute"]);

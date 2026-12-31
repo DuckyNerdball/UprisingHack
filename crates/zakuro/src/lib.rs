@@ -20,6 +20,8 @@ mod menus;
 pub mod mod_import;
 mod move_data;
 mod native_preview;
+mod mouse_speed;
+use mouse_speed::MouseSpeed;
 pub mod preferences;
 mod microphone;
 mod present;
@@ -274,6 +276,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         idol_panning: false,
         idol_orbit_from: None,
         aim_captured: false,
+        mouse_speed: MouseSpeed::default(),
         menu_chord: false,
         released_for_pause: false,
         battle_seen: false,
@@ -736,6 +739,7 @@ struct App {
     /// bottom screen is held touched in its middle and the left button
     /// fires.
     aim_captured: bool,
+    mouse_speed: MouseSpeed,
     /// whether a controller held Select and Start together at the last poll.
     menu_chord: bool,
     /// the mouse was let go for the pause menu on the top screen, and is
@@ -1266,7 +1270,14 @@ impl ApplicationHandler for App {
                 // scaled as the game takes it, by the kind of battle then
                 aim_mouse.sensitivity = [aim.air_mouse_sensitivity, aim.land_mouse_sensitivity];
                 let flip = |invert: bool| if invert { -1.0 } else { 1.0 };
-                aim_mouse.add(delta.0 as f32 * flip(aim.mouse_invert_x), delta.1 as f32 * flip(aim.mouse_invert_y));
+                let (dx, dy) = (delta.0 as f32, delta.1 as f32);
+                let gain = if aim.mouse_acceleration {
+                    self.mouse_speed.gain(dx.hypot(dy), Instant::now())
+                } else {
+                    self.mouse_speed = MouseSpeed::default();
+                    1.0
+                };
+                aim_mouse.add(dx * gain * flip(aim.mouse_invert_x), dy * gain * flip(aim.mouse_invert_y));
             }
         }
     }
@@ -2160,6 +2171,7 @@ impl App {
             self.keyboard.release_notches();
             self.wheel_rest = 0.0;
         }
+        self.mouse_speed = MouseSpeed::default();
         self.aim_captured = captured;
         self.mouse_down = false;
         if let Some(aim_mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
