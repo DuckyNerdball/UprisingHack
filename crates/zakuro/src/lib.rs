@@ -4889,9 +4889,7 @@ impl App {
             if let Some(cheats) = &cheats {
                 actions.extend(menus.cheats(ui.ctx(), cheats));
             }
-            if let Some(debug) = debug.as_ref().filter(|_| settings.developer_tools) {
-                actions.extend(menus.debug(ui.ctx(), debug));
-            }
+            actions.extend(menus.debug(ui.ctx(), debug.as_ref().filter(|_| settings.developer_tools)));
             if let Some(request) = &keyboard {
                 actions.extend(menus.keyboard(ui.ctx(), request));
             }

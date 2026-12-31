@@ -12,6 +12,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- **Debug → Warp** selects your current chapter when you open Debug or enter another chapter. You can still choose a different destination.
 - **Graphics** is now a top-level tab in Settings and the pause menu. Choose the graphics API, texture packs, native renderer and effects there. **Display** holds resolution, frame rate and screen layout.
 - **Revamped Solo Pause → Options**: proportionally shrunk Option Rows so seven fit on screen at once, reorganized categories into **Controls** (Bindings, Mouse, Controller, Gyro, Movement, Camera), **Gameplay**, **HUD** (reordered by usefulness), **Audio** (Volume, Master Volume, Mute, Subtitles, Dialogue), **Display** (Frame Rate, Resolution, V-Sync, Filter, Integer Scale, Dual Screen, Screen Layout, Stereo 3D, 3D Depth, Show FPS), and **System** (Mods, PC Settings), added Modern Aiming, Controller Aim Assist, 3-mode Gyro Mode (Off/Always/Hold), Invert Stick X, Invert Gyro X, Master Volume, Resolution, V-Sync, Stereo 3D, and 3D Depth, and removed Idol View Orbit from battle Pause.
 

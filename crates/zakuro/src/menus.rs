@@ -443,6 +443,7 @@ pub struct Menus {
     pub debug_open: bool,
     pub graphics: GraphicsView,
     debug_chapter: u8,
+    last_live_chapter: Option<u8>,
     debug_hearts: u32,
     cheat_name: String,
     cheat_code: String,
@@ -1168,10 +1169,22 @@ impl Menus {
         actions
     }
 
-    /// the Debug window over a game, when open: what's on, the game as it is now, and the chapters' parts to warp to
-    pub fn debug(&mut self, ctx: &egui::Context, view: &DebugView) -> Vec<Action> {
+    // Only change the destination on entry, so a manual choice survives redraws.
+    fn follow_warp_chapter(&mut self, current: Option<u8>) {
+        if current != self.last_live_chapter {
+            self.last_live_chapter = current;
+            if let Some(chapter) = current {
+                self.debug_chapter = chapter;
+            }
+        }
+    }
+
+    /// The Debug window and its warp destinations while a game is running.
+    pub fn debug(&mut self, ctx: &egui::Context, view: Option<&DebugView>) -> Vec<Action> {
         use zakuro_core::aim_mouse::debug_tool::{CHAPTERS, MOST_HEARTS};
         let mut actions = Vec::new();
+        self.follow_warp_chapter(view.and_then(|v| v.live.stage.map(|stage| stage.chapter).or(v.cauldron)));
+        let Some(view) = view else { return actions };
         let mut open = self.debug_open;
         egui::Window::new("Debug").open(&mut open).default_width(340.0).show(ctx, |ui| {
             let live = &view.live;
@@ -2545,6 +2558,21 @@ pub fn key_name(key: KeyCode) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warp_follows_chapter_entry_and_keeps_a_manual_destination() {
+        let mut menus = Menus::default();
+        menus.follow_warp_chapter(Some(7));
+        assert_eq!(menus.debug_chapter, 7);
+        menus.debug_chapter = 12;
+        menus.follow_warp_chapter(Some(7));
+        assert_eq!(menus.debug_chapter, 12);
+        menus.follow_warp_chapter(None);
+        menus.follow_warp_chapter(Some(7));
+        assert_eq!(menus.debug_chapter, 7);
+        menus.follow_warp_chapter(Some(8));
+        assert_eq!(menus.debug_chapter, 8);
+    }
 
     #[test]
     fn controls_opens_the_active_device_and_back_returns_to_the_game() {
