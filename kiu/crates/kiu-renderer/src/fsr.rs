@@ -26,20 +26,18 @@ use crate::{create_host_buffer, create_image_and_view, destroy_scene_image, shad
 pub enum Upscaling {
     #[default]
     Off,
-    /// As large as the picture: only smoother edges.
-    NativeAa,
     Quality,
     Balanced,
     Performance,
 }
 
 impl Upscaling {
-    pub const ALL: [Upscaling; 5] = [Self::Off, Self::NativeAa, Self::Quality, Self::Balanced, Self::Performance];
+    pub const ALL: [Upscaling; 4] = [Self::Off, Self::Quality, Self::Balanced, Self::Performance];
 
     /// How many times as wide and high the picture is as what is drawn.
     pub fn ratio(self) -> f32 {
         match self {
-            Self::Off | Self::NativeAa => 1.0,
+            Self::Off => 1.0,
             Self::Quality => 1.5,
             Self::Balanced => 1.7,
             Self::Performance => 2.0,
@@ -50,7 +48,6 @@ impl Upscaling {
     pub fn name(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::NativeAa => "native_aa",
             Self::Quality => "quality",
             Self::Balanced => "balanced",
             Self::Performance => "performance",
@@ -1138,7 +1135,6 @@ mod tests {
     #[test]
     fn a_still_square_gets_the_edges_of_the_full_picture() {
         for (mode, most) in [
-            (Upscaling::NativeAa, 0.16),
             (Upscaling::Quality, 0.25),
             (Upscaling::Balanced, 0.25),
             (Upscaling::Performance, 0.25),
@@ -1197,6 +1193,10 @@ mod tests {
     #[test]
     fn menus_and_the_bottom_screen_are_not_upscaled() {
         let (Some(mut with), Some(mut without)) = (renderer(Upscaling::Performance), renderer(Upscaling::Off)) else { return };
+        // smoothed as set, though what is upscaled is not
+        for renderer in [&mut with, &mut without] {
+            renderer.set_anti_aliasing(4).unwrap();
+        }
         let menu = Scene { menu: true, now: 0.13, ..STILL };
         for scene in [STILL, menu, Scene { tick: 2, ..STILL }, menu] {
             let both = [&mut with, &mut without].map(|renderer| {
@@ -1213,6 +1213,21 @@ mod tests {
     }
 
     #[test]
+    fn what_is_upscaled_is_not_smoothed_too() {
+        let (Some(mut with), Some(mut without)) = (renderer(Upscaling::Quality), renderer(Upscaling::Quality)) else { return };
+        let menu = Scene { menu: true, now: 0.13, ..STILL };
+        let before = menu.draw(&mut with);
+        let samples = with.set_anti_aliasing(4).unwrap();
+        assert!(samples == 1 || menu.draw(&mut with) != before, "a menu is not smoothed");
+        for tick in 1..5 {
+            let scene = Scene { tick, before: Some((tick - 1, 0.0)), ..STILL };
+            // it can be set between two battles' pictures as well
+            assert_eq!(with.set_anti_aliasing(if tick == 3 { 2 } else { 4 }).unwrap() > 1, samples > 1);
+            assert!(scene.draw(&mut with) == scene.draw(&mut without), "picture {tick}");
+        }
+    }
+
+    #[test]
     fn the_picture_can_change_its_size_and_format() {
         let Some(mut renderer) = renderer(Upscaling::Quality) else { return };
         for (side, hdr, mode, samples) in [
@@ -1221,7 +1236,7 @@ mod tests {
             (7, false, Upscaling::Performance, 1),
             (1, false, Upscaling::Performance, 1),
             (96, true, Upscaling::Performance, 1),
-            (96, true, Upscaling::NativeAa, 4),
+            (96, true, Upscaling::Quality, 4),
             (96, false, Upscaling::Balanced, 1),
         ] {
             renderer.set_hdr(HdrSettings { enabled: hdr, ..HdrSettings::default() }).unwrap();

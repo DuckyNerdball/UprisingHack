@@ -952,6 +952,8 @@ pub struct UnlitRenderer {
     mip_lod_bias: f32,
     /// samples of each pixel the scene is drawn with, which smooth the outlines of models (1 = off, as on the 3DS)
     samples: vk::SampleCountFlags,
+    /// what [`Self::samples`] is when the scene is not upscaled
+    wanted_samples: vk::SampleCountFlags,
     /// screen-space ambient occlusion strength (0.0 = off, default for 3DS parity)
     ao_strength: f32,
     ao_pass: Option<ao::AoPass>,
@@ -1323,6 +1325,7 @@ impl UnlitRenderer {
             max_anisotropy: 1.0,
             mip_lod_bias: 0.0,
             samples: vk::SampleCountFlags::TYPE_1,
+            wanted_samples: vk::SampleCountFlags::TYPE_1,
             ao_strength: 0.0,
             ao_pass: None,
             shadow_resolution: 0,
@@ -2027,20 +2030,22 @@ impl UnlitRenderer {
     }
 
     /// Draws the scene with up to `requested` samples of each pixel (1, 2, 4 or 8), and gives how many it
-    /// became. What is flat, as the HUD, is drawn after the scene and stays as it is. Off by default, so
-    /// headless comparisons match the 3DS.
+    /// became. What is flat, as the HUD, is drawn after the scene and stays as it is, and so does what is
+    /// upscaled, which gains nothing from it. Off by default, so headless comparisons match the 3DS.
     pub fn set_anti_aliasing(&mut self, requested: u32) -> Result<u32, RenderError> {
         let samples = unsafe { self.most_samples(requested) };
-        if samples == self.samples {
-            return Ok(samples.as_raw());
+        if !self.is_upscaled {
+            self.fit_samples(samples)?;
         }
-        self.rebuild_scene_pass(
-            samples,
-            self.with_normal,
-            self.with_material,
-            self.with_depth_store,
-        )?;
-        Ok(self.samples.as_raw())
+        self.wanted_samples = samples;
+        Ok(samples.as_raw())
+    }
+
+    fn fit_samples(&mut self, samples: vk::SampleCountFlags) -> Result<(), RenderError> {
+        if samples == self.samples {
+            return Ok(());
+        }
+        self.rebuild_scene_pass(samples, self.with_normal, self.with_material, self.with_depth_store)
     }
 
     /// Lazily allocates or frees the smooth-normal and material G-buffers and rebuilds the scene
@@ -2604,7 +2609,14 @@ impl UnlitRenderer {
             }
             self.is_upscaled = upscales;
         }
+        // never both large and smoothed when the picture is upscaled
+        if upscales {
+            self.fit_samples(vk::SampleCountFlags::TYPE_1)?;
+        }
         self.resize_scene(drawn)?;
+        if !upscales {
+            self.fit_samples(self.wanted_samples)?;
+        }
         // textures as sharp as in a picture drawn at full size
         let bias = if upscales { -ratio.log2() } else { 0.0 };
         if bias != self.upscaled_bias {
@@ -6132,7 +6144,10 @@ impl UnlitRenderer {
         let [normal, material, depth_store] = self.wanted_attachments();
         let hdr = self.hdr.enabled;
         let upscales = self.upscaling != Upscaling::Off;
-        let scene = Attachments { samples: self.samples, normal, material, depth_store, hdr };
+        // menus are drawn as without upscaling
+        let samples = if upscales { vk::SampleCountFlags::TYPE_1 } else { self.wanted_samples };
+        let scene = Attachments { samples, normal, material, depth_store, hdr };
+        let menu = Some(Attachments { samples: self.wanted_samples, ..scene }).filter(|menu| menu.samples != samples);
         let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain || hdr;
         let effects = [
             (material && self.rt_pass.is_none(), Need::RayTracing(hdr)),
@@ -6141,13 +6156,15 @@ impl UnlitRenderer {
             (has_post && self.post_pass.is_none(), Need::Post(hdr)),
             ((self.motion_vectors || upscales) && self.motion_pass.is_none(), Need::Motion),
             (upscales && self.upscaler.is_none(), Need::Upscaler(hdr)),
-            (normal || has_post || upscales, Need::Translucent(self.samples, hdr)),
+            (normal || has_post || upscales, Need::Translucent(samples, hdr)),
+            (menu.is_some() && (normal || has_post), Need::Translucent(self.wanted_samples, hdr)),
             (true, Need::FusedBloom(hdr)),
             (true, Need::Inplace(hdr)),
         ];
         let effects = effects.into_iter().filter(|&(is_wanted, _)| is_wanted).map(|(_, need)| need);
-        let keys = listed::for_scene(scene, upscales).into_iter();
-        self.ahead.start(effects.chain(keys.map(|key| Need::pipeline(scene, key))));
+        let pipelines = |scene, splits| listed::for_scene(scene, splits).into_iter().map(move |key| Need::pipeline(scene, key));
+        let menus = menu.into_iter().flat_map(|menu| pipelines(menu, false));
+        self.ahead.start(effects.chain(pipelines(scene, upscales)).chain(menus));
     }
 
     /// How many of those are not made yet.

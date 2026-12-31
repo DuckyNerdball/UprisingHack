@@ -107,9 +107,10 @@ It is filled from the `Surface` that `kiu_engine::surface` gives each draw. [sur
 
 ## Upscaling
 
-`UnlitRenderer::set_upscaling` has battles drawn 1.5 (Quality), 1.7 (Balanced) or 2 (Performance) times smaller on each side and made as large as the picture by FSR 3.1.4, or drawn at full size and only smoothed (Native AA). `Feed::follows_motion` must be on.
+`UnlitRenderer::set_upscaling` has battles drawn 1.5 (Quality), 1.7 (Balanced) or 2 (Performance) times smaller on each side and made as large as the picture by FSR 3.1.4. `Feed::follows_motion` must be on.
 
 - **Two sizes**: `width` and `height` are what the scene is drawn at, `shown` is the picture. Everything up to the see-through draws uses the first, and glow, flare, post-processing, HUD and text the second. Menus and the bottom screen are drawn at full size, so the images are made anew between a battle and a menu (`fit_targets`).
+- **Antialiasing** is left out of what is upscaled: with 2 samples the picture is no closer to one drawn at 10x, and takes 0.2 to 0.3 ms more. Menus keep it, so the scene's render pass changes with the size, and `make_pipelines_ahead` makes the pipelines of both.
 - **Jitter**: each picture is drawn a part of a pixel aside (`fsr::jitter`). The scene's projections, the ones that read its depth, and the past places of moved meshes are all shifted alike, so what stands still has no motion. The camera that the next picture compares with is not shifted.
 - **Textures** are read as sharp as at full size (`upscaled_bias`), on top of the LOD bias setting. AMD advises one level sharper still, which changed nothing with the game's textures and could make a texture pack's sparkle.
 - **See-through things** have no motion of their own. The scene is copied before they are drawn, and where they change it by 4% or more, the new picture counts more.
@@ -118,4 +119,4 @@ It is filled from the `Surface` that `kiu_engine::surface` gives each draw. [sur
 - **Shaders**: `kiu/scripts/fsr_shaders.sh` fetches the FidelityFX SDK 1.1.4, the last with Vulkan shaders, and compiles them into `src/fsr/`. It corrects the format of the luma history. AMD's license is beside them and goes into the packages.
 - **Needs** `shaderStorageImageExtendedFormats`. Without it the setting is not offered.
 
-`KIU_NATIVE_FSR` sets it for `kiutrace` and the program: `off`, `native_aa`, `quality`, `balanced` or `performance`.
+`KIU_NATIVE_FSR` sets it for `kiutrace` and the program: `off`, `quality`, `balanced` or `performance`.
