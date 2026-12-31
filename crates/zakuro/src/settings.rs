@@ -903,6 +903,9 @@ pub struct Settings {
     /// camera-velocity screen-space motion blur in the native renderer
     #[serde(default)]
     pub native_motion_blur: bool,
+    /// how much smaller the native renderer draws battles for FSR to make them as large as the picture
+    #[serde(default, with = "upscaling_name")]
+    pub native_upscaling: kiu_renderer::Upscaling,
     /// radial chromatic aberration in the native renderer
     #[serde(default)]
     pub native_chromatic_aberration: bool,
@@ -1001,6 +1004,7 @@ impl Default for Settings {
             native_shadows: default_native_shadows(),
             native_rt_reflections: 0.0,
             native_motion_blur: false,
+            native_upscaling: kiu_renderer::Upscaling::Off,
             native_chromatic_aberration: false,
             native_film_grain: false,
             native_hdr: false,
@@ -1027,6 +1031,21 @@ impl Default for Settings {
             pc: crate::preferences::PcPreferences::default(),
             folded_sections: Vec::new(),
         }
+    }
+}
+
+/// upscaling is saved by name, and a name that this build doesn't know is off
+mod upscaling_name {
+    use kiu_renderer::Upscaling;
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(mode: &Upscaling, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(mode.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Upscaling, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        Ok(value.as_str().and_then(Upscaling::named).unwrap_or_default())
     }
 }
 
@@ -1214,6 +1233,19 @@ mod tests {
         assert!(!toml::from_str::<Settings>("native_only = false\n").unwrap().native_only);
         // it does nothing by itself
         assert!(!Settings::default().native_preview);
+    }
+
+    #[test]
+    fn upscaling_is_saved_by_name_and_off_unless_known() {
+        use kiu_renderer::Upscaling;
+        let read = |text: &str| toml::from_str::<Settings>(text).unwrap().native_upscaling;
+        for mode in Upscaling::ALL {
+            let settings = Settings { native_upscaling: mode, ..Default::default() };
+            assert_eq!(read(&toml::to_string(&settings).unwrap()), mode);
+        }
+        for text in ["show_fps = true\n", "native_upscaling = \"sharpest\"\n", "native_upscaling = 3\n"] {
+            assert_eq!(read(text), Upscaling::Off, "{text}");
+        }
     }
 
     #[test]

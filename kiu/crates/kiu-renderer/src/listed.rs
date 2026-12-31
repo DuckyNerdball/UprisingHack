@@ -134,8 +134,9 @@ fn depth_only(key: PipelineKey) -> Option<PipelineKey> {
     (key.depth_write && key.blend == BlendState::OPAQUE).then_some(PipelineKey { color_write: [false; 4], ..key })
 }
 
-/// All that can be drawn to `scene`, the likeliest first and each once.
-pub(crate) fn for_scene(scene: Attachments) -> Vec<PipelineKey> {
+/// All that can be drawn to `scene`, the likeliest first and each once. `splits` says that what is see-through is
+/// drawn by itself even without effects, as upscaling does.
+pub(crate) fn for_scene(scene: Attachments, splits: bool) -> Vec<PipelineKey> {
     let mut keys = Vec::new();
     for listed in LIST.lines().filter(|line| !line.starts_with('#')).filter_map(read) {
         if listed.pass != TargetPass::Scene {
@@ -150,9 +151,13 @@ pub(crate) fn for_scene(scene: Attachments) -> Vec<PipelineKey> {
         if scene.samples == ash::vk::SampleCountFlags::TYPE_1 && key.alpha == AlphaTestMode::AlphaToCoverage {
             key.alpha = AlphaTestMode::Discard;
         }
+        let is_late = key.blend.enabled || !key.depth_write || key.color_write != [true; 4];
         if !scene.normal {
             keys.push(key);
             keys.extend(depth_only(key));
+            if splits && is_late {
+                keys.push(PipelineKey { pass: TargetPass::Translucent, ..key });
+            }
             continue;
         }
         // the flat shaders have no normal to give
@@ -164,7 +169,7 @@ pub(crate) fn for_scene(scene: Attachments) -> Vec<PipelineKey> {
         keys.push(key);
         keys.extend(depth_only(key));
         // What the effects must not shade is drawn after them, see `last_surface`.
-        if key.blend.enabled || !key.depth_write || key.color_write != [true; 4] {
+        if is_late {
             keys.push(PipelineKey { pass: TargetPass::Translucent, ..key });
         }
         // See-through floors are drawn once more for the effects.
@@ -247,11 +252,14 @@ mod tests {
         let is_flat = |key: &PipelineKey| key.pass == TargetPass::Scene && matches!(key.path, ShaderPath::Flat2D | ShaderPath::Flat2DSmooth);
         let is_smooth = |key: &PipelineKey| key.alpha == AlphaTestMode::AlphaToCoverage;
 
-        let plain = for_scene(scene(Samples::TYPE_1, false, false));
+        let plain = for_scene(scene(Samples::TYPE_1, false, false), false);
         assert!(!has(&plain, is_after) && has(&plain, is_flat) && !has(&plain, is_smooth));
-        let effects = for_scene(scene(Samples::TYPE_4, true, true));
+        let effects = for_scene(scene(Samples::TYPE_4, true, true), false);
         assert!(has(&effects, is_after) && !has(&effects, is_flat) && has(&effects, is_smooth));
-        for keys in [plain, effects] {
+        // upscaling draws what is see-through by itself
+        let upscaled = for_scene(scene(Samples::TYPE_1, false, false), true);
+        assert!(has(&upscaled, is_after) && has(&upscaled, is_flat));
+        for keys in [plain, effects, upscaled] {
             assert_eq!(keys.iter().collect::<HashSet<_>>().len(), keys.len());
         }
     }

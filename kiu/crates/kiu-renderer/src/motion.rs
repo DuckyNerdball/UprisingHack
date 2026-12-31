@@ -414,6 +414,10 @@ impl MotionPass {
         self.targets.as_ref().map(|targets| (targets.image.0, targets.size))
     }
 
+    pub fn view(&self) -> Option<vk::ImageView> {
+        self.targets.as_ref().map(|targets| targets.image.2)
+    }
+
     pub unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
         self.image().map_or(0, |(image, _)| device.get_image_memory_requirements(image).size)
     }
@@ -498,7 +502,7 @@ unsafe fn create_pipeline(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{ProjectionMode, Sampled, UnlitRenderer};
     use kiu_engine::geometry::*;
     use kiu_engine::identity::*;
@@ -515,20 +519,20 @@ mod tests {
 
     /// A wall 20 away, and a smaller square in front of it or behind, in the middle of the picture.
     #[derive(Clone, Copy)]
-    struct Scene {
-        tick: u64,
+    pub(crate) struct Scene {
+        pub tick: u64,
         /// how far to the right everything is for the camera
-        view: f32,
-        distance: f32,
+        pub view: f32,
+        pub distance: f32,
         /// where the square is, and where it was in which picture
-        now: f32,
-        before: Option<(u64, f32)>,
-        skinned: bool,
-        alpha: f32,
-        menu: bool,
+        pub now: f32,
+        pub before: Option<(u64, f32)>,
+        pub skinned: bool,
+        pub alpha: f32,
+        pub menu: bool,
     }
 
-    const STILL: Scene = Scene {
+    pub(crate) const STILL: Scene = Scene {
         tick: 1,
         view: 0.0,
         distance: 10.0,
@@ -540,7 +544,7 @@ mod tests {
     };
 
     impl Scene {
-        fn make(self) -> (ResourceStore, SceneSnapshot) {
+        pub(crate) fn make(self) -> (ResourceStore, SceneSnapshot) {
             let (generation, fence) = (SceneGeneration(1), GpuFenceToken(0));
             let shot = Shot { generation: 1, battle: Battle::Land };
             let mut store = ResourceStore::new();
@@ -606,7 +610,7 @@ mod tests {
             (store, builder.build().unwrap())
         }
 
-        fn draw(self, renderer: &mut UnlitRenderer) -> Vec<u8> {
+        pub(crate) fn draw(self, renderer: &mut UnlitRenderer) -> Vec<u8> {
             let (mut store, snapshot) = self.make();
             let mode = ProjectionMode::VulkanStandard;
             let made = renderer.render_eye_with_mode(&mut store, &snapshot, Eye::Left, [0.0, 0.0, 0.0, 1.0], mode, None);
