@@ -5,6 +5,8 @@
 //! the game's own file data stays where it is in the ROM, the new tree's metadata goes in front of it and the mod's files after it
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
 
 use crate::romfs::RomFs;
 use crate::romfs_build::{self, Dir, File};
@@ -70,7 +72,9 @@ pub struct StockEdit<'a> {
 /// them and Mods go over them.
 #[derive(Debug, Clone, Copy)]
 pub struct Language<'a> {
-    /// the host folder with the language's files, laid out as its folder in the other RomFS
+    /// the host folder with the language's files, laid out as its folder in the
+    /// other RomFS. A folder in it named after an archive (`0.arc`, or a stage
+    /// without its `.zrc`) has only messages, put into the game's own.
     pub dir: &'a Path,
     /// what that folder was called there (`eu_de`), the locale a `StockEdit` is given
     pub locale: &'a str,
@@ -82,8 +86,7 @@ pub struct Language<'a> {
     pub like: &'a str,
 }
 
-/// the folder of a language's stages. A folder in it is named after a stage
-/// and has only messages, put into the game's own.
+/// the folder of a language's stages
 const STAGES: &str = "stage";
 
 impl Layered {
@@ -325,12 +328,16 @@ impl Tree {
             log::warn!("the game has no {} and {} folders, playing without the {} language", language.over, language.like, language.locale);
             return Ok(());
         };
+        // the game's own archives, each with the folder of messages for it
+        let mut told = Vec::new();
         let mut pending = vec![(language.dir.to_path_buf(), over, like)];
         while let Some((host, over, like)) = pending.pop() {
             for (path, name) in entries(&host)? {
                 if path.is_dir() {
                     if let (Some(over), Some(like)) = (self.find_dir(over, &name), self.find_dir(like, &name)) {
                         pending.push((path, over, like));
+                    } else if let (Some(leaf), Some(_)) = (self.find_file(over, &name), self.find_file(like, &name)) {
+                        told.push((leaf, path));
                     }
                     continue;
                 }
@@ -339,22 +346,45 @@ impl Tree {
             }
         }
         let stages = language.dir.join(STAGES);
-        let Some(over) = self.find_dir(over, STAGES).filter(|_| stages.is_dir()) else { return Ok(()) };
-        for (path, name) in entries(&stages)? {
-            if !path.is_dir() {
-                if let Some(leaf) = self.find_file(over, &name) {
+        if let Some(over) = self.find_dir(over, STAGES).filter(|_| stages.is_dir()) {
+            for (path, name) in entries(&stages)? {
+                if path.is_dir() {
+                    told.extend(self.find_file(over, &format!("{name}.zrc")).map(|leaf| (leaf, path)));
+                } else if let Some(leaf) = self.find_file(over, &name) {
                     self.speak(leaf, std::fs::metadata(&path)?.len(), Source::Host(path), changes);
                 }
-                continue;
             }
-            let Some(leaf) = self.find_file(over, &format!("{name}.zrc")) else { continue };
-            let tables = entries(&path)?.into_iter().map(|(path, name)| Ok((name, std::fs::read(path)?))).collect::<Result<Vec<_>, FsError>>()?;
-            match self.data(leaf, game).and_then(|stage| dialogue::with_tables(&stage, &tables)) {
-                Ok(stage) => self.speak(leaf, stage.len() as u64, Source::Memory(stage), changes),
+        }
+        for (leaf, path, archive) in self.tell(told, game) {
+            match archive {
+                Ok(archive) => self.speak(leaf, archive.len() as u64, Source::Memory(archive), changes),
                 Err(error) => log::warn!("{}: {error}", path.display()),
             }
         }
         Ok(())
+    }
+
+    /// each archive with the messages in its folder. A stage is decompressed
+    /// and compressed again, so they're shared out among threads.
+    #[allow(clippy::type_complexity)]
+    fn tell(&self, told: Vec<(usize, PathBuf)>, game: (&RomFs, &[u8])) -> Vec<(usize, PathBuf, Result<Vec<u8>, FsError>)> {
+        let one = |leaf: usize, folder: &Path| -> Result<Vec<u8>, FsError> {
+            let tables = entries(folder)?.into_iter().map(|(path, name)| Ok((name, std::fs::read(path)?))).collect::<Result<Vec<_>, FsError>>()?;
+            dialogue::with_tables(&self.data(leaf, game)?, &tables)
+        };
+        let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+        let threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().div_ceil(2)).min(told.len());
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    while let Some((leaf, folder)) = told.get(next.fetch_add(1, Relaxed)) {
+                        let archive = one(*leaf, folder);
+                        done.lock().unwrap().push((*leaf, folder.clone(), archive));
+                    }
+                });
+            }
+        });
+        done.into_inner().unwrap()
     }
 
     /// puts a language's data in a file's place
@@ -586,9 +616,12 @@ mod tests {
     /// edited as its own locale, and gives way to mods
     #[test]
     fn a_language_stands_in_for_the_games_own_under_the_mods() {
+        use crate::testing::{resident, words};
         let stage = |words: &[u8]| crate::testing::stage(&[("msg_00.bin", words), ("sec_00.bin", b"layout")]);
+        let shared = |text: &[u8]| resident(&[("02.snd", b"voices"), ("03.bin", &words(text))]);
         let image = game(&[
             ("us/stage/a0100.zrc", &stage(b"english")), ("us/stage/a2700.zrc", &stage(b"english credits")), ("us/stage/a0101.zrc", b"silent"),
+            ("us/00.arc", &shared(b"messages")), ("us/1.arc", &shared(b"no messages")), ("us_fr/00.arc", &shared(b"messages in french")),
             ("us/0.arc", b"english"), ("us/menu/190.zrc", b"controls"), ("us/menu/500.zrc", b"for this code"), ("us/voice/a.bcstm", b"voice"),
             ("us_fr/0.arc", b"french"), ("us_fr/menu/190.zrc", b"french controls"),
         ]);
@@ -598,8 +631,10 @@ mod tests {
             put(&pack, path, data.as_bytes());
         }
         put(&pack, "stage/a0100.zrc", &stage(b"german"));
-        put(&pack, "stage/a2700/msg_00.bin", b"german credits");
-        put(&pack, "stage/a9999/msg_00.bin", b"a stage the game lacks");
+        put(&pack, "stage/a2700/msg_00.bin", &words(b"german credits"));
+        put(&pack, "stage/a9999/msg_00.bin", &words(b"a stage the game lacks"));
+        put(&pack, "00.arc/03.bin", &words(b"german messages"));
+        put(&pack, "1.arc/03.bin", &words(b"for an archive the game doesn't localize"));
         let language = Language { dir: &pack, locale: "eu_de", over: "us", like: "us_fr" };
         // each edit writes down the path it got, and what it reads of the messages by its own locale
         let edit = StockEdit {
@@ -622,6 +657,8 @@ mod tests {
         assert_eq!(file(&laid, "us/stage/a0100.zrc"), Some(stage(b"german")));
         assert_eq!(file(&laid, "us/stage/a2700.zrc"), Some(stage(b"german credits")));
         assert_eq!(read(&laid, "us/stage/a0101.zrc").as_deref(), Some("silent"));
+        assert_eq!(file(&laid, "us/00.arc"), Some(shared(b"german messages")));
+        assert_eq!(file(&laid, "us/1.arc"), Some(shared(b"no messages")));
 
         let mods = folder("over-language");
         put(&mods, "romfs/us/0.arc", b"modded");

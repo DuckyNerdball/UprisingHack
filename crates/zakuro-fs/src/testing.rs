@@ -73,6 +73,32 @@ pub fn write(test: &str, name: &str, data: &[u8]) -> std::path::PathBuf {
 
 /// a stage as the game has them, with these files in its `TABLES`
 pub fn stage(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let files: Vec<_> = files.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect();
+    let data = |name: &str, data: &[u8]| if name.starts_with("msg_") { words(data) } else { data.to_vec() };
+    let files: Vec<_> = files.iter().map(|(name, bytes)| ((*name).to_owned(), data(name, bytes))).collect();
     lz11_compress(&darc_write("stage", &[("bin.arc".to_owned(), darc_write("bin", &files)), ("mdl.arc".to_owned(), b"models".to_vec())]))
+}
+
+/// a message file that says what's in `text`, with Japan's, the USA's and
+/// Europe's portrait for it, 1, 2 and 2
+pub fn words(text: &[u8]) -> Vec<u8> {
+    said(text, [1, 2, 2])
+}
+
+pub fn said(text: &[u8], portraits: [u8; 3]) -> Vec<u8> {
+    let mut out = b"MsgStdBn\xFF\xFE\0\0\x01\x03\x02\0".to_vec();
+    out.resize(0x20, 0);
+    let attributes = [&[1, 0, 0, 0, 3, 0, 0, 0], portraits.as_slice()].concat();
+    for (magic, data) in [(b"ATR1", attributes.as_slice()), (b"TXT2", text)] {
+        out.extend_from_slice(magic);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(16), 0xAB);
+    }
+    out
+}
+
+/// a `0.arc` with these files
+pub fn resident(files: &[(&str, &[u8])]) -> Vec<u8> {
+    darc_write("resident", &files.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect::<Vec<_>>())
 }

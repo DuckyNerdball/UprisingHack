@@ -44,7 +44,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 ### Games and Mods
 
 - USA, European and Japanese games, plus the homuhomu Undub. The European game plays in English, French, German, Italian or Spanish.
-- The USA game (and the Undub) can take German and Italian text from your own European dump, and Japanese menus from your own Japanese one.
+- The USA game (and the Undub) can take German and Italian text from your own European dump, and Japanese text from your own Japanese one.
 - Plain or Azahar-compressed dumps (`.3ds`, `.cci`, `.cxi`, `.cia`, `.zcci`, `.zcxi`, `.zcia`).
 - 3DS Mods in the Luma3DS and Citra layout, with a Mod List to switch and order them, Citra and Azahar texture packs, and Citra cheats ([see below](#mods)).
 - Save states.
@@ -74,7 +74,7 @@ You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030
 
 The European and Japanese games have mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts as the USA game does: the port's hooks reach their code through a table of each one's addresses (`kiu/scripts/region_map.py`). The European game's language follows **Language** in Settings (English, French, German, Italian or Spanish), and its Mods go in `mods/0004000000030200/`.
 
-To play the USA game in German, Italian or Japanese, choose **Settings → Game → Add languages from another dump…** and pick your decrypted European or Japanese dump, then pick the language under **Language**. The text, subtitles and menu art are copied into `language_packs/` in the data folder, about 310 MB for German or Italian. With Japanese, subtitles stay in English for now. The voices and your saves stay the USA game's, and Mods still go over the text.
+To play the USA game in German, Italian or Japanese, choose **Settings → Game → Add languages from another dump…** and pick your decrypted European or Japanese dump, then pick the language under **Language**. The text, subtitles and menu art are copied into `language_packs/` in the data folder, about 310 MB for German or Italian and 240 MB for Japanese. The voices and your saves stay the USA game's, and Mods still go over the text.
 
 The Japanese game is always in Japanese, and its Mods go in `mods/0004000000030000/`. Code Mods made for the USA game's addresses fit neither of them.
 
