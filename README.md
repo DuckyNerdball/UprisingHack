@@ -44,6 +44,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 ### Games and Mods
 
 - USA, European and Japanese games, plus the homuhomu Undub. The European game plays in English, French, German, Italian or Spanish.
+- The USA game (and the Undub) can take German and Italian text from your own European dump, and Japanese text from your own Japanese one.
 - Plain or Azahar-compressed dumps (`.3ds`, `.cci`, `.cxi`, `.cia`, `.zcci`, `.zcxi`, `.zcia`).
 - 3DS Mods in the Luma3DS and Citra layout, with a Mod List to switch and order them, Citra and Azahar texture packs, and Citra cheats ([see below](#mods)).
 - Save states.
@@ -72,6 +73,10 @@ Get the [**latest release**](https://github.com/patricksmill/UprisingHack/releas
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, Europe, 0004000000030200, or Japan, 0004000000030000). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
 The European and Japanese games have mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts as the USA game does: the port's hooks reach their code through a table of each one's addresses (`kiu/scripts/region_map.py`). The European game's language follows **Language** in Settings (English, French, German, Italian or Spanish), and its Mods go in `mods/0004000000030200/`.
+
+To play the USA game in German, Italian or Japanese, choose **Settings → Game → Add languages from another dump…** and pick your decrypted European or Japanese dump, then pick the language under **Language**. The text, subtitles and menu art are copied into `language_packs/` in the data folder, about 310 MB for German or Italian and 560 MB for Japanese, which includes the Japanese voices. Your saves stay the USA game's, and Mods still go over the text.
+
+The voices are picked on their own, under **Settings → Sound & interface → Voice language**, so any text language goes with English or Japanese voices: Japanese voices with English subtitles, for example. The subtitles change in time with the voices picked. A new voice language starts with the next start of the game. A save state made with the Japanese voices only loads with them; one made with the English voices keeps those until the game starts again. The movies keep the USA game's sound.
 
 The Japanese game is always in Japanese, and its Mods go in `mods/0004000000030000/`. Code Mods made for the USA game's addresses fit neither of them.
 

@@ -1,9 +1,14 @@
 //! Ordered host settings. Actions such as picking files stay with the window.
 use super::*;
 
+/// a dump's program id and the languages imported for it, the Language choices are theirs
+pub(super) type Dump<'a> = (Option<u64>, &'a [Language]);
+/// for the groups without the Language setting
+pub(super) const NO_DUMP: Dump<'static> = (None, &[]);
+
 macro_rules! editor {
     (language, $id:expr) => {
-        |ui, value| language(ui, value, $id)
+        |ui, value| language(ui, value, $id.0, $id.1)
     };
     ($plain:ident, $id:expr) => {
         $plain
@@ -15,7 +20,7 @@ macro_rules! shared {
         #[derive(Clone, Copy, PartialEq)]
         pub(super) enum Group { $($group,)* }
 
-        pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, group: Group, id: Option<u64>, hz: Option<f64>) {
+        pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, group: Group, id: Dump<'_>, hz: Option<f64>) {
             match group {
                 $(Group::$group => {
                     $(local!(ui, settings, hz, $before);)*
@@ -32,14 +37,14 @@ macro_rules! shared {
             }
         }
 
-        pub(super) fn overrides(ui: &mut egui::Ui, game: &mut GameSettings, general: &Settings, id: u64) {
+        pub(super) fn overrides(ui: &mut egui::Ui, game: &mut GameSettings, general: &Settings, id: u64, imported: &[Language]) {
             ui.heading("Graphics");
             $(
                 if Group::$group == Group::Emulation {
                     ui.separator();
                     ui.heading("Emulation");
                 }
-                $(own(ui, &mut game.$field, &general.$field, editor!($editor, Some(id)));)*
+                $(own(ui, &mut game.$field, &general.$field, editor!($editor, (Some(id), imported)));)*
             )*
         }
     };
@@ -136,11 +141,11 @@ mod tests {
             .run_ui(Default::default(), |ui| {
                 macro_rules! open {
                 ($($group:ident $before:tt $shared:tt $after:tt)*) => {
-                    $(show(ui, &mut settings, Group::$group, None, Some(60.0));)*
+                    $(show(ui, &mut settings, Group::$group, NO_DUMP, Some(60.0));)*
                 };
             }
                 crate::settings::host_fields!(open);
-                overrides(ui, &mut game, &settings, 1);
+                overrides(ui, &mut game, &settings, 1, &[]);
                 use crate::row_settings::{Group::*, controls};
                 for group in [Movement, Both, Mouse, Stick, Idols, Camera] {
                     controls(ui, &mut settings, group);

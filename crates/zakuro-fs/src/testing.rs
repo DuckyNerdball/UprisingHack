@@ -1,5 +1,6 @@
 //! lil NCCH and CIA files for tests, shaped like the console's, for the crates that read them
 
+use crate::menu::{darc_read, darc_write, lz11_compress, lz11_decompress};
 use crate::romfs_build::{self, BuildFile};
 
 fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
@@ -68,4 +69,54 @@ pub fn write(test: &str, name: &str, data: &[u8]) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("zakuro-{}-{test}-{name}", std::process::id()));
     std::fs::write(&path, data).unwrap();
     path
+}
+
+/// a stage as the game has them, with these files in its `TABLES`
+pub fn stage(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let data = |name: &str, data: &[u8]| if name.starts_with("msg_") { words(data) } else { data.to_vec() };
+    let files: Vec<_> = files.iter().map(|(name, bytes)| ((*name).to_owned(), data(name, bytes))).collect();
+    lz11_compress(&darc_write("stage", &[("bin.arc".to_owned(), darc_write("bin", &files)), ("mdl.arc".to_owned(), b"models".to_vec())]))
+}
+
+/// a sound archive, as far as its name goes
+pub fn sound(of: &[u8]) -> Vec<u8> {
+    [b"CSAR", of].concat()
+}
+
+/// a stage as `stage` makes it, with sounds
+pub fn loud_stage(files: &[(&str, &[u8])], sounds: &[u8]) -> Vec<u8> {
+    let mut inside: Vec<_> = darc_read(&lz11_decompress(&stage(files)).unwrap()).unwrap().into_iter().map(|(name, data)| (name.replace("stage/", ""), data)).collect();
+    inside.push(("sound.snd".to_owned(), sound(sounds)));
+    lz11_compress(&darc_write("stage", &inside))
+}
+
+/// a cutscene with these characters
+pub fn cutscene(script: &[u8], characters: &[(&str, &[u8])]) -> Vec<u8> {
+    let characters: Vec<_> = characters.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect();
+    lz11_compress(&darc_write("demo", &[("eff_00.bin".to_owned(), script.to_vec()), ("mdl.arc".to_owned(), darc_write("mdl", &characters))]))
+}
+
+/// a message file that says what's in `text`, with Japan's, the USA's and
+/// Europe's portrait for it, 1, 2 and 2
+pub fn words(text: &[u8]) -> Vec<u8> {
+    said(text, [1, 2, 2])
+}
+
+pub fn said(text: &[u8], portraits: [u8; 3]) -> Vec<u8> {
+    let mut out = b"MsgStdBn\xFF\xFE\0\0\x01\x03\x02\0".to_vec();
+    out.resize(0x20, 0);
+    let attributes = [&[1, 0, 0, 0, 3, 0, 0, 0], portraits.as_slice()].concat();
+    for (magic, data) in [(b"ATR1", attributes.as_slice()), (b"TXT2", text)] {
+        out.extend_from_slice(magic);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(16), 0xAB);
+    }
+    out
+}
+
+/// a `0.arc` with these files
+pub fn resident(files: &[(&str, &[u8])]) -> Vec<u8> {
+    darc_write("resident", &files.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect::<Vec<_>>())
 }

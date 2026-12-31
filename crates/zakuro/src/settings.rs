@@ -529,11 +529,12 @@ impl Language {
         }
     }
 
-    /// the language the title plays in: this one when it has text for it,
-    /// else its own (English, or Japanese for the Japanese game)
-    pub fn for_title(self, program_id: Option<u64>) -> Language {
+    /// the language the title plays in: this one when it has text for it or
+    /// it's one of those imported for it (`language_pack::installed`), else
+    /// its own (English, or Japanese for the Japanese game)
+    pub fn for_title(self, program_id: Option<u64>, imported: &[Language]) -> Language {
         let has = Self::of_title(program_id);
-        if has.contains(&self) { self } else { has[0] }
+        if has.contains(&self) || imported.contains(&self) { self } else { has[0] }
     }
 }
 
@@ -1229,13 +1230,16 @@ mod tests {
     #[test]
     fn a_language_the_dump_lacks_falls_back_to_its_own() {
         use Language::*;
-        assert_eq!(French.for_title(Some(PROGRAM_ID)), French);
-        assert_eq!(German.for_title(Some(PROGRAM_ID)), English);
-        assert_eq!(Japanese.for_title(Some(PROGRAM_ID)), English);
-        assert_eq!(German.for_title(Some(EUR_PROGRAM_ID)), German);
-        assert_eq!(Korean.for_title(Some(EUR_PROGRAM_ID)), English);
-        assert_eq!(English.for_title(Some(JPN_PROGRAM_ID)), Japanese);
-        assert_eq!(Korean.for_title(None), Korean);
+        assert_eq!(French.for_title(Some(PROGRAM_ID), &[]), French);
+        assert_eq!(German.for_title(Some(PROGRAM_ID), &[]), English);
+        assert_eq!(Japanese.for_title(Some(PROGRAM_ID), &[]), English);
+        assert_eq!(German.for_title(Some(EUR_PROGRAM_ID), &[]), German);
+        assert_eq!(Korean.for_title(Some(EUR_PROGRAM_ID), &[]), English);
+        assert_eq!(English.for_title(Some(JPN_PROGRAM_ID), &[]), Japanese);
+        // one imported from another dump plays as well
+        assert_eq!(German.for_title(Some(PROGRAM_ID), &[German, Italian]), German);
+        assert_eq!(Japanese.for_title(Some(PROGRAM_ID), &[German, Italian]), English);
+        assert_eq!(Korean.for_title(None, &[]), Korean);
     }
 
     /// RecompLauncher's settings, from recomplauncher.json: every value it can write, a

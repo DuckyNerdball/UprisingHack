@@ -166,6 +166,13 @@ pub struct MapState {
 const NO_PAGE: u32 = u32::MAX;
 
 impl MapState {
+    /// the word at vaddr in the FCRAM image saved with this map
+    pub fn word(&self, fcram: &[u8], vaddr: VAddr) -> Option<u32> {
+        let &(_, read, _) = self.pages.iter().find(|&&(page, _, _)| page == vaddr >> PAGE_BITS)?;
+        let at = read.checked_sub(FCRAM_PADDR)? as usize + (vaddr & PAGE_MASK) as usize;
+        Some(u32::from_le_bytes(fcram.get(at..at + 4)?.try_into().ok()?))
+    }
+
     /// validates that this saved map fits an FCRAM image of `fcram_bytes` before mutating live memory
     pub fn validate_for(&self, fcram_bytes: usize) -> Result<(), String> {
         if fcram_bytes == 0 || !fcram_bytes.is_multiple_of(PAGE_SIZE as usize) {

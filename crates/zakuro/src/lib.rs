@@ -31,6 +31,7 @@ mod settings_registry;
 pub mod settings;
 mod soft_raster;
 pub mod voice_pack;
+pub mod language_pack;
 mod compiler;
 pub mod updater;
 
@@ -254,6 +255,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         waiting: Vec::new(),
         compiler_check: None,
         update_check: None,
+        importing_languages: None,
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -663,6 +665,8 @@ struct App {
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
+    /// another dump's languages being copied, `language_pack::import`
+    importing_languages: Option<std::thread::JoinHandle<Result<Vec<settings::Language>, String>>>,
     update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
     compiler_choice: CompilerChoice,
@@ -1290,17 +1294,18 @@ impl App {
     /// the console's settings for a game, from the command line and the settings it plays w/
     fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
-        let voice_pack_dir = self
-            .data_dir
-            .as_deref()
-            .zip(program_id)
-            .and_then(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack).pack_dir);
+        let voices = self.data_dir.as_deref().zip(program_id).map(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack));
+        let (voice_pack_dir, voices_dir) = voices.map_or((None, None), |voices| (voices.pack_dir, voices.japanese_dir));
+        let (language, language_pack_dir) = language_pack::playing(self.data_dir.as_deref(), program_id, settings.language);
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
             voice_pack_dir,
-            // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked
-            language: settings.language.for_title(program_id).code(),
+            voices_dir,
+            // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked.
+            // an imported one stands in for the English, so that's what the console speaks
+            language: if language_pack_dir.is_some() { settings::Language::English } else { language }.code(),
+            language_pack_dir,
             recompiled: self.options.recompiled.clone().filter(|_| !interpret).map(Into::into),
             linked: self.linked.filter(|_| !interpret),
             find_recompiled: !interpret,
@@ -3215,6 +3220,24 @@ impl App {
                     }
                 }
             }
+            Action::ImportLanguages => {
+                if self.importing_languages.is_some() {
+                    return;
+                }
+                let Some(data_dir) = self.data_dir.clone() else {
+                    self.menus.message = Some("Languages need a data folder.".to_owned());
+                    return;
+                };
+                let Some(source) = rfd::FileDialog::new()
+                    .set_title("Choose a European or Japanese Kid Icarus: Uprising dump")
+                    .add_filter("3DS games", &library::GAME_FILES)
+                    .pick_file()
+                else {
+                    return;
+                };
+                self.menus.languages.importing = true;
+                self.importing_languages = Some(std::thread::spawn(move || language_pack::import(&source, &data_dir)));
+            }
             Action::VoicePackPickZip => {
                 let Some(zip_path) = rfd::FileDialog::new()
                     .set_title("Choose a voice pack ZIP archive")
@@ -3715,6 +3738,7 @@ impl App {
         self.adopt_dump();
         self.poll_jobs();
         self.poll_update_check();
+        self.poll_language_import();
         self.watch_textures();
         self.poll_gamepads();
         self.update_prompts();
@@ -4316,6 +4340,29 @@ impl App {
         self.game.as_ref().is_some_and(|game| game.system.session_state().is_multiplayer())
     }
 
+    fn refresh_languages(&mut self) {
+        self.menus.languages.installed = self.data_dir.as_deref().map(language_pack::installed).unwrap_or_default();
+        self.menus.languages.voices = self.data_dir.as_deref().is_some_and(|data_dir| language_pack::voices(data_dir, zakuro_core::aim_mouse::PROGRAM_ID).is_some());
+    }
+
+    /// once the languages of another dump are copied: says which there are now, or what went wrong
+    fn poll_language_import(&mut self) {
+        if !self.importing_languages.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+            return;
+        }
+        let Some(importing) = self.importing_languages.take() else { return };
+        self.menus.languages.importing = false;
+        self.refresh_languages();
+        match importing.join().unwrap_or_else(|_| Err("The copy stopped unexpectedly.".to_owned())) {
+            Ok(added) => {
+                let names: Vec<&str> = added.iter().map(|language| language.name()).collect();
+                let voices = if added.contains(&settings::Language::Japanese) { " Its voices are under Voice language." } else { "" };
+                self.menus.toast = Some((format!("Added {}. Pick it under Language.{voices}", names.join(" and ")), Instant::now()));
+            }
+            Err(error) => self.menus.message = Some(format!("No languages were added. {error}")),
+        }
+    }
+
     fn refresh_voice_packs(&mut self) {
         let Some(data_dir) = &self.data_dir else {
             self.menus.voice_packs.clear();
@@ -4665,6 +4712,9 @@ impl App {
                 PauseCommand::Mods => self.act(Action::RunningMods, event_loop),
                 PauseCommand::PcSettings => self.menus.open_pc_settings(),
             }
+        }
+        if self.menus.settings_open || self.menus.menu_open || self.menus.game_settings.is_some() {
+            self.refresh_languages();
         }
         if self.menus.settings_open || self.menus.menu_open {
             self.refresh_voice_packs();

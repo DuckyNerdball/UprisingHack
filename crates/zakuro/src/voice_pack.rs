@@ -10,6 +10,9 @@
 //! (`0004000000854200`) is explicitly detected and its boot path is preserved
 //! untouched (no-op overlay with an explanatory note unless explicitly
 //! overridden).
+//!
+//! The Japanese voices of the player's own dump are a choice too. They aren't
+//! a pack: `crate::language_pack` imports them with that dump's text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -45,17 +48,22 @@ const WINDOWS_RESERVED_NAMES: [&str; 22] = [
 
 /// Player's `Voice language` choice stored in `settings.toml`.
 ///
-/// Serializes as `"original"` for [`VoiceSelection::Original`] or the pack name
-/// string for [`VoiceSelection::Pack`], keeping `settings.toml` flat and
-/// human-readable.
+/// Serializes as `"original"` for [`VoiceSelection::Original`],
+/// `"imported:japanese"` for [`VoiceSelection::Japanese`] (no pack can have a
+/// `:` in its name) or the pack name string for [`VoiceSelection::Pack`],
+/// keeping `settings.toml` flat and human-readable.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum VoiceSelection {
     /// Use the game's built-in voice tracks (no voice overlay).
     #[default]
     Original,
+    /// The voices of an imported Japanese dump (`language_pack::voices`).
+    Japanese,
     /// Layer an installed voice pack from `<data_dir>/voice_packs/<name>/romfs/`.
     Pack(String),
 }
+
+const JAPANESE: &str = "imported:japanese";
 
 /// Alias matching the `Voice language` Control terminology.
 pub type VoiceLanguage = VoiceSelection;
@@ -66,10 +74,10 @@ impl VoiceSelection {
         matches!(self, Self::Original)
     }
 
-    /// Returns the selected pack name, or `None` for [`VoiceSelection::Original`].
+    /// Returns the selected pack name, or `None` for a selection that isn't a pack.
     pub fn pack_name(&self) -> Option<&str> {
         match self {
-            Self::Original => None,
+            Self::Original | Self::Japanese => None,
             Self::Pack(name) => Some(name.as_str()),
         }
     }
@@ -78,6 +86,7 @@ impl VoiceSelection {
     pub fn label(&self) -> &str {
         match self {
             Self::Original => "Original",
+            Self::Japanese => "Japanese",
             Self::Pack(name) => name.as_str(),
         }
     }
@@ -87,6 +96,7 @@ impl Serialize for VoiceSelection {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Original => serializer.serialize_str("original"),
+            Self::Japanese => serializer.serialize_str(JAPANESE),
             Self::Pack(name) => serializer.serialize_str(name),
         }
     }
@@ -98,6 +108,8 @@ impl<'de> Deserialize<'de> for VoiceSelection {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("original") {
             Ok(Self::Original)
+        } else if trimmed == JAPANESE {
+            Ok(Self::Japanese)
         } else {
             Ok(Self::Pack(trimmed.to_owned()))
         }
@@ -269,6 +281,9 @@ pub struct ResolvedVoiceOverlay {
     /// `None` for [`VoiceSelection::Original`], a missing pack, or a preserved
     /// Undub build.
     pub overlay_dir: Option<PathBuf>,
+    /// The folder of the imported Japanese voices, when they are selected and
+    /// the title takes them.
+    pub japanese_dir: Option<PathBuf>,
     /// True when the selected pack name does not exist in `<data_dir>/voice_packs/`.
     pub missing_pack: bool,
     /// True when the standalone Undub build (`0004000000854200`) was detected
@@ -672,11 +687,33 @@ pub fn resolve_overlay_with_options(
     let title_support = TitleVoiceSupport::of(program_id);
     let base_note = title_support.note().map(str::to_owned);
 
+    if *selection == VoiceSelection::Japanese && !title_support.is_undub() {
+        let japanese_dir = crate::language_pack::voices(data_dir, program_id);
+        let missing = japanese_dir.is_none();
+        let note = match title_support {
+            TitleVoiceSupport::Supported(SupportedRegion::Usa) if missing => Some("The Japanese voices aren't there; using original voices. Add them under Game, from a Japanese dump.".to_owned()),
+            TitleVoiceSupport::Supported(SupportedRegion::Eur) => Some("The Japanese voices are for the USA game; using original voices.".to_owned()),
+            _ => base_note,
+        };
+        return ResolvedVoiceOverlay {
+            title_support,
+            pack_dir: None,
+            overlay_dir: None,
+            japanese_dir,
+            missing_pack: missing,
+            undub_preserved: false,
+            note,
+            mod_conflicts: Vec::new(),
+            requires_restart: true,
+        };
+    }
+
     let Some(pack_name) = selection.pack_name() else {
         return ResolvedVoiceOverlay {
             title_support,
             pack_dir: None,
             overlay_dir: None,
+            japanese_dir: None,
             missing_pack: false,
             undub_preserved: title_support.is_undub(),
             note: base_note,
@@ -690,6 +727,7 @@ pub fn resolve_overlay_with_options(
             title_support,
             pack_dir: None,
             overlay_dir: None,
+            japanese_dir: None,
             missing_pack: false,
             undub_preserved: true,
             note: Some(
@@ -706,6 +744,7 @@ pub fn resolve_overlay_with_options(
             title_support,
             pack_dir: None,
             overlay_dir: None,
+            japanese_dir: None,
             missing_pack: true,
             undub_preserved: false,
             note: Some(format!("Selected voice pack \"{pack_name}\" is not valid.")),
@@ -728,6 +767,7 @@ pub fn resolve_overlay_with_options(
             title_support,
             pack_dir: None,
             overlay_dir: None,
+            japanese_dir: None,
             missing_pack: true,
             undub_preserved: false,
             note: Some(format!(
@@ -744,6 +784,7 @@ pub fn resolve_overlay_with_options(
         title_support,
         pack_dir: Some(p_dir),
         overlay_dir: Some(r_dir),
+        japanese_dir: None,
         missing_pack: false,
         undub_preserved: false,
         note: base_note,
@@ -1584,5 +1625,31 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imported_japanese_voices_are_a_choice_of_the_usa_game() {
+        #[derive(Serialize, Deserialize)]
+        struct Saved {
+            voice_pack: VoiceSelection,
+        }
+        let saved = toml::to_string(&Saved { voice_pack: VoiceSelection::Japanese }).unwrap();
+        assert_eq!(saved.trim(), "voice_pack = \"imported:japanese\"");
+        assert_eq!(toml::from_str::<Saved>(&saved).unwrap().voice_pack, VoiceSelection::Japanese);
+        // and a pack can be named after the language, but not after the import
+        assert!(validate_pack_name("Japanese").is_ok() && validate_pack_name(JAPANESE).is_err());
+
+        let data = std::env::temp_dir().join(format!("uprisinghack-voices-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let resolve = |id| resolve_overlay(&data, id, &VoiceSelection::Japanese);
+        assert!(resolve(USA_PROGRAM_ID).missing_pack && resolve(USA_PROGRAM_ID).note.is_some());
+        let voices = data.join("language_packs/jp/voices");
+        fs::create_dir_all(&voices).unwrap();
+        fs::write(data.join("language_packs/jp/0.arc"), b"text").unwrap();
+        let usa = resolve(USA_PROGRAM_ID);
+        assert_eq!((usa.japanese_dir, usa.pack_dir, usa.missing_pack, usa.note), (Some(voices), None, false, None));
+        assert!(resolve(EUR_PROGRAM_ID).japanese_dir.is_none() && resolve(EUR_PROGRAM_ID).note.is_some());
+        assert!(resolve(UNDUB_PROGRAM_ID).japanese_dir.is_none() && resolve(UNDUB_PROGRAM_ID).undub_preserved);
+        fs::remove_dir_all(data).unwrap();
     }
 }

@@ -9,8 +9,10 @@
 //!   label count and where its labels start; a label is its length, its
 //!   ASCII and the index of its message. A label's bucket is its hash
 //!   (`hash * 0x492 + byte`, over its bytes) modulo the bucket count.
-//! - `ATR1`: a count and an entry size, then an attribute per message (none
-//!   in this game's: the size is 0)
+//! - `ATR1`: a count and an entry size, then an attribute per message: none
+//!   (the size is 0) but in the stages' dialogue, 11 bytes there, the first
+//!   three the speaker's portrait in the Japanese, the USA and the European
+//!   game (`portraits_of`)
 //! - `TXT2`: a count, an offset per message from the section's data, then
 //!   the messages, UTF-16 with a 0 at each end; tags such as furigana are
 //!   0x000E, a group, a type, their parameters' size in bytes, then those.
@@ -184,6 +186,25 @@ pub fn add(m: &[u8], added: &[(&str, Vec<u16>)]) -> Result<Vec<u8>, FsError> {
     Ok(out)
 }
 
+/// how many games' portraits an attribute starts with
+const PORTRAITS: usize = 3;
+
+/// `m` with the portraits the game `region` (0 Japan, 1 USA, 2 Europe) shows
+/// in every game's place. A file whose messages have none is kept as it is.
+pub fn portraits_of(m: &[u8], region: usize) -> Result<Vec<u8>, FsError> {
+    let atr1 = section(&sections(m)?, b"ATR1")?.as_ptr_range();
+    let (start, end) = (atr1.start as usize - m.as_ptr() as usize, atr1.end as usize - m.as_ptr() as usize);
+    let size = u32_at(m, start + 4)? as usize;
+    let mut out = m.to_vec();
+    if size >= PORTRAITS {
+        for attribute in out[start + 8..end].chunks_exact_mut(size) {
+            let portrait = attribute[region];
+            attribute[..PORTRAITS].fill(portrait);
+        }
+    }
+    Ok(out)
+}
+
 /// the game's way to write `text`: UTF-16, with `{漢字|かんじ}` as the
 /// kanji with their furigana above, a tag as the Japanese messages have
 /// them (0x000E, group 0, type 0, the parameters' size, the kanji's size,
@@ -264,6 +285,26 @@ mod tests {
         let index = |label: &str| labels.iter().flatten().find(|(name, _)| name == label).unwrap().1;
         assert_eq!((index("Opt_ctl__015"), index("Opt_ctl__016"), index("Kiu_hint_fps")), (0, 1, 2));
         assert!(add(&added, &[("Kiu_hint_fps", vec![0x41])]).is_err(), "a label twice");
+    }
+
+    #[test]
+    fn a_games_portraits_take_every_games_place() {
+        let mut m = b"MsgStdBn".to_vec();
+        m.extend_from_slice(&[0xFF, 0xFE, 0, 0, 1, 3, 1, 0]);
+        m.resize(HEADER, 0);
+        m.extend_from_slice(b"ATR1");
+        m.extend_from_slice(&18u32.to_le_bytes());
+        m.extend_from_slice(&[0; 8]);
+        m.extend_from_slice(&[2, 0, 0, 0, 5, 0, 0, 0]);
+        let attributes = m.len();
+        m.extend_from_slice(&[2, 21, 21, 1, 9, 36, 32, 32, 0, 2]);
+        m.resize(m.len().next_multiple_of(16), 0xAB);
+        let japanese = portraits_of(&m, 0).unwrap();
+        assert_eq!(japanese[attributes..attributes + 10], [2, 2, 2, 1, 9, 36, 36, 36, 0, 2]);
+        assert_eq!((&japanese[..attributes], &japanese[attributes + 10..]), (&m[..attributes], &m[attributes + 10..]));
+        // the menus' messages have none
+        let menus = file(&[("Opt_ctl__015", "Display a green arrow.")]);
+        assert_eq!(portraits_of(&menus, 0).unwrap(), menus);
     }
 
     #[test]

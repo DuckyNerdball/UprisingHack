@@ -36,6 +36,7 @@ mod top_dim;
 pub mod single_view;
 pub mod region;
 pub mod variable_step;
+pub(crate) mod voice_timing;
 mod weapon_rows;
 use menu_top::{MenuTop, EIGHTH_ROW};
 pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, probe_nodes, layer_textures, IdolPointer, LayerTexture,
@@ -71,6 +72,15 @@ pub const JPN_PROGRAM_ID: u64 = 0x0004_0000_0003_0000;
 
 /// every Kid Icarus: Uprising UprisingHack boots, each one hooked.
 pub const PROGRAM_IDS: [u64; 4] = [PROGRAM_ID, UNDUB_PROGRAM_ID, EUR_PROGRAM_ID, JPN_PROGRAM_ID];
+
+/// the RomFS folder the title reads its English and all its unlocalized files
+/// from, and one that holds only what a language changes, for the titles
+/// another dump's language can stand in for the English of. The game's code
+/// looks for each file in the console language's folder and then in the first
+/// one (`us_fr;us`, at 0x001008A0), so only the localized files need replacing.
+pub fn language_folders(program_id: u64) -> Option<(&'static str, &'static str)> {
+    matches!(program_id, PROGRAM_ID | UNDUB_PROGRAM_ID).then_some(("us", "us_fr"))
+}
 
 /// whether the title is Kid Icarus: Uprising, of any region.
 pub fn kid_icarus(program_id: u64) -> bool {
