@@ -83,7 +83,7 @@ void main() {
 }
 "#;
 
-const RT_SHADOW_FRAG_WGSL: &str = r#"
+const RT_SHADOW_HEAD_WGSL: &str = r#"
 enable wgpu_ray_query;
 
 struct RtShadowPush {
@@ -120,11 +120,13 @@ fn ign(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-@fragment
-fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
-    let center_d = textureSample(u_depth, u_nearest, v_uv).r;
+"#;
+
+const RT_SHADOW_SURFACE_WGSL: &str = r#"
+fn shadow(v_uv: vec2<f32>, at: vec2<f32>) -> f32 {
+    let center_d = textureSampleLevel(u_depth, u_nearest, v_uv, 0.0).r;
     if (center_d >= 0.9999 || center_d <= 0.0001) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        return 1.0;
     }
 
     let dims = vec2<f32>(textureDimensions(u_depth, 0));
@@ -135,12 +137,12 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     let uvR = v_uv + vec2<f32>(inv_size.x, 0.0);
     let uvU = v_uv - vec2<f32>(0.0, inv_size.y);
     let uvD = v_uv + vec2<f32>(0.0, inv_size.y);
-    let dL = textureSample(u_depth, u_nearest, uvL).r;
-    let dR = textureSample(u_depth, u_nearest, uvR).r;
-    let dU = textureSample(u_depth, u_nearest, uvU).r;
-    let dD = textureSample(u_depth, u_nearest, uvD).r;
+    let dL = textureSampleLevel(u_depth, u_nearest, uvL, 0.0).r;
+    let dR = textureSampleLevel(u_depth, u_nearest, uvR, 0.0).r;
+    let dU = textureSampleLevel(u_depth, u_nearest, uvU, 0.0).r;
+    let dD = textureSampleLevel(u_depth, u_nearest, uvD, 0.0).r;
 
-    let encoded = textureSample(u_normal, u_nearest, v_uv);
+    let encoded = textureSampleLevel(u_normal, u_nearest, v_uv, 0.0);
     let smooth_n = encoded.xyz * 2.0 - vec3<f32>(1.0);
     let valid_normal = encoded.a > 0.99 && dot(smooth_n, smooth_n) > 0.5;
     var n: vec3<f32>;
@@ -177,14 +179,14 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
         n = vec3<f32>(0.0, 0.0, 1.0);
     }
 
-    let mat = textureSample(u_material, u_nearest, v_uv);
+    let mat = textureSampleLevel(u_material, u_nearest, v_uv, 0.0);
     let is_skinned = mat.g >= 0.5;
     let sun = normalize(pc.light_dir.xyz);
     let ndotl = dot(n, sun);
     // Avoid a hard terminator on characters, especially with depth fallback.
     let fade = select(smoothstep(0.02, 0.15, ndotl), 1.0, is_skinned);
     if (fade <= 0.001) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        return 1.0;
     }
 
     // Soften shadow darkening on hard 1-pixel silhouette depth jumps so 1x SAMPLE_ZERO
@@ -221,6 +223,28 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
     var rq: ray_query;
     var occluded = 0.0;
 
+"#;
+
+/// One of the rays of [`RT_SHADOW_ALL_RAYS_WGSL`], another for each pixel of a small block.
+const RT_SHADOW_ONE_RAY_WGSL: &str = r#"
+    let cell = vec2<u32>(at);
+    let count = select(4u, 8u, is_skinned);
+    let s = select((cell.x & 1u) + 2u * (cell.y & 1u), (cell.x & 3u) + 4u * (cell.y & 1u), is_skinned);
+    let turn = select(ign(at), 0.0, is_skinned);
+    let angle = (turn + f32(s) / f32(count)) * 6.2831853;
+    let rad = disk_r * sqrt((f32(s) + 0.5) / f32(count));
+    let dir = normalize(sun + (t * cos(angle) + b * sin(angle)) * rad);
+    rayQueryInitialize(&rq, u_tlas, RayDesc(ray_flags, 0x01u, t_min, max_dist, origin, dir));
+    rayQueryProceed(&rq);
+    let hit = rayQueryGetCommittedIntersection(&rq);
+    if (hit.kind != 0u) {
+        let dist_fade = 1.0 - smoothstep(20.0, max_dist, hit.t);
+        let skin_hit = is_skinned && hit.instance_custom_data == 1u;
+        occluded = dist_fade * select(1.0, 0.75 * smoothstep(skin_near, 5.0, hit.t), skin_hit);
+    }
+"#;
+
+const RT_SHADOW_ALL_RAYS_WGSL: &str = r#"
     if (is_skinned) {
         var occ_sum = 0.0;
         var hits = 0u;
@@ -263,7 +287,7 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
             occluded = occ_sum * 0.125;
         }
     } else {
-        let noise = ign(frag_coord.xy);
+        let noise = ign(at);
         for (var s = 0u; s < 4u; s = s + 1u) {
             let angle = (noise + f32(s) * 0.25) * 6.2831853;
             let rad = disk_r * sqrt((f32(s) + 0.5) * 0.25);
@@ -278,10 +302,145 @@ fn main(@location(0) v_uv: vec2<f32>, @builtin(position) frag_coord: vec4<f32>) 
         }
     }
 
+"#;
+
+const RT_SHADOW_END_WGSL: &str = r#"
     let lit = 1.0 - occluded * pc.light_dir.w * fade * edge_fade;
+    return lit;
+}
+"#;
+
+/// The shadows at the picture's own size.
+const RT_SHADOW_FULL_MAIN_WGSL: &str = r#"
+@fragment
+fn main(@location(0) v_uv: vec2<f32>, @builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let lit = shadow(v_uv, at.xy);
     return vec4<f32>(lit, lit, lit, 1.0);
 }
 "#;
+
+/// At half its size, where a pixel's middle is on a border of the depth's pixels. All the passes
+/// work out `v_uv` alike, so that they read the same one.
+const RT_SHADOW_HALF_WGSL: &str = r#"
+fn half_uv(at: vec2<f32>) -> vec2<f32> {
+    let size = (vec2<f32>(textureDimensions(u_depth, 0)) + vec2<f32>(1.0)) * 0.5;
+    return at * (vec2<f32>(1.0) / floor(size));
+}
+"#;
+
+const RT_SHADOW_ONE_MAIN_WGSL: &str = r#"
+@fragment
+fn main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let lit = shadow(half_uv(at.xy), at.xy);
+    return vec4<f32>(lit, lit, lit, 1.0);
+}
+"#;
+
+const RT_SHADOW_LIST_WGSL: &str = r#"
+struct Unsettled {
+    groups: ACCESS_COUNT,
+    one_y: u32,
+    one_z: u32,
+    count: ACCESS_COUNT,
+    cells: array<u32>,
+}
+@group(0) @binding(6) var u_whole: texture_storage_2d<r32float, write>;
+@group(0) @binding(7) var<storage, ACCESS> unsettled: Unsettled;
+"#;
+
+/// Takes the shadow from the one ray of every pixel around where they agree, and lists the others.
+///
+/// The rays of neighbors go to different places of the sun's disk, so those of a soft edge do not agree.
+const RT_SHADOW_SETTLE_WGSL: &str = r#"
+@group(0) @binding(5) var u_first: texture_2d<f32>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(u_first, 0);
+    if (any(id.xy >= size)) {
+        return;
+    }
+    let cell = vec2<i32>(id.xy);
+    let last = vec2<i32>(size) - vec2<i32>(1);
+    var least = 1.0;
+    var most = 0.0;
+    var sum = 0.0;
+    for (var y = -2; y <= 2; y = y + 1) {
+        for (var x = -2; x <= 2; x = x + 1) {
+            let near = textureLoad(u_first, clamp(cell + vec2<i32>(x, y), vec2<i32>(0), last), 0).r;
+            least = min(least, near);
+            most = max(most, near);
+            sum = sum + near;
+        }
+    }
+    if (most - least <= 0.012) {
+        textureStore(u_whole, cell, vec4<f32>(sum / 25.0));
+        return;
+    }
+    let place = atomicAdd(&unsettled.count, 1u);
+    unsettled.cells[place] = id.x | (id.y << 16u);
+    if (place % 64u == 0u) {
+        atomicAdd(&unsettled.groups, 1u);
+    }
+}
+"#;
+
+/// Every ray for the listed pixels. The graphics card works on 64 at a time and waits for the slowest,
+/// so a few among others would take as long as if all needed them.
+const RT_SHADOW_REST_MAIN_WGSL: &str = r#"
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= unsettled.count) {
+        return;
+    }
+    let packed = unsettled.cells[id.x];
+    let cell = vec2<u32>(packed & 0xffffu, packed >> 16u);
+    let at = vec2<f32>(cell) + vec2<f32>(0.5);
+    textureStore(u_whole, vec2<i32>(cell), vec4<f32>(shadow(half_uv(at), at)));
+}
+"#;
+
+/// Before the pixels in the list: how many groups of 64 there are, 1, 1, and how many pixels.
+const SHADOW_LIST_HEAD: [u32; 4] = [0, 1, 1, 0];
+
+/// The passes of the sun's shadows.
+#[derive(Clone, Copy)]
+enum ShadowShader {
+    /// Every ray, at the picture's size.
+    Full,
+    /// One ray for each pixel at half the size.
+    One,
+    /// Settles the pixels whose neighbors agree with them.
+    Settle,
+    /// Every ray for the rest.
+    Rest,
+}
+
+impl ShadowShader {
+    fn source(self) -> String {
+        let list = |access, count| RT_SHADOW_LIST_WGSL.replace("ACCESS_COUNT", count).replace("ACCESS", access);
+        let (head, surface, end) = (RT_SHADOW_HEAD_WGSL, RT_SHADOW_SURFACE_WGSL, RT_SHADOW_END_WGSL);
+        match self {
+            Self::Full => [head, surface, RT_SHADOW_ALL_RAYS_WGSL, end, RT_SHADOW_FULL_MAIN_WGSL].concat(),
+            Self::One => [head, surface, RT_SHADOW_ONE_RAY_WGSL, end, RT_SHADOW_HALF_WGSL, RT_SHADOW_ONE_MAIN_WGSL].concat(),
+            Self::Settle => [&list("read_write", "atomic<u32>"), RT_SHADOW_SETTLE_WGSL].concat(),
+            Self::Rest => [head, surface, RT_SHADOW_ALL_RAYS_WGSL, end, RT_SHADOW_HALF_WGSL, &list("read", "u32"), RT_SHADOW_REST_MAIN_WGSL].concat(),
+        }
+    }
+
+    fn stage(self) -> naga::ShaderStage {
+        match self {
+            Self::Full | Self::One => naga::ShaderStage::Fragment,
+            Self::Settle | Self::Rest => naga::ShaderStage::Compute,
+        }
+    }
+
+    unsafe fn module(self, device: &ash::Device) -> Result<vk::ShaderModule, RenderError> {
+        let words = shader::compile_wgsl_ray_query_to_spirv(&self.source(), self.stage(), "main")
+            .map_err(RenderError::ShaderCompile)?;
+        Ok(device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)?)
+    }
+}
 
 /// Full-resolution edge-aware bilateral upsample & multiplicative composite for half-res RT shadows.
 /// Uses depth, smooth normals, and skinned/rigid surface boundaries so silhouettes stay razor-sharp.
@@ -533,11 +692,13 @@ struct RtCompositePush {
     params: [f32; 4],
 }
 
-/// Above this width (e.g. 2x/4x/8x), RT sun shadows trace at half resolution into `R8_UNORM`
+/// Above this width (e.g. 2x/4x/8x), RT sun shadows trace at half resolution
 /// and upsample via an edge-aware bilateral pass. At 1x and in small unit tests (`<= 640`),
 /// shadows trace at full resolution directly.
 const HALF_RES_SHADOW_MIN_WIDTH: u32 = 640;
-const HALF_SHADOW_FORMAT: vk::Format = vk::Format::R8_UNORM;
+const FIRST_SHADOW_FORMAT: vk::Format = vk::Format::R8_UNORM;
+/// Every device can store to it from a shader, unlike to `R8_UNORM`.
+const HALF_SHADOW_FORMAT: vk::Format = vk::Format::R32_SFLOAT;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -647,20 +808,104 @@ impl Blas {
     }
 }
 
+/// The shadows at half the picture's size.
 struct HalfShadowTarget {
     size: [u32; 2],
+    /// one ray for each pixel
+    first_image: vk::Image,
+    first_memory: vk::DeviceMemory,
+    first_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    /// the shadows, which the composite reads
     image: vk::Image,
     memory: vk::DeviceMemory,
     view: vk::ImageView,
-    framebuffer: vk::Framebuffer,
+    /// [`SHADOW_LIST_HEAD`] and the pixels that get every ray
+    list: DeviceBuf,
 }
 
 impl HalfShadowTarget {
+    unsafe fn new(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+        render_pass: vk::RenderPass,
+        size: [u32; 2],
+    ) -> Result<Self, RenderError> {
+        let [width, height] = size;
+        let picture = |format, usage| {
+            create_image_and_view(
+                instance,
+                physical_device,
+                device,
+                width,
+                height,
+                1,
+                1,
+                format,
+                usage | vk::ImageUsageFlags::SAMPLED,
+                vk::ImageAspectFlags::COLOR,
+            )
+        };
+        let (first_image, first_memory, first_view) =
+            picture(FIRST_SHADOW_FORMAT, vk::ImageUsageFlags::COLOR_ATTACHMENT)?;
+        let mut made = Self {
+            size,
+            first_image,
+            first_memory,
+            first_view,
+            framebuffer: vk::Framebuffer::null(),
+            image: vk::Image::null(),
+            memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
+            list: DeviceBuf { buffer: vk::Buffer::null(), memory: vk::DeviceMemory::null(), size: 0, address: 0 },
+        };
+        // destroying what is still null does nothing
+        let mut finish = || -> Result<(), RenderError> {
+            let attachments = [first_view];
+            made.framebuffer = device.create_framebuffer(
+                &vk::FramebufferCreateInfo::default()
+                    .render_pass(render_pass)
+                    .attachments(&attachments)
+                    .width(width)
+                    .height(height)
+                    .layers(1),
+                None,
+            )?;
+            (made.image, made.memory, made.view) = picture(HALF_SHADOW_FORMAT, vk::ImageUsageFlags::STORAGE)?;
+            made.list = DeviceBuf::new(
+                instance,
+                physical_device,
+                device,
+                std::mem::size_of_val(&SHADOW_LIST_HEAD) as u64 + u64::from(width) * u64::from(height) * 4,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::INDIRECT_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_DST,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            )?;
+            Ok(())
+        };
+        if let Err(err) = finish() {
+            made.destroy(device);
+            return Err(err);
+        }
+        Ok(made)
+    }
+
+    unsafe fn memory_bytes(&self, device: &ash::Device) -> u64 {
+        [self.first_image, self.image].iter().map(|image| device.get_image_memory_requirements(*image).size).sum::<u64>()
+            + device.get_buffer_memory_requirements(self.list.buffer).size
+    }
+
     unsafe fn destroy(&self, device: &ash::Device) {
-        device.destroy_framebuffer(self.framebuffer, None);
+        self.list.destroy(device);
         device.destroy_image_view(self.view, None);
         device.destroy_image(self.image, None);
         device.free_memory(self.memory, None);
+        device.destroy_framebuffer(self.framebuffer, None);
+        device.destroy_image_view(self.first_view, None);
+        device.destroy_image(self.first_image, None);
+        device.free_memory(self.first_memory, None);
     }
 }
 
@@ -727,47 +972,15 @@ impl ApplyTargets {
         )?;
         let shadow_half =
             if need_shadows && !full_res_shadows && size[0] > HALF_RES_SHADOW_MIN_WIDTH {
-            let hw = size[0].div_ceil(2).max(1);
-            let hh = size[1].div_ceil(2).max(1);
-            let (image, memory, view) = create_image_and_view(
-                instance,
-                physical_device,
-                device,
-                hw,
-                hh,
-                1,
-                1,
-                HALF_SHADOW_FORMAT,
-                vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
-                vk::ImageAspectFlags::COLOR,
-            )?;
-            let fb_att = [view];
-            let framebuffer = match device.create_framebuffer(
-                &vk::FramebufferCreateInfo::default()
-                    .render_pass(half_shadow_render_pass)
-                    .attachments(&fb_att)
-                    .width(hw)
-                    .height(hh)
-                    .layers(1),
-                None,
-            ) {
-                Ok(fb) => fb,
+            let half = size.map(|side| side.div_ceil(2).max(1));
+            match HalfShadowTarget::new(instance, physical_device, device, half_shadow_render_pass, half) {
+                Ok(target) => Some(target),
                 Err(err) => {
-                    device.destroy_image_view(view, None);
-                    device.destroy_image(image, None);
-                    device.free_memory(memory, None);
                     device.destroy_framebuffer(color_framebuffer, None);
                     device.destroy_image_view(depth_only_view, None);
-                    return Err(RenderError::Vulkan(err));
+                    return Err(err);
                 }
-            };
-            Some(HalfShadowTarget {
-                size: [hw, hh],
-                image,
-                memory,
-                view,
-                framebuffer,
-            })
+            }
         } else {
             None
         };
@@ -837,7 +1050,12 @@ pub(crate) struct RtPass {
     apply_pipeline_layout: vk::PipelineLayout,
     apply_pipeline: vk::Pipeline,
     half_shadow_render_pass: vk::RenderPass,
+    /// one ray for each pixel
     half_shadow_pipeline: vk::Pipeline,
+    /// then those that settles, and the rest
+    settle_pipeline: vk::Pipeline,
+    rest_pipeline: vk::Pipeline,
+    shadow_compute_layout: vk::PipelineLayout,
     composite_set_layout: vk::DescriptorSetLayout,
     composite_pipeline_layout: vk::PipelineLayout,
     composite_pipeline: vk::Pipeline,
@@ -1012,33 +1230,27 @@ impl RtPass {
             None,
         )?;
 
+        // the last three are written only for shadows at half the size, whose passes alone use them
         let apply_bindings = [
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(4)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(0)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(1)
-                .descriptor_type(vk::DescriptorType::SAMPLER)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(2)
-                .descriptor_type(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(3)
-                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::SAMPLER,
+            vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::STORAGE_IMAGE,
+            vk::DescriptorType::STORAGE_BUFFER,
         ];
+        let apply_bindings: Vec<_> = (0..)
+            .zip(apply_bindings)
+            .map(|(binding, kind)| {
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(binding)
+                    .descriptor_type(kind)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::FRAGMENT | vk::ShaderStageFlags::COMPUTE)
+            })
+            .collect();
         let apply_set_layout = device.create_descriptor_set_layout(
             &vk::DescriptorSetLayoutCreateInfo::default().bindings(&apply_bindings),
             None,
@@ -1058,37 +1270,36 @@ impl RtPass {
         let vert_words =
             shader::compile_glsl_to_spirv(FULLSCREEN_VERT_GLSL, naga::ShaderStage::Vertex)
                 .map_err(RenderError::ShaderCompile)?;
-        let frag_words = shader::compile_wgsl_ray_query_to_spirv(
-            RT_SHADOW_FRAG_WGSL,
-            naga::ShaderStage::Fragment,
-            "main",
-        )
-        .map_err(RenderError::ShaderCompile)?;
         let vert_module = device.create_shader_module(
             &vk::ShaderModuleCreateInfo::default().code(&vert_words),
             None,
         )?;
-        let frag_module = match device.create_shader_module(
-            &vk::ShaderModuleCreateInfo::default().code(&frag_words),
-            None,
-        ) {
-            Ok(m) => m,
-            Err(err) => {
-                device.destroy_shader_module(vert_module, None);
-                return Err(RenderError::Vulkan(err));
+        let mut shadow_modules = Vec::with_capacity(4);
+        for shader in [ShadowShader::Full, ShadowShader::One, ShadowShader::Settle, ShadowShader::Rest] {
+            match shader.module(device) {
+                Ok(module) => shadow_modules.push(module),
+                Err(err) => {
+                    for module in shadow_modules {
+                        device.destroy_shader_module(module, None);
+                    }
+                    device.destroy_shader_module(vert_module, None);
+                    return Err(err);
+                }
             }
-        };
+        }
 
-        let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(vert_module)
-                .name(entry),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(frag_module)
-                .name(entry),
-        ];
+        let [stages, half_stages] = [0, 1].map(|which| {
+            [
+                vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::VERTEX)
+                    .module(vert_module)
+                    .name(entry),
+                vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::FRAGMENT)
+                    .module(shadow_modules[which])
+                    .name(entry),
+            ]
+        });
         let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
             .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
@@ -1126,7 +1337,7 @@ impl RtPass {
 
         // Half-res RT shadow pass (R8_UNORM, no blend, final layout SHADER_READ_ONLY_OPTIMAL)
         let half_attachment = [vk::AttachmentDescription::default()
-            .format(HALF_SHADOW_FORMAT)
+            .format(FIRST_SHADOW_FORMAT)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::STORE)
@@ -1166,7 +1377,7 @@ impl RtPass {
         let half_blending =
             vk::PipelineColorBlendStateCreateInfo::default().attachments(&half_blend_att);
 
-        let (apply_pipeline, half_shadow_pipeline) = match device.create_graphics_pipelines(
+        let drawn = match device.create_graphics_pipelines(
             vk::PipelineCache::null(),
             &[
                 vk::GraphicsPipelineCreateInfo::default()
@@ -1183,7 +1394,7 @@ impl RtPass {
                     .render_pass(apply_render_pass)
                     .subpass(0),
                 vk::GraphicsPipelineCreateInfo::default()
-                    .stages(&stages)
+                    .stages(&half_stages)
                     .vertex_input_state(&vertex_input)
                     .input_assembly_state(&input_assembly)
                     .viewport_state(&viewport_state)
@@ -1198,16 +1409,38 @@ impl RtPass {
             ],
             None,
         ) {
-            Ok(pipes) => {
-                device.destroy_shader_module(frag_module, None);
-                (pipes[0], pipes[1])
-            }
-            Err((_, err)) => {
-                device.destroy_shader_module(vert_module, None);
-                device.destroy_shader_module(frag_module, None);
-                return Err(RenderError::Vulkan(err));
-            }
+            Ok(pipes) => Ok((pipes[0], pipes[1])),
+            Err((_, err)) => Err(err),
         };
+        let compute_pc = [apply_pc[0].stage_flags(vk::ShaderStageFlags::COMPUTE)];
+        let shadow_compute_layout = device.create_pipeline_layout(
+            &vk::PipelineLayoutCreateInfo::default()
+                .set_layouts(&[apply_set_layout])
+                .push_constant_ranges(&compute_pc),
+            None,
+        )?;
+        let computed = [2, 3].map(|which| {
+            vk::ComputePipelineCreateInfo::default()
+                .stage(
+                    vk::PipelineShaderStageCreateInfo::default()
+                        .stage(vk::ShaderStageFlags::COMPUTE)
+                        .module(shadow_modules[which])
+                        .name(entry),
+                )
+                .layout(shadow_compute_layout)
+        });
+        let computed = device.create_compute_pipelines(vk::PipelineCache::null(), &computed, None);
+        for module in shadow_modules {
+            device.destroy_shader_module(module, None);
+        }
+        let ((apply_pipeline, half_shadow_pipeline), (settle_pipeline, rest_pipeline)) =
+            match (drawn, computed) {
+                (Ok(drawn), Ok(pipes)) => (drawn, (pipes[0], pipes[1])),
+                (Err(err), _) | (_, Err((_, err))) => {
+                    device.destroy_shader_module(vert_module, None);
+                    return Err(RenderError::Vulkan(err));
+                }
+            };
 
         // Full-res bilateral composite pass for half-res RT shadows
         let composite_bindings = [
@@ -1432,6 +1665,14 @@ impl RtPass {
                         ty: vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
                         descriptor_count: 2,
                     },
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::STORAGE_IMAGE,
+                        descriptor_count: 1,
+                    },
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::STORAGE_BUFFER,
+                        descriptor_count: 1,
+                    },
                 ]),
             None,
         )?;
@@ -1457,6 +1698,9 @@ impl RtPass {
             apply_pipeline,
             half_shadow_render_pass,
             half_shadow_pipeline,
+            settle_pipeline,
+            rest_pipeline,
+            shadow_compute_layout,
             composite_set_layout,
             composite_pipeline_layout,
             composite_pipeline,
@@ -1491,7 +1735,7 @@ impl RtPass {
         self.apply
             .as_ref()
             .and_then(|a| a.shadow_half.as_ref())
-            .map_or(0, |sh| device.get_image_memory_requirements(sh.image).size)
+            .map_or(0, |sh| sh.memory_bytes(device))
     }
 
     pub unsafe fn accel_memory_bytes(&self, device: &ash::Device) -> u64 {
@@ -1614,12 +1858,38 @@ impl RtPass {
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                 .image_info(&material_info),
         ];
+        let shadow_first_info;
+        let shadow_whole_info;
+        let shadow_list_info;
         let shadow_half_info;
         if let Some(sh) = &targets.shadow_half {
             shadow_half_info = [vk::DescriptorImageInfo::default()
                 .image_view(sh.view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            shadow_first_info = [vk::DescriptorImageInfo::default()
+                .image_view(sh.first_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            shadow_whole_info = [vk::DescriptorImageInfo::default()
+                .image_view(sh.view)
+                .image_layout(vk::ImageLayout::GENERAL)];
+            shadow_list_info =
+                [vk::DescriptorBufferInfo::default().buffer(sh.list.buffer).range(vk::WHOLE_SIZE)];
             writes.extend([
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.apply_set)
+                    .dst_binding(6)
+                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                    .image_info(&shadow_whole_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.apply_set)
+                    .dst_binding(7)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&shadow_list_info),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.apply_set)
+                    .dst_binding(5)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&shadow_first_info),
                 vk::WriteDescriptorSet::default()
                     .dst_set(self.composite_set)
                     .dst_binding(0)
@@ -2467,6 +2737,7 @@ impl RtPass {
                 );
                 device.cmd_draw(cmd, 3, 1, 0, 0);
                 device.cmd_end_render_pass(cmd);
+                self.record_rest_of_shadows(device, cmd, sh, bytes);
 
                 // Full-res edge-aware bilateral upsample + multiplicative composite onto color_image.
                 transition_color_to_attachment(cmd);
@@ -2595,6 +2866,100 @@ impl RtPass {
         }
     }
 
+    /// Settles the shadow of the pixels whose one ray agrees with those around it, then gives the others every ray.
+    unsafe fn record_rest_of_shadows(
+        &self,
+        device: &ash::Device,
+        cmd: vk::CommandBuffer,
+        sh: &HalfShadowTarget,
+        push: &[u8],
+    ) {
+        let whole = |from, to| {
+            vk::ImageMemoryBarrier::default()
+                .old_layout(from)
+                .new_layout(to)
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE)
+                .image(sh.image)
+                .subresource_range(vk::ImageSubresourceRange {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    base_mip_level: 0,
+                    level_count: 1,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+        };
+        let head = std::slice::from_raw_parts(
+            SHADOW_LIST_HEAD.as_ptr().cast::<u8>(),
+            std::mem::size_of_val(&SHADOW_LIST_HEAD),
+        );
+        device.cmd_update_buffer(cmd, sh.list.buffer, 0, head);
+        // the scene's pictures and the first rays were drawn, for a fragment shader to read
+        let drawn = vk::MemoryBarrier::default()
+            .src_access_mask(
+                vk::AccessFlags::TRANSFER_WRITE
+                    | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE
+                    | vk::AccessFlags::ACCELERATION_STRUCTURE_WRITE_KHR,
+            )
+            .dst_access_mask(
+                vk::AccessFlags::SHADER_READ
+                    | vk::AccessFlags::SHADER_WRITE
+                    | vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR,
+            );
+        device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::TRANSFER
+                | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS
+                | vk::PipelineStageFlags::FRAGMENT_SHADER
+                | vk::PipelineStageFlags::ACCELERATION_STRUCTURE_BUILD_KHR,
+            vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::DependencyFlags::empty(),
+            &[drawn],
+            &[],
+            &[whole(vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL)],
+        );
+        device.cmd_bind_descriptor_sets(
+            cmd,
+            vk::PipelineBindPoint::COMPUTE,
+            self.shadow_compute_layout,
+            0,
+            &[self.apply_set],
+            &[],
+        );
+        device.cmd_push_constants(cmd, self.shadow_compute_layout, vk::ShaderStageFlags::COMPUTE, 0, push);
+        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.settle_pipeline);
+        device.cmd_dispatch(cmd, sh.size[0].div_ceil(8), sh.size[1].div_ceil(8), 1);
+        let listed = vk::MemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+            .dst_access_mask(
+                vk::AccessFlags::SHADER_READ
+                    | vk::AccessFlags::SHADER_WRITE
+                    | vk::AccessFlags::INDIRECT_COMMAND_READ,
+            );
+        device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::DRAW_INDIRECT,
+            vk::DependencyFlags::empty(),
+            &[listed],
+            &[],
+            &[],
+        );
+        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.rest_pipeline);
+        device.cmd_dispatch_indirect(cmd, sh.list.buffer, 0);
+        device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[whole(vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)],
+        );
+    }
+
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
         self.drop_apply_targets(device);
         for (_, blas) in self.static_blases.drain() {
@@ -2623,6 +2988,9 @@ impl RtPass {
         device.destroy_pipeline(self.composite_pipeline, None);
         device.destroy_pipeline_layout(self.composite_pipeline_layout, None);
         device.destroy_descriptor_set_layout(self.composite_set_layout, None);
+        device.destroy_pipeline(self.rest_pipeline, None);
+        device.destroy_pipeline(self.settle_pipeline, None);
+        device.destroy_pipeline_layout(self.shadow_compute_layout, None);
         device.destroy_pipeline(self.half_shadow_pipeline, None);
         device.destroy_render_pass(self.half_shadow_render_pass, None);
         device.destroy_pipeline(self.apply_pipeline, None);
@@ -2661,13 +3029,11 @@ mod tests {
         let skin = shader::compile_glsl_to_spirv(SKIN_COMP_GLSL, naga::ShaderStage::Compute)
             .expect("skin compute shader compiles");
         assert!(!skin.is_empty());
-        let shadow = shader::compile_wgsl_ray_query_to_spirv(
-            RT_SHADOW_FRAG_WGSL,
-            naga::ShaderStage::Fragment,
-            "main",
-        )
-        .expect("rt shadow ray_query fragment shader compiles");
-        assert!(!shadow.is_empty());
+        for part in [ShadowShader::Full, ShadowShader::One, ShadowShader::Settle, ShadowShader::Rest] {
+            let shadow = shader::compile_wgsl_ray_query_to_spirv(&part.source(), part.stage(), "main")
+                .expect("rt shadow shader compiles");
+            assert!(!shadow.is_empty());
+        }
         let refl = shader::compile_wgsl_ray_query_to_spirv(
             RT_REFL_FRAG_WGSL,
             naga::ShaderStage::Fragment,

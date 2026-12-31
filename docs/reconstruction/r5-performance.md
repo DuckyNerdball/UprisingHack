@@ -196,3 +196,50 @@ New pictures a second, median and slowest half-second:
 - The GPU was 99% busy on main and with the preview off. With the preview on it was 95 to 99% busy, and 75% in Land. So the gain fits the emulator no longer drawing the top screen's 3D, though the GPU's time was not split up.
 - Both renderers draw the top screen at 1600 by 960 here. No request fell back to the emulator's picture in the counted runs.
 - With both screens shown, the emulator still draws the bottom one. That was not measured.
+
+## Where the slow stretches come from — December 31
+
+A play session at 144 Hz had one stretch of four minutes at 60 to 90 FPS, in which emulating and showing both took about 3.5 times as long. A build that recompiled the game ran on all cores for exactly that time. Another session's slow minute, in which showing took 30 ms, was beside two test runs that used the graphics card. So look for other work first when both numbers rise together.
+
+Measured with nothing else running, on the RX 6600 at 5× with 2x antialiasing, ambient occlusion, ray-traced shadows and reflections, Native only, the top screen alone, in a hidden 1440p window at 144 Hz, 11 to 13 seconds each:
+
+| Checkpoint | Median FPS (lowest half-second) | GPU | of which ray tracing |
+| --- | ---: | ---: | ---: |
+| Air, slot 3 | 144 (142) | 4.6 ms | 1.6 ms |
+| Land, slot 6 | 144 (143) | 4.9 ms | 2.2 ms |
+| Boss, slot 8 | 118 (90) | 8.0 ms | 4.8 ms |
+| Boss, no ray-traced reflections | 134 (111) | 6.7 ms | 3.5 ms |
+| Boss, no ray-traced shadows | 144 (140) | 5.0 ms | 1.5 ms |
+| Boss, no antialiasing | 126 (105) | 7.2 ms | 4.5 ms |
+| Boss at 4× | 144 (126) | 5.6 ms | 3.4 ms |
+
+- **The boss is the one real limit found**: a refresh at 144 Hz is 6.9 ms, and ray-traced shadows alone take about 3 ms there. The CPU has time left.
+- **Twelve busy processes** in slot 6: 136 FPS, at the lowest 96. At the lowest priority (`nice -n 19`) 142, at the lowest 137.
+- **Chapter starts** (Chapters 1 and 6, all parts, `stress.py warps`): no frame over 33 ms. It was the same with and without the port's pipeline cache, so its pipelines are not what is slow. New meshes and textures, reading the lists and waiting for the graphics card share the time.
+- Not explained: single frames of 0.1 to 0.2 seconds in play sessions. None came up here.
+
+## Shadow rays only where they matter — December 31
+
+Ray-traced shadows gave every pixel of the half-size picture 4 rays, or up to 8 on characters. Now (`ShadowShader` in `rt.rs`):
+
+1. **One** ray for every pixel. Neighbors take different ones of the 4 or 8.
+2. **Settle**: where the 5 by 5 pixels around agree to 3 steps of 255, their mean is the shadow. The others go into a list.
+3. **Rest**: a compute shader gives the listed pixels every ray, 64 at a time, by an indirect dispatch.
+
+The list is what makes it fast. With the same pixels traced in place, by a fragment shader, nothing was saved: a group of 64 takes as long as its slowest pixel, and the edges are in many groups.
+
+`kiutrace live` from the same states as above, 5× with 2x antialiasing, ambient occlusion and ray-traced reflections, 120 to 170 frames, p50 in ms:
+
+| Checkpoint | Ray tracing, before | now | GPU, before | now |
+| --- | ---: | ---: | ---: | ---: |
+| Boss, slot 8 | 5.0 | 3.1 | 8.6 | 6.7 |
+| Land, slot 6 | 2.5 | 1.6 | 5.6 | 4.7 |
+| Air, slot 3 | 1.6 | 1.2 | 4.3 | 3.8 |
+
+In the program at 144 Hz, 12 seconds each, the boss went from 111 to 118 FPS (lowest half-second about 90) to 140 (114 and 117 in two runs).
+
+**The picture:** against shadows traced at full size (`KIU_NATIVE_RT_SHADOW_FULL_RES=1`), six frames of each checkpoint are a little closer than before: a mean difference of 0.38 for 0.43 with the boss, 0.48 for 0.51 on land, 0.04 for 0.06 in the air. That is from reading the same depth pixel in every pass. The rule in step 2 itself changed 0.01% of the pixels by more than 2.
+
+Tried and left out: building the characters' structures for fast tracing (saves 0.2 ms, costs 1.0), ending early when the first 4 rays agree, and skipping the composite's reads in even areas (next to nothing).
+
+Not tried: other graphics cards, and Vulkan's validation layer, which is not installed here. The list takes 4 bytes for each half-size pixel, 2.4 MB at 5×.

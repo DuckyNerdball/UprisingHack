@@ -274,6 +274,7 @@ Measured directly via `cargo test --locked -p kiu-renderer measure_gpu_memory_fo
 
 ### 6.4 Remaining Bottlenecks & Recommended Next Steps
 
+0. **Shadow edges are packed now** (31 December): see [what that saved](r5-performance.md#shadow-rays-only-where-they-matter--december-31). The numbers below are from before.
 1. **8× `max_practical` Boss RT Apply (`rt_apply`: 11.0 ms at 8×, 3.5 ms at 4×)** — Dominant remaining GPU cost when Twinbellows fills the viewport. Future options: temporal reprojection / 1–2 SPP spatio-temporal denoising for RT shadows, or half-resolution RT reflections with bilateral upsample.
 2. **MSAA + G-buffer `opaque` bandwidth at 8× (`opaque`: 4.5–7.1 ms at 8× under 4× MSAA + RT/AO vs 2.7–3.4 ms 1× baseline)** — Driven by 4× MSAA writes + resolves to color, depth, normal (`R8G8B8A8`), and material (`R8G8`). Compact octahedral 16-bit normal encoding (`R8G8_SNORM` or `R16G16_SNORM`) could further trim normal G-buffer bandwidth.
 3. **Full-Res `PostPass` and `TranslucentPass` MSAA Seeding (`0.8–0.9 ms` each at 8×)** — `PostPass` copies `color_image` to `scratch_color` and evaluates 9-tap depth-aware motion blur with radial CA; `TranslucentPass` copies and re-seeds MSAA color after screen-space effects.
