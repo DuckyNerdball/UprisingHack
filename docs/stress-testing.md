@@ -40,6 +40,11 @@ Invincibility and full health are on, so a run doesn't end early. A quick check 
 - `--probing native` draws as the game's window does. `KIU_NATIVE_SCALE`, `_AA`, `_AO`, `_SHADOWS` (`rt` or a size),
   `_RT_REFL`, `_AF`, `_LOD_BIAS` and `_HDR` set the effects, which are off without them. Drawing over 20 ms is in `run.log` by
   stage.
+- `KIU_NATIVE_ONLY=1` with `--probing probe` finds every picture the native renderer refuses and draws none of them, so it is fast
+  and doesn't need a free graphics card. The same seed refuses the same pictures. `KIUTRACE_KEEP_REFUSED=1` also keeps a saved
+  state and both screens at the first refusal of each kind, in the case's `out` folder.
+- `menus` needs `--data` with a save, as many menus fail to load without one. `--top-menus` has the port's menus on the top screen
+  as players see them. Without it they are the console's.
 - `memory.csv` in each case's folder has the memory twice a second.
 - `--sample slow` or `--sample all` samples which functions the CPU time went to, for `cpu_profile.py`.
 - **Compile nothing meanwhile.** A build on all cores made frames of 100 to 200 ms that were not the game's.

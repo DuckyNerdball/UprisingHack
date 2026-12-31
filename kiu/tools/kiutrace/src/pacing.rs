@@ -153,6 +153,24 @@ pub fn steer(system: &mut System, input: &FrameInputEvaluation) {
     }
 }
 
+/// A reason without the addresses and counts in it, which differ each time.
+fn without_numbers(reason: &str) -> String {
+    let word = |word: &str| if word.contains(|c: char| c.is_ascii_digit()) { "#".to_owned() } else { word.to_owned() };
+    reason.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// Writes the state after a refused picture, and what the emulator shows, beside the table.
+fn keep_refused(system: &mut System, table: &Path, refresh: u32, reason: &str) -> Result<(), String> {
+    let name = format!("{}-refused-{refresh}", table.file_stem().unwrap_or_default().to_string_lossy());
+    println!("  {name}: {reason}");
+    for (screen, suffix) in [(zakuro_common::Screen::Top, "top"), (zakuro_common::Screen::Bottom, "bottom")] {
+        // the ones that stay on the GPU too
+        let (image, width, height) = system.read_screen_scaled(screen);
+        super::write_ppm(&table.with_file_name(format!("{name}_{suffix}.ppm")), width, height, &image);
+    }
+    std::fs::write(table.with_file_name(format!("{name}.state")), system.save_state()?).map_err(|error| error.to_string())
+}
+
 /// Runs refreshes at the console's pace without a window, and writes what each took to `path`.
 /// `sequence` starts over whenever it ends. `checks` doesn't keep the pace, and prints a digest of each picture that
 /// [`Probing::Draw`] draws. `kept` has the renderer of [`Probing::Native`], which goes on from one run to the next.
@@ -197,7 +215,11 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
     let before = (system.cpu.cycles, system.gpu.command_lists, system.gpu.draw_calls, system.interpreted_instructions, system.recompiled_instructions);
     let callbacks = |s: &System| s.recompiled.as_ref().map_or(0, |library| library.fallbacks());
     let before_callbacks = callbacks(system);
-    let mut refusals = std::collections::BTreeMap::<(&str, String), u32>::new();
+    let mut refusals = std::collections::BTreeMap::<(&str, String), (u32, String)>::new();
+    // KIUTRACE_KEEP_REFUSED=1 has the state and the emulator's screens of each new reason
+    let keeps_refused = std::env::var("KIUTRACE_KEEP_REFUSED").as_deref() == Ok("1");
+    let mut kept_reasons = std::collections::BTreeSet::new();
+    let mut refused_now = Vec::new();
     let started = Instant::now();
     let mut clock = Clock::new(started);
     for _ in 0..refreshes {
@@ -239,7 +261,11 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
                     Some(Err(reason)) => {
                         row.refused += 1;
                         let screen = if size == TOP { "top" } else { "bottom" };
-                        *refusals.entry((screen, reason)).or_default() += 1;
+                        if keeps_refused && kept_reasons.insert((screen, without_numbers(&reason))) {
+                            refused_now.push(format!("{screen}: {reason}"));
+                        }
+                        let same = refusals.entry((screen, without_numbers(&reason))).or_insert((0, reason));
+                        same.0 += 1;
                         continue;
                     }
                     None => continue,
@@ -277,6 +303,9 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
             }
             row.waits = renderer.as_mut().map(UnlitRenderer::take_waits).unwrap_or_default();
         }
+        for reason in refused_now.drain(..) {
+            keep_refused(system, path, table.rows, &reason)?;
+        }
         row.battle = system.aim_mouse.as_ref().is_some_and(|mouse| mouse.in_battle(system.frames));
         let slow = slow_frames::end_frame(*frame, || system.slow_frame_context());
         super::sampling::frame_done(slow);
@@ -287,7 +316,7 @@ pub fn measure(system: &mut System, probe: &mut Owners, input: InputState, frame
         *kept = renderer;
     }
     let seconds = started.elapsed().as_secs_f64();
-    for ((screen, reason), count) in refusals {
+    for ((screen, _), (count, reason)) in refusals {
         println!("  refused {count} pictures of the {screen} screen: {reason}");
     }
     println!("  {refreshes} refreshes in {seconds:.2}s, {} late, held back {:.0} ms", clock.late, clock.slipped.as_secs_f64() * 1000.0);

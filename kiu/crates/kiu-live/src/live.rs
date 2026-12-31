@@ -451,7 +451,7 @@ impl Live {
         });
     }
 
-    pub fn ground(&mut self, target: u32, points: Option<Vec<GroundPoint>>, environment: Result<EnvironmentEvent, String>, state: Registers) {
+    pub fn ground(&mut self, target: u32, points: Result<Vec<GroundPoint>, String>, environment: Result<EnvironmentEvent, String>, state: Registers) {
         if !self.feed.is_picture(target) {
             return self.feed.fail_top(target, || "shadows without a scene".into());
         }
@@ -460,8 +460,11 @@ impl Live {
             Err(error) => return self.fail(error),
         };
         let _within = enter(Part::Adapter);
-        let point = |p: GroundPoint| PointEvent { center: p.center, normal: p.normal, axis: p.axis, size: p.size, color: p.color };
-        let points = points.map(|points| points.into_iter().map(point).collect());
+        let point = |p: GroundPoint| PointEvent { center: p.center, normal: p.normal, axis: p.axis, size: p.size[0], length: Some(p.size[1]), color: p.color };
+        let points = match points {
+            Ok(points) => Some(points.into_iter().map(point).collect()),
+            Err(error) => return self.fail(error),
+        };
         self.feed.ground(GroundEvent { target: hex(target), points, environment, state });
     }
 

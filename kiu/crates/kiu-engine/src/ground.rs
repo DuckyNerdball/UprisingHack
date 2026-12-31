@@ -15,8 +15,8 @@ pub struct GroundQuad {
     pub normal: [f32; 3],
     /// which way it is turned. The game always has z.
     pub axis: [f32; 3],
-    /// from the center to a side
-    pub size: f32,
+    /// from the center to its sides, across the axis and along it. They differ under some Idols.
+    pub size: [f32; 2],
     pub color: [f32; 4],
 }
 
@@ -39,7 +39,8 @@ impl GroundQuad {
         let side = normalized(cross(self.axis, self.normal))?;
         let along = normalized(cross(self.normal, side))?;
         let corner = |a: f32, b: f32| {
-            std::array::from_fn(|i| self.center[i] + self.size * (a * side[i] + b * along[i]))
+            let (a, b) = (a * self.size[0], b * self.size[1]);
+            std::array::from_fn(|i| self.center[i] + a * side[i] + b * along[i])
         };
         Some([
             corner(-1.0, -1.0),
@@ -51,8 +52,8 @@ impl GroundQuad {
 
     pub fn is_finite(&self) -> bool {
         let places = [self.center, self.normal, self.axis];
-        let mut numbers = places.as_flattened().iter().chain(&self.color);
-        numbers.all(|v| v.is_finite()) && self.size.is_finite()
+        let numbers = places.as_flattened().iter().chain(&self.color);
+        numbers.chain(&self.size).all(|v| v.is_finite())
     }
 }
 
@@ -65,7 +66,7 @@ mod tests {
             center: [10.0, 2.0, -5.0],
             normal,
             axis,
-            size: 3.0,
+            size: [3.0; 2],
             color: [1.0; 4],
         }
     }
@@ -85,6 +86,19 @@ mod tests {
         let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
         assert!(near(tilted[0], [13.0, 3.8, -7.4]), "{tilted:?}");
         assert!(near(tilted[3], [7.0, 0.2, -2.6]), "{tilted:?}");
+    }
+
+    #[test]
+    fn a_long_quad_is_long_along_its_axis() {
+        // as the game's shader has it under an Idol, whose half sides are 18 and 20
+        let axis = [-0.629_321_2, 0.0, 0.777_145_6];
+        let long = GroundQuad { size: [18.0, 20.0], ..quad([0.0, 1.0, 0.0], axis) };
+        let corners = long.corners().unwrap();
+        let length = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f32>().sqrt();
+        assert!((length(corners[0], corners[1]) - 36.0).abs() < 1e-4);
+        assert!((length(corners[0], corners[2]) - 40.0).abs() < 1e-4);
+        let along: [f32; 3] = std::array::from_fn(|i| (corners[2][i] - corners[0][i]) / 40.0);
+        assert!(along.iter().zip(axis).all(|(a, b)| (a - b).abs() < 1e-5), "{along:?}");
     }
 
     #[test]

@@ -41,6 +41,9 @@ pub struct PointEvent {
     pub normal: [f32; 3],
     pub axis: [f32; 3],
     pub size: f32,
+    /// The size along the axis. Older captures lack it, when both were the same.
+    #[serde(default)]
+    pub length: Option<f32>,
     pub color: [f32; 4],
 }
 
@@ -175,8 +178,8 @@ impl OverlayEvent {
             colors: quad.colors,
         });
         let material = decode(&self.state)?;
-        if self.texture.is_none() && material.textures[0].is_some() {
-            return Err("an overlay reads a lost texture".into());
+        if let (None, Some(texture)) = (self.texture, &material.textures[0]) {
+            return Err(format!("an overlay reads a lost texture at {:08X}", texture.address).into());
         }
         let made = material.filter().map_err(|e| format!("{e:?}"))?;
         let content = match self.composed {
@@ -291,7 +294,7 @@ impl Effects {
             center: placed(point.center, *offset),
             normal: point.normal,
             axis: point.axis,
-            size: point.size,
+            size: [point.size, point.length.unwrap_or(point.size)],
             color: point.color,
         });
         let effect = Effect::Ground(quads.collect());

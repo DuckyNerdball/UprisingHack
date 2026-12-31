@@ -107,6 +107,8 @@ pub struct Resources {
     draws_below: bool,
     /// where anything was ever drawn in video memory
     drawn: BTreeSet<u32>,
+    /// those of `drawn` that nothing of a scene or a screen was last drawn on, such as captions, which memory has
+    apart: BTreeSet<u32>,
     /// the live feed's meshes by the address of their shapes
     meshes: Kept<u32, ReadMesh>,
     pub live: Option<Live>,
@@ -132,6 +134,7 @@ impl Default for Resources {
             below: false,
             draws_below: false,
             drawn: BTreeSet::new(),
+            apart: BTreeSet::new(),
             meshes: Kept::default(),
             live: None,
         }
@@ -152,7 +155,7 @@ struct Environment {
 
 /// A draw without a mesh that the renderer has a use for.
 enum Shape {
-    Ground(Option<Vec<GroundPoint>>, Environment),
+    Ground(Result<Vec<GroundPoint>, String>, Environment),
     Effect(Result<sprites::Shapes, String>, Environment),
     Filter { size: [f32; 2], corners: [[[f32; 2]; 3]; 4] },
 }
@@ -161,7 +164,7 @@ pub struct GroundPoint {
     pub center: [f32; 3],
     pub normal: [f32; 3],
     pub axis: [f32; 3],
-    pub size: f32,
+    pub size: [f32; 2],
     pub color: [f32; 4],
 }
 
@@ -173,6 +176,7 @@ pub struct Texels {
 }
 
 /// One of a draw's attributes: its input register, number format and count, and where the first vertex has it.
+#[derive(Debug)]
 struct Stream {
     register: u32,
     kind: u32,
@@ -467,6 +471,7 @@ impl Resources {
             return self.turn();
         }
         self.pictures.insert(registers[0x11D] << 3);
+        self.apart.remove(&(registers[0x11D] << 3));
         self.feed_mesh(system, owner, resource, registers);
     }
 
@@ -511,6 +516,7 @@ impl Resources {
     fn unowned_on(&mut self, system: &System, frame: u64, list: u32, at: u32, registers: &[u32], indexed: bool) {
         let target = registers[0x11D] << 3;
         let shape = if registers[0x229] & 3 == 2 {
+            self.apart.remove(&target);
             let entry = registers[0x28A] & 0xFFFF;
             if entry == GROUND_SHADER {
                 Shape::Ground(ground(system, registers), self.environment(registers, [false; 2], GROUND_MATRICES.0, GROUND_MATRICES.1))
@@ -531,14 +537,18 @@ impl Resources {
             if !source.is_some_and(|source| self.pictures.contains(&source)) {
                 // over a picture, not in the scene and not on the other screen
                 let is_flat = registers[0x107] & 1 == 0 && size == SCREEN;
-                let reads_drawn = source.is_some_and(|source| self.drawn.contains(&source));
+                let reads_scene = source.is_some_and(|source| self.is_of_scene(source));
                 // without a scene it may be all there is, as on loading screens
-                let is_alone = self.live.as_ref().is_some_and(|live| live.feed.tick().is_none()) && !reads_drawn;
+                let is_alone = self.live.as_ref().is_some_and(|live| live.feed.tick().is_none()) && !reads_scene;
                 if is_flat && (is_alone || self.pictures.contains(&target)) {
                     self.overlay(system, frame, list, at, registers, indexed);
                 } else {
                     self.compose(system, frame, registers, indexed);
-                    self.unknown(target, || format!("a draw at {at:08X} without an owner"));
+                    let (depth, known) = (registers[0x107] & 1 != 0, self.pictures.contains(&target));
+                    self.unknown(target, || {
+                        let source = source.map_or("nothing".into(), |source| format!("{source:08X}"));
+                        format!("a draw at {at:08X} without an owner, on {target:08X} of {size:?}, reads {source}, depth test {depth}, onto a picture {known}")
+                    });
                 }
                 return;
             }
@@ -547,6 +557,7 @@ impl Resources {
                 return self.unknown(target, || "a pass that is no quad over its picture".into());
             };
             self.pictures.insert(target);
+            self.apart.remove(&target);
             Shape::Filter { size, corners }
         };
         // Only menus have several cameras in a picture. In battle some effects, as rails, have their own place in the view.
@@ -568,7 +579,7 @@ impl Resources {
             };
         }
         let shape = match shape {
-            Shape::Ground(points, environment) => format!("\"event\":\"ground\",\"points\":{},\"environment\":{}", points.map_or("null".into(), |points| points_json(&points)), environment.json()),
+            Shape::Ground(points, environment) => format!("\"event\":\"ground\",\"points\":{},\"environment\":{}", points.map_or_else(|_| "null".into(), |points| points_json(&points)), environment.json()),
             Shape::Effect(shapes, environment) => {
                 let shapes = shapes.map_or_else(|error| format!("\"error\":\"{error}\""), |shapes| sprites::json(&shapes));
                 format!("\"event\":\"effect\",{shapes},\"environment\":{}", environment.json())
@@ -583,9 +594,26 @@ impl Resources {
         }
     }
 
+    /// Whether the GPU made an image from a scene or a screen, which memory may not have.
+    fn is_of_scene(&self, image: u32) -> bool {
+        self.pictures.contains(&image) || self.drawn.contains(&image) && !self.apart.contains(&image)
+    }
+
+    /// Notes whether a flat draw leaves its image without anything of a scene.
+    fn tell_apart(&mut self, registers: &[u32]) {
+        let (size, target) = (screen(registers), registers[0x11D] << 3);
+        let is_picture = size == SCREEN || size == BOTTOM || self.pictures.contains(&target);
+        if is_picture || source(registers).is_some_and(|source| self.is_of_scene(source)) {
+            self.apart.remove(&target);
+        } else {
+            self.apart.insert(target);
+        }
+    }
+
     /// A draw on an image that is no picture. Something may read it later.
     fn compose(&mut self, system: &System, frame: u64, registers: &[u32], indexed: bool) {
         let size = screen(registers);
+        self.tell_apart(registers);
         let target = Target::of(registers).filter(|target| !self.pictures.contains(&target.address));
         let Some(target) = target.filter(|_| self.live.is_some() && size != SCREEN && size != BOTTOM) else { return };
         let step = self.step(system, &target, registers, indexed);
@@ -676,9 +704,16 @@ impl Resources {
                 return overlay::letters(&inputs, uniform);
             }
             if units == 1 && !has(uvs, 3) {
-                return Err("a texture without coordinates".into());
+                letters = true;
+                return overlay::moved_letters(&inputs, area, uniform).map_err(|error| format!("a texture without coordinates, {error}"));
             }
-            overlay::decode(&inputs, area, rows, colored, (units == 1).then_some(uvs as usize))
+            overlay::decode(&inputs, area, rows, uniform(3), colored, (units == 1).then_some(uvs as usize))
+        });
+        // which shader it was and what it has say what is missing here
+        let quads = quads.map_err(|error| {
+            let rows = [0, 1, 2, 3].map(|number| self.uniform_at(number));
+            let kinds = streams(registers).map(|streams| streams.iter().map(|stream| (stream.register, stream.kind, stream.components)).collect::<Vec<_>>());
+            format!("{error}, by shader {:X} of {} vertices {kinds:?} with {rows:?}", registers[0x2BA] & 0xFFFF, registers[0x228])
         });
         let (material, state) = decode(registers);
         let texture = material.and_then(|material| material.textures[0]);
@@ -1277,21 +1312,22 @@ fn floats_of<const N: usize>(system: &System, streams: &[Stream], register: u32,
 }
 
 /// The points the round shadows are made of. Their centers are relative to the camera.
-fn ground(system: &System, registers: &[u32]) -> Option<Vec<GroundPoint>> {
-    let streams = streams(registers).ok()?;
-    (0..registers[0x228].min(MOST_VERTICES))
-        .map(|vertex| {
-            let center = floats_of(system, &streams, 0, vertex)?;
-            let [x, y, z, size] = floats_of(system, &streams, 1, vertex)?;
-            let [a, b, c, other] = floats_of(system, &streams, 2, vertex)?;
-            let color = floats_of(system, &streams, 3, vertex)?;
-            (size == other).then_some(GroundPoint { center, normal: [x, y, z], axis: [a, b, c], size, color })
-        })
-        .collect()
+fn ground(system: &System, registers: &[u32]) -> Result<Vec<GroundPoint>, String> {
+    let streams = streams(registers)?;
+    let count = registers[0x228].min(MOST_VERTICES);
+    let point = |vertex| {
+        let lost = |register| format!("shadow {vertex} of {count} without its numbers {register}: {streams:?}");
+        let center = floats_of(system, &streams, 0, vertex).ok_or_else(|| lost(0))?;
+        let [x, y, z, size] = floats_of(system, &streams, 1, vertex).ok_or_else(|| lost(1))?;
+        let [a, b, c, length] = floats_of(system, &streams, 2, vertex).ok_or_else(|| lost(2))?;
+        let color = floats_of(system, &streams, 3, vertex).ok_or_else(|| lost(3))?;
+        Ok(GroundPoint { center, normal: [x, y, z], axis: [a, b, c], size: [size, length], color })
+    };
+    (0..count).map(point).collect()
 }
 
 fn points_json(points: &[GroundPoint]) -> String {
-    let one = |p: &GroundPoint| format!("{{\"center\":{:?},\"normal\":{:?},\"axis\":{:?},\"size\":{:?},\"color\":{:?}}}", p.center, p.normal, p.axis, p.size, p.color);
+    let one = |p: &GroundPoint| format!("{{\"center\":{:?},\"normal\":{:?},\"axis\":{:?},\"size\":{:?},\"length\":{:?},\"color\":{:?}}}", p.center, p.normal, p.axis, p.size[0], p.size[1], p.color);
     format!("[{}]", points.iter().map(one).collect::<Vec<_>>().join(","))
 }
 
@@ -1531,6 +1567,31 @@ pub fn note(wrote: &mut BTreeMap<usize, u32>, register: usize, bytes: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_is_of_a_scene_if_anything_on_it_is() {
+        let [caption, scene, glow]: [u32; 3] = [0x181A_8000, 0x1808_0000, 0x1820_0000];
+        let mut data = Resources::live(Live::new());
+        let draw = |data: &mut Resources, target: u32, reads: Option<u32>, dimensions: u32| {
+            let mut registers = [0; 0x300];
+            (registers[0x11D], registers[0x11E]) = (target >> 3, dimensions);
+            (registers[0x080], registers[0x085]) = (reads.map_or(0, |_| 1), reads.unwrap_or(0) >> 3);
+            data.tell_apart(&registers);
+            data.list_done(&BTreeSet::from([target]));
+        };
+        let small = 0x01_F080;
+        draw(&mut data, caption, Some(0x2780_2100), small);
+        draw(&mut data, scene, None, TOP_BUFFER);
+        draw(&mut data, glow, Some(scene), small);
+        assert_eq!([caption, scene, glow].map(|image| data.is_of_scene(image)), [false, true, true]);
+        // the same memory serves for both one after the other
+        draw(&mut data, caption, Some(glow), small);
+        assert!(data.is_of_scene(caption));
+        draw(&mut data, caption, None, small);
+        assert!(!data.is_of_scene(caption));
+        // what was never drawn is the game's own
+        assert!(!data.is_of_scene(0x2780_2100));
+    }
 
     #[test]
     fn table_keys_follow_partial_writes_wrap_and_feed_retirement() {

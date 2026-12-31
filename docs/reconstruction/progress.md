@@ -1,5 +1,13 @@
 # Reconstruction progress
 
+## Native only in the menus, 30 December 2026
+
+Random input in 36 menus found kinds of picture that Native only could not draw, some for up to 25 seconds at a time. [r5-frontend.md](r5-frontend.md#native-only) has each cause and fix.
+
+- **After the fixes**: 20 seconds in each of the 36 menus, with the console's menus and with the port's, refused nothing but the black bottom screen for 0.2 seconds as a battle loads. Six more runs of 25 to 40 seconds from File Select, the main menu and Practice Range did the same. All 75 parts of the 25 chapters, 5 seconds each, refused nothing.
+- **Held against the emulator** at 2x: the longer shadow of Magnus and Gaol, the first scene after File Select and a How to Play title are 0.03 to 0.6 of 255 apart on average.
+- **Not checked**: the AR viewer with a camera, whose picture is black without one, Windows, other graphics cards, whole chapters by hand, and frame times, as the graphics card was busy.
+
 ## Facial animation in High Refresh Mode
 
 Chapter 19 Land on the USA build showed a white flash and a split mouth during speech. Both renderers now record a whole mouth expression for each draw. At 144 Hz the six affected native frames and four affected compatibility frames changed. The other 57 frames matched byte for byte. Check other face materials and regions separately. See [Pit’s mouth during dialogue](../../kiu/analysis/FINDINGS.md#pits-mouth-during-dialogue).

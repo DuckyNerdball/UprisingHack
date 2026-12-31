@@ -28,11 +28,13 @@ The other six captures were compared by eye and match, except for:
 | Offset | Value |
 | ---: | --- |
 | `00` | Center, relative to the camera, and 1 |
-| `10` | The ground's normal, and the distance from the center to a side |
-| `20` | An axis, always z, and the same distance |
+| `10` | The ground's normal, and the distance from the center to the sides across the axis |
+| `20` | An axis, and the distance to the sides along it |
 | `30` | Color. Its alpha is how dark the shadow is. |
 
 A geometry shader, entry `2C`, makes a quad of each: one side along axis × normal, the other along the ground at a right angle to it. `GroundQuad::corners` does the same and is within 0.00005 units of all 280 corners traced. The texture is a quarter of a disc and is mirrored.
+
+In battle the axis is z and both distances are the same. Under some Idols they are not, as 15 by 12 under Magnus and Gaol and 18 by 20 under Twinbellows, and the axis turns with the Idol. Which distance goes with which side was read from the corners that the game's own shader gives.
 
 The draw uses whatever fog the last mesh left on, as the game does. Air Battle has no shadows.
 

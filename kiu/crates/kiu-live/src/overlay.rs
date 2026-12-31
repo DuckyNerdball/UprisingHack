@@ -15,19 +15,24 @@ fn is_close(rows: [[f32; 4]; 2], wanted: [[f32; 4]; 2]) -> bool {
     rows.as_flattened().iter().zip(wanted.as_flattened()).all(|(a, b)| (a - b).abs() <= 1e-6)
 }
 
-/// `inputs` are in drawing order. `rows` are the first two of the projection. A draw without colors is white.
+/// `inputs` are in drawing order. `rows` are the first two of the projection and `last` its last one. A draw without colors is white.
 /// `uvs` is the input with the texture coordinates, if there is a texture.
-pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
+pub fn decode(inputs: &[Input], screen: [f32; 2], rows: [[f32; 4]; 2], last: Option<[f32; 4]>, colored: bool, uvs: Option<usize>) -> Result<Vec<ScreenQuad>, String> {
     // some backdrops of menus have their corners where the projection would put them
+    // and the AR viewer's camera picture is moved and scaled from there
     let is_projected = is_close(rows, [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]);
-    if !is_projected && !is_close(rows, usual(screen)) {
-        return Err(format!("another projection {rows:?}"));
+    let is_usual = is_close(rows, usual(screen));
+    if !is_usual && !is_projected && last != Some([0.0, 0.0, 0.0, 1.0]) {
+        return Err(format!("another projection {rows:?} {last:?}"));
     }
-    let place = |[x, y, ..]: [f32; 4]| {
-        let [width, height] = screen;
-        if is_projected { [(1.0 - y) * width / 2.0, (1.0 - x) * height / 2.0] } else { [x, y] }
-    };
+    let place = |[x, y, z, _]: [f32; 4]| if is_usual { [x, y] } else { projected(rows, [x, y, z], screen) };
     quads(inputs, place, colored, uvs)
+}
+
+/// Where a projection that divides nothing puts a point on a screen of this size, which is on its side.
+fn projected(rows: [[f32; 4]; 2], [x, y, z]: [f32; 3], [width, height]: [f32; 2]) -> [f32; 2] {
+    let [down, across] = rows.map(|row| row[0] * x + row[1] * y + row[2] * z + row[3]);
+    [(1.0 - across) * width / 2.0, (1.0 - down) * height / 2.0]
 }
 
 /// Every six vertices as a quad, with its corners where `place` has them.
@@ -120,6 +125,20 @@ pub fn has_letters(rows: [[f32; 4]; 2], screen: [f32; 2]) -> bool {
     is_close(rows.map(turned), usual(screen))
 }
 
+/// The quads of a draw of letters under another projection than a screen's, such as one that moves them.
+pub fn moved_letters(inputs: &[Input], screen: [f32; 2], uniform: impl Fn(u32) -> Option<[f32; 4]>) -> Result<Vec<ScreenQuad>, String> {
+    let mut made = letters(inputs, &uniform)?;
+    let row = |number| uniform(number).map(turned).ok_or(format!("uniform {number} was not seen"));
+    let (rows, last) = ([row(0)?, row(1)?], row(3)?);
+    if last != [0.0, 0.0, 0.0, 1.0] {
+        return Err(format!("letters with another projection {rows:?} {last:?}"));
+    }
+    for corner in made.iter_mut().flat_map(|quad| &mut quad.corners) {
+        *corner = projected(rows, [corner[0], corner[1], 0.0], screen);
+    }
+    Ok(made)
+}
+
 /// The quads of a draw of up to 16 letters. Its vertices only have the letter's number and the corner's, and the uniforms the
 /// rest. From 6 on each letter has one with where its corners' colors are, counted from 32, and the edges of its image and its
 /// size and place, counted from 64. 32 and 33 move them all.
@@ -197,17 +216,17 @@ mod tests {
 
     #[test]
     fn two_triangles_make_a_quad() {
-        let quads = decode(&[quad(0.0), quad(204.0)].concat(), SCREEN, ROWS, true, Some(2)).unwrap();
+        let quads = decode(&[quad(0.0), quad(204.0)].concat(), SCREEN, ROWS, None, true, Some(2)).unwrap();
         assert_eq!(quads.len(), 2);
         assert_eq!(quads[1].corners, [[204.0, 0.0], [255.0, 0.0], [204.0, 25.0], [255.0, 25.0]]);
         assert_eq!(quads[0].uvs[3], [0.51, 0.25]);
         assert_eq!((quads[0].colors[0], quads[1].colors[1]), ([1.0, 0.2, 0.0, 0.0], [1.0, 0.2, 0.0, 1.0]));
-        let plain = decode(&quad(0.0), SCREEN, ROWS, true, None).unwrap();
+        let plain = decode(&quad(0.0), SCREEN, ROWS, None, true, None).unwrap();
         assert_eq!((plain[0].uvs, plain[0].colors[1]), ([[0.0; 2]; 4], [1.0, 0.2, 0.0, 0.2]));
-        let white = decode(&quad(0.0), SCREEN, ROWS, false, None).unwrap();
+        let white = decode(&quad(0.0), SCREEN, ROWS, None, false, None).unwrap();
         assert_eq!(white[0].colors, [[1.0; 4]; 4]);
         // the coordinates take the colors' place
-        let picture = decode(&quad(0.0), SCREEN, ROWS, false, Some(1)).unwrap();
+        let picture = decode(&quad(0.0), SCREEN, ROWS, None, false, Some(1)).unwrap();
         assert_eq!((picture[0].uvs[0], picture[0].colors), ([255.0, 51.0], [[1.0; 4]; 4]));
     }
 
@@ -217,9 +236,18 @@ mod tests {
         // the screen is on its side
         let corners = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]| corner(x, y));
         let [a, b, c, d] = corners;
-        let made = decode(&[a, b, c, b, d, c], BOTTOM, rows, false, None).unwrap();
+        let inputs = [a, b, c, b, d, c];
+        let made = decode(&inputs, BOTTOM, rows, None, false, None).unwrap();
         assert_eq!(made[0].corners, [[0.0, 0.0], [320.0, 0.0], [0.0, 240.0], [320.0, 240.0]]);
         assert!(made[0].covers(BOTTOM));
+
+        // half the size and up by a quarter of the screen, where nothing is divided
+        let moved = [[0.5, 0.0, 0.0, 0.5], [0.0, 0.5, 0.0, 0.0]];
+        let made = decode(&inputs, BOTTOM, moved, Some([0.0, 0.0, 0.0, 1.0]), false, None).unwrap();
+        assert_eq!(made[0].corners, [[80.0, 0.0], [240.0, 0.0], [80.0, 120.0], [240.0, 120.0]]);
+        for last in [None, Some([0.0, 0.0, -1.0, 0.0])] {
+            assert!(decode(&inputs, BOTTOM, moved, last, false, None).unwrap_err().contains("projection"));
+        }
     }
 
     /// Registers with a viewport of this size and place on the screen's side.
@@ -257,7 +285,7 @@ mod tests {
         (small[0x065], small[0x066], small[0x067]) = (3, 100 << 16 | 40, 299 << 16 | 239);
         assert_eq!(limits(&small, SCREEN), Some([116.0, 139.0, 284.0, 200.0]));
 
-        let mut quads = decode(&quad(0.0), SCREEN, ROWS, false, None).unwrap();
+        let mut quads = decode(&quad(0.0), SCREEN, ROWS, None, false, None).unwrap();
         quads[0].corners[3] = [400.0, 240.0];
         move_to(&mut quads, place, SCREEN);
         assert_eq!((quads[0].corners[0], quads[0].corners[3]), ([116.0, 139.0], [284.0, 240.0]));
@@ -274,7 +302,7 @@ mod tests {
 
     #[test]
     fn other_layouts_are_refused() {
-        let refused = |inputs: &[Input], rows| decode(inputs, SCREEN, rows, true, Some(2)).unwrap_err();
+        let refused = |inputs: &[Input], rows| decode(inputs, SCREEN, rows, None, true, Some(2)).unwrap_err();
         let inputs = quad(0.0);
         assert!(refused(&inputs[..5], ROWS).contains("5 vertices"));
         for (from, to) in [(0, 3), (0, 5)] {
@@ -285,7 +313,7 @@ mod tests {
         let mut wide = ROWS;
         wide[1][0] = -0.00625;
         assert!(refused(&inputs, wide).contains("projection"));
-        assert!(decode(&inputs, BOTTOM, wide, true, Some(2)).is_ok(), "it is the bottom screen's");
+        assert!(decode(&inputs, BOTTOM, wide, None, true, Some(2)).is_ok(), "it is the bottom screen's");
     }
 
     /// The vertices of letters, as the game always has them.
@@ -332,6 +360,35 @@ mod tests {
 
         let rows = [[1.0, 0.0, -1.0 / 120.0, 0.0], [1.0, 0.0, 0.0, -0.00625]];
         assert!(has_letters(rows, BOTTOM) && !has_letters(rows, SCREEN) && !has_letters(ROWS, SCREEN));
+    }
+
+    #[test]
+    fn letters_may_be_moved_by_the_projection() {
+        // half the size and in the middle of the top screen, with each row from the last number to the first
+        let half = [[0.0, -1.0 / 240.0, 0.0, 0.5], [-0.0025, 0.0, 0.0, 0.5]].map(turned);
+        let read = |last: [f32; 4]| {
+            move |number| {
+                Some(match number {
+                    0 | 1 => half[number as usize],
+                    3 => last,
+                    6 => [32.0, 0.0, 1.0, 0.0],
+                    32 => [0.0, 0.0, 0.0, 1.0],
+                    33 => [0.0, 0.0, 1.0, 0.0],
+                    // its top left corner at 100, 40, and 8 by 16
+                    65 => [40.0, 100.0, -16.0, 8.0],
+                    _ => [0.0; 4],
+                })
+            }
+        };
+        let flat = turned([0.0, 0.0, 0.0, 1.0]);
+        let made = moved_letters(&numbered(1), SCREEN, read(flat)).unwrap();
+        assert_eq!(made[0].corners, [[150.0, 80.0], [154.0, 80.0], [150.0, 88.0], [154.0, 88.0]]);
+        assert!(moved_letters(&numbered(1), SCREEN, read([0.0, 1.0, 0.0, 0.0])).unwrap_err().contains("projection"));
+        // under a screen's own projection they are where the usual way has them
+        let usual = |number| if number < 2 { Some(turned(usual(SCREEN)[number as usize])) } else { read(flat)(number) };
+        let (moved, plain) = (moved_letters(&numbered(1), SCREEN, usual).unwrap(), letters(&numbered(1), usual).unwrap());
+        let near = |a: [f32; 2], b: [f32; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(moved[0].corners.iter().zip(plain[0].corners).all(|(&a, b)| near(a, b)), "{moved:?} {plain:?}");
     }
 
     #[test]

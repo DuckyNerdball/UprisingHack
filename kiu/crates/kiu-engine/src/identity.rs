@@ -307,7 +307,7 @@ pub struct SceneTracker {
     /// Live verified instances indexed by their currently occupied `ObjectSlot`.
     live_verified_slots: BTreeMap<ObjectSlot, InstanceId>,
     /// Ephemeral unverified instances valid for the current tick only.
-    ephemeral_slots_this_tick: BTreeMap<(ObjectSlot, AssetKey), InstanceId>,
+    ephemeral_slots_this_tick: BTreeMap<(ObjectSlot, AssetKey), Vec<InstanceId>>,
     /// Explicitly despawned verified tokens in the current `SceneGeneration`.
     despawned_tokens: BTreeSet<(ObjectSlot, LifetimeToken)>,
     assets: BTreeMap<AssetKey, AssetRecord>,
@@ -399,7 +399,7 @@ impl SceneTracker {
 
         // Retire ephemeral unverified instances from the previous tick.
         let ephemeral_ids: Vec<InstanceId> =
-            self.ephemeral_slots_this_tick.values().copied().collect();
+            self.ephemeral_slots_this_tick.values().flatten().copied().collect();
         self.ephemeral_slots_this_tick.clear();
         for id in ephemeral_ids {
             self.retire_instance(id, DestroyReason::UnverifiedTickEnded);
@@ -585,11 +585,20 @@ impl SceneTracker {
         slot: ObjectSlot,
         submission: DrawSubmission,
     ) -> SubmissionResolution {
-        let id = match self
+        // The same object drawn at two places in one tick, as menus do, is two for the picture. Nothing links either to
+        // another tick, so neither can have a wrong history.
+        let known = self
             .ephemeral_slots_this_tick
             .get(&(slot, submission.asset))
-            .copied()
-        {
+            .into_iter()
+            .flatten();
+        let existing = known.copied().find(|id| {
+            self.instances[id].meshes.get(&submission.part).is_none_or(|mesh| {
+                mesh.current_tick != Some(tick)
+                    || mesh.current_transform == Some(submission.transform)
+            })
+        });
+        let id = match existing {
             Some(existing) => existing,
             None => {
                 let id = self.allocate_instance(
@@ -599,7 +608,9 @@ impl SceneTracker {
                     Some(HistoryInvalidation::UnverifiedLifetime),
                 );
                 self.ephemeral_slots_this_tick
-                    .insert((slot, submission.asset), id);
+                    .entry((slot, submission.asset))
+                    .or_default()
+                    .push(id);
                 id
             }
         };
@@ -1440,6 +1451,48 @@ mod tests {
             m_l1,
             MotionHistory::Suppressed(HistoryInvalidation::UnverifiedLifetime)
         );
+    }
+
+    #[test]
+    fn an_unverified_object_drawn_at_two_places_in_one_tick_is_two() {
+        let mut tracker = SceneTracker::new(Battle::Air);
+        let draw = |eye: Eye, part: u32, x: f32| DrawSubmission {
+            eye,
+            asset: AssetKey(0xA),
+            part: MeshPart(part),
+            match_evidence: MatchEvidence::Identified {
+                slot: ObjectSlot(0x1),
+                lifetime: LifetimeProof::Unverified,
+            },
+            transform: translation(x, 0.0, 0.0),
+        };
+        tracker.begin_tick(0);
+        let mut instance = |eye, part, x| {
+            let (key, motion, ..) = unwrap_resolved(tracker.submit(draw(eye, part, x)));
+            assert_eq!(
+                motion,
+                MotionHistory::Suppressed(HistoryInvalidation::UnverifiedLifetime)
+            );
+            key.instance
+        };
+        let (first, second) = (instance(Eye::Left, 0, 1.0), instance(Eye::Left, 0, 2.0));
+        assert_ne!(first, second);
+        // its other parts go with the place they are drawn at, and so does the other Eye
+        assert_eq!(instance(Eye::Left, 1, 1.0), first);
+        assert_eq!(instance(Eye::Left, 1, 2.0), second);
+        assert_eq!(instance(Eye::Right, 0, 1.0), first);
+        assert_eq!(instance(Eye::Right, 0, 2.0), second);
+
+        // and both are gone with the tick
+        tracker.begin_tick(1);
+        for id in [first, second] {
+            assert_eq!(
+                tracker.instance_state(id),
+                Some(LifecycleState::Destroyed {
+                    reason: DestroyReason::UnverifiedTickEnded,
+                })
+            );
+        }
     }
 
     #[test]

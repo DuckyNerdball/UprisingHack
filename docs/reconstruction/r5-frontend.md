@@ -39,9 +39,16 @@ The emulator leaves the top screen's 3D out while that has a native picture, and
 | `Index(0)`, `NotFinite`, `Bone(0)` | 41 top pictures of the chapters, as models load | The game records a new model's draws while the copies of its buffers to VRAM still wait for the GPU. The probe read the mesh then. It now reads a new mesh again when the GPU gets the list (`Resources::settle`) |
 | `a depth test` (bottom), `a draw without an owner` (top) | The first picture of each screen after a start | The game recorded the models in it before the probe watched, so nobody knows them. The first frame's pictures may now be missing without counting as refused (`Live::first_done`), and the next ones are complete |
 | `a mesh reads a lost texture` | Every picture of File Select's top screen and of Profile | The first or last page of the texture also has a depth buffer that the host GPU holds, and `plain_page` refused all of that page. It now stops at the held bytes only |
+| `an overlay reads a lost texture` | File Select and the main menu, up to 25 seconds at a time | `sync_gpu` had written back what the host GPU held of an old depth buffer, but the read guards on that memory stayed until the CPU read there. It lifts them now (`Memory::came_down`) |
+| `a draw without an owner` (top) | The main menu and what follows it, up to 6 seconds at a time | Where no 3D is drawn, a draw that reads an image the GPU made was refused, for as long as anything had ever been drawn at that address. Captions are such images. Only one made from a scene or a screen is refused now (`Resources::is_of_scene`) |
+| `unreadable shadows` | Idols, Music Gallery, Practice Range and the main menu, up to 4 seconds at a time | Shadows under some Idols are longer than wide, and only round ones were read ([r4-effects](r4-effects.md#round-shadows)) |
+| `ConflictingDuplicateSubmission` | Menus, 1 to 3 pictures at a time | A model drawn at two places in a tick was taken for one object. It is two now ([r3-identity](r3-identity.md)) |
+| `Unknown` register `144`, then `another projection` | The Idols menu's AR viewer | Its light has no direction at first, and gives its ambient only. Its camera picture has a projection that moves and scales it, which is applied now |
 
   The 22,886 pictures drawn before are the same to the bit. Six of the new ones were held against the emulator's of the same moment: 0 to 1.8 of 255 apart on average.
 
+- **What is still refused**: the bottom screen for 0.2 to 0.4 seconds as a battle loads (`an effect without a scene`). It is black then, and the last picture is black too or on its way out.
+- **Not reproduced**: a player's log had `a texture without coordinates` for 7 seconds before a battle. Letters are the only draws without coordinates, and they were only known under a screen's own projection. They are read under any that moves or scales them now, and the reason says more if that was not it.
 - **Speed**: emulating took 1 to 2 ms less a frame in slots 6 and 8, and showing about as much longer, in single runs beside another program. The frame rate did not change.
 
 The whole preview is off for another version than USA, in multiplayer, with Stereo 3D, with pictures drawn in between, and when the window and the 3D do not share a Vulkan device. An error of the device ends the preview until it is turned on again.

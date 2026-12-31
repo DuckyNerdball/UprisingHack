@@ -325,7 +325,7 @@ pub fn snapshot(
             center: HAZE_PLACE,
             normal: [0.0, 0.0, 1.0],
             axis: [0.0, 1.0, 0.0],
-            size: 1.5,
+            size: [1.5; 2],
             color: HAZE,
         };
         builder.push_effect(eye, HAZE_PAINT, None, Effect::Ground(vec![sheet]))?;

@@ -1031,7 +1031,7 @@ mod tests {
             center: [0.0; 3],
             normal: [0.0, 1.0, 0.0],
             axis: [0.0, 0.0, 1.0],
-            size: 1.0,
+            size: [1.0; 2],
             color: [1.0; 4],
         };
         let mut builder = SceneSnapshotBuilder::new(SceneGeneration(1), shot, 0);
@@ -1066,7 +1066,7 @@ mod tests {
             .unwrap();
         builder.push_draw(Eye::Left, draw, None).unwrap();
         let broken = crate::ground::GroundQuad {
-            size: f32::NAN,
+            size: [1.0, f32::NAN],
             ..quad
         };
         let result = builder.push_effect(Eye::Left, material, None, Effect::Ground(vec![broken]));

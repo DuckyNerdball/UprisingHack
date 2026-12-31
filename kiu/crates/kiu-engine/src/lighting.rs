@@ -349,10 +349,7 @@ impl Light {
             // the distance to nowhere
             let weakened = Light::reads_table(&read, 16 + number);
             require(!(directional && weakened), DISABLED)?;
-            require(
-                length.is_finite() && (length > 0.0 || !directional),
-                block + 4,
-            )?;
+            require(length.is_finite(), block + 4)?;
             let spot = [
                 fixed(read(block + 6)),
                 fixed(read(block + 6) >> 16),
@@ -367,7 +364,8 @@ impl Light {
                 false => None,
             };
             Ok(LightSource {
-                direction: match directional {
+                // from nowhere until the game sets it: such a light only gives its ambient
+                direction: match directional && length > 0.0 {
                     true => to_world(view, place.map(|v| v / length)),
                     false => [0.0; 3],
                 },
@@ -631,6 +629,17 @@ mod tests {
     }
 
     #[test]
+    fn a_light_that_is_not_set_yet_shines_from_nowhere() {
+        // the AR viewer's first pictures of an Idol have it at minus zero
+        let mut registers = face();
+        registers.extend([(0x144, 0x8000_8000), (0x145, 0)]);
+        let (unset, set) = (decode(&registers).unwrap(), decode(&face()).unwrap());
+        assert_eq!(unset.sources[0].direction, [0.0; 3]);
+        assert_eq!(unset.sources[0].place, None);
+        assert_eq!(unset.sources[0].ambient, set.sources[0].ambient);
+    }
+
+    #[test]
     fn what_was_never_seen_is_refused() {
         for (register, value) in [
             (0x1C2, 2),           // three lights
@@ -640,13 +649,9 @@ mod tests {
             (0x1C4, 0xFE7C_FFFF), // a distance without a place
             (0x1D1, 0x26),
             (0x1D2, 0x14),
-            (0x144, 0),
         ] {
             let mut registers = face();
             registers.insert(register, value);
-            if register == 0x144 {
-                registers.insert(0x145, 0);
-            }
             assert_eq!(decode(&registers), Err(Unknown { register, value }));
         }
         // Fresnel read by what the PICA200 does not have

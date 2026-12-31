@@ -8594,7 +8594,7 @@ mod tests {
             center: [center[0], center[1], 0.5],
             normal: [0.0, 0.0, 1.0],
             axis: [0.0, 1.0, 0.0],
-            size,
+            size: [size; 2],
             color: [color[0], color[1], color[2], 1.0],
         }
     }

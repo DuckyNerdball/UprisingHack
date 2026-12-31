@@ -1499,6 +1499,7 @@ impl System {
             memory: &mut self.memory,
         };
         self.gpu.sync_memory(&mut guest, addr, len);
+        self.memory.came_down(addr, len);
     }
 
     /// changes the internal rendering resolution scale immediately on the running GPU.

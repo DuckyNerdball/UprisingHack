@@ -87,9 +87,10 @@ class Setup:
     rate: float
     seed: int
     probing: str
+    look: tuple[str, ...] = ()
 
     def begin(self, state: Path | str, rate: float | None = None) -> list[str]:
-        return [f"load {state}", f"refresh {rate or self.rate:g}", "variable 1", "fullhealth 1", "invincible 1"]
+        return [f"load {state}", f"refresh {rate or self.rate:g}", "variable 1", "fullhealth 1", "invincible 1", *self.look]
 
     def frames(self, seconds: float, rate: float | None = None) -> int:
         return max(1, round(seconds * (rate or self.rate)))
@@ -374,6 +375,7 @@ def main() -> int:
     run.add_argument("--scale", type=int, default=1)
     run.add_argument("--slow", type=float, default=16.67, help="ms a frame may take before it is recorded")
     run.add_argument("--probing", choices=("off", "sites", "probe", "draw", "native"), default="probe")
+    run.add_argument("--top-menus", action="store_true", help="the port's menus on the top screen, as players see them, and not the console's")
     run.add_argument("--jobs", type=int, default=1, help="processes at once; more than one makes the times less exact")
     run.add_argument("--cache", type=Path, help="keep compiled pipelines here between runs; without it every case starts with none")
     run.add_argument("--sample", choices=("slow", "all"), help="sample what the slow frames ran, or all, for cpu_profile.py")
@@ -395,7 +397,7 @@ def main() -> int:
         compare(*(summarize(path) for path in args.runs))
         return 0
     args.states, args.rom, args.kiutrace, args.out = (path.expanduser().resolve() for path in (args.states, args.rom, args.kiutrace, args.out))
-    setup = Setup(args.states, args.seconds, args.rate, args.seed, args.probing)
+    setup = Setup(args.states, args.seconds, args.rate, args.seed, args.probing, ("menutop 1", "portlook") if args.top_menus else ())
     cases = [case for name in args.scenarios for case in SCENARIOS[name](setup) if not args.only or case.name in args.only]
     if not cases:
         raise SystemExit("no such cases")

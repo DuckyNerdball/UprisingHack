@@ -959,6 +959,20 @@ impl Memory {
         }
     }
 
+    /// what the GPU drew over a range came down w/o the cpu asking, so its reads there needn't ask any more
+    pub(crate) fn came_down(&mut self, addr: VAddr, len: u32) {
+        let end = addr.saturating_add(len);
+        let hit: Vec<_> = self.guards.range(..end).rev().take_while(|(_, &to)| to > addr).map(|(&from, &to)| (from.max(addr), to.min(end))).collect();
+        remove_guard_range(&mut self.guards, addr, len);
+        for (from, to) in hit {
+            for index in (from >> PAGE_BITS) as usize..=((to - 1) >> PAGE_BITS) as usize {
+                if !guarded_page(&self.guards, index) {
+                    self.cpu_read_table[index] = self.read_table[index];
+                }
+            }
+        }
+    }
+
     /// the page a cpu write of len bytes falls in, after what the GPU drew there came down
     #[inline(always)]
     fn cpu_page_write(&mut self, addr: VAddr, len: u32) -> Option<&mut [u8]> {
@@ -1335,6 +1349,23 @@ mod tests {
         assert_eq!(memory.plain_page(0x1F00_0D00).map(<[u8]>::len), Some(0x300));
         assert_eq!(memory.plain_page(0x1F00_1800).map(<[u8]>::len), Some(0x800));
         assert_eq!(memory.plain_page(0x1F00_2000), None);
+    }
+
+    #[test]
+    fn what_came_down_is_plain_again() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x3000).unwrap();
+        memory.map(0x1F00_0000, block.addr, 0x3000, Permission::RW, MemoryState::Private);
+        memory.write_bytes(0x1F00_0000, &[7; 0x3000]);
+        memory.guard_cpu_reads(0x1F00_0800, 0x1800);
+        memory.came_down(0x1F00_0000, 0x1400);
+        assert_eq!(memory.plain_page(0x1F00_0800).map(<[u8]>::len), Some(0x800));
+        assert!(!memory.cpu_read_table[0x1F000].is_null());
+        // the rest of the range is still the GPU's, and so is the page it shares
+        assert_eq!(memory.plain_page(0x1F00_1000).map(<[u8]>::len), Some(0x400));
+        assert_eq!(memory.plain_page(0x1F00_1400), None);
+        assert!(memory.cpu_read_table[0x1F001].is_null());
+        assert_eq!(memory.guards, BTreeMap::from([(0x1F00_1400, 0x1F00_2000)]));
     }
 
     /// a cpu write where the GPU drew gets the drawing written back first, once for the whole guarded range
