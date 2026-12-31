@@ -1294,16 +1294,14 @@ impl App {
     /// the console's settings for a game, from the command line and the settings it plays w/
     fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
-        let voice_pack_dir = self
-            .data_dir
-            .as_deref()
-            .zip(program_id)
-            .and_then(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack).pack_dir);
+        let voices = self.data_dir.as_deref().zip(program_id).map(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack));
+        let (voice_pack_dir, voices_dir) = voices.map_or((None, None), |voices| (voices.pack_dir, voices.japanese_dir));
         let (language, language_pack_dir) = language_pack::playing(self.data_dir.as_deref(), program_id, settings.language);
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
             voice_pack_dir,
+            voices_dir,
             // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked.
             // an imported one stands in for the English, so that's what the console speaks
             language: if language_pack_dir.is_some() { settings::Language::English } else { language }.code(),
@@ -4344,6 +4342,7 @@ impl App {
 
     fn refresh_languages(&mut self) {
         self.menus.languages.installed = self.data_dir.as_deref().map(language_pack::installed).unwrap_or_default();
+        self.menus.languages.voices = self.data_dir.as_deref().is_some_and(|data_dir| language_pack::voices(data_dir, zakuro_core::aim_mouse::PROGRAM_ID).is_some());
     }
 
     /// once the languages of another dump are copied: says which there are now, or what went wrong
@@ -4357,7 +4356,8 @@ impl App {
         match importing.join().unwrap_or_else(|_| Err("The copy stopped unexpectedly.".to_owned())) {
             Ok(added) => {
                 let names: Vec<&str> = added.iter().map(|language| language.name()).collect();
-                self.menus.toast = Some((format!("Added {}. Pick it under Language.", names.join(" and ")), Instant::now()));
+                let voices = if added.contains(&settings::Language::Japanese) { " Its voices are under Voice language." } else { "" };
+                self.menus.toast = Some((format!("Added {}. Pick it under Language.{voices}", names.join(" and ")), Instant::now()));
             }
             Err(error) => self.menus.message = Some(format!("No languages were added. {error}")),
         }

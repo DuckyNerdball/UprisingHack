@@ -1,7 +1,9 @@
 //! Languages taken from another region's Kid Icarus: Uprising dump, for a game
 //! that lacks them: German and Italian from the European one and Japanese from
 //! the Japanese one, played in by the USA game (and the Undub, whose code is
-//! the same). The game keeps its own code, voices and saves.
+//! the same). The game keeps its own code and saves, and its voices unless the
+//! player picks the Japanese ones, which that dump gives too: `voices/` in its
+//! folder. They go with any language of the text.
 //!
 //! Each is kept in `<data_dir>/language_packs/<its folder in that dump>/`, laid
 //! out as the USA game's `us/` is. `zakuro_fs::layered::Language` puts it in place of the
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use zakuro_core::aim_mouse::{language_folders, EUR_PROGRAM_ID, JPN_PROGRAM_ID};
-use zakuro_fs::dialogue::{self, for_usa, in_place_of_english, Spoken};
+use zakuro_fs::dialogue::{self, characters, for_usa, sounds, in_place_of_english, Spoken};
 use zakuro_fs::romfs::{DirEntry, FileEntry, RomFs};
 use zakuro_fs::{FsError, Title};
 
@@ -40,9 +42,21 @@ struct Dump {
     /// the stages with sounds of their own, voices among them, of which only
     /// the dialogue is taken as well. The others are the USA game's but for it.
     sounds: &'static [&'static str],
+    /// its voices, when they aren't the USA game's
+    voices: Option<Voices>,
 }
 
-const EUROPEAN: Dump = Dump { program_id: EUR_PROGRAM_ID, stages: "eu", last: "a280", shared_sounds: false, sounds: &[] };
+/// what else a dump's voices are in, besides the sounds of its `Dump` and the
+/// files of `VOICES`
+struct Voices {
+    /// the cutscenes that move to them, and are otherwise the USA game's
+    cutscenes: &'static [u8],
+    /// those of the last chapter: the number, the USA game's, and which files
+    /// of their characters move to them. The rest names its own game's stage.
+    last: &'static [(u8, u8, &'static [&'static str])],
+}
+
+const EUROPEAN: Dump = Dump { program_id: EUR_PROGRAM_ID, stages: "eu", last: "a280", shared_sounds: false, sounds: &[], voices: None };
 const JAPANESE: Dump = Dump {
     program_id: JPN_PROGRAM_ID,
     stages: "jp",
@@ -52,7 +66,23 @@ const JAPANESE: Dump = Dump {
         "a0300", "a0400", "a2200", "a2300", "a2500", "a2502", "a2504", "b0200", "b0400", "b0500", "b0700", "b0900",
         "b0904", "b0906", "b1300", "b1400", "b1700", "b1900", "b2000", "b2200", "b2406", "g0400", "g0500", "g2400",
     ],
+    voices: Some(Voices {
+        cutscenes: &[
+            3, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, 22, 23, 24, 27, 28, 30, 31, 34, 35, 39, 40, 41, 45, 46, 47, 51, 59,
+            60, 61, 64, 65, 69, 72, 73, 82, 87, 91, 92, 95, 96, 98, 101, 102, 107, 110, 113, 114, 117,
+        ],
+        last: &[(118, 119, &["21.bcres", "22.bcres"]), (121, 122, &["22.bcres"])],
+    }),
 };
+
+/// the folder of a dump's voices in its language's
+const VOICES_DIR: &str = "voices";
+/// the folder of a game's voices
+const VOICES: &str = "voice/stream";
+/// the archive with the sounds of the people in the stages, which has nothing else of a language
+const PEOPLE: (&str, &str) = ("npc", "00.arc");
+/// the folder of the cutscenes
+const CUTSCENES: &str = "demo";
 
 /// the USA game's number of the last chapter
 const LAST: &str = "a270";
@@ -91,6 +121,13 @@ pub fn dir(data_dir: &Path, language: Language) -> Option<PathBuf> {
     dir.join(SHARED).exists().then_some(dir)
 }
 
+/// the folder of the imported Japanese voices, for a title that takes them.
+/// None when they aren't there: an import from before there were any has the text alone.
+pub fn voices(data_dir: &Path, program_id: u64) -> Option<PathBuf> {
+    language_folders(program_id)?;
+    Some(dir(data_dir, Language::Japanese)?.join(VOICES_DIR)).filter(|dir| dir.is_dir())
+}
+
 /// copies the languages of the dump at source into data_dir, and says which;
 /// one imported before is replaced
 pub fn import(source: &Path, data_dir: &Path) -> Result<Vec<Language>, String> {
@@ -112,7 +149,9 @@ pub fn import(source: &Path, data_dir: &Path) -> Result<Vec<Language>, String> {
         // copied beside its place and moved in whole, so one that stops halfway leaves nothing a game would take
         let partial = packs.join(format!("{folder}.partial"));
         let copied = clear(&partial).and_then(|()| extract(&title, dump, folder, &partial)).and_then(|()| renumber(dump, &partial));
-        let result = copied.and_then(|()| dialogue(&title, dump, spoken, &partial)).and_then(|()| {
+        let spoken = copied.and_then(|()| dialogue(&title, dump, spoken, &partial));
+        let voiced = spoken.and_then(|()| dump.voices.as_ref().map_or(Ok(()), |own| extract_voices(&title, dump, own, folder, &partial.join(VOICES_DIR))));
+        let result = voiced.and_then(|()| {
             let place = packs.join(folder);
             clear(&place)?;
             fs::rename(&partial, &place).map_err(|error| format!("{}: {error}", place.display()))
@@ -210,6 +249,46 @@ fn dialogue(title: &Title, dump: &Dump, spoken: Spoken, to: &Path) -> Result<(),
     }
 }
 
+/// writes a dump's voices to `to`, laid out as the USA game's folder: whole
+/// files, and a folder with the sounds or characters of an archive that has more
+fn extract_voices(title: &Title, dump: &Dump, own: &Voices, folder: &str, to: &Path) -> Result<(), String> {
+    let missing = || "The dump has no voices.".to_owned();
+    let romfs = title.romfs.as_ref().ok_or_else(missing)?;
+    let files = |path: &str| -> Result<Vec<FileEntry>, String> {
+        let path: Vec<&str> = std::iter::once(folder).chain(path.split('/').filter(|name| !name.is_empty())).collect();
+        Ok(romfs.files(&find(romfs, &path).ok_or_else(missing)?).into_iter().map(|(_, file)| file).collect())
+    };
+    let parts = |file: &FileEntry, to: &Path, parts: Result<Vec<(String, Vec<u8>)>, FsError>| {
+        let parts = parts.map_err(|error| format!("{}: {error}", file.name))?;
+        parts.iter().try_for_each(|(name, part)| write(&to.join(plain(name)?), part))
+    };
+    let voices = files(VOICES)?;
+    if voices.is_empty() {
+        return Err(missing());
+    }
+    voices.iter().try_for_each(|file| write(&to.join(VOICES).join(plain(&file.name)?), read(title, file)?))?;
+    let (people, archive) = PEOPLE;
+    let people_of = files(people)?.into_iter().find(|file| file.name == archive).ok_or_else(missing)?;
+    write(&to.join(people).join(archive), read(title, &people_of)?)?;
+    for file in files(CUTSCENES)? {
+        let Some(number) = file.name.strip_suffix(".zrc").and_then(|name| name.parse::<u8>().ok()) else { continue };
+        if own.cutscenes.contains(&number) {
+            write(&to.join(CUTSCENES).join(plain(&file.name)?), read(title, &file)?)?;
+        } else if let Some((_, usa, names)) = own.last.iter().find(|(from, _, _)| *from == number) {
+            parts(&file, &to.join(CUTSCENES).join(format!("{usa}")), characters(read(title, &file)?, names))?;
+        }
+    }
+    for file in files("stage")?.iter() {
+        if let Some(name) = file.name.strip_suffix(".zrc").filter(|name| dump.sounds.contains(name)) {
+            parts(file, &to.join("stage").join(name), sounds(read(title, file)?))?;
+        }
+    }
+    match files("")?.iter().find(|file| file.name == SHARED) {
+        Some(shared) => parts(shared, &to.join(SHARED), sounds(read(title, shared)?)),
+        None => Err(missing()),
+    }
+}
+
 /// writes the localized files of a language's folder in the title to `to`
 fn extract(title: &Title, dump: &Dump, folder: &str, to: &Path) -> Result<(), String> {
     let missing = || format!("The dump has no {folder} language folder.");
@@ -256,8 +335,8 @@ fn plain(name: &str) -> Result<&str, String> {
 mod tests {
     use super::*;
     use zakuro_core::aim_mouse::{PROGRAM_ID, UNDUB_PROGRAM_ID};
-    use zakuro_fs::dialogue::with_tables;
-    use zakuro_fs::testing::{resident, said, stage, words};
+    use zakuro_fs::dialogue::with_files;
+    use zakuro_fs::testing::{cutscene, loud_stage, resident, said, sound, stage, words};
 
     fn spoken() -> Vec<u8> {
         stage(&[("msg_00.bin", b"hello"), ("msg_01.bin", b"salut"), ("msg_02.bin", b"hola"), ("msg_03.bin", b"hallo"), ("msg_04.bin", b"ciao")])
@@ -298,7 +377,7 @@ mod tests {
         // the last chapter by the USA game's number, and of its stage only the words
         assert_eq!(fs::read(german.join("info/a270.zrc")).unwrap(), b"the last chapter");
         assert_eq!(fs::read(german.join("info/a280.zrc")).unwrap(), b"empty");
-        assert_eq!(fs::read(german.join("stage/a0100.zrc")).unwrap(), with_tables(&stage(&[("msg_00.bin", b"hello"), ("msg_01.bin", b"salut"), ("msg_02.bin", b"hola")]), &[("msg_00.bin".to_owned(), said(b"hallo", [2, 2, 2]))]).unwrap());
+        assert_eq!(fs::read(german.join("stage/a0100.zrc")).unwrap(), with_files(&stage(&[("msg_00.bin", b"hello"), ("msg_01.bin", b"salut"), ("msg_02.bin", b"hola")]), &[("msg_00.bin".to_owned(), said(b"hallo", [2, 2, 2]))]).unwrap());
         assert_eq!(fs::read(german.join("stage/a2700/msg_00.bin")).unwrap(), said(b"hallo", [2, 2, 2]));
         assert_eq!(fs::read(data.join("language_packs/eu_it/stage/a2700/msg_00.bin")).unwrap(), said(b"ciao", [2, 2, 2]));
         assert!(!german.join("stage/a0101.zrc").exists() && !german.join("stage/a2800.zrc").exists());
@@ -331,7 +410,7 @@ mod tests {
             let own = read(&usa, &usa.romfs.as_ref().unwrap().lookup(CREDITS).unwrap()).unwrap().to_vec();
             let dir = dir(Path::new(&data), language).unwrap();
             let pack = zakuro_fs::layered::Language { dir: &dir, locale: "pack", over: "us", like: "us_fr" };
-            let changes = usa.lay_mod_stack_with_edit(&[], Some(&pack), None).unwrap().unwrap();
+            let changes = usa.lay_mod_stack_over(&[], &zakuro_fs::layered::Own { language: Some(&pack), ..Default::default() }).unwrap().unwrap();
             println!("{language:?}: {changes:?}");
             let laid = usa.layered.as_ref().unwrap().modded_files(|path| path == CREDITS).remove(0).1;
             const ENGLISH: Spoken = Spoken { place: 0, portraits: 1 };
@@ -339,20 +418,23 @@ mod tests {
             assert_eq!(words, [("msg_00.bin".to_owned(), fs::read(dir.join("stage/a2700/msg_00.bin")).unwrap())]);
             let english = in_place_of_english(&own, ENGLISH).unwrap();
             assert_ne!(words, english);
-            assert_eq!(with_tables(&laid, &english).unwrap(), with_tables(&own, &english).unwrap());
+            assert_eq!(with_files(&laid, &english).unwrap(), with_files(&own, &english).unwrap());
         }
     }
 
     #[test]
-    fn only_the_text_of_the_japanese_game_is_taken() {
+    fn the_text_of_the_japanese_game_is_taken_and_its_voices_apart() {
         let root = folder("japan");
         let speech = |text: &[u8]| stage(&[("msg_00.bin", text), ("sec_00.bin", b"layout")]);
         let japanese_portraits = |text: &[u8]| said(text, [1, 1, 1]);
         let source = dump(&root, JPN_PROGRAM_ID, &[
-            ("jp/0.arc", &resident(&[("02.snd", b"japanese voices"), ("03.bin", &words(b"menus"))])), ("jp/00.arc", b"warnings"),
+            ("jp/0.arc", &resident(&[("02.snd", &sound(b"shouts")), ("03.bin", &words(b"menus"))])), ("jp/00.arc", b"warnings"),
             ("jp/info/a010.zrc", b"text"), ("jp/info/a260.zrc", b"the last chapter"), ("jp/info/a270.zrc", b"nothing"),
-            ("jp/voice/a.bcstm", b"voice"), ("jp/1.arc", b"other"),
-            ("jp/stage/a0100.zrc", &speech(b"omatase")), ("jp/stage/a0300.zrc", &speech(b"with sounds of its own")),
+            ("jp/voice/stream/A.bcstm", b"voice"), ("jp/npc/00.arc", b"people"), ("jp/npc/01.arc", b"the USA game's"), ("jp/1.arc", b"other"),
+            ("jp/demo/002.zrc", b"the USA game's"), ("jp/demo/003.zrc", b"lips"),
+            ("jp/demo/118.zrc", &cutscene(b"stage 26", &[("21.bcres", b"pit"), ("22.bcres", b"palutena"), ("23.bcres", b"more")])),
+            ("jp/demo/121.zrc", &cutscene(b"stage 26", &[("22.bcres", b"hades")])),
+            ("jp/stage/a0100.zrc", &speech(b"omatase")), ("jp/stage/a0300.zrc", &loud_stage(&[("msg_00.bin", b"with sounds of its own")], b"battle")),
             ("jp/stage/a2600.zrc", &speech(b"the end")), ("jp/stage/a2601.zrc", &stage(&[("sec_00.bin", b"layout")])),
         ]);
         assert_eq!(import(&source, &root).unwrap(), [Language::Japanese]);
@@ -363,9 +445,24 @@ mod tests {
         assert_eq!(read("0.arc/03.bin"), words(b"menus"));
         assert_eq!(read("00.arc"), b"warnings");
         // a stage whole, with the portraits of its own game, but of one with its own sounds and of the credits only the words
-        assert_eq!(read("stage/a0100.zrc"), with_tables(&speech(b"omatase"), &[("msg_00.bin".to_owned(), japanese_portraits(b"omatase"))]).unwrap());
+        assert_eq!(read("stage/a0100.zrc"), with_files(&speech(b"omatase"), &[("msg_00.bin".to_owned(), japanese_portraits(b"omatase"))]).unwrap());
         assert_eq!(read("stage/a0300/msg_00.bin"), japanese_portraits(b"with sounds of its own"));
         assert_eq!(read("stage/a2700/msg_00.bin"), japanese_portraits(b"the end"));
+        let voiced = voices(&root, PROGRAM_ID).unwrap();
+        assert_eq!(voiced, japanese.join("voices"));
+        let voices_of = |path: &str| fs::read(voiced.join(path)).unwrap();
+        for (path, holds) in [("voice/stream/A.bcstm", "voice"), ("npc/00.arc", "people"), ("demo/003.zrc", "lips"), ("demo/119/21.bcres", "pit"), ("demo/119/22.bcres", "palutena"), ("demo/122/22.bcres", "hades")] {
+            assert_eq!(voices_of(path), holds.as_bytes(), "{path}");
+        }
+        assert_eq!((voices_of("0.arc/02.snd"), voices_of("stage/a0300/sound.snd")), (sound(b"shouts"), sound(b"battle")));
+        for other in ["npc/01.arc", "demo/002.zrc", "demo/118", "demo/118.zrc", "demo/119/23.bcres", "stage/a0100", "0.arc/03.bin"] {
+            assert!(!voiced.join(other).exists(), "{other}");
+        }
+        assert_eq!(voices(&root, UNDUB_PROGRAM_ID), Some(voiced.clone()));
+        assert_eq!(voices(&root, EUR_PROGRAM_ID), None);
+        // one imported before it had voices still has its text
+        fs::remove_dir_all(&voiced).unwrap();
+        assert_eq!((voices(&root, PROGRAM_ID), installed(&root)), (None, vec![Language::Japanese]));
         for other in ["voice", "1.arc", "0.arc/02.snd", "stage/a0300.zrc", "stage/a2600.zrc", "stage/a2600", "stage/a2701"] {
             assert!(!japanese.join(other).exists(), "{other}");
         }

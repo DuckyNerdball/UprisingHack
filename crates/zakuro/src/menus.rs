@@ -347,6 +347,8 @@ impl FpsReadout {
 #[derive(Default)]
 pub struct ImportedLanguages {
     pub installed: Vec<Language>,
+    /// the Japanese voices came with one
+    pub voices: bool,
     /// one is being copied
     pub importing: bool,
 }
@@ -1854,7 +1856,7 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
     if program_id.is_some_and(|id| zakuro_core::aim_mouse::language_folders(id).is_some()) {
         ui.horizontal(|ui| {
             let button = ui.add_enabled(!languages.importing, egui::Button::new("Add languages from another dump…"));
-            let hover = "Takes the text of another region's Kid Icarus: Uprising dump for this game to play in: German and Italian from a European one, Japanese from a Japanese one. The voices and your saves stay this game's.";
+            let hover = "Takes the text of another region's Kid Icarus: Uprising dump for this game to play in: German and Italian from a European one, Japanese from a Japanese one. That one adds its voices too, which any language can be played with: pick them under Voice language. Your saves stay this game's.";
             if button.on_hover_text(hover).clicked() {
                 actions.push(Action::ImportLanguages);
             }
@@ -1902,6 +1904,9 @@ impl Menus {
                 .selected_text(settings.voice_pack.label())
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Original, "Original");
+                    if self.languages.voices {
+                        ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Japanese, "Japanese");
+                    }
                     for pack in &self.voice_packs {
                         let sel = crate::voice_pack::VoiceSelection::Pack(pack.name.clone());
                         ui.selectable_value(&mut settings.voice_pack, sel, &pack.name);

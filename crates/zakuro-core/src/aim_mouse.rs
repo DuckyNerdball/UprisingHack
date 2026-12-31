@@ -36,6 +36,7 @@ mod top_dim;
 pub mod single_view;
 pub mod region;
 pub mod variable_step;
+pub(crate) mod voice_timing;
 mod weapon_rows;
 use menu_top::{MenuTop, EIGHTH_ROW};
 pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted_layout_fallback, layer_rects, node_rects, art_rects, probe_nodes, layer_textures, IdolPointer, LayerTexture,

@@ -620,10 +620,11 @@ impl Library {
 
     /// marks the exe's funcs whose code in memory isn't what they were recompiled from (a mod or another game version does that)
     /// so the interpreter runs them, returns how many
-    /// the 60 FPS patch's instrs don't count where the code has a hook that does what they do
+    /// the 60 FPS patch's instrs don't count where the code has a hook that does what they do, nor the names
+    /// `voice_timing` changes, which the code reads out of memory
     pub fn check(&mut self, memory: &mut Memory, build: crate::aim_mouse::region::Build) -> usize {
         self.build = build;
-        let hooked: Vec<_> = crate::aim_mouse::variable_step::sixty_fps_code(build).filter(|&(at, _, _)| self.code.has_hook(at)).collect();
+        let hooked: Vec<_> = crate::aim_mouse::variable_step::sixty_fps_code(build).filter(|&(at, _, _)| self.code.has_hook(at)).chain(crate::aim_mouse::voice_timing::code(build)).collect();
         let stale = self.code.check(0, 0, |address, bytes| {
             memory.read_bytes(address, bytes);
             as_recompiled(address, bytes, &hooked);

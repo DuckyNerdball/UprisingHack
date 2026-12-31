@@ -30,6 +30,8 @@ fn main() {
             .unwrap_or(zakuro_core::services::cfg::LANGUAGE_ENGLISH),
         // ZAKURO_LANGUAGE_PACK=dir plays in another dump's language, the frontend's language_packs/eu_de say
         language_pack_dir: std::env::var_os("ZAKURO_LANGUAGE_PACK").map(Into::into),
+        // ZAKURO_VOICES=dir plays with the voices of a Japanese dump, language_packs/jp/voices
+        voices_dir: std::env::var_os("ZAKURO_VOICES").map(Into::into),
         // ZAKURO_RECOMPILED=path runs the code 3dsrecomp built for the title
         recompiled: std::env::var("ZAKURO_RECOMPILED").ok().map(Into::into),
         // ZAKURO_FIND_RECOMPILED=1 runs the lib 3dsrecomp installed for it, like the frontend does

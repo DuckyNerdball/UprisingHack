@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use zakuro_common::memory_map::PAGE_SIZE;
+use zakuro_fs::layered::Own;
 use zakuro_fs::ncch::ExHeader;
 use zakuro_fs::{lz77, patch, FsError, Title};
 
@@ -347,21 +348,21 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
 
 /// lays the title's enabled mods over it in their Load Order, logging what they changed
 pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
-    lay_with_edit(title, data_dir, None, None, None);
+    lay_over(title, data_dir, None, &Own::default());
 }
 
-pub(crate) fn lay_with_edit(
+/// `lay` over what stands in for the title's own files
+pub(crate) fn lay_over(
     title: &mut Title,
     data_dir: Option<&Path>,
     voice_pack_dir: Option<&Path>,
-    language: Option<&zakuro_fs::layered::Language<'_>>,
-    edit: Option<&zakuro_fs::layered::StockEdit<'_>>,
+    own: &Own<'_>,
 ) {
     let mut owned = data_dir.map_or_else(Vec::new, |dir| laid(dir, title.program_id()));
     if let Some(voice) = voice_pack_dir.filter(|dir| dir.is_dir()) {
         owned.push(voice.to_path_buf());
     }
-    if owned.is_empty() && language.is_none() && edit.is_none() {
+    if owned.is_empty() && own.language.is_none() && own.voices.is_none() && own.edit.is_none() {
         return;
     }
     let dirs: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
@@ -370,11 +371,14 @@ pub(crate) fn lay_with_edit(
         log::info!("mods: the game's exheader is a mod's");
         title.exheader = exheader;
     }
-    if let Some(language) = language {
+    if let Some(language) = own.language {
         log::info!("the language is {} from {}", language.locale, language.dir.display());
     }
-    match title.lay_mod_stack_with_edit(&dirs, language, edit) {
-        Ok(Some(changes)) if dirs.is_empty() => log::info!("{} stock menu archives updated, {} of the language's files in place", changes.patched, changes.replaced),
+    if let Some(voices) = own.voices {
+        log::info!("the voices are from {}", voices.dir.display());
+    }
+    match title.lay_mod_stack_over(&dirs, own) {
+        Ok(Some(changes)) if dirs.is_empty() => log::info!("{} stock menu archives updated, {} of the language's and voices' files in place", changes.patched, changes.replaced),
         Ok(Some(changes)) => log::info!(
             "mods from {names}: {} files replaced, {} added, {} patched, {} removed",
             changes.replaced,
@@ -388,7 +392,7 @@ pub(crate) fn lay_with_edit(
     }
     // and over the update's files, a game reads those besides its own
     if let Some(update) = title.update_mut() {
-        match update.title.lay_mod_stack_with_edit(&dirs, None, edit) {
+        match update.title.lay_mod_stack_over(&dirs, &Own { edit: own.edit, ..Own::default() }) {
             Ok(Some(changes)) => log::info!(
                 "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
                 changes.replaced,

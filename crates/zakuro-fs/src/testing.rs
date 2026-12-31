@@ -1,6 +1,6 @@
 //! lil NCCH and CIA files for tests, shaped like the console's, for the crates that read them
 
-use crate::menu::{darc_write, lz11_compress};
+use crate::menu::{darc_read, darc_write, lz11_compress, lz11_decompress};
 use crate::romfs_build::{self, BuildFile};
 
 fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
@@ -76,6 +76,24 @@ pub fn stage(files: &[(&str, &[u8])]) -> Vec<u8> {
     let data = |name: &str, data: &[u8]| if name.starts_with("msg_") { words(data) } else { data.to_vec() };
     let files: Vec<_> = files.iter().map(|(name, bytes)| ((*name).to_owned(), data(name, bytes))).collect();
     lz11_compress(&darc_write("stage", &[("bin.arc".to_owned(), darc_write("bin", &files)), ("mdl.arc".to_owned(), b"models".to_vec())]))
+}
+
+/// a sound archive, as far as its name goes
+pub fn sound(of: &[u8]) -> Vec<u8> {
+    [b"CSAR", of].concat()
+}
+
+/// a stage as `stage` makes it, with sounds
+pub fn loud_stage(files: &[(&str, &[u8])], sounds: &[u8]) -> Vec<u8> {
+    let mut inside: Vec<_> = darc_read(&lz11_decompress(&stage(files)).unwrap()).unwrap().into_iter().map(|(name, data)| (name.replace("stage/", ""), data)).collect();
+    inside.push(("sound.snd".to_owned(), sound(sounds)));
+    lz11_compress(&darc_write("stage", &inside))
+}
+
+/// a cutscene with these characters
+pub fn cutscene(script: &[u8], characters: &[(&str, &[u8])]) -> Vec<u8> {
+    let characters: Vec<_> = characters.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect();
+    lz11_compress(&darc_write("demo", &[("eff_00.bin".to_owned(), script.to_vec()), ("mdl.arc".to_owned(), darc_write("mdl", &characters))]))
 }
 
 /// a message file that says what's in `text`, with Japan's, the USA's and

@@ -226,6 +226,10 @@ impl System {
             return Err("the console's memory is not the size the state has".into());
         }
         saved.map.validate_for(memories[0].len())?;
+        // the game would look for its files where they were with those voices, and wait for them forever
+        if self.config.voices_dir.is_none() && crate::aim_mouse::voice_timing::japanese(self, |at| saved.map.word(&memories[0], at)) {
+            return Err("it was saved with the Japanese voices, pick them under Voice language and start the game again to load it".into());
+        }
         let (images, layers) = images(self);
         let mut files = std::collections::HashMap::new();
         for (handle, file) in saved.files {
@@ -389,6 +393,31 @@ mod tests {
         assert_eq!(format_of("0.1.0"), Ok(1));
         assert!(format_of("0.2.32").unwrap_err().contains("0.2.32"));
         assert!(format_of("format x").is_err());
+    }
+
+    /// a state with the Japanese voices needs them there, and one with them there loads whatever it was saved with
+    #[test]
+    fn a_state_with_japanese_voices_does_not_load_without_them() {
+        let (mut system, _) = system_with_thread();
+        system.kernel.program_id = crate::aim_mouse::PROGRAM_ID;
+        let (code, size) = (0x007F_0000, 0x4_0000);
+        let pages = system.memory.phys.allocate(MemoryRegion::Application, size).unwrap();
+        system.memory.map(code, pages.addr, size, Permission::RW, MemoryState::Private);
+        for (at, own, _) in crate::aim_mouse::voice_timing::code(system.build) {
+            system.memory.write_bytes(at, &own.to_le_bytes());
+        }
+        let english = system.save_state().unwrap();
+        crate::aim_mouse::voice_timing::follow_japanese(&mut system);
+        let japanese = system.save_state().unwrap();
+
+        system.cpu.regs[3] = 5;
+        let error = system.load_state(&japanese).unwrap_err();
+        assert!(error.contains("Japanese voices"), "{error}");
+        assert_eq!(system.cpu.regs[3], 5);
+        system.load_state(&english).unwrap();
+        system.config.voices_dir = Some("voices".into());
+        system.load_state(&japanese).unwrap();
+        system.load_state(&english).unwrap();
     }
 
     /// a state from another format is turned away, and the console is left as it was

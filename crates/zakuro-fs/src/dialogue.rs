@@ -5,6 +5,10 @@
 //! first three, the Japanese one its first alone, and a second run holds
 //! what's said in Together. A message also says which portrait each game
 //! shows beside it, and a game's chapters only have its own (`msbt`).
+//!
+//! What's said aloud is mostly in files of its own (`voice/stream/`), but
+//! shouts and the like are in the sounds of some stages and of `0.arc`, and
+//! the characters of a cutscene (`demo/*.zrc`) move their mouths to it.
 
 use crate::msbt;
 use crate::menu::{darc_read, darc_replace, darc_write, lz11_compress, lz11_decompress};
@@ -15,8 +19,10 @@ const TABLES: &str = "stage/bin.arc";
 const RUN: usize = 5;
 /// the languages the USA game has of each run
 const USA: usize = 3;
-/// the folder of the messages in `0.arc`, which is one archive and not compressed
+/// the folder of the files in `0.arc`, which is one archive and not compressed
 const RESIDENT: &str = "resident";
+/// the archive of a cutscene's characters and how they move
+const CHARACTERS: &str = "demo/mdl.arc";
 
 /// a language in its own game's stages
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,9 +53,10 @@ fn open(stage: &[u8]) -> Result<Option<(Vec<u8>, Vec<(String, Vec<u8>)>)>, FsErr
     })
 }
 
-fn close(stage: &[u8], files: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>, FsError> {
+/// the decompressed stage with these files in its `TABLES`
+fn filled(stage: &[u8], files: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>, FsError> {
     let files: Vec<_> = files.into_iter().map(|(name, data)| (name.trim_start_matches("bin/").to_owned(), data)).collect();
-    Ok(lz11_compress(&darc_replace(stage, TABLES, &darc_write("bin", &files))?))
+    darc_replace(stage, TABLES, &darc_write("bin", &files))
 }
 
 /// a language's tables among a stage's, each with the number of the English
@@ -79,7 +86,7 @@ pub fn for_usa(stage: &[u8], language: Spoken) -> Result<Option<Vec<u8>>, FsErro
         into.ok_or(FsError::BadMenu("a stage without its English messages"))?.1 = words;
     }
     files.retain(|(name, _)| table(name).is_none_or(|table| table % RUN < USA));
-    close(&data, files).map(Some)
+    Ok(Some(lz11_compress(&filled(&data, files)?)))
 }
 
 /// the files of `0.arc` with messages
@@ -88,21 +95,57 @@ pub fn messages(archive: &[u8]) -> Result<Vec<(String, Vec<u8>)>, FsError> {
     Ok(files.filter_map(|(name, data)| Some((name.strip_prefix(RESIDENT)?.strip_prefix('/')?.to_owned(), data))).collect())
 }
 
-/// a stage with these tables (as `in_place_of_english` names them) in place of
-/// its own, or a `0.arc` with these messages (as `messages` does)
-pub fn with_tables(stage: &[u8], tables: &[(String, Vec<u8>)]) -> Result<Vec<u8>, FsError> {
-    if stage.starts_with(b"darc") {
-        return tables.iter().try_fold(stage.to_vec(), |archive, (name, words)| darc_replace(&archive, &format!("{RESIDENT}/{name}"), words));
+/// the sounds of a stage or a `0.arc`
+pub fn sounds(archive: &[u8]) -> Result<Vec<(String, Vec<u8>)>, FsError> {
+    let files = match archive.starts_with(b"darc") {
+        true => darc_read(archive)?,
+        false => darc_read(&lz11_decompress(archive)?)?,
+    };
+    let sounds = files.into_iter().filter(|(_, data)| data.starts_with(b"CSAR"));
+    Ok(sounds.filter_map(|(name, data)| Some((name.rsplit_once('/')?.1.to_owned(), data))).collect())
+}
+
+/// characters of a cutscene, by the names of their files
+pub fn characters(cutscene: &[u8], names: &[&str]) -> Result<Vec<(String, Vec<u8>)>, FsError> {
+    let cutscene = darc_read(&lz11_decompress(cutscene)?)?;
+    let missing = || FsError::BadMenu("a cutscene without those characters");
+    let characters = darc_read(&cutscene.into_iter().find(|(name, _)| name == CHARACTERS).ok_or_else(missing)?.1)?;
+    names.iter().map(|&wanted| characters.iter().find(|(name, _)| name.strip_prefix("mdl/") == Some(wanted)).map(|(_, data)| (wanted.to_owned(), data.clone())).ok_or_else(missing)).collect()
+}
+
+/// an archive with these files in place of its own: a stage's messages (as
+/// `in_place_of_english` names them) and sounds, a `0.arc`'s (as `messages`
+/// does) and sounds, or a cutscene's characters
+pub fn with_files(archive: &[u8], files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, FsError> {
+    if archive.starts_with(b"darc") {
+        return files.iter().try_fold(archive.to_vec(), |archive, (name, data)| darc_replace(&archive, &format!("{RESIDENT}/{name}"), data));
     }
-    let missing = FsError::BadMenu("a stage without those messages");
-    let Some((data, mut files)) = open(stage)? else { return Err(missing) };
-    for (name, words) in tables {
-        match files.iter_mut().find(|(file, _)| file.strip_prefix("bin/") == Some(name)) {
-            Some(file) => file.1.clone_from(words),
-            None => return Err(missing),
+    let (words, others): (Vec<_>, Vec<_>) = files.iter().partition(|(name, _)| name.starts_with("msg_"));
+    let mut out = match words.is_empty() {
+        true => lz11_decompress(archive)?,
+        false => {
+            let missing = FsError::BadMenu("a stage without those messages");
+            let Some((data, mut tables)) = open(archive)? else { return Err(missing) };
+            for (name, words) in words {
+                match tables.iter_mut().find(|(file, _)| file.strip_prefix("bin/") == Some(name)) {
+                    Some(table) => table.1.clone_from(words),
+                    None => return Err(missing),
+                }
+            }
+            filled(&data, tables)?
         }
+    };
+    for (name, data) in others {
+        out = match name.ends_with(".bcres") {
+            true => {
+                let characters = darc_read(&out)?.into_iter().find(|(name, _)| name == CHARACTERS);
+                let (_, characters) = characters.ok_or(FsError::BadMenu("a cutscene without characters"))?;
+                darc_replace(&out, CHARACTERS, &darc_replace(&characters, &format!("mdl/{name}"), data)?)?
+            }
+            false => darc_replace(&out, &format!("stage/{name}"), data)?,
+        };
     }
-    close(&data, files)
+    Ok(lz11_compress(&out))
 }
 
 #[cfg(test)]
@@ -136,10 +179,10 @@ mod tests {
         let italian = in_place_of_english(&european, ITALIAN).unwrap();
         assert_eq!(italian, named(&[("msg_00.bin", european_portraits(b"ciao")), ("msg_05.bin", european_portraits(b"via"))]));
         let usa = stage(&[("msg_00.bin", b"hello"), ("msg_05.bin", b"go"), ("sec_00.bin", b"its own layout")]);
-        assert_eq!(read(&with_tables(&usa, &italian).unwrap()), named(&[
+        assert_eq!(read(&with_files(&usa, &italian).unwrap()), named(&[
             ("bin/msg_00.bin", european_portraits(b"ciao")), ("bin/msg_05.bin", european_portraits(b"via")), ("bin/sec_00.bin", b"its own layout".to_vec()),
         ]));
-        assert!(with_tables(&stage(&[("msg_00.bin", b"hello")]), &italian).is_err());
+        assert!(with_files(&stage(&[("msg_00.bin", b"hello")]), &italian).is_err());
     }
 
     /// Japanese is alone in its runs, and the USA game is to show the portraits the Japanese one has
@@ -149,7 +192,7 @@ mod tests {
         let tables = in_place_of_english(&japanese, JAPANESE).unwrap();
         assert_eq!(tables, named(&[("msg_00.bin", said(b"omatase", [1, 1, 1])), ("msg_05.bin", said(b"ikuzo", [1, 1, 1]))]));
         let laid = read(&for_usa(&japanese, JAPANESE).unwrap().unwrap());
-        assert_eq!(laid, read(&with_tables(&japanese, &tables).unwrap()));
+        assert_eq!(laid, read(&with_files(&japanese, &tables).unwrap()));
     }
 
     #[test]
@@ -165,7 +208,30 @@ mod tests {
         let taken = messages(&japanese).unwrap();
         assert_eq!(taken, named(&[("03.bin", words(b"hai"))]));
         let usa = resident(&[("02.snd", b"voices"), ("03.bin", &words(b"yes, please"))]);
-        assert_eq!(with_tables(&usa, &taken).unwrap(), resident(&[("02.snd", b"voices"), ("03.bin", &words(b"hai"))]));
-        assert!(with_tables(&resident(&[("02.snd", b"voices")]), &taken).is_err());
+        assert_eq!(with_files(&usa, &taken).unwrap(), resident(&[("02.snd", b"voices"), ("03.bin", &words(b"hai"))]));
+        assert!(with_files(&resident(&[("02.snd", b"voices")]), &taken).is_err());
+    }
+
+    #[test]
+    fn voices_go_into_an_archive_with_or_without_words() {
+        use crate::testing::{cutscene, loud_stage, sound};
+        let english = loud_stage(&[("msg_00.bin", b"hello"), ("sec_00.bin", b"layout")], b"english");
+        let japanese = loud_stage(&[("msg_00.bin", b"omatase"), ("sec_00.bin", b"layout")], b"japanese, longer");
+        let voices = sounds(&japanese).unwrap();
+        assert_eq!(voices, [("sound.snd".to_owned(), sound(b"japanese, longer"))]);
+        assert_eq!(with_files(&english, &voices).unwrap(), loud_stage(&[("msg_00.bin", b"hello"), ("sec_00.bin", b"layout")], b"japanese, longer"));
+        let both = [voices, named(&[("msg_00.bin", words(b"omatase"))])].concat();
+        assert_eq!(with_files(&english, &both).unwrap(), japanese);
+
+        let shared = |voices: &[u8]| resident(&[("02.snd", &sound(voices)), ("03.bin", &words(b"menus"))]);
+        assert_eq!(with_files(&shared(b"english"), &sounds(&shared(b"japanese")).unwrap()).unwrap(), shared(b"japanese"));
+
+        // only the characters asked for, by its own script
+        let usa = cutscene(b"stage 27", &[("00.bcres", b"room"), ("21.bcres", b"pit"), ("22.bcres", b"palutena")]);
+        let own = cutscene(b"stage 26", &[("00.bcres", b"room 26"), ("21.bcres", b"pit in japanese"), ("22.bcres", b"palutena in japanese")]);
+        let speaking = characters(&own, &["21.bcres", "22.bcres"]).unwrap();
+        assert_eq!(with_files(&usa, &speaking).unwrap(), cutscene(b"stage 27", &[("00.bcres", b"room"), ("21.bcres", b"pit in japanese"), ("22.bcres", b"palutena in japanese")]));
+        assert!(characters(&own, &["23.bcres"]).is_err());
+        assert!(with_files(&english, &speaking).is_err());
     }
 }

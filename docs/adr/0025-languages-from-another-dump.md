@@ -14,6 +14,14 @@ Otherwise only files that `us_fr/` also has are replaced. The rest of `us/` belo
 
 A pack's files count as the game's own, not as a Mod's. Mods go over them, and the port's Rows and hints are still added to More Controls, in the pack's language: the edit is given the path the file had in its own dump (`eu_de/0.arc`).
 
+## The voices
+
+The voices are chosen apart from the text, so a Japanese dump's voices go into a folder of their own, `language_packs/jp/voices/`, and Voice language offers them as Japanese. They are the loose files of `us/voice/`, the sound banks of 24 stages, `0.arc` and `npc/00.arc`, and 52 cutscenes, whose characters move their lips to the voices. A folder in it named after an archive has the parts that go into the game's own one when it loads. That is how the two credits cutscenes are done, whose scripts name their own game's files. The USA and European voices are the same, so there is nothing to import from a European dump.
+
+Each stage's `json.arc` has the times of its subtitles twice, in every region's game: `time`, `wait` and `auto_end` for the Japanese voices, and the same with `us_` before them for the English ones. The code reads both and takes the `us_` one where there is one. With the Japanese voices, the loader changes the first letter of the six `us_` names in the game's memory, so none is found and the Japanese times are left.
+
+The movies stay the USA game's, since their pictures have text.
+
 ## Considered options
 
 - **Install the language as a Mod.** Rejected: it would sit in the Mod List and its order, and the port leaves a Mod's More Controls and messages alone, so the added Rows would lose their hints.
@@ -21,8 +29,11 @@ A pack's files count as the game's own, not as a Mod's. Mods go over them, and t
 - **Offer European French, Spanish and English too.** Left out: the USA game has its own, and Language has one entry for each.
 
 - **Keep only the messages of every stage and put them in when the game loads.** Rejected: 116 archives would be compressed again at each start and kept in memory. Done once, at the import, it takes a few seconds. The Japanese stages that need it, 25 with the credits, add about a second to the start.
+- **Change the times in the stages.** Rejected: 116 archives would be compressed again, for each text language.
 - **Take the Japanese stages whole, sounds and all.** Rejected: their voices would mix with the English ones, which are the Voice language setting's to choose.
 
 ## Consequences
 
-The other build's messages and menus run on the USA game's code, so each source dump has to be checked against it. Both were: the messages have the same labels and order, and what else a stage has is the USA game's in every one the pack holds whole. Chapters 1, 4 and 7 were compared with English for the European one, 3 and 7 for the Japanese one. The USA game draws Japanese with its furigana as it is. Voices are not included: they are read from `us/voice/` by a fixed path, and are the Voice language setting's.
+The other build's messages and menus run on the USA game's code, so each source dump has to be checked against it. Both were: the messages have the same labels and order, and what else a stage has is the USA game's in every one the pack holds whole. Chapters 1, 4 and 7 were compared with English for the European one, 3 and 7 for the Japanese one. The USA game draws Japanese with its furigana as it is.
+
+A save state holds where each open file is in the game laid out when it was saved. One saved with the Japanese voices does not load without them, since the game would wait for its files forever; the names below, changed in its memory, tell which voices it has. One saved with the English voices loads with the Japanese ones there, and plays on in English until the game starts again.
