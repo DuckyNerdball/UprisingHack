@@ -924,7 +924,7 @@ pub struct Settings {
     #[serde(default = "default_native_hdr_boost")]
     pub native_hdr_boost: f32,
     /// the emulator draws nothing where the native renderer can
-    #[serde(default)]
+    #[serde(default = "yes")]
     pub native_only: bool,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
@@ -1007,7 +1007,7 @@ impl Default for Settings {
             native_hdr_paper_white_nits: default_native_hdr_paper_white(),
             native_hdr_ui_nits: default_native_hdr_ui(),
             native_hdr_boost: default_native_hdr_boost(),
-            native_only: false,
+            native_only: true,
             show_log: true,
             background: None,
             background_opacity: 0.35,
@@ -1203,6 +1203,16 @@ fn path() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, JPN_PROGRAM_ID, PROGRAM_ID, UNDUB_PROGRAM_ID};
+
+    #[test]
+    fn native_only_is_on_unless_turned_off() {
+        assert!(Settings::default().native_only);
+        // a file from before the setting was there
+        assert!(toml::from_str::<Settings>("show_fps = true\n").unwrap().native_only);
+        assert!(!toml::from_str::<Settings>("native_only = false\n").unwrap().native_only);
+        // it does nothing by itself
+        assert!(!Settings::default().native_preview);
+    }
 
     #[test]
     fn each_kid_icarus_dump_offers_only_its_own_languages() {

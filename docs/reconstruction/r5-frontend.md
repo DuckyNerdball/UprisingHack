@@ -27,7 +27,7 @@ The emulator leaves the top screen's 3D out while that has a native picture, and
 
 ## Native only
 
-**Native only** in the Debug window (`native_only`, or `KIU_NATIVE_ONLY=1` for one launch) stops the emulated drawing of the screens. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. It also still draws into pictures of their own, such as the image with a menu's words: the game draws those once and uses them for as long as the menu is open. What is made from a screen's picture is left out with it. The game gets its interrupts as before.
+**Native only** in the Debug window (`native_only`) stops the emulated drawing of the screens. It is on unless the player turned it off, but does nothing without the native renderer, which is off by default. `KIU_NATIVE_ONLY=0` or `1` overrides it for one launch. `Gpu::set_undrawn` still walks the command lists, since the probe reads their registers, and does the fills and the copies that are not for the display. It also still draws into pictures of their own, such as the image with a menu's words: the game draws those once and uses them for as long as the menu is open. What is made from a screen's picture is left out with it. The game gets its interrupts as before.
 
 - **It starts** once shaders are made and both screens have a native picture. Until then the emulator draws, also after a state is loaded or a setting needs new shaders.
 - **A refused picture** leaves the last one up. The log says for how many frames and why. After half a second of the game's time the emulator draws again, until both screens are native.
