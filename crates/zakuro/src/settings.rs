@@ -1063,7 +1063,8 @@ macro_rules! host_fields {
             depth_3d => depth_3d,
         } [swap_eyes]
         Startup [] {} [recompile_on_startup]
-        Emulation [] { language => language, } [camera]
+        Emulation [] {} [camera]
+        Languages [] { language => language, } []
         Input [microphone] { recompiled => code, } []
         Sound [] {} [volume, mute]
         Interface [] {} [show_fps, developer_tools, show_log]

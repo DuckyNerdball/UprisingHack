@@ -82,6 +82,16 @@ impl VoiceSelection {
         }
     }
 
+    /// What the title's own voices are called on that Control: the language
+    /// they speak when it is known.
+    pub fn own_name(program_id: Option<u64>) -> &'static str {
+        match program_id {
+            Some(USA_PROGRAM_ID | EUR_PROGRAM_ID) => "English",
+            Some(id) if id == zakuro_core::aim_mouse::JPN_PROGRAM_ID => "Japanese",
+            _ => "Original",
+        }
+    }
+
     /// Display label for the `Voice language` Control on the Settings Window.
     pub fn label(&self) -> &str {
         match self {

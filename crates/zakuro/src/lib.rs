@@ -256,6 +256,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         compiler_check: None,
         update_check: None,
         importing_languages: None,
+        started_languages: Default::default(),
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -666,6 +667,8 @@ struct App {
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
     /// another dump's languages being copied, `language_pack::import`
+    /// the languages of the text and voices the running game was started with, which it keeps
+    started_languages: (settings::Language, voice_pack::VoiceSelection),
     importing_languages: Option<std::thread::JoinHandle<Result<Vec<settings::Language>, String>>>,
     update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
@@ -1525,6 +1528,7 @@ impl App {
         if started.is_err() {
             self.active = self.settings.clone();
         }
+        self.started_languages = (self.active.language, self.active.voice_pack.clone());
         self.apply_layout();
         started
     }
@@ -4341,6 +4345,7 @@ impl App {
     }
 
     fn refresh_languages(&mut self) {
+        self.menus.languages.program_id = self.program_id().or(self.menus.setup.program_id);
         self.menus.languages.installed = self.data_dir.as_deref().map(language_pack::installed).unwrap_or_default();
         self.menus.languages.voices = self.data_dir.as_deref().is_some_and(|data_dir| language_pack::voices(data_dir, zakuro_core::aim_mouse::PROGRAM_ID).is_some());
     }
@@ -4356,8 +4361,8 @@ impl App {
         match importing.join().unwrap_or_else(|_| Err("The copy stopped unexpectedly.".to_owned())) {
             Ok(added) => {
                 let names: Vec<&str> = added.iter().map(|language| language.name()).collect();
-                let voices = if added.contains(&settings::Language::Japanese) { " Its voices are under Voice language." } else { "" };
-                self.menus.toast = Some((format!("Added {}. Pick it under Language.{voices}", names.join(" and ")), Instant::now()));
+                let voices = if added.contains(&settings::Language::Japanese) { " Its voices are under Voice language, below it." } else { "" };
+                self.menus.toast = Some((format!("Added {}. Pick it under Subtitles and menus.{voices}", names.join(" and ")), Instant::now()));
             }
             Err(error) => self.menus.message = Some(format!("No languages were added. {error}")),
         }
@@ -4367,7 +4372,7 @@ impl App {
         let Some(data_dir) = &self.data_dir else {
             self.menus.voice_packs.clear();
             self.menus.voice_pack_note = None;
-            self.menus.voice_pack_restart = false;
+            self.menus.language_restart = false;
             return;
         };
         self.menus.voice_packs = voice_pack::list_packs(data_dir);
@@ -4380,11 +4385,10 @@ impl App {
                 resolved.note
             }
         });
-        self.menus.voice_pack_restart = voice_pack::selection_change_requires_restart(
-            &self.active.voice_pack,
-            &self.settings.voice_pack,
-            self.game.is_some(),
-        );
+        let running = self.game.is_some();
+        let (text, voices) = &self.started_languages;
+        self.menus.language_restart = running && self.active.language != *text
+            || voice_pack::selection_change_requires_restart(voices, &self.settings.voice_pack, running);
     }
 
     fn install_voice_pack_from(&mut self, source: &Path) {

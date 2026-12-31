@@ -102,6 +102,15 @@ pub fn installed(data_dir: &Path) -> Vec<Language> {
     SOURCES.iter().map(|&(_, _, _, language)| language).filter(|&language| dir(data_dir, language).is_some()).collect()
 }
 
+/// the languages the title could import besides those it `has`, and which dump each is in
+pub fn missing(program_id: Option<u64>, has: &[Language]) -> Vec<(Language, &'static str)> {
+    if program_id.and_then(language_folders).is_none() {
+        return Vec::new();
+    }
+    let dump = |source: &Dump| if source.program_id == JPN_PROGRAM_ID { "Japanese" } else { "European" };
+    SOURCES.iter().filter(|(_, _, _, language)| !has.contains(language)).map(|&(source, _, _, language)| (language, dump(source))).collect()
+}
+
 /// the language the title plays in when the player picked `wanted`, and the
 /// folder it comes from when it was imported and the title lacks it
 pub fn playing(data_dir: Option<&Path>, program_id: Option<u64>, wanted: Language) -> (Language, Option<PathBuf>) {
@@ -388,6 +397,9 @@ mod tests {
             assert_eq!(playing(Some(&data), Some(title), Language::French), (Language::French, None));
         }
         assert_eq!(installed(&data), [Language::German, Language::Italian]);
+        assert_eq!(missing(Some(PROGRAM_ID), &installed(&data)), [(Language::Japanese, "Japanese")]);
+        assert_eq!(missing(Some(PROGRAM_ID), &[Language::Japanese]), [(Language::German, "European"), (Language::Italian, "European")]);
+        assert_eq!(missing(Some(EUR_PROGRAM_ID), &[]), []);
         // the European game has its own
         assert_eq!(playing(Some(&data), Some(EUR_PROGRAM_ID), Language::German), (Language::German, None));
         fs::remove_dir_all(root).unwrap();

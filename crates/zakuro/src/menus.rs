@@ -346,6 +346,8 @@ impl FpsReadout {
 /// the languages imported from other regions' dumps (`language_pack`)
 #[derive(Default)]
 pub struct ImportedLanguages {
+    /// the game the Languages settings are for: the running one, or the dump's on the Setup Screen
+    pub program_id: Option<u64>,
     pub installed: Vec<Language>,
     /// the Japanese voices came with one
     pub voices: bool,
@@ -502,8 +504,8 @@ pub struct Menus {
     pub voice_packs: Vec<crate::voice_pack::VoicePackInfo>,
     /// the languages taken from other regions' dumps
     pub languages: ImportedLanguages,
-    /// true when changing voice language while a game is running requires a restart
-    pub voice_pack_restart: bool,
+    /// the running game was started in other languages than those picked since
+    pub language_restart: bool,
     /// optional note or conflict summary for the active voice pack
     pub voice_pack_note: Option<String>,
     /// standalone updater status and release notes shown on the Settings Window
@@ -1579,7 +1581,7 @@ impl Menus {
         let before = settings.clone();
         match tab {
             SettingsTab::Pc(page) => page.show(ui, settings),
-            SettingsTab::Game => game_tab(ui, settings, self.setup.program_id, &self.languages, actions),
+            SettingsTab::Game => game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -1831,7 +1833,7 @@ mod host;
 mod pc;
 
 /// the Game tab: the dump and how the console is emulated
-fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>, languages: &ImportedLanguages, actions: &mut Vec<Action>) {
+fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, languages: impl FnOnce(&mut egui::Ui, &mut Settings, &mut Vec<Action>), actions: &mut Vec<Action>) {
     heading(ui, "Dump");
     ui.horizontal(|ui| {
         match &settings.dump {
@@ -1851,21 +1853,10 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, program_id: Option<u64>,
         }
     });
     host::show(ui, settings, host::Group::Startup, host::NO_DUMP, None);
+    heading(ui, "Languages");
+    languages(ui, settings, actions);
     heading(ui, "Emulation");
-    host::show(ui, settings, host::Group::Emulation, (program_id, languages.of(program_id)), None);
-    if program_id.is_some_and(|id| zakuro_core::aim_mouse::language_folders(id).is_some()) {
-        ui.horizontal(|ui| {
-            let button = ui.add_enabled(!languages.importing, egui::Button::new("Add languages from another dump…"));
-            let hover = "Takes the text of another region's Kid Icarus: Uprising dump for this game to play in: German and Italian from a European one, Japanese from a Japanese one. That one adds its voices too, which any language can be played with: pick them under Voice language. Your saves stay this game's.";
-            if button.on_hover_text(hover).clicked() {
-                actions.push(Action::ImportLanguages);
-            }
-            if languages.importing {
-                ui.spinner();
-                ui.label(RichText::new("Copying the languages…").color(look::SOFT));
-            }
-        });
-    }
+    host::show(ui, settings, host::Group::Emulation, host::NO_DUMP, None);
     if settings.camera == CameraSource::Picture {
         ui.horizontal(|ui| {
             ui.label("Picture");
@@ -1893,25 +1884,34 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
     ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone. The presenter changes the next time UprisingHack starts.").color(look::SOFT));
 }
 
-/// the Sound & interface tab
 impl Menus {
-    fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
-        heading(ui, "Sound");
-        host::show(ui, settings, host::Group::Sound, host::NO_DUMP, None);
-        ui.add_space(6.0);
+    /// the language of what is read and the language of what is heard, each on its own
+    fn languages_section(&self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+        use crate::voice_pack::VoiceSelection;
+        let program_id = self.languages.program_id;
+        host::show(ui, settings, host::Group::Languages, (program_id, self.languages.of(program_id)), None);
+        let imports = program_id.is_some_and(|id| zakuro_core::aim_mouse::language_folders(id).is_some());
+        let own = VoiceSelection::own_name(program_id);
         ui.horizontal(|ui| {
+            let chosen = if settings.voice_pack.is_original() { own } else { settings.voice_pack.label() }.to_owned();
             egui::ComboBox::from_label("Voice language")
-                .selected_text(settings.voice_pack.label())
+                .selected_text(chosen)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Original, "Original");
-                    if self.languages.voices {
-                        ui.selectable_value(&mut settings.voice_pack, crate::voice_pack::VoiceSelection::Japanese, "Japanese");
+                    ui.selectable_value(&mut settings.voice_pack, VoiceSelection::Original, own);
+                    if program_id == Some(zakuro_core::aim_mouse::PROGRAM_ID) {
+                        if self.languages.voices {
+                            ui.selectable_value(&mut settings.voice_pack, VoiceSelection::Japanese, "Japanese");
+                        } else {
+                            ui.add_enabled(false, egui::Button::selectable(false, "Japanese (needs a Japanese dump)"));
+                        }
                     }
                     for pack in &self.voice_packs {
-                        let sel = crate::voice_pack::VoiceSelection::Pack(pack.name.clone());
+                        let sel = VoiceSelection::Pack(pack.name.clone());
                         ui.selectable_value(&mut settings.voice_pack, sel, &pack.name);
                     }
-                });
+                })
+                .response
+                .on_hover_text("The language the characters speak, whatever language the subtitles and menus are in.");
             ui.menu_button("Add voice pack…", |ui| {
                 if ui.button("From ZIP…").clicked() {
                     actions.push(Action::VoicePackPickZip);
@@ -1931,9 +1931,28 @@ impl Menus {
         if let Some(note) = &self.voice_pack_note {
             ui.label(RichText::new(note).weak());
         }
-        if self.voice_pack_restart {
-            ui.label(RichText::new("Restart the game to apply the voice language change.").color(Color32::from_rgb(220, 180, 100)));
+        if self.language_restart {
+            ui.label(RichText::new("Restart the game to change its languages.").color(Color32::from_rgb(220, 180, 100)));
         }
+        if imports {
+            ui.horizontal(|ui| {
+                let button = ui.add_enabled(!self.languages.importing, egui::Button::new("Add languages from another dump…"));
+                let hover = "Copies the languages this game lacks from your dump of another region's Kid Icarus: Uprising. A European one has German and Italian subtitles and menus. A Japanese one has Japanese subtitles, menus and voices. Your saves stay this game's.";
+                if button.on_hover_text(hover).clicked() {
+                    actions.push(Action::ImportLanguages);
+                }
+                if self.languages.importing {
+                    ui.spinner();
+                    ui.label(RichText::new("Copying the languages…").color(look::SOFT));
+                }
+            });
+        }
+    }
+
+    /// the Sound & interface tab
+    fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+        heading(ui, "Sound");
+        host::show(ui, settings, host::Group::Sound, host::NO_DUMP, None);
 
         heading(ui, "Interface");
         host::show(ui, settings, host::Group::Interface, host::NO_DUMP, None);
@@ -2605,9 +2624,10 @@ fn depth_3d(ui: &mut egui::Ui, value: &mut u32) {
         .on_hover_text("How far apart the eyes' pictures are, the console's 3D slider. 0 is flat.");
 }
 
-/// the console's language, offering only the languages the Kid Icarus dump
-/// of program_id has text for; one it lacks shows the language it plays in
-/// or that were imported for it from another one
+/// the language of the subtitles and menus, which is the console's: those the
+/// Kid Icarus dump of program_id has text for and those imported for it from
+/// another one. Those still to import are there to see, with the dump that has
+/// them. One it lacks shows the language it plays in.
 fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>, imported: &[Language]) {
     let has: Vec<Language> = Language::of_title(program_id).iter().chain(imported).copied().collect();
     let plays = value.for_title(program_id, imported);
@@ -2617,16 +2637,19 @@ fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>, im
         _ if has.len() < Language::ALL.len() => {
             let names: Vec<&str> = has.iter().map(|language| language.name()).collect();
             let (last, rest) = names.split_last().expect("a dump has a language");
-            format!("The console's system language. Your game has text in {} and {last}. It changes with the next game started, or Reset.", rest.join(", "))
+            format!("The language of the subtitles and menus. Your game has {} and {last}. It changes with the next game started, or Reset.", rest.join(", "))
         }
         _ => "The console's system language, which titles pick their localised text and files by. It changes with the next game started, or Reset.".to_owned(),
     };
     ui.add_enabled_ui(has.len() > 1, |ui| {
-        egui::ComboBox::from_label("Language")
+        egui::ComboBox::from_label("Subtitles and menus")
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 for &language in &has {
                     ui.selectable_value(value, language, language.name());
+                }
+                for (language, dump) in crate::language_pack::missing(program_id, &has) {
+                    ui.add_enabled(false, egui::Button::selectable(false, format!("{} (needs a {dump} dump)", language.name())));
                 }
             })
             .response
@@ -2841,6 +2864,67 @@ mod tests {
         let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
         let panel = egui::Frame::NONE.inner_margin(8.0);
         ctx.run_ui(input, |ui| drop(panel.show(ui, |ui| row(ui)))).drop_without_applying_deltas();
+    }
+
+    /// every word drawn in a frame of the settings, with a click first at `click`
+    fn words(ctx: &egui::Context, menus: &mut Menus, settings: &mut Settings, click: Option<egui::Pos2>) -> Vec<(String, egui::Pos2)> {
+        let events = click.map_or_else(Vec::new, |pos| {
+            let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+        });
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 1000.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            menus.settings(ui.ctx(), settings, false, None);
+        });
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+            .into_iter()
+            .filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos + text.galley.size() / 2.0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// the text's language and the voices' are picked apart, on one tab, and
+    /// those that need another dump are there but can't be picked
+    #[test]
+    fn subtitles_and_voices_are_picked_apart() {
+        use crate::voice_pack::VoiceSelection;
+        let ctx = egui::Context::default();
+        let mut menus = Menus { settings_open: true, ..Menus::default() };
+        let program_id = Some(zakuro_core::aim_mouse::PROGRAM_ID);
+        menus.languages.program_id = program_id;
+        let mut settings = Settings { language: Language::English, ..Settings::default() };
+        // opens a row's list by the choice it shows, nth of the same word, and picks one from it
+        let mut pick = |menus: &mut Menus, settings: &mut Settings, shown: &str, nth: usize, choice: &str| {
+            let mut at = None;
+            for _ in 0..3 {
+                at = words(&ctx, menus, settings, None).into_iter().filter(|(word, _)| word == shown).nth(nth);
+            }
+            words(&ctx, menus, settings, Some(at.expect(shown).1));
+            let mut at = None;
+            for _ in 0..3 {
+                at = words(&ctx, menus, settings, None).into_iter().rfind(|(word, _)| word == choice);
+            }
+            words(&ctx, menus, settings, Some(at.expect(choice).1));
+            words(&ctx, menus, settings, None);
+            // a choice that can't be picked leaves the list open
+            words(&ctx, menus, settings, Some(egui::pos2(990.0, 990.0)));
+        };
+        pick(&mut menus, &mut settings, "English", 0, "German (needs a European dump)");
+        pick(&mut menus, &mut settings, "English", 1, "Japanese (needs a Japanese dump)");
+        assert_eq!((settings.language, &settings.voice_pack), (Language::English, &VoiceSelection::Original));
+
+        menus.languages = ImportedLanguages { program_id, installed: vec![Language::German, Language::Japanese], voices: true, importing: false };
+        pick(&mut menus, &mut settings, "English", 1, "Japanese");
+        assert_eq!((settings.language, &settings.voice_pack), (Language::English, &VoiceSelection::Japanese));
+        pick(&mut menus, &mut settings, "English", 0, "German");
+        assert_eq!((settings.language, &settings.voice_pack), (Language::German, &VoiceSelection::Japanese));
+        pick(&mut menus, &mut settings, "Japanese", 0, "English");
+        assert_eq!((settings.language, &settings.voice_pack), (Language::German, &VoiceSelection::Original));
     }
 
     /// ticking a row gives the game the general value to start from, and unticking it has the game follow the general setting again
