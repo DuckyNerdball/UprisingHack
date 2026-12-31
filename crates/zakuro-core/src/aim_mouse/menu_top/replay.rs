@@ -802,6 +802,21 @@ pub(crate) fn scissor_done(system: &mut System) {
     }
 }
 
+/// how far above its band a hint's furigana reaches.
+const FURIGANA: f32 = 8.0;
+
+/// whether the game's text has furigana: it is the Japanese game, or has its language.
+pub(super) fn furigana(system: &System) -> bool {
+    system.build == region::Build::Jpn || system.config.language_pack_dir.as_deref().and_then(|dir| dir.file_name()).is_some_and(|locale| locale == "jp")
+}
+
+/// the top screen without the band of its `hint`, which the hint's own part
+/// draws, and without the furigana over a band at the foot of the screen.
+pub(super) fn off_hint([_, y, _, height]: [f32; 4], width: f32, furigana: bool) -> [f32; 4] {
+    if y == 0.0 { return [0.0, height, width, 240.0 - height]; }
+    [0.0, 0.0, width, 240.0 - height - if furigana { FURIGANA } else { 0.0 }]
+}
+
 pub(crate) fn text(system: &mut System, place: u32) -> bool {
     if drawing(system) == Some(Drawing::Viewport(place)) && system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.text_parent.is_some()) {
         let mouse = system.aim_mouse.as_mut().unwrap();
@@ -846,11 +861,9 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
         }
         if let Some((index, _, _, _)) = system.aim_mouse.as_ref().unwrap().menu_top.active.filter(|&(index, _, _, _)| !details_of(index)) {
             let hint_index = index;
-            if let Some([_, y, _, height]) = hint_of(hint_index) {
+            if let Some(hint) = hint_of(hint_index) {
                 let width = 400.0 * system.aim_mouse.as_ref().unwrap().widen;
-                let rect = if place == TOP_TEXT {
-                    [0.0, if y == 0.0 { height } else { 0.0 }, width, 240.0 - height]
-                } else { [0.0, 0.0, width, 240.0] };
+                let rect = if place == TOP_TEXT { off_hint(hint, width, furigana(system)) } else { [0.0, 0.0, width, 240.0] };
                 system.aim_mouse.as_mut().unwrap().menu_top.clip = Some((Placement {
                     from: rect, to: rect,
                 }, true));
@@ -864,6 +877,7 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
         }
     }
     if let Some(Drawing::MenuTop(step)) = drawing(system) {
+        let readings = furigana(system);
         let mouse = system.aim_mouse.as_mut().unwrap();
         // Split replays normally inherit the mesh scissor. Only a padded
         // text pass needs to install its own clip before drawing glyphs.
@@ -887,8 +901,8 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
             if place == TOP_TEXT {
                 if let (Some((index, ..)), Some(part)) = (mouse.menu_top.active, mouse.menu_top.part(step / 8).cloned()) {
                     if part.backdrop && !details_of(index) && !top_layers(index).is_empty() {
-                        if let Some([_, y, _, height]) = hint_of(index) {
-                            let from = [0.0, if y == 0.0 { height } else { 0.0 }, 400.0, 240.0 - height];
+                        if let Some(hint) = hint_of(index) {
+                            let from = off_hint(hint, 400.0, readings);
                             mouse.menu_top.clip = Some((Placement { from, to: part.place.to_box(from) }, true));
                         }
                     }

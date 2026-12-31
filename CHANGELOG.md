@@ -95,6 +95,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - On Linux, controllers connected or reconnected after launch are now detected without restarting the game.
 - With **Walk by default** on, holding **Run (hold)** while moving in a Land Battle now dashes into a sprint whether pressed before or after the movement keys (even with **Flick to Dash** off), and letting go returns Pit to walking; Air Battles keep full movement speed instead of walking, and pressing **Run (hold)** in either key order dashes.
 - **Controls** shows a scrollbar beside long lists and draws two-line hints once. Control Configuration opens the PC bindings for the last input device used. Closing the window returns to Controls.
+- In Japanese, menus no longer show a strip of cut-off furigana above the hint at the bottom of the screen.
 
 - The game no longer runs too fast above 240 updates a second, as it did with Every refresh on displays faster than 240 Hz and with Uncapped in light scenes: half again as fast on a 360 Hz display. It now updates 240 times a second at most.
 - Flicking the stick to dash works as easily above 100 Hz as at 60: the flick had to be more than twice as quick at 144 Hz.

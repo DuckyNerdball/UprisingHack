@@ -1026,6 +1026,28 @@
     }
 
     #[test]
+    fn a_hints_furigana_is_not_drawn_twice() {
+        // the Main Menu's hint is at the foot of the screen, the Armory's at the top
+        let (foot, top) = ([0.0, 210.0, 400.0, 30.0], [0.0, 0.0, 400.0, 30.0]);
+        assert_eq!(off_hint(foot, 400.0, false), [0.0, 0.0, 400.0, 210.0]);
+        assert_eq!(off_hint(foot, 400.0, true), [0.0, 0.0, 400.0, 202.0]);
+        for furigana in [false, true] {
+            assert_eq!(off_hint(top, 533.0, furigana), [0.0, 30.0, 533.0, 210.0]);
+        }
+
+        // only the Japanese language has furigana
+        let mut system = System::new(crate::Config::default());
+        assert!(!replay::furigana(&system));
+        for (locale, has) in [("eu_de", false), ("jp", true)] {
+            system.config.language_pack_dir = Some(format!("language_packs/{locale}").into());
+            assert_eq!(replay::furigana(&system), has);
+        }
+        system.config.language_pack_dir = None;
+        system.build = crate::aim_mouse::region::Build::Jpn;
+        assert!(replay::furigana(&system));
+    }
+
+    #[test]
     fn coin_labels_omit_offset_copy_and_unrelated_dialog_text() {
         let mut system = System::new(crate::Config::default());
         system.memory.map(0x14000000, 0x20000000, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Private);
