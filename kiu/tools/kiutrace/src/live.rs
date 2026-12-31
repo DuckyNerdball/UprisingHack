@@ -307,6 +307,7 @@ pub fn draw(
     let force_readback = std::env::var("KIU_NATIVE_READBACK").as_deref() == Ok("1");
     let skip_emu_top = std::env::var("KIU_PREVIEW_SKIP_EMU_TOP").as_deref() == Ok("1");
     let do_readback = name.is_some() || force_readback;
+    let motion = std::env::var("KIU_NATIVE_MOTION").as_deref() == Ok("1");
 
     let mut renderer =
         UnlitRenderer::new(400 * scale, 240 * scale).map_err(|error| error.to_string())?;
@@ -316,6 +317,7 @@ pub fn draw(
     if let Some(live) = live(probe) {
         total_reclaimed += live.feed.store.reclaim_completed(live.fence).len();
         live.fence = renderer.last_fence();
+        live.feed.follows_motion = renderer.set_motion_vectors(motion);
     }
     let (mut drawn, mut below_drawn, mut failures) = (0u32, 0u32, BTreeMap::<String, u32>::new());
     let mut ran = Vec::with_capacity(frames as usize);
@@ -390,6 +392,10 @@ pub fn draw(
                     picture
                         .write_ppm(file.as_ref())
                         .map_err(|error| error.to_string())?;
+                    if let Some(vectors) = renderer.read_motion_vectors().map_err(|error| error.to_string())?.filter(|_| is_top) {
+                        let bytes: Vec<u8> = vectors.as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
+                        std::fs::write(file.replace(".ppm", ".motion"), bytes).map_err(|error| error.to_string())?;
+                    }
                     // bytes hold nothing brighter than paper white
                     if renderer.hdr().enabled {
                         let light = renderer

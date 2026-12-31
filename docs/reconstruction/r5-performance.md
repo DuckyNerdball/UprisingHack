@@ -242,4 +242,10 @@ In the program at 144 Hz, 12 seconds each, the boss went from 111 to 118 FPS (lo
 
 Tried and left out: building the characters' structures for fast tracing (saves 0.2 ms, costs 1.0), ending early when the first 4 rays agree, and skipping the composite's reads in even areas (next to nothing).
 
+**In motion:** over 50 frames with the boss and on land, as many pixels jump and return within three frames as before, and as with shadows at full size (over 8 steps: 1.83% each time with the boss, 0.78 to 0.79% on land). Nobody has judged it by eye yet.
+
+**Reflections:** ending their rays at the picture's edge and leaving out those that could add less than a step saved 0.1 ms together, so neither was kept. All the reflection rays take 0.85 ms with the boss.
+
+**What is left with the boss:** in 330 frames from slot 8, a third still take over 6.9 ms. The slowest tenth take 10.2 ms where the usual frame takes 6.6, and no one pass is behind it: drawing the scene, ray tracing and the effects all grow.
+
 Not tried: other graphics cards, and Vulkan's validation layer, which is not installed here. The list takes 4 bytes for each half-size pixel, 2.4 MB at 5×.

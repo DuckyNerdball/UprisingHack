@@ -12,7 +12,7 @@ use kiu_engine::geometry::{
 use kiu_engine::lighting::DrawCamera;
 use serde::Deserialize;
 use kiu_engine::identity::{
-    AssetKey, DrawSubmission, Eye, LifetimeProof, MatchEvidence, MeshKey, MeshPart, ObjectSlot,
+    AssetKey, DrawSubmission, Eye, LifetimeProof, MatchEvidence, MeshKey, MeshPart, MotionHistory, ObjectSlot,
     SceneGeneration, SceneTracker, SubmissionResolution,
 };
 use kiu_engine::material::{Coordinates, Material, Stencil, Texture};
@@ -30,6 +30,7 @@ use crate::effects::{
     EffectEvent, Effects, FilterEvent, GroundEvent, Laying, OverlayEvent, OwnerEvent,
 };
 use crate::environment::{texture, EnvironmentEvent, Hex, Images, Tables};
+use crate::motion::History;
 use crate::Failure;
 
 /// how many pictures a resource outlives its last use by
@@ -185,6 +186,9 @@ pub struct Feed {
     names: HashMap<StableId, String>,
     /// whether the top screen's picture is a menu's, whose models do not say for which Eye they are
     pub is_menu: bool,
+    /// whether the top screen's scenes say where their meshes were in the picture before
+    pub follows_motion: bool,
+    history: History,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -213,6 +217,8 @@ impl Feed {
             overrides: Overrides::default(),
             names: HashMap::new(),
             is_menu: false,
+            follows_motion: false,
+            history: History::default(),
         }
     }
 
@@ -263,6 +269,7 @@ impl Feed {
         self.top = None;
         self.bottom.clear();
         self.is_menu = false;
+        self.history.forget();
     }
 
     /// Identity for invalidating both cached views, even before a new frame arrives.
@@ -704,8 +711,10 @@ impl Feed {
                 clip: None,
             }),
         };
+        let follows_motion = self.follows_motion && !self.now.effects.below;
+        let before = if follows_motion { self.history.before(draws) } else { Vec::new() };
         let store = &mut self.store;
-        for draw in draws {
+        for (place, draw) in draws.iter().enumerate() {
             let (address, recovered) = &draw.material;
             let lost = recovered.material.textures.iter().flatten();
             if let Some(texture) = lost
@@ -777,9 +786,24 @@ impl Feed {
                     lifetime: LifetimeProof::Unverified,
                 },
             });
-            let SubmissionResolution::Resolved { key, motion, .. } = submitted else {
+            let SubmissionResolution::Resolved { key, mut motion, .. } = submitted else {
                 return Err(format!("unexpected resolution {submitted:?}").into());
             };
+            let mut previous_skin_palette = None;
+            if let Some(pose) = before.get(place).copied().flatten() {
+                motion = MotionHistory::Valid {
+                    previous_tick: self.history.tick(),
+                    previous_transform: pose.world,
+                };
+                previous_skin_palette = match skin_palette {
+                    // the same bones again are where they were
+                    Some(_) if pose.palette != draw.palette => {
+                        let palette = builder.push_bone_palette(&pose.palette);
+                        Some(palette.map_err(|e| format!("{e:?}"))?)
+                    }
+                    same => same,
+                };
+            }
             laying.before_draw(&mut builder, store, eye)?;
             let instance = SceneInstanceDraw {
                 key,
@@ -794,7 +818,7 @@ impl Feed {
                 motion,
                 world_bounds: None,
                 skin_palette,
-                previous_skin_palette: None,
+                previous_skin_palette,
                 environment: Some(environment),
             };
             builder
@@ -816,6 +840,9 @@ impl Feed {
         let missing = snapshot.missing_resources(store);
         if !missing.is_empty() {
             return Err(format!("the scene needs {missing:?}").into());
+        }
+        if follows_motion {
+            self.history.keep(tick, draws);
         }
         Ok(snapshot)
     }
@@ -963,6 +990,38 @@ mod tests {
         feed.scene_cut(FENCE);
         assert_eq!(feed.name(body), None);
         assert!(!feed.overrides.is_empty());
+    }
+
+    #[test]
+    fn a_draw_says_where_it_was_in_the_picture_before() {
+        let place = |x: f32| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let at = |tick, x| MeshDraw { world: place(x), pass: tick as u32, ..draw(tick, Eye::Left, 1) };
+        let mut feed = Feed::new(Eye::Left);
+        let mut before = |feed: &mut Feed, draws: Vec<MeshDraw>| -> Vec<Option<(u64, f32)>> {
+            draws.into_iter().for_each(|draw| feed.mesh(draw));
+            let made = finish(feed).unwrap();
+            let draws = &made.eye_view(Eye::Left).unwrap().draws;
+            let known = |draw: &SceneInstanceDraw| match draw.motion {
+                MotionHistory::Valid { previous_tick, previous_transform } => Some((previous_tick, previous_transform[3])),
+                MotionHistory::Suppressed(_) => None,
+            };
+            draws.iter().map(known).collect()
+        };
+        before(&mut feed, vec![at(1, 1.0)]);
+        assert_eq!(before(&mut feed, vec![at(2, 2.0)]), [None], "nobody asked");
+        feed.follows_motion = true;
+        before(&mut feed, vec![at(3, 3.0)]);
+        assert_eq!(before(&mut feed, vec![at(5, 4.0)]), [Some((3, 3.0))]);
+        // the same parts twice are told apart by their order, if none is missing
+        assert_eq!(before(&mut feed, vec![at(6, 5.0), at(6, 6.0)]), [None, None]);
+        assert_eq!(before(&mut feed, vec![at(7, 7.0), at(7, 8.0)]), [Some((6, 5.0)), Some((6, 6.0))]);
+        assert_eq!(before(&mut feed, vec![at(8, 9.0)]), [None]);
+        // another model made at the same address
+        let other = MeshDraw { model: (0x0800_0001, 2), ..at(9, 9.0) };
+        assert_eq!(before(&mut feed, vec![other]), [None]);
+        before(&mut feed, vec![at(10, 1.0)]);
+        feed.scene_cut(FENCE);
+        assert_eq!(before(&mut feed, vec![at(11, 1.0)]), [None]);
     }
 
     #[test]

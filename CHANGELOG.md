@@ -29,6 +29,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Native only** under the native renderer in the Debug window, on by default: the emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.
 - The native renderer draws File Select and Profile, and no longer hands a picture to the emulator when a stage's models have just loaded.
 - The native renderer's ray-traced shadows take much less of the graphics card's time at 2x resolution and above, most of all with large enemies on screen.
+- The native renderer's **Motion blur** also works while the bottom screen is shown.
 - **Native only** no longer freezes or switches back to the emulator in File Select, the main menu, the Idols menu, the AR viewer, Music Gallery and Practice Range.
 - **Idols menu enhancements**: the native renderer's ray-traced shadows, ray-traced reflections, shadow maps, ambient occlusion, and post-processing effects now apply to 3D Idols while keeping the info card, buttons, and text sharp; the Idol and floor shadow viewport now spans the full screen so large or zoomed-in Idols are never cropped while keeping their placement unchanged.
 - **Manage saves** on the Setup Screen: preview, import (folder, individual files, or ZIP archive), export, and restore save backups automatically created before replacement, with writes blocked while a game is running.

@@ -7,5 +7,6 @@
 pub mod effects;
 pub mod environment;
 pub mod feed;
+pub mod motion;
 
 pub type Failure = Box<dyn std::error::Error>;

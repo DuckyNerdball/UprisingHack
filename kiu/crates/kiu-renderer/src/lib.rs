@@ -16,6 +16,7 @@ pub mod gpu_timer;
 pub mod listed;
 pub mod material_surface;
 mod mips;
+mod motion;
 mod pass_util;
 mod post;
 pub mod present;
@@ -44,7 +45,7 @@ use kiu_engine::geometry::{
     BlendFactor, BlendOp, BlendState, BorderColor, CompareOp, CoordinateSpace, CullMode,
     MaterialResource, ResourceVersion, TextureFilter, TextureKey, WrapMode,
 };
-use kiu_engine::identity::{Eye, MeshKey, SceneGeneration};
+use kiu_engine::identity::{Eye, MeshKey, MotionHistory, SceneGeneration};
 use kiu_engine::lighting::{MOST_SOURCES, TABLES};
 use kiu_engine::material::{Mapping, Stencil, StencilOperation};
 use kiu_engine::overlay::{share_in, OverlayBatch};
@@ -884,7 +885,7 @@ impl Work {
 ///
 /// At most one frame is under way, and the picture beside it. They still are when
 /// [`Self::present_eye`] returns, and everything that would disturb them waits for them first.
-/// Previous frame's camera matrix for screen-space camera-velocity motion blur.
+/// The camera of the last picture drawn, for motion blur and motion vectors.
 #[derive(Clone, Copy)]
 struct PrevCamera {
     generation: kiu_engine::identity::SceneGeneration,
@@ -892,6 +893,8 @@ struct PrevCamera {
     eye: Eye,
     tick: u64,
     vp_row_major: [f64; 16],
+    view: [f32; 12],
+    projection_row_major: [f32; 16],
 }
 
 pub struct UnlitRenderer {
@@ -959,6 +962,8 @@ pub struct UnlitRenderer {
     rt_pass: Option<rt::RtPass>,
     /// optional post-processing toggles (all default false for 3DS parity)
     motion_blur: bool,
+    motion_vectors: bool,
+    motion_pass: Option<motion::MotionPass>,
     chromatic_aberration: bool,
     film_grain: bool,
     /// optional FP16 HDR rendering settings (default off for 3DS parity)
@@ -1306,6 +1311,8 @@ impl UnlitRenderer {
             rt_reflections: 0.0,
             rt_pass: None,
             motion_blur: false,
+            motion_vectors: false,
+            motion_pass: None,
             chromatic_aberration: false,
             film_grain: false,
             hdr: HdrSettings::default(),
@@ -1483,7 +1490,11 @@ impl UnlitRenderer {
                 + self
                     .surface_pass
                     .as_ref()
-                    .map_or(0, |s| s.memory_bytes(&self.device));
+                    .map_or(0, |s| s.memory_bytes(&self.device))
+                + self
+                    .motion_pass
+                    .as_ref()
+                    .map_or(0, |m| m.memory_bytes(&self.device));
             let rt_accel_bytes = self
                 .rt_pass
                 .as_ref()
@@ -1776,6 +1787,7 @@ impl UnlitRenderer {
         let saved_rt = std::mem::replace(&mut self.rt_shadows, false);
         let saved_rt_refl = std::mem::replace(&mut self.rt_reflections, 0.0);
         let saved_mb = std::mem::replace(&mut self.motion_blur, false);
+        let saved_vectors = std::mem::replace(&mut self.motion_vectors, false);
         let saved_ca = std::mem::replace(&mut self.chromatic_aberration, false);
         let saved_grain = std::mem::replace(&mut self.film_grain, false);
         let saved_hdr = std::mem::replace(&mut self.hdr.enabled, false);
@@ -1795,6 +1807,7 @@ impl UnlitRenderer {
         self.rt_shadows = saved_rt;
         self.rt_reflections = saved_rt_refl;
         self.motion_blur = saved_mb;
+        self.motion_vectors = saved_vectors;
         self.chromatic_aberration = saved_ca;
         self.film_grain = saved_grain;
         self.hdr.enabled = saved_hdr;
@@ -2261,10 +2274,95 @@ impl UnlitRenderer {
 
     pub fn set_motion_blur(&mut self, enabled: bool) -> bool {
         self.motion_blur = enabled;
-        if !enabled {
+        if !self.follows_camera() {
             self.prev_camera = None;
         }
         self.motion_blur
+    }
+
+    /// Has battle pictures come with motion vectors, for what puts several pictures together. The scenes must
+    /// say where their meshes were, or those that move have the motion of what stands still.
+    pub fn set_motion_vectors(&mut self, enabled: bool) -> bool {
+        self.motion_vectors = enabled;
+        if !self.follows_camera() {
+            self.prev_camera = None;
+        }
+        self.motion_vectors
+    }
+
+    fn follows_camera(&self) -> bool {
+        self.motion_blur || self.motion_vectors
+    }
+
+    /// The motion vectors of the last picture, in rows from the top: what to add to a place in the picture, from 0 to
+    /// 1 across it, to get to where that was in the picture before. `None` if it has none. For tests and tools, as
+    /// it waits for the GPU twice.
+    pub fn read_motion_vectors(&mut self) -> Result<Option<Vec<[f32; 2]>>, RenderError> {
+        self.finish()?;
+        let Some((image, [width, height])) = self.motion_pass.as_ref().and_then(|pass| pass.image()) else {
+            return Ok(None);
+        };
+        let pixels = width as usize * height as usize;
+        let mut raw = vec![0u8; pixels * 4];
+        let (buffer, memory) = create_host_buffer(
+            &self.instance,
+            self.physical_device,
+            &self.device,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            &raw,
+        )?;
+        let copied = unsafe { self.copy_motion_vectors(image, [width, height], buffer, memory, &mut raw) };
+        unsafe {
+            self.device.destroy_buffer(buffer, None);
+            self.device.free_memory(memory, None);
+        }
+        copied?;
+        let half = |low, high| f16_to_f32(u16::from_le_bytes([low, high]));
+        let vectors = raw.as_chunks::<4>().0.iter();
+        Ok(Some(vectors.map(|&[x0, x1, y0, y1]| [half(x0, x1), half(y0, y1)]).collect()))
+    }
+
+    unsafe fn copy_motion_vectors(
+        &mut self,
+        image: vk::Image,
+        [width, height]: [u32; 2],
+        buffer: vk::Buffer,
+        memory: vk::DeviceMemory,
+        out: &mut [u8],
+    ) -> Result<(), RenderError> {
+        let commands = self.command_buffer;
+        self.device.reset_command_buffer(commands, vk::CommandBufferResetFlags::empty())?;
+        let once = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        self.device.begin_command_buffer(commands, &once)?;
+        let (shown, copied) = (vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+        let read = vk::AccessFlags::TRANSFER_READ;
+        let range = pass_util::COLOR_RANGE;
+        let to = pass_util::image_barrier(image, shown, copied, vk::AccessFlags::empty(), read, range);
+        let back = pass_util::image_barrier(image, copied, shown, read, vk::AccessFlags::empty(), range);
+        let all = vk::PipelineStageFlags::ALL_COMMANDS;
+        let none = vk::DependencyFlags::empty();
+        self.device.cmd_pipeline_barrier(commands, all, all, none, &[], &[], &[to]);
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_extent(vk::Extent3D { width, height, depth: 1 });
+        self.device.cmd_copy_image_to_buffer(commands, image, copied, buffer, &[region]);
+        self.device.cmd_pipeline_barrier(commands, all, all, none, &[], &[], &[back]);
+        let_the_cpu_read(&self.device, commands);
+        self.device.end_command_buffer(commands)?;
+        let buffers = [commands];
+        let submit = vk::SubmitInfo::default().command_buffers(&buffers);
+        self.device.queue_submit(self.queue, &[submit], vk::Fence::null())?;
+        self.device.queue_wait_idle(self.queue)?;
+        let size = out.len() as vk::DeviceSize;
+        let mapped = self.device.map_memory(memory, 0, size, vk::MemoryMapFlags::empty())?;
+        std::ptr::copy_nonoverlapping(mapped.cast::<u8>(), out.as_mut_ptr(), out.len());
+        self.device.unmap_memory(memory);
+        Ok(())
     }
 
     pub fn set_chromatic_aberration(&mut self, enabled: bool) -> bool {
@@ -2427,6 +2525,9 @@ impl UnlitRenderer {
         }
         if let Some(post) = &mut self.post_pass {
             unsafe { post.drop_targets(&self.device) };
+        }
+        if let Some(motion) = &mut self.motion_pass {
+            unsafe { motion.drop_targets(&self.device) };
         }
         if let Some(tp) = &mut self.translucent_pass {
             unsafe { tp.drop_framebuffer(&self.device) };
@@ -3185,6 +3286,13 @@ impl UnlitRenderer {
             None => (active_camera.view, proj_row_major, proj_col_major),
         };
 
+        let camera_before = self.prev_camera.filter(|before| {
+            before.generation == snapshot.scene_generation && before.shot == snapshot.shot && before.eye == eye
+        });
+        let wants_motion = self.motion_vectors && !self.in_beside && !snapshot.is_menu;
+        // the draws that are not where they were, with the place of their bones then
+        let mut moved = Vec::<(usize, u32)>::new();
+
         // Assemble per-frame bone SSBO (f64 view*model) and material SSBO.
         let mut frame_bones: Vec<[f32; 16]> = Vec::new();
         let mut material_bytes =
@@ -3397,6 +3505,25 @@ impl UnlitRenderer {
                 };
                 frame_bones.push(shader::compose_view_model_f64_col_major(&view, model));
             }
+            let before_offset = match (item, camera_before.filter(|_| wants_motion)) {
+                (Drawn::Mesh(draw, _), Some(camera)) => {
+                    // no draw with a camera of its own is known in battle; this takes it to stand still
+                    let (view, projection) = own.map_or((camera.view, camera.projection_row_major), |own| {
+                        (own.view, to_vulkan(&own.projection))
+                    });
+                    let in_world = store
+                        .mesh(draw.key.mesh)
+                        .is_some_and(|mesh| mesh.coordinate_space() == CoordinateSpace::World);
+                    before_bones(snapshot, draw, camera.tick, in_world, own.is_some()).map(|bones| {
+                        let offset = frame_bones.len() as u32;
+                        frame_bones.extend(
+                            bones.iter().map(|bone| shader::compose_mvp_col_major(&projection, &view, Some(bone))),
+                        );
+                        offset
+                    })
+                }
+                _ => None,
+            };
 
             let unused = (None, ([WrapMode::Repeat; 2], TextureFilter::default(), false));
             let mut desc_key: DescriptorKey = match mat {
@@ -3583,6 +3710,9 @@ impl UnlitRenderer {
                     )
                 }
             };
+            if let Some(offset) = before_offset.filter(|_| pipe_key.depth_write) {
+                moved.push((planned.len(), offset));
+            }
             planned.push(Planned {
                 pipeline: pipe_key,
                 descriptors: desc_key,
@@ -4332,6 +4462,24 @@ impl UnlitRenderer {
             }
         }
 
+        // From here to the picture before, for all that stands still. The bottom screen has no part in it.
+        let mut now_to_before = None;
+        if self.follows_camera() && world_effects && scene_draws > 0 && !self.in_beside {
+            let now = post::mul_proj_view_f64(&effects_proj_row_major, &effects_view);
+            now_to_before = camera_before
+                .and_then(|before| post::curr_to_prev_clip_col_major(&now, &before.vp_row_major));
+            if camera_before.is_none_or(|before| before.tick != snapshot.tick) {
+                self.prev_camera = Some(PrevCamera {
+                    generation: snapshot.scene_generation,
+                    shot: snapshot.shot,
+                    eye,
+                    tick: snapshot.tick,
+                    vp_row_major: now,
+                    view: effects_view,
+                    projection_row_major: effects_proj_row_major,
+                });
+            }
+        }
         let mut post_curr_to_prev = IDENTITY;
         let mut post_mb_strength = 0.0f32;
         if run_post {
@@ -4356,38 +4504,35 @@ impl UnlitRenderer {
                     )?;
                 }
             }
-            if self.motion_blur && world_effects {
-                let curr_vp = post::mul_proj_view_f64(&effects_proj_row_major, &effects_view);
-                if let Some(prev) = self.prev_camera.filter(|p| {
-                    p.generation == snapshot.scene_generation
-                        && p.shot == snapshot.shot
-                        && p.eye == eye
-                }) {
-                    if let Some(reproj) =
-                        post::curr_to_prev_clip_col_major(&curr_vp, &prev.vp_row_major)
-                    {
-                        post_curr_to_prev = reproj;
-                        post_mb_strength = post::MOTION_BLUR_STRENGTH;
-                    }
-                }
-                if self.prev_camera.is_none_or(|p| {
-                    p.generation != snapshot.scene_generation
-                        || p.shot != snapshot.shot
-                        || p.eye != eye
-                        || p.tick != snapshot.tick
-                }) {
-                    self.prev_camera = Some(PrevCamera {
-                        generation: snapshot.scene_generation,
-                        shot: snapshot.shot,
-                        eye,
-                        tick: snapshot.tick,
-                        vp_row_major: curr_vp,
-                    });
-                }
+            if let Some(matrix) = now_to_before.filter(|_| self.motion_blur) {
+                post_curr_to_prev = matrix;
+                post_mb_strength = post::MOTION_BLUR_STRENGTH;
             }
             self.post_frame_counter = self.post_frame_counter.wrapping_add(1) & 0x3FF;
-        } else if !self.motion_blur {
-            self.prev_camera = None;
+        }
+        let run_motion = wants_motion && scene_draws > 0;
+        if run_motion {
+            if self.motion_pass.is_none() {
+                if let Made::Motion(made) = self.ahead.take(Need::Motion, false, &mut self.frame_cpu)? {
+                    self.motion_pass = Some(*made);
+                }
+            }
+            if let Some(motion) = &mut self.motion_pass {
+                let format = depth_format(&self.instance, self.physical_device);
+                unsafe {
+                    motion.ensure_targets(
+                        &self.instance,
+                        self.physical_device,
+                        &self.device,
+                        self.depth_image,
+                        format,
+                        self.bone_buffer,
+                        [self.width, self.height],
+                    )?;
+                }
+            }
+        } else if let Some(motion) = self.motion_pass.as_mut().filter(|_| !self.in_beside) {
+            unsafe { motion.drop_targets(&self.device) };
         }
 
         // Split opaque/depth-writing geometry from trailing translucent/depth-only draws when
@@ -4777,6 +4922,36 @@ impl UnlitRenderer {
                     layouts.depth,
                 );
                 layouts.mark_depth_read_only();
+            }
+            if let Some(motion) = self.motion_pass.as_ref().filter(|_| run_motion) {
+                if let Some(timer) = &mut self.gpu_timer {
+                    timer.begin_pass(&self.device, self.command_buffer, GpuPass::Motion);
+                }
+                let moved: Vec<_> = moved
+                    .iter()
+                    .filter(|&&(place, _)| place < opaque_end)
+                    .filter_map(|&(place, before_offset)| {
+                        let plan = &planned[place];
+                        let Shape::Mesh(key) = plan.shape else { return None };
+                        Some(motion::Moved {
+                            mesh: self.uploaded_meshes.get(&key)?,
+                            projection: plan.projection,
+                            bone_offset: plan.bone_offset,
+                            before_offset,
+                        })
+                    })
+                    .collect();
+                motion.record(
+                    &self.device,
+                    self.command_buffer,
+                    &now_to_before.unwrap_or(IDENTITY),
+                    &moved,
+                    layouts.depth_is_read_only(),
+                );
+                layouts.mark_depth_read_only();
+                if let Some(timer) = &mut self.gpu_timer {
+                    timer.end_pass(&self.device, self.command_buffer, GpuPass::Motion);
+                }
             }
             if split_translucent {
                 if let (Some(tp), Some(fb)) = (&self.translucent_pass, translucent_fb) {
@@ -5768,7 +5943,7 @@ impl UnlitRenderer {
         let material = (self.rt_shadows || self.rt_reflections > 0.0) && self.ray_tracing;
         let normal = material || self.ao_strength > 0.0 || self.shadow_resolution > 0;
         let has_post = self.motion_blur || self.chromatic_aberration || self.film_grain;
-        [normal, material, normal || has_post]
+        [normal, material, normal || has_post || self.motion_vectors]
     }
 
     /// Has threads make every pipeline that the game can need with the settings as they are. Call it again when
@@ -5783,6 +5958,7 @@ impl UnlitRenderer {
             (self.ao_strength > 0.0 && self.ao_pass.is_none(), Need::Occlusion(hdr)),
             (self.shadow_resolution > 0 && self.shadow_pass.is_none(), Need::ShadowMap(hdr)),
             (has_post && self.post_pass.is_none(), Need::Post(hdr)),
+            (self.motion_vectors && self.motion_pass.is_none(), Need::Motion),
             (normal || has_post, Need::Translucent(self.samples, hdr)),
             (true, Need::FusedBloom(hdr)),
             (true, Need::Inplace(hdr)),
@@ -6100,6 +6276,9 @@ impl Drop for UnlitRenderer {
             }
             if let Some(mut post) = self.post_pass.take() {
                 post.destroy(&self.device);
+            }
+            if let Some(mut motion) = self.motion_pass.take() {
+                motion.destroy(&self.device);
             }
             if let Some(timer) = self.gpu_timer.take() {
                 timer.destroy(&self.device);
@@ -7136,6 +7315,29 @@ unsafe fn let_the_cpu_read(device: &ash::Device, commands: vk::CommandBuffer) {
         &[],
         &[],
     );
+}
+
+/// The bones that a mesh had in the picture of `tick`, if they are known and it is not where it was. One that has a
+/// camera of its own is given even if it is, as the picture's camera says nothing of it.
+fn before_bones<'a>(
+    snapshot: &'a SceneSnapshot,
+    draw: &'a SceneInstanceDraw,
+    tick: u64,
+    in_world: bool,
+    has_camera: bool,
+) -> Option<&'a [[f32; 12]]> {
+    let MotionHistory::Valid { previous_tick, previous_transform } = &draw.motion else {
+        return None;
+    };
+    if *previous_tick != tick {
+        return None;
+    }
+    match (draw.skin_palette, draw.previous_skin_palette) {
+        (Some(now), Some(before)) => (has_camera || now != before).then(|| snapshot.bone_palette(before)).flatten(),
+        (Some(_), None) => None,
+        _ if in_world => None,
+        _ => (has_camera || *previous_transform != draw.transform).then(|| std::slice::from_ref(previous_transform)),
+    }
 }
 
 /// The best device, and its queues that draw. With a surface, they must also be able to show it.

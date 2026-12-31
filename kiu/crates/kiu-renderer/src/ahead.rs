@@ -28,7 +28,7 @@ use crate::filter::{create_filter_render_pass, FusedBloomCompute, InplaceCompute
 use crate::shader::{self, FragVariant, OutputMask, VertVariant};
 use crate::surface::create_surface_pass;
 use crate::translucent::{create_translucent_pass, TranslucentPass};
-use crate::{ao, compiled, create_scene_pass, map_blend_factor, map_blend_op, map_compare, map_stencil, post, rt, shadow, PipelineKey, RenderError, RendererCpuTimings, TargetPass, COLOR_FORMAT, HDR_COLOR_FORMAT};
+use crate::{ao, compiled, create_scene_pass, map_blend_factor, map_blend_op, map_compare, map_stencil, motion, post, rt, shadow, PipelineKey, RenderError, RendererCpuTimings, TargetPass, COLOR_FORMAT, HDR_COLOR_FORMAT};
 
 /// What the scene is drawn to, which its pipelines depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,6 +76,7 @@ pub(crate) enum Need {
     Occlusion(bool),
     ShadowMap(bool),
     Post(bool),
+    Motion,
     Translucent(vk::SampleCountFlags, bool),
     Inplace(bool),
     FusedBloom(bool),
@@ -94,6 +95,7 @@ pub(crate) enum Made {
     Occlusion(Box<ao::AoPass>),
     ShadowMap(Box<shadow::ShadowPass>),
     Post(Box<post::PostPass>),
+    Motion(Box<motion::MotionPass>),
     Translucent(Box<TranslucentPass>),
     Inplace(Box<InplaceCompute>),
     FusedBloom(Box<FusedBloomCompute>),
@@ -107,6 +109,7 @@ impl Made {
             Made::Occlusion(mut pass) => pass.destroy(device),
             Made::ShadowMap(mut pass) => pass.destroy(device),
             Made::Post(mut pass) => pass.destroy(device),
+            Made::Motion(mut pass) => pass.destroy(device),
             Made::Translucent(mut pass) => pass.destroy(device),
             Made::Inplace(pass) => pass.destroy(device),
             Made::FusedBloom(pass) => pass.destroy(device),
@@ -224,6 +227,7 @@ impl Shared {
                 Need::Occlusion(hdr) => Made::Occlusion(Box::new(ao::AoPass::new(device, fmt(hdr))?)),
                 Need::ShadowMap(hdr) => Made::ShadowMap(Box::new(shadow::ShadowPass::new(device, fmt(hdr))?)),
                 Need::Post(hdr) => Made::Post(Box::new(post::PostPass::new(device, fmt(hdr))?)),
+                Need::Motion => Made::Motion(Box::new(motion::MotionPass::new(device)?)),
                 Need::Translucent(samples, hdr) => Made::Translucent(Box::new(TranslucentPass::new(device, fmt(hdr), *depth_format, samples)?)),
                 Need::Inplace(hdr) => Made::Inplace(Box::new(InplaceCompute::new(device, hdr)?)),
                 Need::FusedBloom(hdr) => Made::FusedBloom(Box::new(FusedBloomCompute::new(device, hdr)?)),

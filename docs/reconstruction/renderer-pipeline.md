@@ -15,6 +15,7 @@ Architecture reference for the modular Vulkan rendering pipeline in `kiu/crates/
 | Directional shadow maps | `shadow.rs` (`ShadowPass`) | Depth-only skinned caster pass (`D32_SFLOAT`) with CPU frustum culling + full-res 3×3 PCF screen-space composite; skips 4 neighbor depth fetches and `view_pos()` transforms when smooth normals are valid. |
 | Ray-traced shadows & reflections | `rt.rs` (`RtPass`) | Optional `VK_KHR_acceleration_structure` + `VK_KHR_ray_query`. Static rigid BLAS cache + per-frame compute-skinned BLAS + TLAS, whose instance masks tell shadow rays (`0x01`, `casts_shadow`) from reflection rays (`0x02`, `visible_to_rays`). Traces half-res RT shadows (one ray a pixel, then every ray for the pixels whose neighbors disagree, packed by compute) + full-res texel-center-aligned 3×3 depth/normal/skinned bilateral upsample above 640px with adaptive 4→8 skinned sampling (`set_rt_shadows_full_res(true)` or `KIU_NATIVE_RT_SHADOW_FULL_RES=1` selects the full-res reference path). RT reflections reuse shared `scratch_color` and skip neighbor depth fetches when smooth normals are valid. |
 | Ambient occlusion | `ao.rs` (`AoPass`) | Half-res horizon-based SSAO (early-outs on distant geometry before fetching normals/neighbors and computes analytical tangent-plane pixel footprints when smooth normals are valid) + full-res edge-aware bilateral composite reusing center depth. |
+| Motion vectors | `motion.rs` (`MotionPass`), `kiu-adapter/src/motion.rs` (`History`) | Off by default, and nothing reads them yet. `R16G16_SFLOAT` at the picture's size: what to add to a place in the picture (0 to 1) to get to where it was in the picture before. See [Motion vectors](#motion-vectors). |
 | Transparency & particles | `translucent.rs` (`TranslucentPass`) | Post-effect scene pass (`LOAD` color & depth). Under MSAA, seeds MSAA color from shared `scratch_color` via fullscreen copy (`TranslucentMsaaSeed`), tests against preserved MSAA depth, and resolves back to 1x `color_image`. |
 | Game filters & lens flare | `filter.rs` (`FilterImages`), `shader.rs` | PICA200 `PictureFilter` passes (bloom, glow, screen-space flares). Uses direct `color_image` sampling for `Picture -> Work` downsamples, `DONT_CARE` overwrite render passes, skipped redundant work clears, exact layout-transition barriers, in-place compute (`INPLACE_FILTER_COMP_GLSL`) for 1:1 `Picture -> Picture` passes, and fused bloom compute (`FUSED_BLOOM_COMP_GLSL`) combining 1D per-channel color-grading LUTs with the final bloom composite (`FilterImages::copy` stays unallocated on standard chains). |
 | Post-processing | `post.rs` (`PostPass`) | Single fullscreen pass reusing shared `scratch_color` for optional camera-velocity motion blur (`f64` `prev_vp * inv(curr_vp)`), radial chromatic aberration (reusing center sample green channel and avoiding wasted center CA fetches on blurred pixels), and animated triangular film grain. Runs after game filters and before 2D HUD overlays; skips depth layout transitions when motion blur is inactive. |
@@ -23,7 +24,7 @@ Architecture reference for the modular Vulkan rendering pipeline in `kiu/crates/
 | Final presentation | `window.rs`, `present.rs`, `lib.rs` | Blit to swapchain (`ToWindow`), transition to `GENERAL` for host presenter (`ToShaders`), or readback (`ToReadback`). |
 | Shared pass utilities & layout tracking | `pass_util.rs` | Shared `FULLSCREEN_VERT_GLSL`, clamp samplers, depth-only views, viewport/scissor setup, `invert_mat4`, barrier builder, and `FrameLayoutState`. |
 | Pipelines ahead of the pictures | `ahead.rs` (`Ahead`), `listed.rs`, `listed.txt` | Threads make every listed pipeline and the effects' passes when the renderer opens or its settings change (`make_pipelines_ahead`), with render passes of their own. Missing ones are made together for the picture that needs them. After a new material state, blend or `PipelineKey` field, run `kiu/scripts/pipeline_list.py`. |
-| GPU performance & memory instrumentation | `gpu_timer.rs` (`GpuTimer`), `lib.rs` (`GpuMemoryStats`) | Vulkan timestamp query pool measuring 13 pipeline stages + total GPU frame time, read back after fence completion with zero extra stalls. `UnlitRenderer::gpu_memory_stats()` reports exact per-category Vulkan device memory usage (`color`, `depth`, `gbuffer`, `msaa`, `scratch`, `effects`, `rt_accel`, `beside`, `assets`, `frame_buffers`). Exposed in the F7 Debug window and `KIU_PREVIEW_TIMING=1` logs. |
+| GPU performance & memory instrumentation | `gpu_timer.rs` (`GpuTimer`), `lib.rs` (`GpuMemoryStats`) | Vulkan timestamp query pool measuring 14 pipeline stages + total GPU frame time, read back after fence completion with zero extra stalls. `UnlitRenderer::gpu_memory_stats()` reports exact per-category Vulkan device memory usage (`color`, `depth`, `gbuffer`, `msaa`, `scratch`, `effects`, `rt_accel`, `beside`, `assets`, `frame_buffers`). Exposed in the F7 Debug window and `KIU_PREVIEW_TIMING=1` logs. |
 
 ## Frame Pass Order & Layout Contract
 
@@ -43,11 +44,34 @@ Every frame tracks live resolved-image layouts explicitly through `pass_util::Fr
 7. **RT Shadows & Reflections Apply** (`GpuPass::RtApply`) → respects `layouts.depth_is_read_only()`, transitions if needed, marks `layouts.mark_depth_read_only()`.
 8. **SSAO** (`GpuPass::Ao`) → respects `layouts.depth_is_read_only()`, transitions if needed, marks `layouts.mark_depth_read_only()`.
 9. **Restore Kept Depth** (1x + transparent floors) → `surface.record_put_back(..., layouts.depth)` restores original scene depth into `DEPTH_STENCIL_READ_ONLY_OPTIMAL`.
-10. **Translucent & Particle Pass** (`GpuPass::Translucent`, if `opaque_end < scene_draws`) — draws `scene[opaque_end..]` over composited color + preserved depth. Under 1x, transitions `depth_image` back to `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (`layouts.mark_depth_attachment()`); under MSAA, reads `smooth.depth` and leaves 1x `depth_image` untouched.
-11. **Game Filter Passes & Flare** (`GpuPass::Filters`) — fuses 1D color-grading LUT into the bloom downsample and final in-place compute composite (`VK_IMAGE_USAGE_STORAGE_BIT` on `color_image`), avoiding full-resolution copies on standard bloom chains; leaves `color_image` in `TRANSFER_SRC_OPTIMAL`.
-12. **Post-Processing Pass** (`GpuPass::Post`, if motion blur / chromatic aberration / film grain / HDR enabled) — respects `layouts.depth_is_read_only()` (skipping depth transition when motion blur is off), copies `color_image` -> shared `scratch_color`, renders fullscreen post pass back into `color_image` (`TRANSFER_SRC_OPTIMAL`).
-13. **2D HUD Overlays** (`GpuPass::Overlays`) — draws sharp HUD/reticles/subtitles on top of finished 3D frame.
-14. **Presentation / Shader Handoff / Readback** (`GpuPass::Present`).
+10. **Motion Vectors** (`GpuPass::Motion`, if `set_motion_vectors` is on, in battle) → reads the depth of what is drawn so far, transitions it if needed, marks `layouts.mark_depth_read_only()`. Its image ends in `SHADER_READ_ONLY_OPTIMAL`.
+11. **Translucent & Particle Pass** (`GpuPass::Translucent`, if `opaque_end < scene_draws`) — draws `scene[opaque_end..]` over composited color + preserved depth. Under 1x, transitions `depth_image` back to `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (`layouts.mark_depth_attachment()`); under MSAA, reads `smooth.depth` and leaves 1x `depth_image` untouched.
+12. **Game Filter Passes & Flare** (`GpuPass::Filters`) — fuses 1D color-grading LUT into the bloom downsample and final in-place compute composite (`VK_IMAGE_USAGE_STORAGE_BIT` on `color_image`), avoiding full-resolution copies on standard bloom chains; leaves `color_image` in `TRANSFER_SRC_OPTIMAL`.
+13. **Post-Processing Pass** (`GpuPass::Post`, if motion blur / chromatic aberration / film grain / HDR enabled) — respects `layouts.depth_is_read_only()` (skipping depth transition when motion blur is off), copies `color_image` -> shared `scratch_color`, renders fullscreen post pass back into `color_image` (`TRANSFER_SRC_OPTIMAL`).
+14. **2D HUD Overlays** (`GpuPass::Overlays`) — draws sharp HUD/reticles/subtitles on top of finished 3D frame.
+15. **Presentation / Shader Handoff / Readback** (`GpuPass::Present`).
+
+## Motion vectors
+
+A temporal upscaler needs them. `UnlitRenderer::set_motion_vectors` turns them on, and `Feed::follows_motion` has the scenes say where each mesh was. Both must be on.
+
+- **What links two pictures**: the model's address, how often a model was made there, its asset, and the part of which mesh. The address alone could be another object's. The `pass` number is no help, as it goes up with every picture. If a model draws the same part several times, their order tells them apart, and if their number changes, none has a past.
+- **Two steps**: the depth and both cameras give the motion of all that stands still. Meshes that moved, or whose bones did, are drawn over that where they have the scene's depth, which leaves out what is hidden or cut away.
+- **Only the last picture drawn counts**. If a mesh's past is of another picture, it gets the camera's motion.
+- **They do not have**: effects, sprites and see-through meshes (the motion of what is behind them), textures that move on a mesh, and the HUD. Menus have none at all.
+- **Still to do for an upscaler**: moving the camera by parts of a pixel each picture, telling it when the camera cuts to another place, and what to do about effects.
+
+`KIU_NATIVE_MOTION=1` has `kiutrace` make them, and `live <n> shot` then writes a `.motion` file beside each picture: two 32-bit floats a pixel, in rows from the top.
+
+**Checked** by making each picture out of the one before with them, 37 pairs a checkpoint of Chapter 1 at 2x, without effects and HUD. Pixels that are off by more than 16 of 255, of those that move by half a pixel or more:
+
+| Checkpoint | As it was | With the vectors |
+| --- | ---: | ---: |
+| Air, slot 3 | 25.5% | 6.6% |
+| Land, slot 6 | 17.0% | 6.5% |
+| Boss, slot 8 | 34.2% | 7.6% |
+
+What is left is edges, what was hidden before, and textures that move. In about 600 pictures 53 of 22,443 draws had no known past, mostly those that had just appeared. The pictures themselves are the same with the vectors on. They take about 0.1 ms of the graphics card at 5x (RX 6600) and 0.03 ms of the CPU.
 
 ## HDR
 
