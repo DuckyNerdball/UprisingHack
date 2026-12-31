@@ -548,6 +548,24 @@ fn filter_for_cut(mut filter: TextureFilter) -> TextureFilter {
     filter
 }
 
+/// The Chapter 2 tapestry uses the red channel of a second texture for opacity.
+/// Its coarser mip levels make the cloth opaque. Keep the console pixel footprint
+/// for this mask even when the color texture uses sharper filtering.
+fn opacity_mask(alpha: &kiu_engine::material::Combine, filter: TextureFilter) -> bool {
+    use kiu_engine::material::{Operation, Source};
+    alpha.operation == Operation::Replace
+        && alpha.sources[0] == Source::Texture1
+        && alpha.operands[0] == 2
+        && filter.bias > 0
+        && filter.levels[1] > filter.levels[0]
+}
+
+fn mask_filter(mut filter: TextureFilter, height: u32) -> TextureFilter {
+    let correction = (256.0 * (height as f32 / 240.0).log2()).round() as i16;
+    filter.bias = filter.bias.saturating_add(correction);
+    filter
+}
+
 /// How many draws come up to and with the last solid one, after which the effects run.
 fn last_surface(scene: &[Planned]) -> usize {
     let is_solid = |plan: &Planned| {
@@ -3690,7 +3708,17 @@ impl UnlitRenderer {
                 Some(m) if m.tev.is_some() => std::array::from_fn(|u| match m.texture_units[u] {
                     Some(b) => {
                         let key = b.texture.filter(|k| self.uploaded_textures.contains_key(k));
-                        (key.map(Reads::Texture), (b.wrap, b.filter, !is_page))
+                        let mask = !is_page
+                            && u == 1
+                            && m.blend.enabled
+                            && m.blend.src_color == BlendFactor::SrcAlpha
+                            && m.tev.as_ref().is_some_and(|tev| opacity_mask(&tev.stages[0].alpha, b.filter));
+                        let sampler = if mask {
+                            (b.wrap, mask_filter(b.filter, self.height), false)
+                        } else {
+                            (b.wrap, b.filter, !is_page)
+                        };
+                        (key.map(Reads::Texture), sampler)
                     }
                     None => unused,
                 }),
@@ -7776,6 +7804,25 @@ mod tests {
     use kiu_engine::sprite::{Facing, Sprite, Strip, StripPoint};
     use kiu_engine::{Battle, CameraSample, Shot};
     use std::sync::Arc;
+
+    #[test]
+    fn opacity_mask_keeps_the_console_footprint() {
+        let mut alpha = Combine {
+            operation: Operation::Replace,
+            sources: [Source::Texture1, Source::Texture0, Source::Constant],
+            operands: [2, 0, 0],
+            scale: 1,
+        };
+        let filter = TextureFilter { bias: 793, levels: [0, 2], ..Default::default() };
+        assert!(opacity_mask(&alpha, filter));
+        assert_eq!(mask_filter(filter, 240), filter);
+        assert_eq!(mask_filter(filter, 720).bias, 793 + 406);
+        assert_eq!(mask_filter(filter, 960).bias, 793 + 512);
+        assert!(!opacity_mask(&alpha, TextureFilter { bias: 0, ..filter }));
+        assert!(!opacity_mask(&alpha, TextureFilter { levels: [0, 0], ..filter }));
+        alpha.operands[0] = 0;
+        assert!(!opacity_mask(&alpha, filter));
+    }
 
     const REQUIRE_GPU_ENV: &str = "KIU_RENDERER_REQUIRE_GPU";
 

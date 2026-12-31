@@ -90,6 +90,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- The tapestry over the doorway stays visible at higher resolutions, including with ambient occlusion enabled.
 - Ray-traced shadows in the native renderer no longer have thin lines across them.
 - Long hints in **Solo Pause → Options**, such as Guide Arrow's, no longer run over the Back arrow.
 - Fixed Pit’s mouth splitting and his face flashing white during dialogue in High Refresh Mode on the USA build.

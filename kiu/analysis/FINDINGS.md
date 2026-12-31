@@ -3,6 +3,18 @@
 Addresses are for this dump's `code.bin`, loaded at 0x00100000. Internal
 title name "apollo". No CRO modules: all code is in the executable.
 
+## Tapestry opacity at higher resolutions
+
+In the USA Land Battle with stage model `stg_g02m04_01`, the draw for
+`YAK_G02_Tapestry_00/g02m01_tapestry01` blends by source alpha and writes
+depth. TEV stage 0 takes alpha from texture 1 red. Its 64×64 texture has
+levels 0–2 and LOD bias 793/256. Texture 0 carries the fabric pattern.
+
+The software and 1× Vulkan pictures show the hem. At 3× both GPU paths
+show the doorway through it even with AO off. Compensating the mask bias
+by log2 of the resolution scale restores the hem while keeping the pattern
+sharp. AO sees the original depth throughout.
+
 ## Chapter 25 Continue at high refresh
 
 Continue sets the checkpoint flag at `0x006E28CC` (manager + `0xAC4`) after

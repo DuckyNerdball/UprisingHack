@@ -1,5 +1,12 @@
 # Reconstruction progress
 
+## Tapestry opacity
+
+Both Vulkan paths preserve the console pixel footprint for positively biased
+red-channel opacity masks on texture 1. Checked the [doorway tapestry](../../kiu/analysis/FINDINGS.md#tapestry-opacity-at-higher-resolutions)
+at 3× against 1×, including native SSAO on and off. Other masks using this
+combiner and other regions remain untested.
+
 ## Native only in the menus, 30 December 2026
 
 Random input in 36 menus found kinds of picture that Native only could not draw, some for up to 25 seconds at a time. [r5-frontend.md](r5-frontend.md#native-only) has each cause and fix.

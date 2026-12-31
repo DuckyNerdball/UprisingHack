@@ -1103,6 +1103,22 @@ struct Filtering {
 }
 
 impl Filtering {
+    // A biased red-channel opacity mask (Chapter 2 tapestry) uses the mip
+    // levels to fade the cloth. Preserve the original pixel footprint.
+    fn scaled_mask(mut self, registers: &[u32], scale: u32) -> Self {
+        let stage = &registers[REG_TEV_STAGE0..];
+        if self.bias > 0 && self.levels.1 > self.levels.0
+            && registers[REG_COLOR_OPERATION] & 0x100 != 0
+            && (registers[REG_BLEND_FUNC] >> 16) & 15 == 6 // source alpha
+            && (stage[0] >> 16) & 15 == 4 // texture 1
+            && (stage[1] >> 12) & 7 == 2 // red
+            && (stage[2] >> 16) & 15 == 0 // replace alpha
+        {
+            self.bias = self.bias.saturating_add((256.0 * (scale as f32).log2()).round() as i16);
+        }
+        self
+    }
+
     /// a unit's, for its texture's sizes
     fn of(bound: &BoundTexture) -> Filtering {
         let lod = bound.lod;
@@ -4343,6 +4359,7 @@ impl Hardware {
                             match sizes {
                                 Sizes::Picture(smallest) => Filtering::picture(bound, smallest),
                                 Sizes::Made(smallest) => Filtering::made(bound, smallest),
+                                Sizes::Own if unit == 1 && self.scale > 1 => Filtering::of(bound).scaled_mask(draw.registers, self.scale),
                                 Sizes::Own => Filtering::of(bound),
                             }
                         }
@@ -6788,6 +6805,23 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opacity_mask_scales_only_for_red_as_source_alpha() {
+        let mut regs = [0; 0x300];
+        regs[REG_COLOR_OPERATION] = 0x100;
+        regs[REG_BLEND_FUNC] = 0x0176_0000;
+        regs[REG_TEV_STAGE0] = 0x0e34_0e30;
+        regs[REG_TEV_STAGE0 + 1] = 0x2000;
+        regs[REG_TEV_STAGE0 + 2] = 1;
+        let mask = Filtering { bias: 793, levels: (0, 2), ..Filtering::OFF };
+        assert_eq!(mask.scaled_mask(&regs, 3).bias, 793 + 406);
+        regs[REG_COLOR_OPERATION] = 0;
+        assert_eq!(mask.scaled_mask(&regs, 3).bias, 793);
+        regs[REG_COLOR_OPERATION] = 0x100;
+        regs[REG_TEV_STAGE0 + 1] = 0;
+        assert_eq!(mask.scaled_mask(&regs, 3).bias, 793);
+    }
 
     /// tables apart in any one entry, in its value or its step, by any one bit, never share a hash, and the same entries always do
     #[test]
