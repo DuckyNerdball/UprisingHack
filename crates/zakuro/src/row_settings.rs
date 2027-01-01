@@ -4,6 +4,7 @@
 
 use zakuro_core::aim_mouse::RowStep;
 use zakuro_core::settings_schema::{Control, Value};
+use crate::menus::look::{self, Hint, Slide};
 use crate::settings_registry::lookup;
 
 use crate::preferences::{Aim, Movement, Presentation};
@@ -87,20 +88,21 @@ macro_rules! preferences {
             $($(if group == Group::$group {
                 let enabled = stringify!($key) != "gyro_sensitivity" || settings.pc.aim.gyro != GyroMode::Off;
                 let (low, high) = $range;
-                let mut slider = egui::Slider::new(&mut settings.pc.$part.$field, low..=high)
-                    .clamping(egui::SliderClamping::Edits).text($label);
+                let mut slider = Slide::new(&mut settings.pc.$part.$field, low..=high, $label);
                 if $percent {
-                    slider = slider.custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+                    slider = slider.reads(|v| format!("{:.0}%", v * 100.0));
                 }
-                let response = ui.add_enabled(enabled, slider);
-                if !$help.is_empty() { response.on_hover_text($help); }
+                let response = ui.add_enabled_ui(enabled, |ui| slider.show(ui)).inner;
+                if !$help.is_empty() { response.hint($help); }
             })*)*
             $(if group == Group::$where {
                 let enabled = stringify!($toggle) != "aim_assist" || settings.pc.aim.modern_aiming;
-                let response = ui.add_enabled(enabled, egui::Checkbox::new(&mut settings.pc.$section.$toggle, $title));
-                if !$hint.is_empty() { response.on_hover_text($hint); }
+                let response = ui.add_enabled_ui(enabled, |ui| look::toggle(ui, &mut settings.pc.$section.$toggle, $title)).inner;
+                if !$hint.is_empty() { response.hint($hint); }
             })*
-            if group == Group::Stick {
+            if group == Group::Stick && crate::menus::native::look(ui).is_some() {
+                look::choice(ui, &mut settings.pc.aim.gyro, "Gyro aim", GYRO.map(|(mode, _)| mode), |mode| GYRO.iter().find(|(each, _)| each == mode).map_or("", |(_, name)| name));
+            } else if group == Group::Stick {
                 ui.horizontal(|ui| {
                     ui.label("Gyro aim");
                     for (mode, name) in GYRO {

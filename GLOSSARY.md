@@ -17,7 +17,7 @@ An out-of-battle game screen laid out by the game's scripted layout system: file
 _Avoid_: Front-end menu, out-of-battle menu, static screen, 2D scene
 
 **Frontend Menu**:
-Zakuro's own host-drawn interface for emulator configuration, diagnostics and recovery, containing no game UI.
+Zakuro's own host-drawn interface for emulator configuration, diagnostics and recovery. It is not one of the game's Screens, though it is drawn with the art of the player's own dump once there is one.
 _Avoid_: Emulator menu, settings overlay, debug menu
 
 **Settings Window**:

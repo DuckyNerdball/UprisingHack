@@ -1,6 +1,11 @@
-//! UprisingHack's own look for the Frontend Menu's cards: the navy of its icon, white letters, a sky-blue accent
+//! The Frontend Menu's controls, in the game's own look (`native`) where the menu is drawn in it, else in
+//! UprisingHack's plain one: the navy of its icon, white letters, a sky-blue accent
 
-use egui::{Color32, CornerRadius, FontId, Stroke, Vec2};
+use std::ops::RangeInclusive;
+
+use egui::{emath::Numeric, Color32, CornerRadius, FontId, Response, RichText, Stroke, Ui, Vec2};
+
+use super::native;
 
 /// the icon's tile
 pub const NAVY: Color32 = Color32::from_rgb(39, 63, 121);
@@ -88,6 +93,9 @@ pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool) -> egui::Response {
 
 /// a button: sky blue w/ navy letters for the one to press, else an outline in white
 pub fn button(ui: &mut egui::Ui, label: &str, size: Vec2, primary: bool) -> egui::Response {
+    if let Some(native) = native::look(ui) {
+        return native.action(ui, label);
+    }
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let lit = response.hovered() || response.has_focus();
@@ -110,6 +118,11 @@ pub fn button(ui: &mut egui::Ui, label: &str, size: Vec2, primary: bool) -> egui
 
 /// a thin bar filling in sky blue, `done` from 0 to 1, w/ what it's doing under it
 pub fn progress(ui: &mut egui::Ui, done: f32, text: &str) {
+    if let Some(native) = native::look(ui) {
+        native.progress(ui, done);
+        say(ui, RichText::new(text));
+        return;
+    }
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(4), NIGHT);
@@ -125,4 +138,207 @@ pub fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).strong().size(22.0).color(TEXT));
     let (rect, _) = ui.allocate_exact_size(Vec2::new(48.0, 3.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(1), SKY);
+}
+
+/// the lines under the main ones
+pub fn soft(ui: &Ui) -> Color32 {
+    if native::look(ui).is_some() { ui.visuals().weak_text_color() } else { SOFT }
+}
+
+/// what went wrong
+pub fn problem(ui: &Ui) -> Color32 {
+    if native::look(ui).is_some() { Color32::from_rgb(190, 0, 34) } else { PROBLEM }
+}
+
+/// words on a card, in its middle in the game's look
+pub fn say(ui: &mut Ui, text: RichText) {
+    if native::look(ui).is_some() {
+        ui.vertical_centered(|ui| ui.add(egui::Label::new(text).wrap()));
+    } else {
+        ui.label(text);
+    }
+}
+
+/// a line to notice
+pub fn warn(ui: &Ui) -> Color32 {
+    if native::look(ui).is_some() { Color32::from_rgb(176, 48, 0) } else { Color32::from_rgb(220, 180, 100) }
+}
+
+/// what a control does, over it while it is pointed at, or along the foot of the screen in the game's look
+pub trait Hint {
+    fn hint(self, text: &str) -> Response;
+}
+
+impl Hint for Response {
+    fn hint(self, text: &str) -> Response {
+        if native::active(&self.ctx).is_none() {
+            return self.on_hover_text(text);
+        }
+        native::hint(&self, text);
+        self
+    }
+}
+
+/// a heading inside a page: sky blue, w/ a little room above
+pub fn heading(ui: &mut Ui, text: &str) {
+    if let Some(native) = native::look(ui) {
+        native.heading(ui, text, None);
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new(text).strong().size(15.0).color(SKY));
+}
+
+/// a part of a page under a heading that folds it; true when that was pressed
+pub fn section(ui: &mut Ui, id: &str, text: &str, folded: bool, add: impl FnOnce(&mut Ui)) -> bool {
+    if let Some(native) = native::look(ui) {
+        let pressed = ui.push_id(id, |ui| native.heading(ui, text, Some(folded))).inner.clicked();
+        if !folded {
+            add(ui);
+        }
+        return pressed;
+    }
+    egui::CollapsingHeader::new(RichText::new(text).strong().color(SKY)).id_salt(id).open(Some(!folded)).show(ui, add).header_response.clicked()
+}
+
+/// a small button among words
+pub fn press(ui: &mut Ui, label: &str) -> Response {
+    match native::look(ui) {
+        Some(native) => native.press(ui, label),
+        None => ui.button(label),
+    }
+}
+
+/// short controls side by side, or under each other where each is a row
+pub fn beside(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    if native::look(ui).is_some() {
+        add(ui);
+    } else {
+        ui.horizontal(add);
+    }
+}
+
+/// a button on a line of its own
+pub fn action(ui: &mut Ui, label: &str) -> Response {
+    match native::look(ui) {
+        Some(native) => native.action(ui, label),
+        None => ui.button(label),
+    }
+}
+
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    match native::look(ui) {
+        Some(native) => native.toggle(ui, on, label),
+        None => ui.checkbox(on, label),
+    }
+}
+
+/// one of several choices
+pub fn choice<T: Clone + PartialEq, L: Into<String>>(ui: &mut Ui, value: &mut T, label: &str, choices: impl IntoIterator<Item = T>, name: impl Fn(&T) -> L) -> Response {
+    let choices: Vec<T> = choices.into_iter().collect();
+    let shown: String = name(value).into();
+    let before = value.clone();
+    let list = |ui: &mut Ui, value: &mut T| {
+        for choice in &choices {
+            ui.selectable_value(value, choice.clone(), name(choice).into());
+        }
+    };
+    let Some(native) = native::look(ui) else {
+        return egui::ComboBox::from_label(label).selected_text(shown).show_ui(ui, |ui| list(ui, value)).response;
+    };
+    let at = choices.iter().position(|choice| choice == value);
+    let (mut stepped, mut picked) = (None, value.clone());
+    let mut step = |forward: bool| {
+        let to = match (at, forward) {
+            (None, _) => 0,
+            (Some(at), true) => (at + 1) % choices.len().max(1),
+            (Some(at), false) => at.checked_sub(1).unwrap_or(choices.len().saturating_sub(1)),
+        };
+        stepped = choices.get(to).cloned();
+    };
+    let mut response = native.choice(ui, label, &shown, Some(&mut step), |ui| list(ui, &mut picked));
+    *value = stepped.unwrap_or(picked);
+    if *value != before {
+        response.mark_changed();
+    }
+    response
+}
+
+/// a choice from a list that `add` fills
+pub fn list(ui: &mut Ui, label: &str, shown: &str, add: impl FnOnce(&mut Ui)) -> Response {
+    match native::look(ui) {
+        Some(native) => native.choice(ui, label, shown, None, add),
+        None => egui::ComboBox::from_label(label).selected_text(shown).show_ui(ui, add).response,
+    }
+}
+
+/// a slider over `range`
+pub struct Slide<'a, N> {
+    value: &'a mut N,
+    range: RangeInclusive<N>,
+    label: &'a str,
+    step: Option<f64>,
+    suffix: &'a str,
+    reads: Option<fn(f64) -> String>,
+    bare: bool,
+}
+
+impl<'a, N: Numeric> Slide<'a, N> {
+    pub fn new(value: &'a mut N, range: RangeInclusive<N>, label: &'a str) -> Self {
+        Slide { value, range, label, step: None, suffix: "", reads: None, bare: false }
+    }
+
+    pub fn step(self, step: f64) -> Self {
+        Slide { step: Some(step), ..self }
+    }
+
+    pub fn suffix(self, suffix: &'a str) -> Self {
+        Slide { suffix, ..self }
+    }
+
+    /// how a value reads, other than as its number
+    pub fn reads(self, reads: fn(f64) -> String) -> Self {
+        Slide { reads: Some(reads), ..self }
+    }
+
+    /// no number beside it in the plain look
+    pub fn bare(self) -> Self {
+        Slide { bare: true, ..self }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let Slide { value, range, label, step, suffix, reads, bare } = self;
+        let Some(native) = native::look(ui) else {
+            // a value of the settings file past the range stays until it is changed here
+            let mut slider = egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits).text(label).suffix(suffix).show_value(!bare);
+            if let Some(step) = step {
+                slider = slider.step_by(step);
+            }
+            if let Some(reads) = reads {
+                slider = slider.custom_formatter(move |value, _| reads(value));
+            }
+            return ui.add(slider);
+        };
+        let (low, high, now) = (range.start().to_f64(), range.end().to_f64(), value.to_f64());
+        let shown = match reads {
+            Some(reads) => reads(now),
+            None if N::INTEGRAL => format!("{now:.0}{suffix}"),
+            None if step.is_some_and(|step| step >= 1.0) => format!("{now:.0}{suffix}"),
+            None => format!("{now:.2}{suffix}"),
+        };
+        let least = step.unwrap_or(if N::INTEGRAL { 1.0 } else { 0.01 });
+        let keyed = step.unwrap_or(if N::INTEGRAL { ((high - low) / 20.0).max(1.0).round() } else { 0.05 });
+        let along = ((now - low) / (high - low)) as f32;
+        let (mut response, set) = native.slide(ui, label, along, &shown, (keyed / (high - low)) as f32);
+        if let Some(along) = set {
+            let to = (low + (f64::from(along) * (high - low) / least).round() * least).clamp(low, high);
+            // two decimals, as the game's own rows keep, so the file has no 0.55000001
+            let to = N::from_f64((to * 100.0).round() / 100.0);
+            if to != *value {
+                *value = to;
+                response.mark_changed();
+            }
+        }
+        response
+    }
 }

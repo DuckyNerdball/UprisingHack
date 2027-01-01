@@ -1,4 +1,5 @@
 //! Ordered host settings. Actions such as picking files stay with the window.
+use super::look::{choice, Hint, Slide};
 use super::*;
 
 /// a dump's program id and the languages imported for it, the Language choices are theirs
@@ -54,23 +55,6 @@ macro_rules! shared {
     };
 }
 
-fn choice<T: Copy + PartialEq, L: Into<egui::WidgetText>>(
-    ui: &mut egui::Ui,
-    value: &mut T,
-    label: &str,
-    choices: impl IntoIterator<Item = T>,
-    name: impl Fn(T) -> L,
-) -> egui::Response {
-    egui::ComboBox::from_label(label)
-        .selected_text(name(*value))
-        .show_ui(ui, |ui| {
-            for option in choices {
-                ui.selectable_value(value, option, name(option));
-            }
-        })
-        .response
-}
-
 macro_rules! local {
     ($ui:ident, $s:ident, $hz:ident, dual_screen) => { dual_screen($ui, $s) };
     ($ui:ident, $s:ident, $hz:ident, renderer) => {
@@ -79,21 +63,21 @@ macro_rules! local {
     };
     ($ui:ident, $s:ident, $hz:ident, frame_rate) => {
         if let Some(hz) = $hz {
-            choice($ui, &mut $s.frame_rate, "Frame rate", crate::row_settings::rates(hz), |v|v.name(hz))
-                .on_hover_text("How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks. A cap or Uncapped can judder on displays without variable refresh.");
+            choice($ui, &mut $s.frame_rate, "Frame rate", crate::row_settings::rates(hz), |v| v.name(hz))
+                .hint("How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks. A cap or Uncapped can judder on displays without variable refresh.");
         }
     };
     ($ui:ident, $s:ident, $hz:ident, swap_eyes) => {
         $ui.add_enabled_ui($s.stereo != Stereo3d::Off, |ui| {
-            ui.checkbox(&mut $s.swap_eyes, "Swap eyes").on_hover_text("Each eye gets the other's picture, for cross-eyed viewing, glasses worn backwards or a display that counts its halves or rows the other way.");
+            look::toggle(ui, &mut $s.swap_eyes, "Swap eyes").hint("Each eye gets the other's picture, for cross-eyed viewing, glasses worn backwards or a display that counts its halves or rows the other way.");
         })
     };
     ($ui:ident, $s:ident, $hz:ident, volume) => {
-        $ui.add(egui::Slider::new(&mut $s.volume, 0.0..=1.0).text("Volume").show_value(false))
+        Slide::new(&mut $s.volume, 0.0..=1.0, "Volume").reads(|v| format!("{:.0}%", v * 100.0)).bare().show($ui)
     };
     ($ui:ident, $s:ident, $hz:ident, show_log) => {
         if cfg!(windows) {
-            $ui.checkbox(&mut $s.show_log, "Show the log window").on_hover_text("The console window beside the game. The log is still written to its file.");
+            look::toggle($ui, &mut $s.show_log, "Show the log window").hint("The console window beside the game. The log is still written to its file.");
         }
     };
     ($ui:ident, $s:ident, $hz:ident, $field:ident) => { $field($ui, &mut $s.$field) };
@@ -103,12 +87,12 @@ macro_rules! host_editors {
     (choices { $($field:ident: $ty:ty, $label:literal, $help:literal;)* }
      toggles { $($flag:ident, $title:literal, $hint:literal;)* }) => {
         $(fn $field(ui: &mut egui::Ui, value: &mut $ty) {
-            let response = choice(ui, value, $label, <$ty>::ALL, <$ty>::name);
-            if !$help.is_empty() { response.on_hover_text($help); }
+            let response = choice(ui, value, $label, <$ty>::ALL, |choice| choice.name());
+            if !$help.is_empty() { response.hint($help); }
         })*
         $(fn $flag(ui: &mut egui::Ui, value: &mut bool) {
-            let response = ui.checkbox(value, $title);
-            if !$hint.is_empty() { response.on_hover_text($hint); }
+            let response = look::toggle(ui, value, $title);
+            if !$hint.is_empty() { response.hint($hint); }
         })*
     };
 }

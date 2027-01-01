@@ -181,11 +181,11 @@ pub fn installed(data_dir: &Path) -> Option<Installed> {
     at(&ready(data_dir)).or_else(|| at(&place(data_dir))).filter(|pack| pack.size != Graphics::Original)
 }
 
-/// puts the pack made ready in its place, before a game reads it
-pub fn activate(data_dir: &Path) {
+/// puts the pack made ready in its place, before a game reads it; says if there was one
+pub fn activate(data_dir: &Path) -> bool {
     let (place, ready) = (place(data_dir), ready(data_dir));
     if at(&ready).is_none() {
-        return;
+        return false;
     }
     let old = data_dir.join("graphics_pack.old");
     let moved = clear(&old)
@@ -194,12 +194,14 @@ pub fn activate(data_dir: &Path) {
     match moved {
         Ok(()) => {
             let _ = clear(&old);
+            true
         }
         Err(error) => {
             log::warn!("the new graphics stay aside, {error}");
             if !place.exists() {
                 let _ = fs::rename(&old, &place);
             }
+            false
         }
     }
 }

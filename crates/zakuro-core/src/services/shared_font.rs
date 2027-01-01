@@ -632,8 +632,12 @@ fn rasterize(data: &[u8], fit: Fit) -> Option<Face> {
 
 /// M PLUS 1p, under the SIL Open Font License (kiu/fonts), closer to the
 /// console's font than Android's own, which fills in the kanji it lacks
-#[cfg(any(target_os = "android", feature = "bundled-font", test))]
 const BUNDLED: (&str, &[u8]) = ("MPLUS1p-Medium.ttf", include_bytes!("../../../../kiu/fonts/MPLUS1p-Medium.ttf"));
+
+/// the font drawn in place of the console's own, for the host's menus
+pub fn bundled() -> &'static [u8] {
+    BUNDLED.1
+}
 
 type FontFile = (std::path::PathBuf, std::borrow::Cow<'static, [u8]>);
 

@@ -231,6 +231,14 @@ impl Material {
         }
     }
 
+    /// the picture read on this thread and not kept, for art drawn outside the game
+    pub fn read_now(&self, kept: u32) -> Option<Picture> {
+        match &self.generate {
+            Some(generate) => Some(generate()),
+            None => read_png(&self.path, self.flipped, kept).map_err(|error| log::warn!("could not read the texture pack's {}, {error}", self.path.display())).ok(),
+        }
+    }
+
     fn read(&self, kept: u32) {
         let read = match &self.generate {
             Some(generate) => Ok(generate()),

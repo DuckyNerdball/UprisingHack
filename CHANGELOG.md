@@ -12,13 +12,14 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- **The Setup Screen, Settings and the pause menu now look like the game's own menus.** Setup and Settings take after the game's Options, and the menu over a game takes after the battle's Pause Screen. The art and lettering come from your own dump, and from a texture pack such as HD Glyphs when one is on. Help for what you point at shows along the foot of the screen. Until a dump is chosen they keep the plain blue look, and a Japanese dump uses a plain font.
 - **Debug → Warp** selects your current chapter when you open Debug or enter another chapter. You can still choose a different destination.
 - **Graphics** is now a top-level tab in Settings and the pause menu. Choose the graphics API, texture packs, native renderer and effects there. **Display** holds resolution, frame rate and screen layout.
 - **Revamped Solo Pause → Options**: proportionally shrunk Option Rows so seven fit on screen at once, reorganized categories into **Controls** (Bindings, Mouse, Controller, Gyro, Movement, Camera), **Gameplay**, **HUD** (reordered by usefulness), **Audio** (Volume, Master Volume, Mute, Subtitles, Dialogue), **Display** (Frame Rate, Resolution, V-Sync, Filter, Integer Scale, Dual Screen, Screen Layout, Stereo 3D, 3D Depth, Show FPS), and **System** (Mods, PC Settings), added Modern Aiming, Controller Aim Assist, 3-mode Gyro Mode (Off/Always/Hold), Invert Stick X, Invert Gyro X, Master Volume, Resolution, V-Sync, Stereo 3D, and 3D Depth, and removed Idol View Orbit from battle Pause.
 
 ### Added
 
-- **Setup asks which languages to play with**: after you choose your dump, tick German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.
+- **Setup asks which languages to play with**: after you choose your dump, turn on German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.
 - **Resolution** goes up to 9x, which fills a 4K window.
 - **Mouse acceleration** lets fast swipes turn farther in Air and Land Battles. Enable it under Keyboard and Mouse → Aim, Solo Pause → Options → Controls → Mouse, or RecompLauncher → Controls. It defaults to off.
 - Custom settings in **Solo Pause → Options** now have their own hints and icons.
@@ -53,29 +54,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - In the Layout editor, Together's layers are sorted into folders: Buttons, Battle Stats, Tallies, one per button picture, Page title and Background. Open one with its arrow, or click its name to pick everything in it. (#161)
 - In the Layout editor, the layers of every other menu are sorted into folders too: Buttons, List, Dialog, one per card, one per button picture, Page title and Background. Pause, Retreat Dialog, Midstage Loading and the Fiend's Cauldron can now hold folders. A menu whose folders you changed and saved keeps yours. (#163)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
-
 - The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.
-- The 4:3 top screen extends the view above and below the original picture. Chapter Select again shows artwork beside the records above the scrolling list.
-
-- The experimental Android ARM64 app can import and check decrypted USA, European, Japanese and homuhomu Undub game files. Gameplay is still in development.
-- Private Android builds can run recompiled code for the exact dump used to build them.
-- Android previews play stereo game audio and remember the Game sound setting.
-- Android adds gamepad support, touch controls, optional phone gyro aiming and saved button and stick settings.
-- Android follows phone rotation during play and shows both panels side by side in landscape when both are enabled.
-- Android skips hidden panel transfers, avoids repeated Vulkan surface rebuilds after rotation and adds a performance overlay and 1× to 3× rendering options.
-- Vulkan 3D now supports GPUs without hardware depth clamping. Android shows why it switched to software 3D.
-- A separate Android ARM64 test build can load Mesa Turnip for Adreno devices without changing the system driver.
-- Android adds widescreen choices, the PC single-screen menu layout, variable frame rates up to 120 FPS and a vertical gyro inversion switch that defaults on.
-- Android automatically sends the top screen to a connected presentation display. On one display, choose the single-screen layout or stack both screens.
-- Android draws the game's system text in the bundled M PLUS 1p font, closer to the console's, with the phone's own font for rarer kanji.
-- Android can display both screens directly through Vulkan. Vulkan 1.3 devices without push descriptors can also use the 3D renderer. Sound and controls are still pending.
-
-- **Debug window** for testing, on F7 once **Developer tools** is on in Settings → Sound & interface: warp to any part of any chapter (Air, Land, boss), invincibility, full health and setting hearts. It also lets the Fiend's Cauldron start any chapter. (#142)
-- More settings in Solo **Pause → Options**: Controls splits into **Behavior** (Motion Control, Flick to Dash, Walk by Default) and **Camera** (Reticle/Camera and mouse, stick and gyro inversion); HUD has Wi-Fi Icon, Autosave Icon and Show FPS; a new **System** page has Dual Screen, Integer Scale and Mute. Behavior and Camera slide in and out like Controls. (#146)
-- **Memory diagnostics** overlay under Menu → More showing live game memory and GPU memory usage; bug reports copied with **Copy info for a report** now include memory and VRAM summaries. (#140)
-
-- In **Options → Controls**, Up and Down now include Back and skip hidden settings.
-- **HUD and System in Options → Controls**: two new buttons beside More Controls, each opening its own list. HUD has the battle displays, Wi-Fi Icon, Autosave Display and Show FPS; System has Dual Screen, Integer Scale and Mute. More Controls now also has Flick to Dash, Walk by Default and inversion for the mouse, stick and gyro. The buttons and the new rows need a USA or European game in English; other languages keep one More Controls list.
 
 ### Changed
 
@@ -86,11 +65,6 @@ Write the line for a player, not a developer, and end it with the pull request n
 - The battle UI on the top screen fades only when Pit or the reticle is right behind it. The areas now follow the UI's size and the window's shape, and the reticle counts by its ring rather than a much larger box. (#165)
 - When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
 - The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
-- Clicking **Controls** in Options with the mouse opens its first page, as a controller does, instead of going straight to More Controls.
-- **Faster recompiles**: Kid Icarus: Uprising now optimizes its hot functions at `-O1` and compiles the rest at `-O0` with parallel codegen, cutting a fresh recompile from about 6 minutes to under 4 on Windows (even in low-power mode).
-- **Expanded game memory headroom**: Kid Icarus: Uprising now boots with 112 MiB of application memory (+48 MiB over retail), giving Options screens, chapter transitions, and high-resolution GPU command lists plenty of room without hitting out-of-memory limits. (#140)
-- **Pooled Vulkan GPU memory**: the Vulkan renderer now pools GPU memory blocks and evicts idle render surfaces automatically, preventing VRAM growth during long play sessions and allowing many more HD texture-pack replacements. (#140)
-- Save states now record the expanded memory layout while continuing to load older save states cleanly. (#140)
 
 ### Fixed
 
@@ -104,7 +78,6 @@ Write the line for a player, not a developer, and end it with the pull request n
 - With **Walk by default** on, holding **Run (hold)** while moving in a Land Battle now dashes into a sprint whether pressed before or after the movement keys (even with **Flick to Dash** off), and letting go returns Pit to walking; Air Battles keep full movement speed instead of walking, and pressing **Run (hold)** in either key order dashes.
 - **Controls** shows a scrollbar beside long lists and draws two-line hints once. Control Configuration opens the PC bindings for the last input device used. Closing the window returns to Controls.
 - In Japanese, menus no longer show a strip of cut-off furigana above the hint at the bottom of the screen.
-
 - The game no longer runs too fast above 240 updates a second, as it did with Every refresh on displays faster than 240 Hz and with Uncapped in light scenes: half again as fast on a 360 Hz display. It now updates 240 times a second at most.
 - Flicking the stick to dash works as easily above 100 Hz as at 60: the flick had to be more than twice as quick at 144 Hz.
 - Battles and loading need less of the processor: about a fifth to a third less in most battles, and less than half for loading a chapter. The game recompiles once for it.
@@ -134,20 +107,41 @@ Write the line for a player, not a developer, and end it with the pull request n
 - Armory — Gear shows the grid of set Powers and the Powers title again when Powers is selected. (#151)
 - The Weapons card on Armory — Gear shows its whole round end and border on the top screen, instead of being sliced where the bottom screen ended. (#149)
 - Together now follows mouse hover on Far Away, Nearby, Gear and Back. Moving across one button no longer selects its neighbors.
-
-- Chapter Select shows the full difficulty name for a chapter cleared at 9.0 intensity.
 - The Armory's weapon list shows eight full rows, one more than the 3DS, instead of cutting the sixth short. Its pages, scrolling, keys and mouse all count eight, and each weapon's value shows at the right of its row. The Armory's Powers list shows full names and levels, which were cut off the same way. (#152)
 
-- Menu hover and clicks now work at 16:9 fullscreen and other window sizes affected by rounding.
-- Hidden Options now has its own button placement and mouse target in Options > Other.
+## [0.6.0] - 2026-12-21
 
-- Hades now appears after Continue in Chapter 25 at high refresh rates.
-- A stationary mouse no longer pulls the highlight away from keyboard or controller navigation in Options.
+Chapter Select once again shows the chapter artwork beside your records, above the scrolling list. You can adjust more controls and HUD settings without leaving a chapter. Fresh recompiles also finish faster, and long sessions use GPU memory more efficiently.
 
-- Dual Screen Mode now shows the new **Options → Controls** buttons and scrolling settings lists on the lower screen.
+### Added
 
-- Fixed garbled row labels in Solo Pause → Options / HUD on the first visit when opening a sub-page overwrote custom title boxes in the native font atlas. (#140)
-- Fixed emulator memory-mapping edge cases and shared-memory leaks that could cause crashes or gradual memory exhaustion over long sessions. (#140)
+- The 4:3 top screen shows more of the scene above and below the original picture. (#148)
+- **Solo Pause → Options** now splits Controls into Behavior and Camera. Adjust Motion Control, Flick to Dash, Walk by Default and camera inversion, or use HUD and System to change icons, Show FPS, Dual Screen, Integer Scale and Mute. (#146)
+- **Options → Controls** adds HUD and System beside More Controls, plus mouse, stick and gyro inversion. The new buttons and rows require a USA or European game in English. Other languages keep one More Controls list. (#147)
+- **Ask to recompile at launch** lets you choose whether to see the prompt at startup. (#148)
+- Enable **Developer tools** in Settings → Sound & interface and press F7 to open the Debug window. Warp to Air, Land or a boss, restore health, toggle invincibility, set hearts or choose a chapter for the Fiend's Cauldron. (#142)
+- **Menu → More → Memory diagnostics** shows game and GPU memory use. Copied bug reports now include both figures. (#140)
+
+### Changed
+
+- A fresh recompile took under four minutes on our Windows test PC, down from about six. (#143)
+- Game memory increases from 64 to 112 MiB. Older save states still load. Vulkan now reuses memory blocks, grows upload buffers as needed and releases idle render surfaces. (#140, #144)
+- Clicking Controls opens the first page. Up and Down now reach Back and skip hidden settings. (#147)
+
+### Fixed
+
+- Menu hover and clicks keep working in 16:9 fullscreen and at other window sizes affected by rounding.
+- Chapter Select shows the full difficulty name for chapters cleared at 9.0 intensity.
+
+- Restored the Chapter Select artwork and records layout and hid the extra band and board.
+- Hades appears after Continue in Chapter 25 at high refresh rates. (#148)
+- A stationary mouse no longer steals the highlight from keyboard or controller navigation in Options. Dual Screen Mode shows the new Controls lists on the lower screen. (#147)
+- Hidden Options has its own mouse target in Options → Other. (#148)
+- Fixed garbled labels when first opening HUD settings during Solo play, along with memory mapping errors and leaks that could cause crashes. (#140)
+
+### Android development preview
+
+Experimental ARM64 support is in development. The Windows and Linux downloads for this release do not include an Android APK. (#148)
 
 ## [0.5.0] - 2026-12-09
 
@@ -206,7 +200,8 @@ See the [release notes](https://github.com/patricksmill/UprisingHack/releases/ta
 
 The first release. See the [release notes](https://github.com/patricksmill/UprisingHack/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/patricksmill/UprisingHack/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/patricksmill/UprisingHack/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/patricksmill/UprisingHack/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/patricksmill/UprisingHack/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/patricksmill/UprisingHack/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/patricksmill/UprisingHack/compare/v0.3.0...v0.3.1
