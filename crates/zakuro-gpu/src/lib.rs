@@ -1,5 +1,8 @@
 //! PICA200 GPU emulation
 
+/// the most times the console's resolution the 3D is drawn at, a 4K window's
+pub const MAX_SCALE: u32 = 9;
+
 pub mod backend;
 pub mod backdrop;
 mod left_out;

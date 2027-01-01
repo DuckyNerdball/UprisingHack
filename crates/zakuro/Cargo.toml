@@ -39,6 +39,8 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
 sha2 = "0.10"
+# checks that a graphics pack is the maintainer's
+ed25519-dalek = { version = "3", default-features = false }
 # the controllers, their layouts and gyroscopes, and the ones Steam Input
 # hands a game; built into the executable so the Windows release stays one file
 sdl3 = { version = "0.22.1", features = ["build-from-source-static", "build-from-source-unix-console", "hidapi"] }

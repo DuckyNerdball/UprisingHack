@@ -823,6 +823,15 @@ pub struct Settings {
     pub resolution: u32,
     /// draw the texture packs put in games' mods folders
     pub texture_packs: bool,
+    /// the Graphics Pack picked, downloaded or still to be
+    #[serde(deserialize_with = "or_default")]
+    pub graphics: crate::graphics_pack::Graphics,
+    /// ask at launch whether there's a newer one
+    pub graphics_updates: bool,
+    /// the Setup Screen has asked which languages to play with
+    pub languages_chosen: bool,
+    /// and offered the Graphics Pack
+    pub graphics_offered: bool,
     /// a new picture on every refresh of the display, drawn in between the
     /// last two the game made. hidden and always off for now: it slows the
     /// emulation down, so a saved value is neither read nor written.
@@ -974,6 +983,10 @@ impl Default for Settings {
             hardware_rasterizer: true,
             resolution: 3,
             texture_packs: true,
+            graphics: crate::graphics_pack::Graphics::Original,
+            graphics_updates: true,
+            languages_chosen: false,
+            graphics_offered: false,
             high_refresh_mode: false,
             high_refresh_cap: HighRefreshCap::Off,
             frame_rate: FrameRate::EveryRefresh,

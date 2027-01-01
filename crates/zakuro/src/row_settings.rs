@@ -213,7 +213,7 @@ fn rate_name(rate: FrameRate, display_hz: f64) -> String {
 }
 
 const GYRO_MODES: [GyroMode; 3] = [GyroMode::Off, GyroMode::Always, GyroMode::Hold];
-const RESOLUTIONS: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+const RESOLUTIONS: [u32; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const DEPTH_STEPS: [u32; 21] = [
     0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
 ];
@@ -292,7 +292,7 @@ pub fn shown(row: &str, settings: &Settings, active: &Settings, display_hz: f64)
         "screen_layout" => choice(arrangements(settings.dual_screen), active.layout, screens_name(active.layout).to_owned()),
         "filter" => choice(&Filter::ALL, active.filter, active.filter.name().to_owned()),
         "frame_rate" => choice(&rates(display_hz), settings.frame_rate, rate_name(settings.frame_rate, display_hz)),
-        "resolution" => choice(&RESOLUTIONS, active.resolution.clamp(1, 8), format!("{}x", active.resolution.clamp(1, 8))),
+        "resolution" => choice(&RESOLUTIONS, active.resolution.clamp(1, zakuro_gpu::MAX_SCALE), format!("{}x", active.resolution.clamp(1, zakuro_gpu::MAX_SCALE))),
         "vsync" => choice(&VSyncMode::ALL, settings.presentation, vsync_name(settings.presentation).to_owned()),
         "stereo_3d" => choice(&Stereo3d::ALL, active.stereo, stereo_name(active.stereo).to_owned()),
         "depth_3d" => {
@@ -359,7 +359,7 @@ pub fn step(row: &str, step: RowStep, settings: &mut Settings, program_id: Optio
         }
         "resolution" => {
             let res = own(&mut settings.per_game, &key, |own| &mut own.resolution).unwrap_or(&mut settings.resolution);
-            let next = chosen(&RESOLUTIONS, (*res).clamp(1, 8), step);
+            let next = chosen(&RESOLUTIONS, (*res).clamp(1, zakuro_gpu::MAX_SCALE), step);
             give(res, next)
         }
         "vsync" => {

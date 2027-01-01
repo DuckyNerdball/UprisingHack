@@ -137,9 +137,19 @@ pub fn voices(data_dir: &Path, program_id: u64) -> Option<PathBuf> {
     Some(dir(data_dir, Language::Japanese)?.join(VOICES_DIR)).filter(|dir| dir.is_dir())
 }
 
-/// copies the languages of the dump at source into data_dir, and says which;
+/// the languages the dump at `program_id` has to give
+pub fn offered(program_id: u64) -> Vec<Language> {
+    SOURCES.iter().filter(|(dump, ..)| dump.program_id == program_id).map(|&(_, _, _, language)| language).collect()
+}
+
+/// copies every language of the dump at source into data_dir, and says which;
 /// one imported before is replaced
 pub fn import(source: &Path, data_dir: &Path) -> Result<Vec<Language>, String> {
+    import_only(source, data_dir, &|_| true)
+}
+
+/// copies the `wanted` languages of the dump
+pub fn import_only(source: &Path, data_dir: &Path, wanted: &dyn Fn(Language) -> bool) -> Result<Vec<Language>, String> {
     let title = Title::load(source).map_err(|error| format!("It can't be read: {error}"))?;
     if !title.ncch.is_decrypted() {
         return Err("It's encrypted, UprisingHack needs a decrypted dump.".to_owned());
@@ -154,7 +164,7 @@ pub fn import(source: &Path, data_dir: &Path) -> Result<Vec<Language>, String> {
     }
     let packs = data_dir.join(LANGUAGE_PACKS_DIR);
     let mut added = Vec::new();
-    for &&(dump, folder, spoken, language) in &found {
+    for &&(dump, folder, spoken, language) in found.iter().filter(|(_, _, _, language)| wanted(*language)) {
         // copied beside its place and moved in whole, so one that stops halfway leaves nothing a game would take
         let partial = packs.join(format!("{folder}.partial"));
         let copied = clear(&partial).and_then(|()| extract(&title, dump, folder, &partial)).and_then(|()| renumber(dump, &partial));

@@ -30,10 +30,12 @@ mod report;
 pub mod save_transfer;
 mod row_settings;
 mod settings_registry;
+mod setup_flow;
 pub mod settings;
 mod soft_raster;
 pub mod voice_pack;
 pub mod language_pack;
+pub mod graphics_pack;
 mod compiler;
 pub mod updater;
 
@@ -259,6 +261,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         update_check: None,
         importing_languages: None,
         started_languages: Default::default(),
+        setup_flow: setup_flow::SetupFlow::new(),
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -669,9 +672,10 @@ struct App {
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
-    /// another dump's languages being copied, `language_pack::import`
     /// the languages of the text and voices the running game was started with, which it keeps
     started_languages: (settings::Language, voice_pack::VoiceSelection),
+    setup_flow: setup_flow::SetupFlow,
+    /// another dump's languages being copied, `language_pack::import`
     importing_languages: Option<std::thread::JoinHandle<Result<Vec<settings::Language>, String>>>,
     update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
@@ -1249,7 +1253,7 @@ impl ApplicationHandler for App {
                 self.menus.setup.dropping = false;
                 if let Some(wanted) = self.menus.mod_list.as_ref().map(|list| list.wanted.clone()) {
                     self.preview_mod_import(&wanted, &path);
-                } else if self.game.is_none() && self.menus.move_data.is_none() {
+                } else if self.game.is_none() && self.menus.move_data.is_none() && !self.give_language_dump(&path) {
                     self.choose_dump(path, true);
                 }
             }
@@ -1342,7 +1346,7 @@ impl App {
 
     /// reads the remembered dump again, and how far its recompiled code is, for the Setup Screen; its program id when it boots
     fn check_dump(&mut self) -> Option<u64> {
-        let path = self.settings.dump.clone()?;
+        let path = self.setup_dump()?;
         match library::read_dump(&path) {
             Ok(program_id) => {
                 self.menus.setup.problem = None;
@@ -1424,8 +1428,11 @@ impl App {
             }
         }
         self.settings.dump = Some(path);
-        self.save_settings();
-        self.boot_dump(allow_recompile);
+        // remembered once the choices are made, so one left halfway starts over
+        if !self.choose_first(allow_recompile) {
+            self.save_settings();
+            self.boot_dump(allow_recompile);
+        }
     }
 
     /// starts copying the data the Move Data Window found into UserData
@@ -1471,7 +1478,7 @@ impl App {
                 self.apply_settings();
                 show_log_window(self.settings.show_log);
                 if self.settings.dump.is_some() {
-                    self.boot_dump(self.settings.recompile_on_startup);
+                    self.boot_or_offer();
                 } else if let Some(folder) = self.settings.games.clone() {
                     self.library.scan(&folder);
                     self.adopting_dump = true;
@@ -1492,7 +1499,7 @@ impl App {
             let system = paint_test_pattern(self.config(&self.settings, None));
             self.game = Some(Running::new(system, PathBuf::new(), "test pattern".to_owned()));
             self.paused = true;
-        } else if let Some(rom) = self.options.rom.clone() {
+        } else if let Some(rom) = self.options.rom.clone().filter(|rom| !self.offer_to_launcher(rom)) {
             if let Err(error) = self.play(Path::new(&rom)) {
                 eprintln!("zakuro: {error}");
                 std::process::exit(1);
@@ -1507,9 +1514,10 @@ impl App {
                     Err(error) => println!("zakuro: state not loaded, {error}"),
                 }
             }
-        } else {
-            self.boot_dump(self.settings.recompile_on_startup);
+        } else if self.menus.setup.launched.is_none() {
+            self.boot_or_offer();
         }
+        self.look_for_graphics();
         if self.options.profile {
             if let Some(game) = &mut self.game {
                 game.system.enable_profiler();
@@ -1525,6 +1533,11 @@ impl App {
         self.game = None;
         self.scripted_layout_fallback = false;
         self.overlay_corner = None;
+        self.setup_over();
+        // no game reads the pictures now
+        if let Some(data_dir) = &self.data_dir {
+            graphics_pack::activate(data_dir);
+        }
         if let Some(audio) = &self.audio {
             audio.clear();
         }
@@ -2919,7 +2932,7 @@ impl App {
                 self.check_dump();
                 let boot = std::mem::take(&mut self.boot_when_built);
                 if boot && stage == Stage::Done && self.game.is_none() {
-                    self.boot_dump(true);
+                    self.boot_when_set_up();
                 }
             }
         }
@@ -3158,6 +3171,13 @@ impl App {
                     self.choose_dump(path, true);
                 }
             }
+            Action::ChooseLanguageDump(program_id) => self.choose_language_dump(program_id),
+            Action::FinishChoices => self.finish_choices(),
+            Action::SkipChoices => self.skip_choices(),
+            Action::AskGraphics => self.ask_graphics(),
+            Action::SetGraphics(graphics) => self.set_graphics(graphics),
+            Action::GetGraphics => self.get_graphics(),
+            Action::CancelGraphics => self.cancel_graphics(),
             Action::ExportAndroid => {
                 if self.android_export.as_ref().is_some_and(|job| !job.stage().finished()) {
                     return;
@@ -3762,6 +3782,7 @@ impl App {
         self.poll_jobs();
         self.poll_update_check();
         self.poll_language_import();
+        self.poll_setup_flow();
         self.watch_textures();
         self.poll_gamepads();
         self.update_prompts();
@@ -4386,6 +4407,8 @@ impl App {
             }
             Err(error) => self.menus.message = Some(format!("No languages were added. {error}")),
         }
+        self.next_language_import();
+        self.letter_new_languages();
     }
 
     fn refresh_voice_packs(&mut self) {
@@ -4771,6 +4794,9 @@ impl App {
             })
         };
         let program_id = self.program_id();
+        if self.game.is_none() || self.menus.graphics_open() {
+            self.show_setup_flow();
+        }
         if self.menus.graphics_open() {
             self.menus.graphics = menus::GraphicsView {
                 ray_tracing: self.native.as_ref().map_or_else(

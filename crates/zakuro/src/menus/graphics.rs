@@ -1,7 +1,56 @@
-use super::{Action, GraphicsView, Settings, heading, host, look};
+use super::{Action, GraphicsPack, GraphicsView, Settings, choices, heading, host, look};
+use crate::graphics_pack::{Graphics, Stage};
 use egui::RichText;
 
-pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsView, actions: &mut Vec<Action>) {
+/// the Graphics Pack: its size, what's being downloaded and what's new
+fn pack(ui: &mut egui::Ui, settings: &mut Settings, pack: &GraphicsPack, actions: &mut Vec<Action>) {
+    heading(ui, "HD graphics");
+    let list = pack.catalogue.as_ref().and_then(|list| list.as_ref().ok());
+    let going = matches!(pack.download, Some((_, Stage::Downloading(_) | Stage::Installing)));
+    ui.add_enabled_ui(!going, |ui| {
+        let mut picked = settings.graphics;
+        egui::ComboBox::from_label("Redrawn pictures").selected_text(picked.name()).show_ui(ui, |ui| {
+            for size in Graphics::ALL {
+                let bytes = list.and_then(|list| list.bytes(size, &pack.languages));
+                let label = match bytes {
+                    Some(bytes) if pack.installed != Some(size) => format!("{} ({})", size.name(), choices::megabytes(bytes)),
+                    _ => size.name().to_owned(),
+                };
+                let can = size == Graphics::Original || pack.installed == Some(size) || pack.offered;
+                ui.add_enabled_ui(can, |ui| ui.selectable_value(&mut picked, size, label));
+            }
+        })
+        .response
+        .on_hover_text("Menus and battle pictures redrawn for a 1080p or a 4K window, downloaded when you pick one. Your Mods go over them.");
+        if picked != settings.graphics {
+            actions.push(Action::SetGraphics(picked));
+        }
+    });
+    if let Some((size, stage)) = &pack.download {
+        choices::progress(ui, *size, stage, actions);
+        if going && ui.link("Cancel").clicked() {
+            actions.push(Action::CancelGraphics);
+        }
+    } else if pack.behind {
+        ui.horizontal(|ui| {
+            ui.label("There are new graphics.");
+            if ui.button("Download").clicked() {
+                actions.push(Action::GetGraphics);
+            }
+        });
+    }
+    if settings.graphics != Graphics::Original && !settings.texture_packs {
+        ui.label(RichText::new("They don't show while Texture packs, below, is off.").color(look::SOFT));
+    }
+    if pack.offered && ui.checkbox(&mut settings.graphics_updates, "Look for new graphics at launch").changed() {
+        actions.push(Action::Settings);
+    }
+}
+
+pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsView, graphics: &GraphicsPack, actions: &mut Vec<Action>) {
+    if graphics.offered || graphics.installed.is_some() {
+        pack(ui, settings, graphics, actions);
+    }
     heading(ui, "Renderer");
     host::show(ui, settings, host::Group::Graphics, host::NO_DUMP, None);
     ui.label(RichText::new("Restart UprisingHack to apply a graphics API change.").color(look::SOFT));

@@ -18,6 +18,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Setup asks which languages to play with**: after you choose your dump, tick German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.
+- **Resolution** goes up to 9x, which fills a 4K window.
 - **Mouse acceleration** lets fast swipes turn farther in Air and Land Battles. Enable it under Keyboard and Mouse → Aim, Solo Pause → Options → Controls → Mouse, or RecompLauncher → Controls. It defaults to off.
 - Custom settings in **Solo Pause → Options** now have their own hints and icons.
 - **Modern aiming** (under Settings Window → Aim and Solo Pause → Options → Controls → Camera): in Land Battles, hides the reticle until **Take Aim (hold)** (default LT on controller, also bindable in Solo Pause → Options → Controls → Bindings) is held, pulls the neutral camera further out, smoothly zooms in while aiming, keeps **Attack** (default RT) ready to fire or melee, and adds optional RDR2-style **Controller aim assist** (snap-on when pressing Take Aim plus gentle tracking and stick friction while aiming with a controller).

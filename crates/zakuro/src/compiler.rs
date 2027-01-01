@@ -240,13 +240,13 @@ pub fn installed(tools: &Path) -> Option<Compiler> {
 
 /// the program downloads go thru, curl, which Linux, macOS and Windows 10+ mostly have, or else wget, some Linux systems have that instead
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Fetcher {
+pub(crate) enum Fetcher {
     Curl,
     Wget,
 }
 
 impl Fetcher {
-    fn find() -> Option<Fetcher> {
+    pub(crate) fn find() -> Option<Fetcher> {
         let runs = |program: &str| {
             hidden(program).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
         };
@@ -261,7 +261,7 @@ impl Fetcher {
     }
 
     /// a command downloading url to path, or to its output w/o one, giving up after seconds
-    fn command(self, url: &str, path: Option<&Path>, seconds: u32) -> Command {
+    pub(crate) fn command(self, url: &str, path: Option<&Path>, seconds: u32) -> Command {
         let mut command = hidden(self.program());
         match self {
             Fetcher::Curl => {
@@ -361,7 +361,7 @@ fn mirrors(fetcher: Fetcher) -> Vec<String> {
 }
 
 /// downloads url to path, following how much of size arrived
-fn fetch(fetcher: Fetcher, url: &str, path: &Path, size: u64, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
+pub(crate) fn fetch(fetcher: Fetcher, url: &str, path: &Path, size: u64, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let mut child = fetcher
         .command(url, Some(path), 1800)

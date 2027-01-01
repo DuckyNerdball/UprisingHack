@@ -25,8 +25,12 @@ The Frontend Menu window that shows and changes the emulator's settings and the 
 _Avoid_: UprisingHack Window, UprisingHack menu, PC settings menu, preferences overlay
 
 **Setup Screen**:
-The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, recompiles it and starts the game. Back to setup returns to it.
+The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, asks which languages and graphics to play with, recompiles it and starts the game ([ADR 0026](docs/adr/0026-graphics-pack-and-setup-choices.md)). Back to setup returns to it.
 _Avoid_: Library, launcher, first-run screen
+
+**Graphics Pack**:
+The redrawn menu and HUD pictures UprisingHack downloads, for a 1080p or a 4K window, with the lettering of the player's languages. It lies under every Mod and isn't one ([ADR 0026](docs/adr/0026-graphics-pack-and-setup-choices.md)).
+_Avoid_: HD pack, texture pack (any Mod's `textures/` folder), DLC
 
 **Move Data Window**:
 The Frontend Menu window a portable copy shows over the Setup Screen on its first start, when UserData has no `settings.toml` and the system's folders hold the player's data. It offers to copy that data into UserData, or to start fresh ([ADR 0015](docs/adr/0015-portable-mode-and-moving-data.md)).

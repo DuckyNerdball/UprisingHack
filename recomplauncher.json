@@ -88,7 +88,7 @@
       "group": "Display",
       "help": "How many times the console's resolution the 3D is drawn at. Higher smooths the edges, at a cost to the GPU that grows fast.",
       "defaults": {"resolution":"3"},
-      "slider": {"format":"%d","key":"resolution","max":8,"min":1,"step":1}
+      "slider": {"format":"%d","key":"resolution","max":9,"min":1,"step":1}
     },
     {
       "id": "presentation",

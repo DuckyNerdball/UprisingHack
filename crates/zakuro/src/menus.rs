@@ -1,5 +1,6 @@
 //! the Setup Screen, the menu over a game and the settings, drawn w/ egui
 
+mod choices;
 mod graphics;
 mod look;
 mod move_data;
@@ -12,6 +13,7 @@ pub use layout_editor::EditorView;
 use layout_editor::{DraggedLayer, EditorSeen, EditorSnapshot, PendingPanel};
 
 pub use move_data::{MoveData, MoveState};
+pub use choices::{Choices, Page as ChoicesPage};
 pub use setup::{Built, Setup};
 
 use std::collections::HashMap;
@@ -144,6 +146,19 @@ pub enum Action {
     CancelAndroidExport,
     /// dismiss the finished Android ARM64 export dialog
     CloseAndroidExport,
+    /// pick the dump, by its program id, the languages ticked on the Setup Screen come from
+    ChooseLanguageDump(u64),
+    /// put the Setup Screen's choices to use and start
+    FinishChoices,
+    /// play on without choosing, and don't ask again
+    SkipChoices,
+    /// ask the host what graphics it has
+    AskGraphics,
+    /// play with other graphics from the next start, downloaded first if need be
+    SetGraphics(crate::graphics_pack::Graphics),
+    /// download the graphics picked, or what's new of them
+    GetGraphics,
+    CancelGraphics,
     /// copy the data the Move Data Window found into UserData
     MoveData,
     /// stop that copy, leaving everything as it was
@@ -335,6 +350,25 @@ impl FpsReadout {
     }
 }
 
+/// the Graphics Pack as the menus show it (`graphics_pack`)
+#[derive(Default)]
+pub struct GraphicsPack {
+    /// there is a host to download from
+    pub offered: bool,
+    /// what it has, or why that isn't known
+    pub catalogue: Option<Result<crate::graphics_pack::Catalogue, String>>,
+    /// it's being asked
+    pub asking: bool,
+    /// the host has something for the player's graphics that isn't there yet
+    pub behind: bool,
+    pub installed: Option<crate::graphics_pack::Graphics>,
+    pub download: Option<(crate::graphics_pack::Graphics, crate::graphics_pack::Stage)>,
+    /// the game starts when the download is done
+    pub starts_after: bool,
+    /// the languages it has lettering for
+    pub languages: Vec<Language>,
+}
+
 /// the languages imported from other regions' dumps (`language_pack`)
 #[derive(Default)]
 pub struct ImportedLanguages {
@@ -494,6 +528,7 @@ pub struct Menus {
     background: Background,
     /// the Setup Screen, shown while no game runs
     pub setup: Setup,
+    pub graphics_pack: GraphicsPack,
     /// installed local voice packs for the Settings Window Voice language Control
     pub voice_packs: Vec<crate::voice_pack::VoicePackInfo>,
     /// the languages taken from other regions' dumps
@@ -1417,7 +1452,7 @@ impl Menus {
         match tab {
             SettingsTab::Pc(page) => page.show(ui, settings),
             SettingsTab::Game => game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions),
-            SettingsTab::Graphics => graphics::show(ui, settings, &self.graphics, actions),
+            SettingsTab::Graphics => graphics::show(ui, settings, &self.graphics, &self.graphics_pack, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -2376,7 +2411,7 @@ fn rasterizer(ui: &mut egui::Ui, value: &mut bool) {
 }
 
 fn resolution(ui: &mut egui::Ui, value: &mut u32) {
-    ui.add(egui::Slider::new(value, 1..=8).text("Resolution").suffix("x"))
+    ui.add(egui::Slider::new(value, 1..=zakuro_gpu::MAX_SCALE).text("Resolution").suffix("x"))
         .on_hover_text("How many times the console's resolution the 3D is drawn at. Past what the window shows, the extra pixels smooth the edges, at a cost to the GPU that grows fast.");
 }
 

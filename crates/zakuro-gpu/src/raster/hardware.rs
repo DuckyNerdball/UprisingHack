@@ -2143,8 +2143,8 @@ impl Hardware {
     /// draws at a multiple of the console's res, b4 anything's drawn, when the GPU can scale surfaces, and says the one it took
     pub fn set_scale(&mut self, scale: u32) -> u32 {
         if self.surfaces.is_empty() && self.blits {
-            // up to 8, and no more than keeps the biggest buffers (1024 pixels across) inside what the GPU makes
-            self.scale = scale.clamp(1, 8).min((self.max_image_size / 1024).max(1));
+            // up to MAX_SCALE, and no more than keeps the biggest buffers (1024 pixels across) inside what the GPU makes
+            self.scale = scale.clamp(1, crate::MAX_SCALE).min((self.max_image_size / 1024).max(1));
         }
         self.scale
     }
@@ -2155,7 +2155,7 @@ impl Hardware {
         if !self.blits {
             return Ok(self.scale);
         }
-        let wanted = scale.clamp(1, 8).min((self.max_image_size / 1024).max(1));
+        let wanted = scale.clamp(1, crate::MAX_SCALE).min((self.max_image_size / 1024).max(1));
         if wanted == self.scale {
             return Ok(self.scale);
         }
@@ -7275,7 +7275,7 @@ mod tests {
         let (width, height) = (5u32, 3u32);
         let words: Vec<u32> = (0..width * height).map(|i| 0x0100_0000 * (i % 3) + i * 0x1111).collect();
         let stencil: Vec<u8> = (0..width * height).map(|i| (i * 7) as u8).collect();
-        for n in 1..=8 {
+        for n in 1..=crate::MAX_SCALE {
             let (up_words, up_stencil) = (scale_up(&words, width, height, n), scale_up(&stencil, width, height, n));
             assert_eq!(up_words.len(), (width * height * n * n) as usize);
             // each texel fills its square of n by n

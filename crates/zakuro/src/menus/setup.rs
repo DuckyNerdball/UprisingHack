@@ -30,6 +30,12 @@ pub struct Setup {
     /// the remembered dump's program id, once it's been read
     pub program_id: Option<u64>,
     pub built: Built,
+    /// what the player is choosing before the game starts
+    pub choices: Option<super::Choices>,
+    /// the languages the choices still have to copy
+    pub copying: Vec<crate::settings::Language>,
+    /// the dump RecompLauncher started UprisingHack with, while the choices are offered over it
+    pub launched: Option<std::path::PathBuf>,
     /// UprisingHack's icon, once it's on the GPU
     logo: Option<egui::TextureHandle>,
 }
@@ -108,7 +114,7 @@ impl Menus {
             }
         });
 
-        let dump = settings.dump.clone();
+        let dump = self.setup.launched.clone().or_else(|| settings.dump.clone());
         let program_id = self.setup.program_id;
         let job = program_id.and_then(|id| jobs.iter().find(|job| job.program_id == id));
         let in_line = program_id.is_some_and(|id| waiting.iter().any(|wanted| wanted.program_id == id));
@@ -141,10 +147,14 @@ impl Menus {
                     ctx.load_texture("uprisinghack logo", pixels, egui::TextureOptions::LINEAR)
                 });
                 let logo = logo.id();
+                let busy = !self.setup.copying.is_empty() || self.graphics_pack.download.as_ref().is_some_and(|(_, stage)| *stage != crate::graphics_pack::Stage::Done);
                 ui.scope(|ui| {
                     ui.vertical_centered(|ui| {
-                        ui.add(egui::Image::new((logo, Vec2::splat(48.0))).corner_radius(12));
-                        ui.add_space(6.0);
+                        // the choices need its room, and so does what they set going
+                        if self.setup.choices.is_none() && !busy {
+                            ui.add(egui::Image::new((logo, Vec2::splat(48.0))).corner_radius(12));
+                            ui.add_space(6.0);
+                        }
                         look::title(ui, "Kid Icarus: Uprising");
                         ui.add_space(4.0);
                         ui.label(RichText::new("UprisingHack setup").size(14.0).color(SOFT));
@@ -166,6 +176,12 @@ impl Menus {
                         ui.add_space(12.0);
                     }
 
+                    if let Some(choices) = &mut self.setup.choices {
+                        choices.show(ui, &self.graphics_pack, &mut actions);
+                        ui.add_space(4.0);
+                        return;
+                    }
+
                     match &step {
                         Step::Choose => {
                             ui.label("UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file, or one compressed by Azahar (.zcci, .zcxi, .zcia).");
@@ -179,7 +195,10 @@ impl Menus {
                         Step::Recompiling(job) => {
                             ui.label(RichText::new("Recompiling the game").strong().size(14.0));
                             ui.add_space(4.0);
-                            ui.label("UprisingHack turns the game's code into native code once, and again after each update. It takes a few minutes, and the game starts when it's done.");
+                            ui.label(match busy {
+                                true => "This takes a few minutes, and the game starts when it's all done.",
+                                false => "UprisingHack turns the game's code into native code once, and again after each update. It takes a few minutes, and the game starts when it's done.",
+                            });
                             ui.add_space(12.0);
                             look::progress(ui, job.stage().fraction(), &stage_text(job));
                             ui.add_space(10.0);
@@ -231,6 +250,7 @@ impl Menus {
                         Step::Ready(built) => {
                             if let Some(wanted) = &wanted {
                                 let (line, play, recompile) = match built {
+                                    Built::Current if self.graphics_pack.starts_after => ("The game starts when the rest is done. Play now and it's used from the next start.", "Play now", "Recompile again"),
                                     Built::Current => ("Recompiled and ready to play.", "Play", "Recompile again"),
                                     Built::Outdated => ("Recompiled by an older UprisingHack. Recompiling it again, a few minutes, makes it run better.", "Recompile", "Play anyway"),
                                     Built::No => ("Not recompiled yet. Recompiling takes a few minutes, and the game runs much slower without it.", "Recompile", "Play without recompiling (slower)"),
@@ -252,6 +272,8 @@ impl Menus {
                             }
                         }
                     }
+
+                    super::choices::tasks(ui, &self.graphics_pack, &self.setup.copying, &mut actions);
 
                     if let Some(dump) = dump.as_deref() {
                         ui.add_space(10.0);
@@ -284,24 +306,23 @@ impl Menus {
                                                 actions.push(Action::ManageSaves(wanted.program_id));
                                             }
                                         }
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui
-                                                .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
-                                                .on_hover_text("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.")
-                                                .changed()
-                                            {
-                                                actions.push(Action::Settings);
-                                            }
-                                        });
                                     });
+                                    // the links fill their line
+                                    if ui
+                                        .checkbox(&mut settings.recompile_on_startup, "Ask to recompile at launch")
+                                        .on_hover_text("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.")
+                                        .changed()
+                                    {
+                                        actions.push(Action::Settings);
+                                    }
                                 }
                             });
                     }
 
-                    ui.add_space(12.0);
+                    ui.add_space(9.0);
                     let (rule, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
                     ui.painter().hline(rule.x_range(), rule.center().y, egui::Stroke::new(1.0, Color32::from_white_alpha(40)));
-                    ui.add_space(12.0);
+                    ui.add_space(9.0);
                     let count = if wanted.is_some() { 3.0 } else { 2.0 };
                     let gap = 10.0;
                     let lead = ((ui.available_width() - (SMALL.x * count + gap * (count - 1.0))) / 2.0).max(0.0);
@@ -392,6 +413,53 @@ mod tests {
                 }
                 let card = ctx.memory(|memory| memory.area_rect(egui::Id::new("setup screen"))).unwrap();
                 assert!(screen.contains_rect(card), "{card:?} in {screen:?}");
+            }
+        }
+    }
+
+    /// so does each page of the choices, and what they set going
+    #[test]
+    fn the_choices_draw_inside_a_small_window() {
+        use super::super::{Choices, ChoicesPage, GraphicsPack};
+        use crate::graphics_pack::{Graphics, Stage as Download};
+        use crate::settings::Language;
+        use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, PROGRAM_ID};
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 480.0));
+        let pack = |catalogue: bool, download| GraphicsPack {
+            offered: true,
+            asking: !catalogue,
+            catalogue: catalogue.then(|| Err("The graphics can't be reached. Check the connection.".to_owned())),
+            download,
+            ..GraphicsPack::default()
+        };
+        let mut settings = Settings { dump: Some("kiu.cia".into()), ..Settings::default() };
+        let mut draw = |setup: Setup, pack: GraphicsPack, jobs: &[Job], what: &str| {
+            let mut menus = Menus { setup, graphics_pack: pack, ..Menus::default() };
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                ctx.run_ui(input, |ui| drop(menus.setup(ui, &mut settings, jobs, &[], false))).drop_without_applying_deltas();
+            }
+            let card = ctx.memory(|memory| memory.area_rect(egui::Id::new("setup screen"))).unwrap();
+            assert!(screen.contains_rect(card), "{what}: {card:?} in {screen:?}");
+        };
+        for page in [ChoicesPage::Offer, ChoicesPage::Languages, ChoicesPage::Graphics] {
+            for catalogue in [false, true] {
+                let mut choices = Choices::new(PROGRAM_ID, &Settings::default(), Vec::new(), 1080, page == ChoicesPage::Offer);
+                choices.page = page;
+                // the most there can be: both dumps needed, and one of them turned down
+                choices.wanted = vec![Language::German, Language::Italian, Language::Japanese];
+                choices.problem = Some("It's encrypted, UprisingHack needs a decrypted dump.".to_owned());
+                draw(Setup { choices: Some(choices), program_id: Some(PROGRAM_ID), ..Setup::default() }, pack(catalogue, None), &[], &format!("{page:?}"));
+            }
+        }
+        let european = Choices::new(EUR_PROGRAM_ID, &Settings::default(), Vec::new(), 1080, false);
+        draw(Setup { choices: Some(european), program_id: Some(EUR_PROGRAM_ID), ..Setup::default() }, pack(true, None), &[], "the European game");
+        let jobs = [Job::at_stage(PROGRAM_ID, Stage::Compiling { done: 3, total: 9 })];
+        for download in [Download::Downloading(0.4), Download::Installing, Download::Done, Download::Failed("The graphics can't be reached. Check the connection.".to_owned())] {
+            for (jobs, built) in [(&jobs[..], Built::No), (&[], Built::Current)] {
+                let setup = Setup { copying: vec![Language::German, Language::Japanese], program_id: Some(PROGRAM_ID), built, ..Setup::default() };
+                draw(setup, pack(true, Some((Graphics::Uhd, download.clone()))), jobs, &format!("{download:?}"));
             }
         }
     }

@@ -193,9 +193,20 @@ pub fn laid(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
     list(data_dir, program_id).into_iter().rev().filter(|each| each.enabled).map(|each| each.dir).collect()
 }
 
-/// the texture pack folders of the title's enabled mods, the lowest first
+/// the folder of the Graphics Pack the frontend downloads, with a folder for each of its parts
+pub const GRAPHICS_PACK: &str = "graphics_pack";
+
+/// the parts of the Graphics Pack, laid out as Mods are. It isn't one: every region's game takes it, and Mods go over it
+fn graphics_pack(data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(GRAPHICS_PACK)) else { return Vec::new() };
+    let mut parts: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+    parts.sort();
+    parts
+}
+
+/// the texture pack folders of the Graphics Pack and the title's enabled mods, the lowest first
 pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
+    let mut paths: Vec<PathBuf> = graphics_pack(data_dir).into_iter().map(|part| part.join("textures")).filter(|dir| dir.is_dir()).collect();
     for item in list(data_dir, program_id).into_iter().rev().filter(|item| item.enabled) {
         let base = item.dir.join("textures");
         if base.is_dir() {
@@ -210,9 +221,9 @@ pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
     paths
 }
 
-/// the Dynamic Input Textures folders of the title's enabled mods, the lowest first
+/// the Dynamic Input Textures folders of the Graphics Pack and the title's enabled mods, the lowest first
 pub fn dynamic_input_texture_dirs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
-    laid(data_dir, program_id).into_iter().map(|dir| dir.join("dynamic_input_textures")).filter(|dir| dir.is_dir()).collect()
+    graphics_pack(data_dir).into_iter().chain(laid(data_dir, program_id)).map(|dir| dir.join("dynamic_input_textures")).filter(|dir| dir.is_dir()).collect()
 }
 
 /// two or more enabled mods replacing the same thing, where only the top one's is taken
@@ -428,6 +439,24 @@ mod tests {
 
     fn names(mods: &[Mod]) -> Vec<(&str, bool)> {
         mods.iter().map(|each| (each.name.as_str(), each.enabled)).collect()
+    }
+
+    #[test]
+    fn the_graphics_pack_lies_under_every_mod() {
+        let data = data_dir("graphics-pack");
+        let pack = data.join(GRAPHICS_PACK);
+        put(&pack, "installed.toml", b"");
+        put(&pack, "ja/textures/pack.json", b"{}");
+        put(&pack, "base/textures/pack.json", b"{}");
+        put(&pack, "base/dynamic_input_textures/glyphs.json", b"{}");
+        let own = dir(&data, PROGRAM_ID).join("Mine");
+        put(&own, "textures/pack.json", b"{}");
+        // it isn't in the Mod List, and another region's game has it too
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Mine", true)]);
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [pack.join("base/textures"), pack.join("ja/textures"), own.join("textures")]);
+        assert_eq!(texture_packs(&data, PROGRAM_ID + 1), [pack.join("base/textures"), pack.join("ja/textures")]);
+        assert_eq!(dynamic_input_texture_dirs(&data, PROGRAM_ID).iter().filter(|dir| dir.join("glyphs.json").is_file()).count(), 1);
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
