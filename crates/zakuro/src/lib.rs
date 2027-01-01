@@ -3672,6 +3672,17 @@ impl App {
                 }
                 self.save_settings();
             }
+            Action::NativeQuality(quality) => {
+                quality.apply(&mut self.settings);
+                if let Some(native) = &mut self.native {
+                    native.set_anisotropy(quality.filtering);
+                    native.set_antialiasing(quality.samples);
+                    native.set_ao(quality.ao);
+                    native.set_shadows(quality.shadows);
+                    native.set_rt_reflections(quality.reflections);
+                }
+                self.save_settings();
+            }
             Action::NativeAnisotropy(af) => {
                 self.settings.native_anisotropy = af;
                 if let Some(native) = &mut self.native {

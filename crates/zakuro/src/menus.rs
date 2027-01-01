@@ -274,6 +274,7 @@ pub enum Action {
     DebugCauldronChapter(u8),
     /// the native renderer's preview on or off
     Native(bool),
+    NativeQuality(graphics::Quality),
     /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
     NativeAnisotropy(u8),
     /// extra mipmap LOD bias for 3D textures (-3.0..=2.0, negative = sharper)
@@ -486,6 +487,7 @@ pub struct Menus {
     /// the Debug window (Developer tools), and the chapter its Warp lists, Chapter 1 being 0.
     pub debug_open: bool,
     pub graphics: GraphicsView,
+    advanced_graphics: bool,
     debug_chapter: u8,
     last_live_chapter: Option<u8>,
     debug_hearts: u32,
@@ -1480,7 +1482,7 @@ impl Menus {
         match tab {
             SettingsTab::Pc(page) => page.show(ui, settings),
             SettingsTab::Game => game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions),
-            SettingsTab::Graphics => graphics::show(ui, settings, &self.graphics, &self.graphics_pack, actions),
+            SettingsTab::Graphics => graphics::show(ui, settings, &mut self.advanced_graphics, &self.graphics, &self.graphics_pack, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
                 self.presentation(ui, settings);
@@ -2865,11 +2867,29 @@ mod tests {
     }
 
     #[test]
+    fn advanced_graphics_toggles_details_without_resetting_custom_quality() {
+        let ctx = egui::Context::default();
+        let mut menus = Menus { settings_open: true, settings_tab: SettingsTab::Graphics, ..Menus::default() };
+        let mut settings = Settings { native_preview: true, native_shadows: 4096, ..Settings::default() };
+        for expanded in [false, true, false] {
+            let mut page = Vec::new();
+            for _ in 0..3 {
+                page = words(&ctx, &mut menus, &mut settings, None);
+            }
+            assert!(page.iter().any(|(word, _)| word == "Custom"));
+            assert_eq!(page.iter().any(|(word, _)| word == "Native only"), expanded);
+            let at = page.iter().find(|(word, _)| word == "Advanced graphics").unwrap().1;
+            words(&ctx, &mut menus, &mut settings, Some(at));
+            assert_eq!(settings.native_shadows, 4096);
+        }
+    }
+
+    #[test]
     fn graphics_offers_upscaling_where_the_native_renderer_can_do_it() {
         for (native_preview, upscaling) in [(true, true), (true, false), (false, true)] {
             let ctx = egui::Context::default();
             let graphics = GraphicsView { upscaling, ..Default::default() };
-            let mut menus = Menus { settings_open: true, settings_tab: SettingsTab::Graphics, graphics, ..Menus::default() };
+            let mut menus = Menus { settings_open: true, settings_tab: SettingsTab::Graphics, advanced_graphics: true, graphics, ..Menus::default() };
             let mut settings = Settings { native_preview, native_upscaling: kiu_renderer::Upscaling::Balanced, ..Settings::default() };
             let mut page = Vec::new();
             for _ in 0..3 {

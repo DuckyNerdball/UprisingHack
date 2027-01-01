@@ -21,6 +21,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- **Graphics quality** offers Low, Steam Deck, Medium and High with the native renderer. Open **Advanced graphics** to fine-tune individual settings.
 - **Setup asks which languages to play with**: after you choose your dump, turn on German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.
 - **Resolution** goes up to 9x, which fills a 4K window.
 - **Mouse acceleration** lets fast swipes turn farther in Air and Land Battles. Enable it under Keyboard and Mouse → Aim, Solo Pause → Options → Controls → Mouse, or RecompLauncher → Controls. It defaults to off.

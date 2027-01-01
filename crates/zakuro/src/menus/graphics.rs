@@ -48,7 +48,48 @@ fn pack(ui: &mut egui::Ui, settings: &mut Settings, pack: &GraphicsPack, actions
     }
 }
 
-pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsView, graphics: &GraphicsPack, actions: &mut Vec<Action>) {
+/// The current values identify the preset, including after a manual edit or reload.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    pub filtering: u8,
+    pub samples: u32,
+    pub ao: f32,
+    pub shadows: u32,
+    pub reflections: f32,
+}
+
+impl Quality {
+    const PRESETS: [(Self, &'static str); 4] = [
+        (Self { filtering: 1, samples: 1, ao: 0.0, shadows: 0, reflections: 0.0 }, "Low"),
+        (Self { filtering: 8, samples: 2, ao: 0.0, shadows: 1024, reflections: 0.0 }, "Steam Deck"),
+        (Self { filtering: 16, samples: 4, ao: 1.0, shadows: 2048, reflections: 0.0 }, "Medium"),
+        (Self { filtering: 16, samples: 8, ao: 1.0, shadows: 4096, reflections: 0.0 }, "High"),
+    ];
+
+    fn current(settings: &Settings) -> Self {
+        Self {
+            filtering: settings.native_anisotropy,
+            samples: settings.native_antialiasing,
+            ao: settings.native_ao,
+            shadows: settings.native_shadows,
+            reflections: settings.native_rt_reflections,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        Self::PRESETS.iter().find(|(quality, _)| quality == self).map_or("Custom", |(_, name)| *name)
+    }
+
+    pub fn apply(self, settings: &mut Settings) {
+        settings.native_anisotropy = self.filtering;
+        settings.native_antialiasing = self.samples;
+        settings.native_ao = self.ao;
+        settings.native_shadows = self.shadows;
+        settings.native_rt_reflections = self.reflections;
+    }
+}
+
+pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, advanced: &mut bool, view: &GraphicsView, graphics: &GraphicsPack, actions: &mut Vec<Action>) {
     if graphics.offered || graphics.installed.is_some() {
         pack(ui, settings, graphics, actions);
     }
@@ -59,9 +100,24 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsVi
     if look::toggle(ui, &mut native, "Native renderer").hint("Shows the port's own renderer where it can draw what the game does, and the emulator's picture elsewhere.").changed() {
         actions.push(Action::Native(native));
     }
-    if native {
+    let current = Quality::current(settings);
+    let mut quality = current;
+    ui.add_enabled_ui(native, |ui| {
+        look::choice(ui, &mut quality, "Graphics quality", Quality::PRESETS.map(|(preset, _)| preset), Quality::label)
+            .hint("Steam Deck keeps 2x antialiasing and light shadows with ambient occlusion off. All presets turn off ray tracing.");
+    });
+    if quality != current {
+        actions.push(Action::NativeQuality(quality));
+    }
+    if !native {
+        ui.label(RichText::new("Turn on Native renderer to adjust graphics quality.").color(look::soft(ui)));
+    } else {
         if let Some(why) = &view.off {
             ui.label(RichText::new(why).color(look::soft(ui)));
+        }
+        look::toggle(ui, advanced, "Advanced graphics").hint("Show individual renderer, image quality, lighting, effects and HDR controls.");
+        if !*advanced {
+            return;
         }
         let mut only = settings.native_only;
         if look::toggle(ui, &mut only, "Native only").hint("The emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.").changed() {
@@ -177,5 +233,19 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsVi
                 actions.push(Action::NativeHdrBoost(boost));
             }
         }
+    }
+}
+
+#[test]
+fn graphics_presets_round_trip_without_changing_display_preferences() {
+    let mut settings = Settings { native_hdr: true, native_lod_bias: -0.5, ..Settings::default() };
+    assert_eq!(Quality::current(&settings).label(), "Medium");
+    for (preset, name) in Quality::PRESETS {
+        settings.native_rt_reflections = 0.5;
+        assert_eq!(Quality::current(&settings).label(), "Custom");
+        preset.apply(&mut settings);
+        assert_eq!(Quality::current(&settings).label(), name);
+        assert!(settings.native_hdr);
+        assert_eq!(settings.native_lod_bias, -0.5);
     }
 }

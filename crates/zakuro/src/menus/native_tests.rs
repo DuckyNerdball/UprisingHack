@@ -202,9 +202,23 @@ fn rows_take_clicks_drags_and_keys() {
     assert!(egui::Popup::is_any_open(&screen.ctx));
     let shown = run(&mut screen, &mut menus, &mut settings, vec![Event::PointerMoved(pos2(middle, at.bottom() + 24.0))]);
     screen.keep(&shown, "list");
-    // the Back arrow closes it
     run(&mut screen, &mut menus, &mut settings, crate::gui::tap(Key::Escape).to_vec());
+    // One step down from the default Medium selects the handheld preset.
+    settings.native_preview = true;
     run(&mut screen, &mut menus, &mut settings, Vec::new());
+    let at = row(&screen, "Graphics quality");
+    screen.frame(click(pos2(at.right() - 228.0, at.center().y)), |ui| {
+        for action in menus.settings(ui.ctx(), &mut settings, false, None) {
+            if let Action::NativeQuality(preset) = action {
+                preset.apply(&mut settings);
+            }
+        }
+    });
+    let shown = run(&mut screen, &mut menus, &mut settings, Vec::new());
+    assert!(shown.says("Steam Deck"));
+    assert_eq!((settings.native_antialiasing, settings.native_shadows, settings.native_ao), (2, 1024, 0.0));
+    screen.keep(&shown, "steam-deck");
+    // the Back arrow closes it
     run(&mut screen, &mut menus, &mut settings, click(pos2(40.0, 694.0)));
     assert!(!menus.settings_open);
 }
@@ -262,6 +276,7 @@ fn keys_reach_every_part_of_the_pause_menu() {
     pressed.clear();
     menus.settings_tab = SettingsTab::Graphics;
     settings.native_preview = true;
+    menus.advanced_graphics = true;
     screen.frame(click(pos2(58.0, 664.0)), |ui| pressed.extend(over_game(&mut menus, ui, &mut settings)));
     for _ in 0..2 {
         screen.frame(Vec::new(), |ui| drop(over_game(&mut menus, ui, &mut settings)));
@@ -285,6 +300,7 @@ fn a_controller_reaches_the_foot_of_a_long_page() {
     let mut settings = Settings { native_preview: true, ..Settings::default() };
     menus.settings_open = true;
     menus.settings_tab = SettingsTab::Graphics;
+    menus.advanced_graphics = true;
     let mut go = |screen: &mut Screen, key: Option<Key>| {
         let keys = key.map(|key| crate::gui::tap(key).to_vec()).unwrap_or_default();
         screen.frame(keys, |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None)));
@@ -306,7 +322,7 @@ fn a_controller_reaches_the_foot_of_a_long_page() {
         let rect = screen.ctx.read_response(id).unwrap().rect;
         assert!(rect.top() > 0.0 && rect.bottom() < 720.0, "{rect:?} is off the screen");
     }
-    for label in ["Texture packs", "Native only", "Filtering", "LOD bias", "Shadows", "RT Reflections", "Motion blur", "Film grain"] {
+    for label in ["Texture packs", "Graphics quality", "Advanced graphics", "Native only", "Filtering", "LOD bias", "Shadows", "RT Reflections", "Motion blur", "Film grain"] {
         let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with(label))).unwrap();
         assert!(passed.contains(&id), "{label} is passed over");
     }
