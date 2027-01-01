@@ -4313,3 +4313,59 @@ sprite goes through, 0x60 bytes each. In battle one half holds 400.
   about 270 sprites. The Row icons once took it to 440.
 - `crates/zakuro-core/src/aim_mouse/sprite_batch.rs` keeps to the capacity and
   mends the table, also in a state saved while it was broken.
+
+## The Game Preferences and the doorways to settings
+
+USA addresses; the other builds' are in eur-hooks.md and jpn-hooks.md.
+`crates/zakuro-core/src/aim_mouse/game_preferences.rs` uses all of this.
+
+In the save (`[0x00D636C4]`):
+
+| Offset | What |
+| --- | --- |
+| +0x640C, +0x6410, +0x6414 | Music, Voice and SFX volume, floats 0 to 1 |
+| +0x6691 bit 1 | Dialogue is unlocked, so Options offers it (read at `0x004329A0`) |
+| +0x163E8 | word: 0x400 subtitles Upper, 0x800 Lower, neither Off |
+| +0x163EB | byte: 0x02 Dialogue, 0x04 Autofire, 0x10 Guide Arrow, 0x20 Aim Assist, 0x40 Shot Homing, set for on |
+| +0x518 | the book in use |
+
+What the battle's Pause does when a Row changes (`0x00A054E0`, volumes
+`0x00A07A08`): the assists are only written to the save. The rest is also told
+to the sound, `[0x00D636BC]`:
+
+- Subtitles: `0x0051AD14(sound, 0 Off, 1 Upper, 2 Lower)`.
+- Dialogue: the byte `[0x00D638BC] + 0x32E8`, `0x00A31420(sound, on)`, then the volumes.
+- Volumes: `0x00A3167C(sound, dialogue on, s0 music, s1 voice, s2 SFX)`.
+
+The save manager is `[0x00D63648]`. `0x0028AC4C(manager, 0)` asks it to write the
+book in use, which it does in its next update (`0x007C55AC`): `+0x7D` = 2 write,
+`+0x7E` = 2 the book and the shared file (0 the shared file alone), `+0x7F` and
+`+0x80` the book, 0xFF before a file is picked. `+0x81` bit 4 is set once the
+files are read. Leaving the Volume page reaches it at `0x006F5B04`. `0x0025EA88`,
+which every page calls on its way out, only closes the page.
+
+Where the game goes to its settings pages, past the prologue, so keys, touch and
+the port's own click (which jumps to the function) all pass:
+
+| Address | What | Goes on at |
+| --- | --- | --- |
+| `0x0036F99C` | Main Menu's A or touch (`0x0036F59C(menu)`) on Options, menu in r4, outlined hash at +0x44 | `0x0036FAD8` |
+| `0x002FBA04` | the Options Screen's (`0x002FB9E0(menu)`) on Controls | `0x002FBACC` |
+| `0x00A035E8` | the battle's Pause (`0x00A03284(pause, key)`) on Options | `0x00A0364C` |
+
+### What the menus sound like
+
+`0x0036C438(player [0x00D638BC], archive, number, ...)` starts a sound, the
+archive's low half being which of `us/0.arc`'s `00.snd` to `03.snd` holds it. The
+menus' are in `02.snd`, the same four on the Options Screens (from `0x002B440C`,
+`0x00302C94`, `0x002BFE2C`, `0x00BB9CB8`) and in the battle's Pause
+(`0x0075D420`): 7 the cursor moves, 1 A, 0 Back, 10 a value or toggle changes.
+The Volume page's sliders are silent. START opening Pause and a doorway above
+are too.
+
+Each is a wave sound (type 0x2202) of one mono ADPCM recording at 24000 Hz, no
+pitch or envelope. The game's output measured at the archive's volume / 127 x
+0.707 x the SFX volume on each side. `crates/zakuro/src/menus/sounds.rs` reads them.
+
+The Main Menu's music goes on through its Options without a break. The battle's
+Pause is silent.

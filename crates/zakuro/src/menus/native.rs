@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-use super::art::Art;
+use super::{art::Art, sounds};
 
 /// the lettering and lines of the Options Screen
 pub const INK: Color32 = Color32::from_rgb(52, 18, 92);
@@ -212,7 +212,9 @@ fn room_of(value: &Value) -> f32 {
 const ROW: f32 = 42.0;
 
 impl Native {
+    /// whether a control is pointed at, which every one asks as it is drawn
     fn lit(&self, response: &Response) -> bool {
+        sounds::pointed(response);
         response.hovered() || response.has_focus()
     }
 
@@ -513,6 +515,7 @@ impl Native {
         let mut open = response.clicked();
         if let (Some(step), Some(side)) = (step, side) {
             step(side > 0.0);
+            sounds::play(ui.ctx(), sounds::Sound::Change);
             response.mark_changed();
             open = false;
         }

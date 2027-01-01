@@ -336,6 +336,7 @@ impl<'a, N: Numeric> Slide<'a, N> {
             let to = N::from_f64((to * 100.0).round() / 100.0);
             if to != *value {
                 *value = to;
+                super::sounds::play(ui.ctx(), super::sounds::Sound::Change);
                 response.mark_changed();
             }
         }

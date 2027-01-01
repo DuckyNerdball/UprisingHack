@@ -330,6 +330,7 @@ impl System {
         if let Some(mouse) = &mut self.aim_mouse {
             mouse.reset_menu_after_load();
             mouse.reset_dodge_after_load();
+            mouse.reset_doorways_after_load();
             mouse.reset_top_dim_after_load();
             mouse.forget_lenses_after_load(self.frames);
         }

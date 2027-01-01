@@ -11,4 +11,4 @@ The Frontend Menu had two windows for settings: Zakuro's Settings, one long scro
 
 The Settings window is upstream code, so upstream changes to it conflict and are merged by hand into the tab they belong to. The library background row is gone from the window, since only the hidden library drew it.
 
-The Paused menu is the same window: a Paused tab (reset, save states, back to setup, quit) first, the five settings tabs, and More (cheats, multiplayer, the camera picture, the report, the layout editor) last, w/ Resume at the foot of the tabs. Settings changed there apply at once.
+The Paused menu is the same window: a Paused tab (reset, save states, back to setup, quit) first, the five settings tabs, and More (cheats, multiplayer, the camera picture, the report, the layout editor) last, w/ Resume at the foot of the tabs. Settings changed there apply at once. Both windows now stand in for the game's own settings pages too ([ADR 0027](0027-one-settings-menu.md)).

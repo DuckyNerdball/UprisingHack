@@ -20,6 +20,8 @@ mod native_menu;
 mod pause_settings;
 mod sprite_batch;
 mod generated_rows;
+mod game_preferences;
+pub use game_preferences::{game_preferences, set_game_preferences, Doorway, GamePreferences, SubtitlePlace};
 mod hud_display;
 mod narration;
 pub use narration::{narration_message, Narration};
@@ -131,6 +133,7 @@ pub fn hook_addresses(_build: region::Build) -> impl Iterator<Item = u32> {
         .chain(screen_transform::SCRIPTED_UPDATES)
         .chain(SHARED_FUNCTION_HOOKS)
         .chain(pause_settings::PLACES)
+        .chain(game_preferences::PLACES)
         .chain(variable_step::SIXTY_FPS_HOOKS)
 }
 
@@ -158,6 +161,7 @@ pub fn hook_targets(_build: region::Build) -> impl Iterator<Item = u32> {
         .chain(hud_display::TARGETS)
         .chain(idol_award::TARGETS)
         .chain(pause_settings::TARGETS)
+        .chain(game_preferences::TARGETS)
         .chain(menu_top::TARGETS)
         .chain(single_view::RIGHT_EYE_PASSES.iter().map(|pass| pass.resume))
 }
@@ -1954,6 +1958,7 @@ pub struct AimMouse {
     /// Options > Controls' submenus and what their Rows show
     submenus: generated_rows::submenus::Submenus,
     open_bindings: bool,
+    doorways: game_preferences::Doorways,
     /// r0 and lr of the frame's input fold, kept while the game applies its
     /// controls from there, see reapply_circle_pad.
     controls_call: Option<[u32; 2]>,
@@ -2100,6 +2105,7 @@ impl Default for AimMouse {
             generated_bodies: Vec::new(),
             submenus: Default::default(),
             open_bindings: false,
+            doorways: Default::default(),
             row_call: None,
             controls_call: None,
             menus_on_top: true,
@@ -2935,6 +2941,7 @@ pub(crate) fn apply(system: &mut System, pc: u32) {
     menu_top::physics(system, pc);
     menu_top::navigate(system, pc);
     generated_rows::apply(system, pc);
+    game_preferences::apply(system, pc);
     hud_display::apply(system, pc);
     top_dim::apply(system, pc);
     idol_award::apply(system, pc);

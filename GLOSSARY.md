@@ -21,8 +21,12 @@ Zakuro's own host-drawn interface for emulator configuration, diagnostics and re
 _Avoid_: Emulator menu, settings overlay, debug menu
 
 **Settings Window**:
-The Frontend Menu window that shows and changes the emulator's settings and the PC Preferences together, a tab each down its side: Game, Display, Keyboard and mouse, Controller, Sound and interface. It replaced the UprisingHack Window ([ADR 0014](docs/adr/0014-one-tabbed-settings-window.md)).
+The Frontend Menu window that shows and changes the emulator's settings and the PC Preferences together, a tab each down its side: Game, Graphics, Display, Keyboard and mouse, Controller, Sound and interface. It replaced the UprisingHack Window ([ADR 0014](docs/adr/0014-one-tabbed-settings-window.md)), and opens in place of the game's Options ([ADR 0027](docs/adr/0027-one-settings-menu.md)). It has the Game Preferences too while a game runs.
 _Avoid_: UprisingHack Window, UprisingHack menu, PC settings menu, preferences overlay
+
+**Game Preferences**:
+The settings the game keeps in the player's save: Guide Arrow, Aim Assist, Shot Homing, Autofire, Subtitles, Dialogue, and the Music, Voice and SFX volumes. The Settings Window shows and changes them ([ADR 0027](docs/adr/0027-one-settings-menu.md)).
+_Avoid_: native settings, save settings, accessibility options
 
 **Setup Screen**:
 The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, asks which languages and graphics to play with, recompiles it and starts the game ([ADR 0026](docs/adr/0026-graphics-pack-and-setup-choices.md)). Back to setup returns to it.
@@ -297,9 +301,9 @@ Canonical names for the Screens a change request can name. Use the game's visibl
 | File Select | Scripted Menu | Three save books |
 | Chapter Select | Scripted Menu | Chapter thumbnails and Back |
 | Main Menu | Scripted Menu | Solo, StreetPass, Vault, Together, Options, AR, guide, Back |
-| Options | Scripted Menu | Reached from Pause and Main Menu |
+| Options | Scripted Menu | Reached from the Settings Window's Profile and SpotPass; the Main Menu's Options opens the Settings Window instead |
 | Other | Scripted Menu | Options' Other page |
-| Controls | Scripted Menu | Control Configuration, Reticle/Camera, More Controls, Back |
+| Controls | Scripted Menu | Control Configuration, Reticle/Camera, More Controls, Back. Not reachable: the Settings Window opens instead |
 | Reticle/Camera | Scripted Menu | Air Battle, Land Battle, Back |
 | Subtitles | Scripted Menu | Subtitle settings |
 | Volume | Scripted Menu | Music, SFX, Voice, Music Gallery, Back |

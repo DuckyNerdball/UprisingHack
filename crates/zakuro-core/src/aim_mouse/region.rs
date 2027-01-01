@@ -248,6 +248,32 @@ mod tests {
         }
     }
 
+    // the doorways to the game's settings pages and the calls that put a Game
+    // Preference to use (game_preferences.rs)
+    #[test]
+    fn the_settings_doorways_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x002F_BA04, 0x002F_BA9C, 0x002F_B908),
+            (0x002F_BACC, 0x002F_BB64, 0x002F_B9D0),
+            (0x0036_F59C, 0x0036_F634, 0x0036_F494),
+            (0x0036_F99C, 0x0036_FA34, 0x0036_F894),
+            (0x0036_FAD8, 0x0036_FB70, 0x0036_F9D0),
+            (0x0051_AD14, 0x0051_ADE4, 0x0051_AC0C),
+            (0x00A0_35E8, 0x00A0_386C, 0x00A0_3384),
+            (0x00A0_364C, 0x00A0_38D0, 0x00A0_33E8),
+            (0x00A3_1420, 0x00A3_16A4, 0x00A3_150C),
+            (0x00A3_167C, 0x00A3_1900, 0x00A3_1768),
+            (0x00D6_3648, 0x00D6_3648, 0x00D6_35E0),
+            (0x00D6_36BC, 0x00D6_36BC, 0x00D6_3654),
+            (0x00D6_38BC, 0x00D6_38BC, 0x00D6_3854),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
     // a generated Row's stops, where it returns to, the calls it makes and
     // the node names it passes (eur-hooks.md and jpn-hooks.md,
     // generated_rows.rs): the stops alone would leave a copied Row calling

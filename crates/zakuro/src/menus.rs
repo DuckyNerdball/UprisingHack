@@ -145,6 +145,8 @@ fn code_mods(mods: &[zakuro_core::mods::Mod]) -> Vec<String> {
 /// what the user asked for
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// the game's own Options Screen, from the Main Menu
+    GameOptions,
     Play(PathBuf),
     /// pick the Kid Icarus dump to remember and boot
     ChooseDump,
@@ -497,6 +499,15 @@ pub struct Menus {
     pub settings_open: bool,
     /// which tab of the Settings window is shown.
     settings_tab: SettingsTab,
+    /// the running game's own settings, set by the app before the windows are drawn and put to use after;
+    /// none without a game or before a file is picked
+    pub game_preferences: Option<zakuro_core::aim_mouse::GamePreferences>,
+    /// Settings was opened by the Main Menu's Options
+    from_main_menu: bool,
+    /// Settings stands in for a page of the Main Menu's, whose game goes on behind it with its music
+    plays_on: bool,
+    /// the menu was opened by the battle's Pause, which it goes back to
+    from_pause: bool,
     /// the game whose own settings are open, its id and its name
     pub game_settings: Option<(u64, String)>,
     /// the Mod List open over the library
@@ -656,7 +667,6 @@ fn cover(area: Vec2, picture: [usize; 2]) -> egui::Rect {
 /// the tabs of the Settings window, down its side.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum SettingsTab {
-    Pc(pc::Page),
     /// over the game only: resume, save states, quit
     Paused,
     #[default]
@@ -693,7 +703,7 @@ impl SettingsTab {
     ];
 
     fn name(self) -> &'static str {
-        Self::PAUSED.iter().chain(pc::TABS).find(|(tab, _)| *tab == self).map_or("", |(_, name)| name)
+        Self::PAUSED.iter().find(|(tab, _)| *tab == self).map_or("", |(_, name)| name)
     }
 
     /// a game's own settings can go over this tab's
@@ -704,15 +714,27 @@ impl SettingsTab {
 
 impl Menus {
     fn open_general_settings(&mut self) {
-        if matches!(self.settings_tab, SettingsTab::Pc(_)) {
-            self.settings_tab = SettingsTab::Game;
-        }
         self.settings_open = true;
     }
 
-    pub(crate) fn open_pc_settings(&mut self) {
-        self.settings_tab = pc::TABS[0].0;
-        self.settings_open = true;
+    /// Settings in place of the page a doorway of the game's leads to (ADR 0027)
+    pub(crate) fn open_doorway(&mut self, doorway: zakuro_core::aim_mouse::Doorway, controller: bool) {
+        use zakuro_core::aim_mouse::Doorway;
+        // the battle's Pause is silent, and stands still as it is
+        self.plays_on = doorway != Doorway::Pause;
+        match doorway {
+            Doorway::MainMenu => {
+                self.settings_tab = SettingsTab::Game;
+                self.settings_open = true;
+                self.from_main_menu = true;
+            }
+            Doorway::Options => self.open_bindings(controller),
+            // the menu over a battle, at its settings, which goes back to the battle's Pause
+            Doorway::Pause => {
+                self.menu_open = true;
+                self.from_pause = true;
+            }
+        }
     }
 
     pub(crate) fn open_bindings(&mut self, controller: bool) {
@@ -723,6 +745,17 @@ impl Menus {
     /// is something open that stops the game while it is
     pub fn over_game(&self) -> bool {
         self.menu_open || self.settings_open || self.game_settings.is_some() || self.mod_list.is_some() || self.save_manager.is_some()
+    }
+
+    /// whether the game goes on, without input, behind what is open over it
+    pub fn plays_on(&mut self) -> bool {
+        self.plays_on &= self.over_game();
+        self.plays_on
+    }
+
+    /// another game or moment of it is behind the menu, which stops it again
+    pub fn stop_behind(&mut self) {
+        self.plays_on = false;
     }
 
     /// whether a window the Frontend Menu opens is open, which hides the
@@ -1004,12 +1037,13 @@ impl Menus {
         // a window it opened stands in for it until it closes
         let paused = self.menu_open && !self.child_open();
         if paused && !self.pause_shown {
-            self.settings_tab = SettingsTab::Paused;
+            self.settings_tab = if self.from_pause { SettingsTab::Game } else { SettingsTab::Paused };
         }
+        self.from_pause &= self.menu_open;
         self.pause_shown = paused;
         if paused {
             let under = format!("{name}  ·  {}", if recompiled { "Running its recompiled code" } else { "Interpreted" });
-            let left = self.tabbed(&ctx, &SettingsTab::PAUSED, "Resume", &under, own, |menus, ui, tab| match tab {
+            let left = self.tabbed(&ctx, &SettingsTab::PAUSED, if self.from_pause { "Back" } else { "Resume" }, &under, own, |menus, ui, tab| match tab {
                 SettingsTab::Paused => {
                     // in the game's look they are under the title, and Quit beside Resume
                     let native = native::look(ui).is_some();
@@ -1453,14 +1487,14 @@ impl Menus {
     pub fn settings(&mut self, ctx: &egui::Context, settings: &mut Settings, own: bool, frame_rate_display_hz: Option<f64>) -> Vec<Action> {
         let mut actions = Vec::new();
         if !self.settings_open {
+            self.from_main_menu = false;
             return actions;
         }
         if matches!(self.settings_tab, SettingsTab::Paused | SettingsTab::More) {
             self.settings_tab = SettingsTab::Game;
         }
         let before = settings.clone();
-        let tabs = if matches!(self.settings_tab, SettingsTab::Pc(_)) { pc::TABS } else { &SettingsTab::ALL };
-        if self.tabbed(ctx, tabs, "Done", "", own, |menus, ui, tab| {
+        if self.tabbed(ctx, &SettingsTab::ALL, "Done", "", own, |menus, ui, tab| {
             menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions)
         }) != native::Left::No {
             self.settings_open = false;
@@ -1480,8 +1514,18 @@ impl Menus {
     fn settings_page(&mut self, ui: &mut egui::Ui, settings: &mut Settings, tab: SettingsTab, frame_rate_display_hz: Option<f64>, actions: &mut Vec<Action>) {
         let before = settings.clone();
         match tab {
-            SettingsTab::Pc(page) => page.show(ui, settings),
-            SettingsTab::Game => game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions),
+            SettingsTab::Game => {
+                if let Some(game) = &mut self.game_preferences {
+                    own::battle(ui, game);
+                }
+                if self.from_main_menu {
+                    heading(ui, "Player");
+                    if look::action(ui, "Profile and SpotPass").hint("Opens the game's own Options, which has them under Other.").clicked() {
+                        actions.push(Action::GameOptions);
+                    }
+                }
+                game_tab(ui, settings, |ui, settings, actions| self.languages_section(ui, settings, actions), actions);
+            }
             SettingsTab::Graphics => graphics::show(ui, settings, &mut self.advanced_graphics, &self.graphics, &self.graphics_pack, actions),
             SettingsTab::Display => {
                 display_tab(ui, settings, frame_rate_display_hz);
@@ -1501,11 +1545,7 @@ impl Menus {
     #[allow(clippy::too_many_arguments)]
     fn native_tabbed(&mut self, ctx: &egui::Context, art: &std::sync::Arc<art::Art>, tabs: &[(SettingsTab, &str)], close: &str, under: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
         let paused = tabs.len() > SettingsTab::ALL.len();
-        let title = match (paused, self.settings_tab) {
-            (true, _) => "Paused",
-            (false, SettingsTab::Pc(_)) => "PC Settings",
-            (false, _) => "Settings",
-        };
+        let title = if paused { "Paused" } else { "Settings" };
         let shown = std::cell::Cell::new(self.settings_tab);
         let words = native::Words { title, under, close, foot: "", page: self.settings_tab.name() };
         native::tabbed(
@@ -1571,11 +1611,7 @@ impl Menus {
                 ui.allocate_rect(egui::Rect::from_min_size(whole.min, size), egui::Sense::hover());
                 // the tabs, down the side
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left.shrink2(Vec2::new(10.0, 16.0))).layout(Layout::top_down(Align::Min)), |ui| {
-                    let title = match self.settings_tab {
-                        SettingsTab::Pc(_) => "PC Settings",
-                        _ if tabs.len() > SettingsTab::ALL.len() => "Menu",
-                        _ => "Settings",
-                    };
+                    let title = if tabs.len() > SettingsTab::ALL.len() { "Menu" } else { "Settings" };
                     ui.label(RichText::new(title).strong().size(20.0));
                     ui.add_space(10.0);
                     let tab_height = (ui.available_height() - 44.0).max(0.0);
@@ -1789,7 +1825,8 @@ impl Menus {
 }
 
 mod host;
-mod pc;
+mod own;
+pub(crate) mod sounds;
 
 /// the Game tab: the dump and how the console is emulated
 fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, languages: impl FnOnce(&mut egui::Ui, &mut Settings, &mut Vec<Action>), actions: &mut Vec<Action>) {
@@ -1908,6 +1945,9 @@ impl Menus {
     fn sound_interface_tab(&mut self, ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
         heading(ui, "Sound");
         host::show(ui, settings, host::Group::Sound, host::NO_DUMP, None);
+        if let Some(game) = &mut self.game_preferences {
+            own::sound(ui, game);
+        }
 
         heading(ui, "Interface");
         host::show(ui, settings, host::Group::Interface, host::NO_DUMP, None);
@@ -2712,32 +2752,62 @@ mod tests {
     }
 
     #[test]
-    fn pc_pages_fit_a_short_screen_and_return_to_the_game() {
+    fn the_games_doorways_open_one_menu_each_and_go_back() {
+        use zakuro_core::aim_mouse::{Doorway, GamePreferences, SubtitlePlace};
         let ctx = egui::Context::default();
-        let mut menus = Menus::default();
         let mut settings = Settings::default();
-        let before = settings.clone();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 360.0));
-        menus.open_pc_settings();
-        assert!(menus.over_game() && menus.child_open());
-        assert!(menus.settings_tab == pc::TABS[0].0);
-        for &(tab, title) in pc::TABS {
-            assert_eq!(tab.name(), title);
-            menus.settings_tab = tab;
+        let game = GamePreferences {
+            guide_arrow: true, aim_assist: true, shot_homing: true, autofire: false,
+            subtitles: SubtitlePlace::Upper, dialogue: Some(true), music: 1.0, voice: 0.97, sfx: 0.97,
+        };
+        let words = |menus: &mut Menus, settings: &mut Settings| {
+            let mut shown = String::new();
             for _ in 0..3 {
-                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                ctx.run_ui(input, |ui| {
-                    assert!(menus.settings(ui.ctx(), &mut settings, false, None).is_empty());
-                }).drop_without_applying_deltas();
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 4000.0))), ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    let editor = EditorView::default();
+                    assert!(menus.game(ui, "Game", Some(1), None, false, false, &[], 0, None, &editor, None, false, false, settings, false, None).is_empty());
+                    assert!(menus.settings(ui.ctx(), settings, false, None).is_empty());
+                });
+                shown = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned() + "|"),
+                    _ => None,
+                }).collect();
+                output.drop_without_applying_deltas();
             }
-            let window = ctx.memory(|memory| memory.area_rect(egui::Id::new("settings"))).unwrap();
-            assert!(screen.contains_rect(window), "{title} at {window:?}");
-        }
-        assert!(settings == before);
-        assert!(menus.back());
-        assert!(!menus.over_game());
+            shown
+        };
+
+        let mut menus = Menus { game_preferences: Some(game), ..Menus::default() };
+        menus.open_doorway(Doorway::MainMenu, false);
+        assert!(menus.over_game() && menus.settings_tab == SettingsTab::Game);
+        assert!(menus.plays_on(), "the Main Menu's music goes on behind it");
+        let shown = words(&mut menus, &mut settings);
+        assert!(["Guide Arrow", "Shot Homing", "Autofire", "Profile and SpotPass"].iter().all(|word| shown.contains(word)), "{shown}");
+        menus.settings_tab = SettingsTab::SoundInterface;
+        let shown = words(&mut menus, &mut settings);
+        assert!(["Music volume", "Voice volume", "Sound effects volume", "Subtitles", "Dialogue"].iter().all(|word| shown.contains(word)), "{shown}");
+        assert!(menus.back() && !menus.over_game());
+        words(&mut menus, &mut settings);
+
+        // the same settings over a battle, without what only the Main Menu leads to
+        menus.open_doorway(Doorway::Pause, false);
+        let shown = words(&mut menus, &mut settings);
+        assert!(menus.settings_tab == SettingsTab::Game && !menus.settings_open && !menus.plays_on());
+        assert!(shown.contains("Guide Arrow") && shown.contains("Back|") && !shown.contains("Profile and SpotPass"), "{shown}");
+        assert!(menus.back() && !menus.over_game());
+        words(&mut menus, &mut settings);
+        // and F12's menu opens on Paused as before
+        menus.menu_open = true;
+        assert!(words(&mut menus, &mut settings).contains("Resume|") && menus.settings_tab == SettingsTab::Paused);
+        menus.close_over_game();
+
+        // no Game Preferences, no rows of them
+        menus.game_preferences = None;
         menus.open_general_settings();
-        assert!(menus.settings_tab == SettingsTab::Game);
+        menus.settings_tab = SettingsTab::Game;
+        let shown = words(&mut menus, &mut settings);
+        assert!(!shown.contains("Guide Arrow") && !shown.contains("Profile and SpotPass"), "{shown}");
     }
 
     #[test]

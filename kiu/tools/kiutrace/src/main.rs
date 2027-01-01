@@ -63,6 +63,11 @@
 //!                                 scripts/cpu_profile.py. slow keeps only what pace's frames over KIU_SLOW_FRAMES ran
 //!   pausetop                      draw the pause menu on the top screen too, with Zakuro's hook
 //!   type <text>                   answer the open software keyboard with text and its confirm button
+//!   doorways                      the game's settings pages open the port's Settings instead, as in the port
+//!   doorway                       whose settings page was asked for since the last time
+//!   gameoptions                   opens the game's own Options from the Main Menu with doorways on
+//!   preferences                   the settings the game keeps in its save
+//!   preference <name> <value>     sets one of them, such as `preference music 0.5`
 //!   menutop [0|1]                 draw scripted menus on the top screen (default on)
 //!   mhover <x> <y>                hover over the top screen, in its 400 by 240 pixels
 //!   mfrom <x> <y> [button hash]   hover there using an original bottom-screen point
@@ -874,6 +879,30 @@ fn main() {
             "rowarrows" => system.aim_mouse.get_or_insert_with(Default::default).set_row_arrows(words[1], num(2) != 0, num(3) != 0),
             "rowsteps" => println!("row steps {:?}", system.aim_mouse.get_or_insert_with(Default::default).take_row_steps()),
             "endrowwait" => system.aim_mouse.get_or_insert_with(Default::default).end_row_wait(),
+            // the game's settings pages open the port's Settings, `doorways`, whose was asked for last, `doorway`,
+            // and its own Options after all, `gameoptions`
+            "doorways" => system.aim_mouse.get_or_insert_with(Default::default).replace_settings_pages(),
+            "doorway" => println!("  doorway {:?}", system.aim_mouse.get_or_insert_with(Default::default).take_doorway()),
+            "gameoptions" => system.aim_mouse.get_or_insert_with(Default::default).open_game_options(),
+            // the Game Preferences, or one of them set, `preference music 0.5`
+            "preferences" => println!("  {:?}", zakuro_core::aim_mouse::game_preferences(&mut system)),
+            "preference" => {
+                use zakuro_core::aim_mouse::SubtitlePlace;
+                let mut all = zakuro_core::aim_mouse::game_preferences(&mut system).expect("a save is loaded");
+                match words[1] {
+                    "guide_arrow" => all.guide_arrow = num(2) != 0,
+                    "aim_assist" => all.aim_assist = num(2) != 0,
+                    "shot_homing" => all.shot_homing = num(2) != 0,
+                    "autofire" => all.autofire = num(2) != 0,
+                    "subtitles" => all.subtitles = [SubtitlePlace::Off, SubtitlePlace::Upper, SubtitlePlace::Lower][num(2) as usize],
+                    "dialogue" => all.dialogue = Some(num(2) != 0),
+                    "music" => all.music = float(2),
+                    "voice" => all.voice = float(2),
+                    "sfx" => all.sfx = float(2),
+                    other => panic!("no preference {other}"),
+                }
+                zakuro_core::aim_mouse::set_game_preferences(&mut system, &all);
+            }
             "syncrows" => {
                 let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 match words.get(1) {

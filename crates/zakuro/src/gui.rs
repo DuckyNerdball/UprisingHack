@@ -17,6 +17,8 @@ pub struct Gui {
     state: egui_winit::State,
     /// keys a controller pressed, for egui's next frame
     pad_keys: Vec<egui::Event>,
+    /// what the last frame's presses sound like
+    pub sound: Option<crate::menus::sounds::Sound>,
 }
 
 impl Gui {
@@ -31,7 +33,7 @@ impl Gui {
             None,
             Some(8192),
         );
-        Gui { ctx, state, pad_keys: Vec::new() }
+        Gui { ctx, state, pad_keys: Vec::new(), sound: None }
     }
 
     /// hands egui an event, true when it wants it for itself
@@ -64,6 +66,7 @@ impl Gui {
         let mut input = self.state.take_egui_input(window);
         input.events.append(&mut self.pad_keys);
         let mut output = self.ctx.run_ui(input, ui);
+        self.sound = crate::menus::sounds::heard(&self.ctx, &output.platform_output.events);
         self.state.handle_platform_output(window, output.platform_output);
         let pixels_per_point = output.pixels_per_point;
         let size = window.inner_size();

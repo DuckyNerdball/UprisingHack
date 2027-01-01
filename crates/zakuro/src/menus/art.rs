@@ -17,6 +17,8 @@ use image::imageops::{resize, FilterType};
 use zakuro_fs::{menu, Title};
 use zakuro_gpu::{pack::Pack, texture::TextureFormat};
 
+use super::sounds::Sounds;
+
 /// what a part of a texture is taken as
 #[derive(Clone, Copy, PartialEq)]
 enum Take {
@@ -396,6 +398,7 @@ impl Shape {
 struct Read {
     shapes: Vec<(&'static str, Shape)>,
     letters: Option<(Shape, HashMap<char, Glyph>)>,
+    sounds: Option<Sounds>,
 }
 
 /// where a letter is in the sheet, where that goes in a line whose capitals are 100 tall, and how wide it is there
@@ -431,7 +434,11 @@ fn read(dump: &Path, packs: &[PathBuf]) -> Option<Read> {
     if letters.is_none() {
         log::info!("the dump's titles have other letters, so the menu's are in the plain font");
     }
-    Some(Read { shapes, letters })
+    let sounds = Sounds::read(&title, archives.region);
+    if sounds.is_none() {
+        log::warn!("the dump's menu sounds are not where they should be, so the menu has none");
+    }
+    Some(Read { shapes, letters, sounds })
 }
 
 /// the two feathered tabs in the Options Screen's buttons, the selected one and the other, each as its line, the
@@ -601,6 +608,8 @@ impl Piece {
 pub struct Art {
     pieces: HashMap<&'static str, Piece>,
     letters: Option<(Piece, HashMap<char, Glyph>)>,
+    /// what its buttons sound like
+    pub sounds: Option<Sounds>,
 }
 
 impl Art {
@@ -608,6 +617,7 @@ impl Art {
         Art {
             pieces: read.shapes.into_iter().map(|(name, shape)| (name, shape.load(ctx, name))).collect(),
             letters: read.letters.map(|(sheet, glyphs)| (sheet.load(ctx, "menu letters"), glyphs)),
+            sounds: read.sounds,
         }
     }
 

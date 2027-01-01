@@ -1550,6 +1550,7 @@ impl App {
         self.native = None;
         self.native_failure = None;
         self.game = None;
+        self.menus.stop_behind();
         self.scripted_layout_fallback = false;
         self.overlay_corner = None;
         self.setup_over();
@@ -1625,6 +1626,7 @@ impl App {
             aim_mouse.modern_aim.aim_assist = self.settings.pc.aim.aim_assist;
             // the bottom screen's parts on the top one, unless Dual Screen Mode shows both
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
+            aim_mouse.replace_settings_pages();
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
             aim_mouse.field_of_view = self.settings.pc.presentation.field_of_view();
             system.aim_mouse = Some(aim_mouse);
@@ -1889,6 +1891,9 @@ impl App {
         // a window the menu opened closes with it, the game going on
         if self.menus.menu_open || self.menus.child_open() {
             self.menus.close_over_game();
+            if let Some(gui) = &self.gui {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Back);
+            }
         } else {
             self.menus.menu_open = true;
         }
@@ -1934,6 +1939,7 @@ impl App {
             // an open list or a text being typed in lets go first
             menu_pad::Nav::Back if egui::Popup::is_any_open(&gui.ctx) || gui.ctx.text_edit_focused() => gui.press_key(egui::Key::Escape),
             menu_pad::Nav::Back => {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Back);
                 if self.menus.back() && !self.menus.over_game() {
                     // the game goes on, as Resume has it
                     self.keyboard.release();
@@ -3581,6 +3587,13 @@ impl App {
                     }
                 }
             }
+            Action::GameOptions => {
+                self.menus.close_over_game();
+                self.keyboard.release();
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    mouse.open_game_options();
+                }
+            }
             Action::Library => self.back_to_library(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::CopyReport => {
@@ -3849,9 +3862,11 @@ impl App {
         if stepping {
             self.frame_steps -= 1;
         }
+        // Settings in place of the Main Menu's Options leaves its music on
+        let behind = self.menus.plays_on();
         let playing = (self.game.is_some()
             && !(self.paused && !multiplayer)
-            && (!self.menus.over_game() || multiplayer)
+            && (!self.menus.over_game() || multiplayer || behind)
             && !typing)
             || stepping;
         // Tab or a controller's right trigger, or the right stick's click
@@ -3862,7 +3877,7 @@ impl App {
         };
         let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
-        let fast = playing && !multiplayer && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
+        let fast = playing && !multiplayer && !behind && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
             // the output waits out fast forward instead of running dry
             if let Some(audio) = &self.audio {
@@ -4197,6 +4212,8 @@ impl App {
         }
         let input = match &mut game.replay {
             Some(replay) => replay.input(game.frame),
+            // the menu has the input, not the game behind it
+            None if self.menus.plays_on() => zakuro_core::services::hid::InputState::default(),
             // with --focus-pad, a window in front of the game keeps the controller
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
@@ -4756,6 +4773,7 @@ impl App {
                 }
                 self.menus.toast = Some((format!("Loaded slot {slot}"), Instant::now()));
                 self.menus.menu_open = false;
+                self.menus.stop_behind();
                 // the overlay's line was about the memory b4, the next frame gives the one about the state
                 self.overlay_corner = None;
                 if let Some(audio) = &self.audio {
@@ -4795,6 +4813,17 @@ impl App {
             self.menu_pad.release();
             self.menus.open_bindings(self.prompt_faces.is_some());
         }
+        // the game's Options and Pause → Options are this menu (ADR 0027)
+        if let Some(doorway) = self.game.as_mut().and_then(|g| g.system.aim_mouse.as_mut()).and_then(|m| m.take_doorway()) {
+            self.set_aim_captured(false);
+            self.keyboard.release();
+            self.menu_pad.release();
+            self.menus.open_doorway(doorway, self.prompt_faces.is_some());
+            // the game's own page would have been heard opening
+            if let Some(gui) = &self.gui {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Confirm);
+            }
+        }
         if let Some(command) = self.game.as_mut().and_then(|g| g.system.aim_mouse.as_mut()).and_then(|m| m.take_pause_command()) {
             use zakuro_core::aim_mouse::PauseCommand;
             self.set_aim_captured(false);
@@ -4802,7 +4831,7 @@ impl App {
             self.menu_pad.release();
             match command {
                 PauseCommand::Mods => self.act(Action::RunningMods, event_loop),
-                PauseCommand::PcSettings => self.menus.open_pc_settings(),
+                PauseCommand::PcSettings => self.menus.open_doorway(zakuro_core::aim_mouse::Doorway::Pause, false),
             }
         }
         if self.menus.settings_open || self.menus.menu_open || self.menus.game_settings.is_some() {
@@ -4859,6 +4888,9 @@ impl App {
         }
         let shows_debug = self.menus.debug_open && self.settings.developer_tools;
         let renderer = if shows_debug { self.native_state() } else { Vec::new() };
+        let preferences = self.game.as_mut().filter(|_| self.menus.settings_open || self.menus.menu_open)
+            .and_then(|game| zakuro_core::aim_mouse::game_preferences(&mut game.system));
+        self.menus.game_preferences = preferences;
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
@@ -5007,6 +5039,18 @@ impl App {
             }
         }
         self.library.changed = false;
+        // what was pressed is heard as in the game's own menus, as loud as its effects are set
+        let sound = gui.sound.take().filter(|_| !menus.editor_open);
+        if let (Some(sound), Some(audio), Some(art)) = (sound, &self.audio, menus.art.get(&gui.ctx)) {
+            if let Some(sounds) = &art.sounds {
+                log::debug!("menu sound {sound:?}");
+                let clip = sounds.clip(sound);
+                audio.play(&clip.samples, clip.rate, menus.game_preferences.map_or(1.0, |game| game.sfx));
+            }
+        }
+        if let (Some(game), Some(to)) = (&mut self.game, self.menus.game_preferences.filter(|to| Some(*to) != preferences)) {
+            zakuro_core::aim_mouse::set_game_preferences(&mut game.system, &to);
+        }
         for action in actions {
             self.act(action, event_loop);
         }

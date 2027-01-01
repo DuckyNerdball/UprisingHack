@@ -22,6 +22,7 @@ struct Screen {
 struct Shown {
     words: Vec<(String, Rect)>,
     primitives: Vec<egui::ClippedPrimitive>,
+    sound: Option<sounds::Sound>,
 }
 
 impl Shown {
@@ -42,6 +43,7 @@ impl Screen {
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.fine);
         let mut output = self.ctx.run_ui(input, draw);
+        let sound = sounds::heard(&self.ctx, &output.platform_output.events);
         let shapes = std::mem::take(&mut output.shapes);
         self.raster.set_textures(&output.textures_delta);
         output.drop_without_applying_deltas();
@@ -49,7 +51,7 @@ impl Screen {
             egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()))),
             _ => None,
         });
-        Shown { words: words.collect(), primitives: self.ctx.tessellate(shapes, self.fine) }
+        Shown { words: words.collect(), primitives: self.ctx.tessellate(shapes, self.fine), sound }
     }
 
     fn keep(&mut self, shown: &Shown, name: &str) {
@@ -77,6 +79,8 @@ fn menu(ctx: &egui::Context) -> Option<(Menus, PathBuf)> {
     let began = std::time::Instant::now();
     let art = art::Loader::read_now(ctx, &dump, &packs).expect("the dump has the menu's art");
     println!("read in {:?}", began.elapsed());
+    let mut art = art;
+    assert!(art.get(ctx).unwrap().sounds.is_some(), "the dump has the menu's sounds");
     Some((Menus { art, graphics: GraphicsView { upscaling: true, ray_tracing: true, ..GraphicsView::default() }, slot: 3, ..Menus::default() }, dump))
 }
 
@@ -95,11 +99,25 @@ fn every_page_draws_in_the_games_look() {
         let Some((mut menus, dump)) = menu(&screen.ctx) else { return };
         let mut settings = Settings { dump: Some(dump), native_preview: true, ..Settings::default() };
         let before = settings.clone();
+        let game = zakuro_core::aim_mouse::GamePreferences {
+            guide_arrow: true,
+            aim_assist: false,
+            shot_homing: true,
+            autofire: false,
+            subtitles: zakuro_core::aim_mouse::SubtitlePlace::Upper,
+            dialogue: Some(true),
+            music: 0.8,
+            voice: 0.97,
+            sfx: 0.97,
+        };
+        menus.game_preferences = Some(game);
         for paused in [false, true] {
+            // as the game's own Options and the battle's Pause open it
+            (menus.from_main_menu, menus.from_pause) = (!paused, paused);
             menus.settings_open = !paused;
             menus.menu_open = paused;
             let tabs: &[(SettingsTab, &str)] = if paused { &SettingsTab::PAUSED } else { &SettingsTab::ALL };
-            for &(tab, title) in tabs.iter().chain(if paused { &[][..] } else { pc::TABS }) {
+            for &(tab, title) in tabs {
                 menus.settings_tab = tab;
                 let mut shown = None;
                 for _ in 0..3 {
@@ -117,6 +135,7 @@ fn every_page_draws_in_the_games_look() {
             }
         }
         assert!(settings == before, "drawing a page changes nothing");
+        assert!(menus.game_preferences == Some(game), "nor the game's own settings");
     }
 }
 
@@ -146,6 +165,45 @@ fn the_setup_screen_draws_each_step_in_the_games_look() {
             screen.keep(&shown, &format!("{name}-setup-{step}"));
         }
     }
+}
+
+/// each way to use a control is heard as the game's own menus have it, and only when something happens
+#[test]
+fn controls_are_heard() {
+    use sounds::Sound;
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, dump)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings { dump: Some(dump), ..Settings::default() };
+    menus.settings_open = true;
+    menus.settings_tab = SettingsTab::SoundInterface;
+    let mut run = |screen: &mut Screen, events: Vec<Event>| screen.frame(events, |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None))).sound;
+    for _ in 0..3 {
+        assert_eq!(run(&mut screen, Vec::new()), None, "opening it");
+    }
+    let row = |screen: &Screen, label: &str| {
+        let rows: Vec<(String, Rect)> = screen.ctx.data(|data| data.get_temp(egui::Id::new("native rows"))).unwrap_or_default();
+        rows.into_iter().find(|(name, _)| name == label).unwrap().1
+    };
+    let (mute, volume) = (row(&screen, "Mute").center(), row(&screen, "Volume"));
+    // the mouse comes to a row: heard once, in the frame it gets there or the next
+    let came = |screen: &mut Screen, run: &mut dyn FnMut(&mut Screen, Vec<Event>) -> Option<Sound>, to: Pos2| {
+        [vec![Event::PointerMoved(to - vec2(3.0, 0.0))], vec![Event::PointerMoved(to)], vec![], vec![]].map(|events| run(screen, events)).into_iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(came(&mut screen, &mut run, mute), [Sound::Cursor]);
+    assert_eq!(run(&mut screen, click(mute)), Some(Sound::Change));
+    assert_eq!([(); 3].map(|()| run(&mut screen, Vec::new())), [None; 3]);
+    assert_eq!(came(&mut screen, &mut run, volume.left_center() + vec2(60.0, 0.0)), [Sound::Cursor]);
+    assert_eq!(run(&mut screen, click(pos2(volume.right() - 166.0, volume.center().y))), Some(Sound::Change));
+    // the keyboard starts with Tab, as a controller does too
+    let keyed = |screen: &mut Screen, run: &mut dyn FnMut(&mut Screen, Vec<Event>) -> Option<Sound>, key: Key| {
+        [crate::gui::tap(key).to_vec(), vec![], vec![]].map(|events| run(screen, events)).into_iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(keyed(&mut screen, &mut run, Key::Tab), [Sound::Cursor]);
+    assert_eq!(keyed(&mut screen, &mut run, Key::ArrowDown), [Sound::Cursor]);
+    assert_eq!(keyed(&mut screen, &mut run, Key::Enter), [Sound::Confirm], "another tab");
+    // and the Back arrow closes it
+    assert_eq!(run(&mut screen, click(pos2(60.0, 694.0))), Some(Sound::Back));
+    assert!(!menus.settings_open);
 }
 
 /// a click on a row changes its setting, its arrows step a choice, a wedge is dragged and the arrow keys move it
