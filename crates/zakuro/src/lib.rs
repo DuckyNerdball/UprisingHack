@@ -744,7 +744,8 @@ struct App {
     /// fires.
     aim_captured: bool,
     mouse_speed: MouseSpeed,
-    /// whether a controller held Select and Start together at the last poll.
+    /// whether a controller held Select and Start together at the last poll,
+    /// with no button of the player's own for the Frontend Menu.
     menu_chord: bool,
     /// the mouse was let go for the pause menu on the top screen, and is
     /// held again once it is gone.
@@ -1914,17 +1915,8 @@ impl App {
         if !self.keyboard.acting() {
             return (vec![self.settings.pad.a], vec![self.settings.pad.b]);
         }
-        let pads = |action| {
-            self.settings.pc.bindings
-                .sources(bindings::Device::Controller, action)
-                .iter()
-                .filter_map(|source| match source {
-                    bindings::Source::Pad(button) => Some(*button),
-                    _ => None,
-                })
-                .collect()
-        };
-        (pads(bindings::Action::Confirm), pads(bindings::Action::Back))
+        let bindings = &self.settings.pc.bindings;
+        (bindings.buttons(bindings::Action::Confirm), bindings.buttons(bindings::Action::Back))
     }
 
     /// does what a controller asks of Zakuro's windows, thru egui's own
@@ -2090,9 +2082,11 @@ impl App {
         }
         let navigating = self.pad_navigates();
         let (confirm, back) = self.menu_buttons();
-        // Select and Start together open and close the Frontend Menu, for a
-        // controller whose Home button is the system's
-        let chord = self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
+        // the buttons that open and close the Frontend Menu besides Home,
+        // which can be the system's: the player's own, or else Select and
+        // Start together
+        let menu = if self.keyboard.acting() { self.settings.pc.bindings.buttons(bindings::Action::OpenMenu) } else { Vec::new() };
+        let chord = menu.is_empty() && self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
         let chord_started = chord && !self.menu_chord;
         self.menu_chord = chord;
         for (button, pressed) in buttons {
@@ -2115,6 +2109,10 @@ impl App {
                 continue;
             }
             if pressed && self.capture_row(button) {
+                continue;
+            }
+            if pressed && menu.contains(&button) && self.game.is_some() {
+                self.toggle_frontend_menu();
                 continue;
             }
             if navigating && button != gamepad::Button::Mode {
@@ -4185,6 +4183,7 @@ impl App {
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.set_top_size(top_size);
             self.keyboard.set_context(context);
+            self.keyboard.set_in_vehicle(aim_mouse.in_vehicle(game.system.frames));
             let started = self.keyboard.step_notches();
             do_actions(aim_mouse, game.system.frames, started);
             let movement = &self.settings.pc.movement;

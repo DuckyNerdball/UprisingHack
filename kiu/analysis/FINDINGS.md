@@ -157,6 +157,8 @@ after three frames and is consumed once, preserving other command bits.
 State 2 smoke reached the native ability request store at `0x006E891C`
 and showed the activated effect and completed dismount after 40 frames.
 `kiutrace` commands `vehicle ability` / `vehicle exit` exercise this path.
+The same availability (`AimMouse::in_vehicle`) decides which action an
+input shared by a vehicle action and one on foot does.
 
 Stick Aim and Gyro Aim (30 November, a Chapter 8 air state saved in format
 1): `AimMouse::analog` adds a speed, reticle pixels a second, at

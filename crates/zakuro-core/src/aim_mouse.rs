@@ -2365,15 +2365,13 @@ impl AimMouse {
         self.transform.active(frame)
     }
 
-    /// Requests the vehicle's native touch action once, only while its
-    /// controls are available. `exit` selects dismount rather than ability.
     /// the scripted Screen the mod last took input for, as an index.
     pub fn menu_screen_index(&self) -> Option<usize> {
         self.menu_screen.map(|(index, ..)| index)
     }
 
     pub fn use_vehicle(&mut self, frame: u64, exit: bool) -> bool {
-        if !self.in_battle(frame) || !self.vehicle_available.is_some_and(|seen| frame <= seen + 3) {
+        if !self.in_vehicle(frame) {
             return false;
         }
         self.vehicle_requested = Some((frame, if exit { 8 } else { 4 }));
@@ -2402,6 +2400,13 @@ impl AimMouse {
         &self.generated_bodies
     }
 
+    /// whether the player is in a vehicle whose ability and exit can be used.
+    pub fn in_vehicle(&self, frame: u64) -> bool {
+        self.in_battle(frame) && self.vehicle_available.is_some_and(|seen| frame <= seen + 3)
+    }
+
+    /// Requests the vehicle's native touch action once, only while its
+    /// controls are available. `exit` selects dismount rather than ability.
     /// keeps that a Pause part was drawn in `frame`, over `bounds`, with
     /// what else it drew in that frame.
     fn pause_seen(&mut self, role: QuadRole, frame: u64, bounds: [f32; 4]) {

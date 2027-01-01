@@ -25,6 +25,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 - The settings have **one cursor**: what the mouse points at or what the controller is on, whichever moved last, and the controller goes on from where the mouse was. The open page's tab is dark, so it no longer looks pointed at too, and the battle's Pause no longer shows through its Options.
 - A controller's **right stick** scrolls the settings, and the lists and windows opened from them. The further it leans, the faster it goes.
 - **Menu sounds**: UprisingHack's menus play the game's own sounds for moving around, confirming, going back and changing a setting, from your dump. They follow the game's Sound effects volume.
+- **UprisingHack Menu** under Controller → Screens: choose the controller button that opens and closes the menu over a game. It replaces Select + Start, which still works while no button is set. Home always opens the menu too.
+- **Vehicle Ability** and **Exit Vehicle** can share a button or key with Dodge, Use Power, Previous Power or Next Power, such as A for both Dodge and Vehicle Ability. In a vehicle the button does the vehicle's action, and on foot the other one.
 - **Graphics quality** offers Low, Steam Deck, Medium and High with the native renderer. Open **Advanced graphics** to fine-tune individual settings.
 - **Setup asks which languages to play with**: after you choose your dump, turn on German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.
 - **Resolution** goes up to 9x, which fills a 4K window.

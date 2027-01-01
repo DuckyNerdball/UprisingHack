@@ -1748,6 +1748,8 @@ impl Menus {
             (true, _) if device == crate::bindings::Device::Controller => "press a button…".to_owned(),
             (true, _) => "press…".to_owned(),
             (false, Some(source)) => source.name(),
+            // what opens the menu until it has a button of its own
+            (false, None) if action == crate::bindings::Action::OpenMenu && slot == 0 => "Select + Start".to_owned(),
             (false, None) => "—".to_owned(),
         }
     }

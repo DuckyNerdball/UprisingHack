@@ -81,6 +81,12 @@ impl Keyboard {
         self.running = self.is_running();
     }
 
+    /// whether the player is in a vehicle, for the inputs pressed from now
+    /// on that a vehicle's action shares with one on foot.
+    pub fn set_in_vehicle(&mut self, in_vehicle: bool) {
+        self.actions.in_vehicle = in_vehicle;
+    }
+
     /// how far the movement keys lean the circle pad while walking, and
     /// whether they walk by themselves, Walk held then running.
     pub fn set_walk(&mut self, lean: f32, by_default: bool) {

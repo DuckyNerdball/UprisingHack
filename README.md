@@ -20,7 +20,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - Rebindable keyboard, mouse and controller input.
 - Tap Dodge in Land or Air Battles with Left Ctrl or the controller’s south face button (A on Xbox). Rebind it under Movement in Controls.
 - Menus work with the mouse, using the game's own cursor and confirm logic.
-- **Esc** (or **F12**) opens the UprisingHack menu over the game. In battle, **Enter** opens the game's pause menu, and **Backspace** goes back in its menus.
+- **Esc** (or **F12**) opens the UprisingHack menu over the game. On a controller it's Home, or Select and Start together; to use one button instead, set **UprisingHack Menu** under Controller → Screens. In battle, **Enter** opens the game's pause menu, and **Backspace** goes back in its menus.
 
 ### Screens
 

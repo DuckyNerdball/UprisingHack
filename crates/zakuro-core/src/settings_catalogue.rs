@@ -29,6 +29,7 @@ macro_rules! binding_catalogue {
         Confirm, Screens, [], "Confirm";
         Back, Screens, [], "Back";
         Skip, Screens, [], "Skip Scene";
+        OpenMenu, Screens, [Controller], "UprisingHack Menu";
         PreviousIdol, Idols, [], "Previous Idol";
         NextIdol, Idols, [], "Next Idol";
         ZoomIn, Idols, [], "Zoom In";
