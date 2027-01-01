@@ -17,6 +17,8 @@ pub struct Gui {
     state: egui_winit::State,
     /// keys a controller pressed, for egui's next frame
     pad_keys: Vec<egui::Event>,
+    /// how a controller's right stick leans, up positive, which scrolls egui's next frame
+    pub stick: [f32; 2],
     /// what the last frame's presses sound like
     pub sound: Option<crate::menus::sounds::Sound>,
 }
@@ -33,7 +35,7 @@ impl Gui {
             None,
             Some(8192),
         );
-        Gui { ctx, state, pad_keys: Vec::new(), sound: None }
+        Gui { ctx, state, pad_keys: Vec::new(), stick: [0.0; 2], sound: None }
     }
 
     /// hands egui an event, true when it wants it for itself
@@ -65,6 +67,7 @@ impl Gui {
     pub fn frame(&mut self, window: &Window, ui: impl FnMut(&mut egui::Ui)) -> Overlay {
         let mut input = self.state.take_egui_input(window);
         input.events.append(&mut self.pad_keys);
+        crate::menus::scroll::lean(&self.ctx, std::mem::take(&mut self.stick));
         let mut output = self.ctx.run_ui(input, ui);
         self.sound = crate::menus::sounds::heard(&self.ctx, &output.platform_output.events);
         self.state.handle_platform_output(window, output.platform_output);

@@ -388,6 +388,79 @@ fn a_controller_reaches_the_foot_of_a_long_page() {
     screen.keep(&shown, "foot-of-graphics");
 }
 
+/// the right stick moves the page without the mouse, as far as it leans, or the list open over it instead
+#[test]
+fn the_right_stick_scrolls_the_page_or_the_open_list() {
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, _)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings { native_preview: true, ..Settings::default() };
+    menus.advanced_graphics = true;
+    let top = |screen: &Screen, label: &str| {
+        // wherever it is, in sight or not
+        let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with(label))).unwrap();
+        screen.ctx.read_response(id).unwrap().rect.top()
+    };
+    for paused in [false, true] {
+        (menus.settings_open, menus.menu_open) = (!paused, paused);
+        let mut run = |screen: &mut Screen, menus: &mut Menus, up: f32, events: Vec<Event>| {
+            scroll::lean(&screen.ctx, [0.0, up]);
+            screen.frame(events, |ui| {
+                over_game(menus, ui, &mut settings);
+                menus.settings(ui.ctx(), &mut settings, false, None);
+            })
+        };
+        run(&mut screen, &mut menus, 0.0, Vec::new());
+        menus.settings_tab = SettingsTab::Graphics;
+        for _ in 0..3 {
+            run(&mut screen, &mut menus, 0.0, Vec::new());
+        }
+        let start = top(&screen, "Graphics API");
+        run(&mut screen, &mut menus, 0.1, Vec::new());
+        run(&mut screen, &mut menus, -0.1, Vec::new());
+        for _ in 0..2 {
+            run(&mut screen, &mut menus, 0.0, Vec::new());
+        }
+        assert_eq!(top(&screen, "Graphics API"), start, "a stick at rest");
+        let lean = |screen: &mut Screen, menus: &mut Menus, run: &mut dyn FnMut(&mut Screen, &mut Menus, f32, Vec<Event>) -> Shown, up: f32, frames: usize| {
+            let before = top(screen, "Graphics API");
+            // and a few more, as the page moves and is then read a frame late
+            for up in std::iter::repeat_n(up, frames).chain([0.0; 4]) {
+                run(screen, menus, up, Vec::new());
+            }
+            top(screen, "Graphics API") - before
+        };
+        let half = lean(&mut screen, &mut menus, &mut run, -0.6, 1);
+        let full = lean(&mut screen, &mut menus, &mut run, -1.0, 1);
+        assert!(half < 0.0 && full < half * 2.0, "{half} and {full}");
+        let held = lean(&mut screen, &mut menus, &mut run, -1.0, 4);
+        assert!((held - full * 4.0).abs() <= 4.0, "{held} in four frames of {full}");
+        for _ in 0..60 {
+            run(&mut screen, &mut menus, -1.0, Vec::new());
+        }
+        let foot = run(&mut screen, &mut menus, 0.0, Vec::new());
+        screen.keep(&foot, if paused { "stick-foot-paused" } else { "stick-foot" });
+        let last = top(&screen, "Film grain");
+        assert!((0.0..680.0).contains(&last), "the foot of the page, at {last}");
+        for _ in 0..60 {
+            run(&mut screen, &mut menus, 1.0, Vec::new());
+        }
+        run(&mut screen, &mut menus, 0.0, Vec::new());
+        assert_eq!(top(&screen, "Graphics API"), start, "and back to its head");
+
+        // an open list keeps the page where it is
+        let rows: Vec<(String, Rect)> = screen.ctx.data(|data| data.get_temp(egui::Id::new("native rows"))).unwrap();
+        let list = rows.into_iter().find(|(name, _)| name == "Graphics API").unwrap().1;
+        run(&mut screen, &mut menus, 0.0, click(list.center()));
+        run(&mut screen, &mut menus, 0.0, Vec::new());
+        assert!(egui::Popup::is_any_open(&screen.ctx));
+        for _ in 0..3 {
+            run(&mut screen, &mut menus, -1.0, Vec::new());
+        }
+        assert_eq!(top(&screen, "Graphics API"), start, "the page under an open list");
+        run(&mut screen, &mut menus, 0.0, crate::gui::tap(Key::Escape).to_vec());
+    }
+}
+
 /// a host's list with both sizes and the Japanese lettering
 fn catalogue() -> crate::graphics_pack::Catalogue {
     let file = |size: &str, part: &str, bytes: u64| format!("[[file]]\nsize = \"{size}\"\npart = \"{part}\"\nname = \"{size}-{part}.zip\"\nbytes = {bytes}\nsha256 = \"{}\"\n", "0".repeat(64));

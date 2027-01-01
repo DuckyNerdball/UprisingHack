@@ -22,6 +22,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- A controller's **right stick** scrolls the settings, and the lists and windows opened from them. The further it leans, the faster it goes.
 - **Menu sounds**: UprisingHack's menus play the game's own sounds for moving around, confirming, going back and changing a setting, from your dump. They follow the game's Sound effects volume.
 - **Graphics quality** offers Low, Steam Deck, Medium and High with the native renderer. Open **Advanced graphics** to fine-tune individual settings.
 - **Setup asks which languages to play with**: after you choose your dump, turn on German, Italian or Japanese, choose the dump each comes from, and pick the languages to read and hear. They are copied while the game recompiles.

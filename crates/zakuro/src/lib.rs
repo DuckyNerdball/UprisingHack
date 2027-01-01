@@ -2140,6 +2140,9 @@ impl App {
             if let Some(nav) = self.menu_pad.tick(self.gamepads.stick(bindings::Stick::Left), Instant::now()) {
                 self.menu_nav(nav);
             }
+            if let Some(gui) = &mut self.gui {
+                gui.stick = self.gamepads.stick(bindings::Stick::Right);
+            }
         } else {
             self.menu_pad.release();
         }

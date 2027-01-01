@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-use super::{art::Art, sounds};
+use super::{art::Art, scroll, sounds};
 
 /// the lettering and lines of the Options Screen
 pub const INK: Color32 = Color32::from_rgb(52, 18, 92);
@@ -539,7 +539,10 @@ impl Native {
             .show(|ui| {
                 self.style(ui);
                 ui.set_min_width(under.width());
-                egui::ScrollArea::vertical().max_height(260.0 * self.scale).show(ui, list);
+                egui::ScrollArea::vertical().max_height(260.0 * self.scale).show(ui, |ui| {
+                    list(ui);
+                    scroll::by_stick(ui);
+                });
             });
         noted(&response, label);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, format!("{label}, {shown}")));
@@ -1078,6 +1081,7 @@ pub fn tabbed(ctx: &egui::Context, art: &Arc<Art>, pause: bool, words: &Words, t
                 ui.add_space(6.0 * scale);
                 room.show(ui, page);
                 ui.add_space(8.0 * scale);
+                scroll::by_stick(ui);
             });
             ui.data_mut(|data| {
                 let rows: Vec<(egui::Id, f32)> = data.remove_temp(egui::Id::new(DRAWN)).unwrap_or_default();
@@ -1116,7 +1120,10 @@ pub fn setup(ctx: &egui::Context, art: &Arc<Art>, foot: &str, card: impl FnOnce(
         native.iron(painter, rect, 1.5 * scale, INK);
         {
             let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(rect.shrink2(vec2(40.0, 28.0) * scale)).layout(egui::Layout::top_down(egui::Align::Min)));
-            let shown = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| card(ui, native));
+            let shown = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                card(ui, native);
+                scroll::by_stick(ui);
+            });
             if (shown.content_size.y - held).abs() > 0.5 {
                 ui.data_mut(|data| data.insert_temp(key, shown.content_size.y));
                 ui.ctx().request_discard("the card's height");

@@ -1632,6 +1632,7 @@ impl Menus {
                     egui::ScrollArea::vertical().id_salt(self.settings_tab.name()).auto_shrink([false, false]).show(ui, |ui| {
                         let tab = self.settings_tab;
                         page(self, ui, tab);
+                        scroll::by_stick(ui);
                     });
                 });
             });
@@ -1819,6 +1820,7 @@ impl Menus {
 
 mod host;
 mod own;
+pub(crate) mod scroll;
 pub(crate) mod sounds;
 
 /// the Game tab: the dump and how the console is emulated
@@ -2187,6 +2189,7 @@ impl Menus {
                         }
                     }
                 }
+                scroll::by_stick(ui);
             });
         if list.mods != before {
             actions.push(Action::SaveMods(list.wanted.program_id, list.mods.clone()));
@@ -2280,6 +2283,7 @@ impl Menus {
                         });
                     }
                 }
+                scroll::by_stick(ui);
             });
         if !open {
             self.save_manager = None;
@@ -2312,6 +2316,7 @@ impl Menus {
                 if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
                     game = GameSettings::default();
                 }
+                scroll::by_stick(ui);
             });
         if !open {
             self.game_settings = None;
