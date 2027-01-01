@@ -1540,7 +1540,7 @@ impl Menus {
         let paused = tabs.len() > SettingsTab::ALL.len();
         let title = if paused { "Paused" } else { "Settings" };
         let shown = std::cell::Cell::new(self.settings_tab);
-        let words = native::Words { title, close, foot: "", page: self.settings_tab.name() };
+        let words = native::Words { title, close, foot: "", page: self.settings_tab.name(), over_pause: paused && self.from_pause };
         native::tabbed(
             ctx,
             art,
@@ -1820,6 +1820,7 @@ impl Menus {
 
 mod host;
 mod own;
+pub(crate) mod cursor;
 pub(crate) mod scroll;
 pub(crate) mod sounds;
 

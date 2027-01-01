@@ -72,7 +72,7 @@ pub fn visuals(visuals: &mut egui::Visuals) {
 pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        let lit = response.hovered() || response.has_focus();
+        let lit = super::cursor::on(&response);
         let painter = ui.painter();
         let fill = match (shown, lit) {
             (true, _) => NAVY,
@@ -98,7 +98,7 @@ pub fn button(ui: &mut egui::Ui, label: &str, size: Vec2, primary: bool) -> egui
     }
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        let lit = response.hovered() || response.has_focus();
+        let lit = super::cursor::on(&response);
         let down = response.is_pointer_button_down_on();
         let round = CornerRadius::same(5);
         let painter = ui.painter();

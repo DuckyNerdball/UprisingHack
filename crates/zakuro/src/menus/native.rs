@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-use super::{art::Art, scroll, sounds};
+use super::{art::Art, cursor, scroll, sounds};
 
 /// the lettering and lines of the Options Screen
 pub const INK: Color32 = Color32::from_rgb(52, 18, 92);
@@ -51,12 +51,10 @@ pub fn active(ctx: &egui::Context) -> Option<Native> {
     ctx.data(|data| data.get_temp(key()))
 }
 
-/// the line along the foot of the screen says `text`, of what the mouse points at before what has the focus
+/// the line along the foot of the screen says `text` while the cursor is on `response`
 pub fn hint(response: &Response, text: &str) {
-    if response.hovered() {
+    if cursor::on(response) {
         response.ctx.data_mut(|data| data.insert_temp(hint_key(), text.to_owned()));
-    } else if response.has_focus() {
-        response.ctx.data_mut(|data| data.get_temp_mut_or_insert_with(hint_key(), || text.to_owned()).clone());
     }
 }
 
@@ -184,6 +182,8 @@ fn icon_of(label: &str) -> &'static str {
 /// what a row has at its right
 pub enum Value<'a> {
     None,
+    /// none, of the tab whose page is open
+    Open,
     Toggle(bool),
     /// one of several, with arrows to the one before and after
     Choice(&'a str),
@@ -200,7 +200,7 @@ pub enum Value<'a> {
 /// how wide the part at the right of a row is at scale 1
 fn room_of(value: &Value) -> f32 {
     match value {
-        Value::None => 0.0,
+        Value::None | Value::Open => 0.0,
         Value::Toggle(_) => 130.0,
         Value::Choice(_) | Value::List(_) => 216.0,
         Value::Slide(..) => 216.0,
@@ -212,10 +212,10 @@ fn room_of(value: &Value) -> f32 {
 const ROW: f32 = 42.0;
 
 impl Native {
-    /// whether a control is pointed at, which every one asks as it is drawn
+    /// whether the cursor is on a control, which every one asks as it is drawn
     fn lit(&self, response: &Response) -> bool {
         sounds::pointed(response);
-        response.hovered() || response.has_focus()
+        cursor::on(response)
     }
 
     fn ink(&self, lit: bool, enabled: bool) -> Color32 {
@@ -278,12 +278,17 @@ impl Native {
     }
 
     /// a row's frame and ground
-    fn frame(&self, painter: &Painter, rect: Rect, lit: bool) {
+    /// the bar of a row, with the light round it where the cursor is, or dark for the tab whose page is open
+    fn frame(&self, painter: &Painter, rect: Rect, lit: bool, open: bool) {
         let scale = rect.height() / 52.0;
         if self.pause {
             let wide = rect.height() * 0.5;
             let held = rect.shrink2(vec2(wide * 0.42, rect.height() * 0.15));
-            let (top, bottom) = if lit { (Color32::from_rgb(250, 240, 210), Color32::from_rgb(238, 226, 190)) } else { (Color32::from_rgb(196, 194, 190), Color32::from_rgb(250, 249, 246)) };
+            let (top, bottom) = match (open, lit) {
+                (true, _) => (Color32::from_rgb(104, 84, 58), Color32::from_rgb(140, 117, 87)),
+                (false, true) => (Color32::from_rgb(250, 240, 210), Color32::from_rgb(238, 226, 190)),
+                (false, false) => (Color32::from_rgb(196, 194, 190), Color32::from_rgb(250, 249, 246)),
+            };
             wash(painter, held, top, bottom);
             if lit {
                 self.ended(painter, "bar-edge", rect, wide, 0.97, |_| RED);
@@ -317,13 +322,14 @@ impl Native {
             rows.retain(|(name, _)| name != label);
             rows.push((label.to_owned(), rect));
         });
-        self.frame(painter, rect, lit);
-        let (scale, ink, middle) = (self.scale, self.ink(lit, enabled), rect.center().y);
+        let open = matches!(value, Value::Open);
+        self.frame(painter, rect, lit, open);
+        let (scale, ink, middle) = (self.scale, if open { Color32::WHITE } else { self.ink(lit, enabled) }, rect.center().y);
         let lead = if self.pause { rect.height() * 0.5 + 4.0 * scale } else { rect.height() * 0.84 };
         self.art.icon(painter, icon_of(label), pos2(rect.left() + lead + rect.height() * 0.32, middle), rect.height() * 0.5, |_| ink);
         let left = rect.left() + lead + rect.height() * 0.82;
         let right = rect.right() - if self.pause { rect.height() * 0.72 } else { 34.0 * scale };
-        let room = right - left - if matches!(value, Value::None) { 0.0 } else { room_of(&value) * scale + 8.0 * scale };
+        let room = right - left - if matches!(value, Value::None | Value::Open) { 0.0 } else { room_of(&value) * scale + 8.0 * scale };
         self.label(painter, pos2(left, middle), label, 19.0 * scale, room.max(20.0), ink);
         let chosen = match (self.pause, lit) {
             (true, _) => Color32::WHITE,
@@ -339,7 +345,7 @@ impl Native {
             self.ended(painter, "pill-end", rect, rect.height() * 0.62, 0.8, |_| if enabled { colour } else { colour.gamma_multiply(0.4) });
         };
         match value {
-            Value::None => {}
+            Value::None | Value::Open => {}
             Value::Toggle(on) if self.pause => {
                 let at = Rect::from_center_size(pos2(right - 62.0 * scale, middle), vec2(124.0 * scale, rect.height() * 0.64));
                 pill(at);
@@ -587,7 +593,7 @@ impl Native {
         in_page(&caps[0]);
         if ui.is_rect_visible(rect) {
             let waits = keys.iter().any(|(_, waits)| *waits);
-            let lit = waits || whole.hovered() || caps.iter().any(|cap| self.lit(cap));
+            let lit = waits || cursor::over(&whole) || caps.iter().any(|cap| self.lit(cap));
             self.row(ui.painter(), rect, label, Value::Keys(keys), lit, ui.is_enabled());
             for at in [0, 1].into_iter().filter(|&at| self.lit(&caps[at])) {
                 self.cap(ui.painter(), places[at], keys[at].0, keys[at].1, true);
@@ -651,8 +657,9 @@ impl Native {
         response
     }
 
-    /// a feathered tab, as Controls, Volume and Other are on the Options Screen
-    pub fn feather(&self, painter: &Painter, rect: Rect, icon: &str, name: &str, lit: bool) {
+    /// a feathered tab, as Controls, Volume and Other are on the Options Screen: white with the light round it where the
+    /// cursor `glows`, dark where it is only `lit`, as the open page's is
+    pub fn feather(&self, painter: &Painter, rect: Rect, icon: &str, name: &str, lit: bool, glows: bool) {
         let (line, edge, fill) = if lit { ("tab-lit", "tab-lit-edge", "tab-lit-fill") } else { ("tab", "tab-edge", "tab-fill") };
         let size = self.art.size(line);
         let drawn = rect.height() / size.y;
@@ -667,9 +674,9 @@ impl Native {
         };
         let along = |at: Pos2| (at.x - rect.left()) / rect.width();
         if lit {
-            draw(fill, &|at| mix(Color32::WHITE, Color32::from_rgb(214, 170, 255), (along(at) - 0.35) * 1.5));
+            draw(fill, &|at| if glows { mix(Color32::WHITE, Color32::from_rgb(214, 170, 255), (along(at) - 0.35) * 1.5) } else { mix(INK, Color32::from_rgb(104, 62, 158), along(at)) });
             draw(edge, &|_| Color32::BLACK);
-            draw(line, &|at| glow(0.35 + 0.65 * along(at)));
+            draw(line, &|at| if glows { glow(0.35 + 0.65 * along(at)) } else { INK });
         } else {
             for (from, to, start, end) in parts {
                 // darker above, white below
@@ -680,8 +687,12 @@ impl Native {
             }
             draw(line, &|_| INK);
         }
-        let ink = if lit { Color32::BLACK } else { INK };
-        let hue = |at: Pos2| if lit { ramp(&[Color32::from_rgb(170, 40, 255), Color32::from_rgb(70, 0, 255)], (at.x - rect.left() - rect.height() * 0.3) / (rect.height() * 0.5)) } else { mix(INK, Color32::from_rgb(140, 110, 180), 0.25) };
+        let ink = match (lit, glows) {
+            (true, true) => Color32::BLACK,
+            (true, false) => Color32::WHITE,
+            (false, _) => INK,
+        };
+        let hue = |at: Pos2| if lit && !glows { Color32::from_rgb(214, 190, 255) } else if lit { ramp(&[Color32::from_rgb(170, 40, 255), Color32::from_rgb(70, 0, 255)], (at.x - rect.left() - rect.height() * 0.3) / (rect.height() * 0.5)) } else { mix(INK, Color32::from_rgb(140, 110, 180), 0.25) };
         self.art.icon(painter, icon, rect.left_top() + vec2(0.53, 0.48) * rect.height(), rect.height() * 0.46, hue);
         self.label(painter, rect.left_top() + vec2(0.96, if lit { 0.45 } else { 0.43 }) * rect.height(), name, rect.height() * 0.33, rect.width() - rect.height() * 1.5, ink);
     }
@@ -692,7 +703,7 @@ impl Native {
         if self.pause {
             let (rect, response) = self.allocate(ui, Sense::click());
             if ui.is_rect_visible(rect) {
-                self.row(ui.painter(), rect, name, Value::None, shown || self.lit(&response), true);
+                self.row(ui.painter(), rect, name, if shown { Value::Open } else { Value::None }, self.lit(&response), true);
             }
             named(&response, egui::WidgetType::SelectableLabel, true, name);
             if shown {
@@ -707,11 +718,9 @@ impl Native {
             let wide = if name.len() > 12 { rect.width() - 10.0 * scale } else { rect.width() - 74.0 * scale };
             let (left, tall) = if shown { (rect.left() + 8.0 * scale, 78.0) } else { (rect.left(), 68.0) };
             let at = Rect::from_min_size(pos2(left, rect.center().y - tall * scale / 2.0), vec2(wide, tall * scale));
-            self.feather(ui.painter(), at, icon_of(name), name, shown);
-            if self.lit(&response) && !shown {
-                // what is pointed at, not yet chosen
-                self.feather(ui.painter(), at, icon_of(name), name, true);
-            }
+            // the open page's is dark and larger, and the light round one is the cursor
+            let lit = self.lit(&response);
+            self.feather(ui.painter(), at, icon_of(name), name, shown || lit, lit);
         }
         named(&response, egui::WidgetType::SelectableLabel, true, name);
         if shown {
@@ -934,7 +943,9 @@ fn follow(focus: &Response, row: &Response) {
     let key = egui::Id::new("native focus");
     if focus.has_focus() && focus.ctx.data(|data| data.get_temp(key)) != Some(focus.id) {
         focus.ctx.data_mut(|data| data.insert_temp(key, focus.id));
-        row.scroll_to_me(None);
+        if cursor::leads(&focus.ctx) {
+            row.scroll_to_me(None);
+        }
     }
 }
 
@@ -1017,6 +1028,8 @@ pub struct Words<'a> {
     pub foot: &'a str,
     /// the page's own name, to keep how far down it is
     pub page: &'a str,
+    /// over the battle's own Pause, which is hidden so that its words don't show through these
+    pub over_pause: bool,
 }
 
 /// the menu with its tabs at the left, drawn by `tabs`, and the page shown, drawn by `page`
@@ -1026,13 +1039,13 @@ pub fn tabbed(ctx: &egui::Context, art: &Arc<Art>, pause: bool, words: &Words, t
         let scale = native.scale;
         let (side, body) = if pause {
             let painter = ui.painter();
-            painter.rect_filled(screen, 0.0, clear(138, 133, 124, 176));
+            painter.rect_filled(screen, 0.0, clear(138, 133, 124, if words.over_pause { 255 } else { 176 }));
             let foot = (screen.bottom() - 92.0 * scale).max(screen.top() + screen.height() * 0.6);
             // a short window has no room for the banners
             let tall = screen.height() >= 560.0 * scale;
             let top = screen.top() + if tall { 190.0 } else { 74.0 } * scale;
             let band = Rect::from_min_max(pos2(screen.left(), top), pos2(screen.right(), foot));
-            painter.rect_filled(band, 0.0, clear(244, 243, 240, 232));
+            painter.rect_filled(band, 0.0, clear(244, 243, 240, if words.over_pause { 255 } else { 232 }));
             let title = screen.left_top() + vec2(40.0, 44.0) * scale;
             native.outlined(painter, title, words.title, 46.0 * scale, [Color32::WHITE, SHADE], 2.5 * scale);
             let size = vec2(236.0, 70.0) * scale * if tall { 1.0 } else { 0.8 };
@@ -1142,7 +1155,7 @@ impl Native {
         let wide = ui.available_width().min(if label.len() > 12 { 440.0 } else { 336.0 } * scale);
         let (rect, response) = ui.allocate_exact_size(vec2(wide, 96.0 * scale), Sense::click());
         let lit = self.lit(&response);
-        self.feather(ui.painter(), if lit { rect.expand(2.0 * scale) } else { rect }, icon_of(label), label, true);
+        self.feather(ui.painter(), if lit { rect.expand(2.0 * scale) } else { rect }, icon_of(label), label, true, lit);
         named(&response, egui::WidgetType::Button, true, label);
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
@@ -1157,7 +1170,7 @@ impl Native {
             let (rect, response) = right.allocate_exact_size(vec2(right.available_width(), 68.0 * scale), if can { Sense::click() } else { Sense::hover() });
             follow(&response, &response);
             let lit = can && self.lit(&response);
-            self.feather(right.painter(), if lit { rect.expand(2.0 * scale) } else { rect }, "play", on, can);
+            self.feather(right.painter(), if lit { rect.expand(2.0 * scale) } else { rect }, "play", on, can, lit);
             named(&response, egui::WidgetType::Button, can, on);
             [back, if can { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }]
         })
@@ -1172,7 +1185,8 @@ impl Native {
             let (left, tall) = if picked { (rect.left() + 8.0 * scale, 72.0) } else { (rect.left(), 62.0) };
             let tab = Rect::from_min_size(pos2(left, rect.center().y - tall * scale / 2.0), vec2(262.0, tall) * scale);
             let soft = ui.visuals().weak_text_color();
-            self.feather(ui.painter(), tab, icon_of(name), name, picked || can && self.lit(&response));
+            let lit = can && self.lit(&response);
+            self.feather(ui.painter(), tab, icon_of(name), name, picked || lit, lit);
             let (start, painter) = (rect.left() + 288.0 * scale, ui.painter());
             let amount = painter.layout_no_wrap(amount.to_owned(), plain(18.0 * scale), if can { INK } else { soft });
             let about = painter.layout(about.to_owned(), plain(14.0 * scale), soft, rect.right() - start);

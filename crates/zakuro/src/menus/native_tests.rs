@@ -194,12 +194,15 @@ fn controls_are_heard() {
     assert_eq!([(); 3].map(|()| run(&mut screen, Vec::new())), [None; 3]);
     assert_eq!(came(&mut screen, &mut run, volume.left_center() + vec2(60.0, 0.0)), [Sound::Cursor]);
     assert_eq!(run(&mut screen, click(pos2(volume.right() - 166.0, volume.center().y))), Some(Sound::Change));
-    // the keyboard starts with Tab, as a controller does too
+    // the keyboard goes on from where the mouse was
     let keyed = |screen: &mut Screen, run: &mut dyn FnMut(&mut Screen, Vec<Event>) -> Option<Sound>, key: Key| {
         [crate::gui::tap(key).to_vec(), vec![], vec![]].map(|events| run(screen, events)).into_iter().flatten().collect::<Vec<_>>()
     };
     assert_eq!(keyed(&mut screen, &mut run, Key::Tab), [Sound::Cursor]);
     assert_eq!(keyed(&mut screen, &mut run, Key::ArrowDown), [Sound::Cursor]);
+    assert_eq!(keyed(&mut screen, &mut run, Key::Enter), [Sound::Change]);
+    assert_eq!(keyed(&mut screen, &mut run, Key::ArrowLeft), [Sound::Cursor], "to the tabs");
+    assert_eq!(keyed(&mut screen, &mut run, Key::ArrowUp), [Sound::Cursor]);
     assert_eq!(keyed(&mut screen, &mut run, Key::Enter), [Sound::Confirm], "another tab");
     // and the Back arrow closes it
     assert_eq!(run(&mut screen, click(pos2(60.0, 694.0))), Some(Sound::Back));
@@ -386,6 +389,57 @@ fn a_controller_reaches_the_foot_of_a_long_page() {
     }
     let shown = screen.frame(Vec::new(), |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None)));
     screen.keep(&shown, "foot-of-graphics");
+}
+
+/// the mouse resting on one tab and a controller's focus on another light only the one that moved last
+#[test]
+fn one_control_has_the_cursor() {
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, _)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings::default();
+    for paused in [false, true] {
+        (menus.settings_open, menus.menu_open, menus.from_pause) = (!paused, paused, paused);
+        let mut run = |screen: &mut Screen, menus: &mut Menus, events: Vec<Event>| {
+            screen.frame(events, |ui| {
+                over_game(menus, ui, &mut settings);
+                menus.settings(ui.ctx(), &mut settings, false, None);
+            })
+        };
+        for _ in 0..3 {
+            run(&mut screen, &mut menus, Vec::new());
+        }
+        let control = |screen: &Screen, label: &str| {
+            let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with(label))).unwrap();
+            screen.ctx.read_response(id).unwrap()
+        };
+        const ALL: [&str; 7] = ["Game", "Graphics", "Display", "Keyboard and mouse", "Controller", "Automatically recompile on startup", "Sound and interface"];
+        let on = |screen: &Screen| ALL.into_iter().filter(|label| cursor::on(&control(screen, label))).collect::<Vec<_>>();
+        let name = if paused { "cursor-paused" } else { "cursor" };
+        // the mouse comes to Display, and the keys go on from there
+        let display = control(&screen, "Display").rect.center();
+        run(&mut screen, &mut menus, vec![Event::PointerMoved(display)]);
+        run(&mut screen, &mut menus, vec![Event::PointerMoved(display + vec2(1.0, 0.0))]);
+        run(&mut screen, &mut menus, Vec::new());
+        assert_eq!(on(&screen), ["Display"]);
+        run(&mut screen, &mut menus, crate::gui::tap(Key::ArrowUp).to_vec());
+        for _ in 0..2 {
+            run(&mut screen, &mut menus, Vec::new());
+        }
+        assert_eq!(on(&screen), ["Graphics"], "the mouse still rests on Display");
+        let shown = run(&mut screen, &mut menus, vec![Event::PointerMoved(display + vec2(1.0, 0.0))]);
+        assert_eq!(on(&screen), ["Graphics"], "said again to be where it was");
+        screen.keep(&shown, name);
+        // the mouse takes it back, to a row of the page
+        let row = control(&screen, "Automatically recompile on startup").rect.center();
+        run(&mut screen, &mut menus, vec![Event::PointerMoved(row)]);
+        run(&mut screen, &mut menus, vec![Event::PointerMoved(row + vec2(1.0, 0.0))]);
+        run(&mut screen, &mut menus, Vec::new());
+        assert_eq!(on(&screen), ["Automatically recompile on startup"]);
+        // and a controller in use again has it where the mouse left it
+        cursor::to_keys(&screen.ctx);
+        run(&mut screen, &mut menus, Vec::new());
+        assert_eq!(on(&screen), ["Automatically recompile on startup"]);
+    }
 }
 
 /// the right stick moves the page without the mouse, as far as it leans, or the list open over it instead

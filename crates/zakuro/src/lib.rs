@@ -2152,6 +2152,9 @@ impl App {
         }
         if let Some(faces) = self.gamepads.used() {
             self.prompt_faces = Some(faces);
+            if let Some(gui) = &self.gui {
+                menus::cursor::to_keys(&gui.ctx);
+            }
             if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                 mouse.modern_aim.controller_aiming = true;
             }

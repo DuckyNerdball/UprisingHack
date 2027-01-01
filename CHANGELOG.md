@@ -22,6 +22,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Added
 
+- The settings have **one cursor**: what the mouse points at or what the controller is on, whichever moved last, and the controller goes on from where the mouse was. The open page's tab is dark, so it no longer looks pointed at too, and the battle's Pause no longer shows through its Options.
 - A controller's **right stick** scrolls the settings, and the lists and windows opened from them. The further it leans, the faster it goes.
 - **Menu sounds**: UprisingHack's menus play the game's own sounds for moving around, confirming, going back and changing a setting, from your dump. They follow the game's Sound effects volume.
 - **Graphics quality** offers Low, Steam Deck, Medium and High with the native renderer. Open **Advanced graphics** to fine-tune individual settings.
