@@ -60,8 +60,8 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, view: &GraphicsVi
         actions.push(Action::Native(native));
     }
     if native {
-        for line in &view.state {
-            ui.label(RichText::new(line).weak().small());
+        if let Some(why) = &view.off {
+            ui.label(RichText::new(why).color(look::soft(ui)));
         }
         let mut only = settings.native_only;
         if look::toggle(ui, &mut only, "Native only").hint("The emulator stops drawing once both screens are native. A picture that can't be drawn leaves the last one up for up to half a second, and the log says why.").changed() {

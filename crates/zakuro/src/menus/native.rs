@@ -854,27 +854,18 @@ impl Native {
         self.outlined(painter, middle - vec2(wide / 2.0, 0.0), text, capital, [Color32::BLACK, Color32::WHITE], capital * 0.06);
     }
 
-    /// the Back arrow in the lower left, which leaves the menu
+    /// the Back arrow in the lower left, which leaves a menu that has no other way out. Over a game Resume does.
     fn leave(&self, ui: &mut Ui, screen: Rect, label: &str) -> Response {
         let scale = self.scale;
         let foot = screen.bottom();
-        let wide = if self.pause { 110.0 } else { 150.0 } * scale;
-        let tall = if self.pause { 100.0 } else { 52.0 } * scale;
-        let rect = Rect::from_min_size(pos2(screen.left(), foot - tall), vec2(wide, tall));
+        let size = vec2(150.0, 52.0) * scale;
+        let rect = Rect::from_min_size(pos2(screen.left(), foot - size.y), size);
         let response = ui.interact(rect, ui.id().with("leave"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let lit = self.lit(&response);
         let painter = ui.painter();
-        if self.pause {
-            let at = pos2(screen.left() + 58.0 * scale, foot - 56.0 * scale);
-            for turn in 0..12 {
-                self.art.icon(painter, "back", at + Vec2::angled(turn as f32 / 12.0 * std::f32::consts::TAU) * 3.0 * scale, 62.0 * scale, |_| if lit { RED } else { Color32::WHITE });
-            }
-            self.art.icon(painter, "back", at, 62.0 * scale, |_| Color32::BLACK);
-        } else {
-            let colour = if lit { glow(0.45) } else { Color32::WHITE };
-            self.art.icon(painter, "back", pos2(screen.left() + 42.0 * scale, foot - 26.0 * scale), 40.0 * scale, |_| colour);
-            self.label(painter, pos2(screen.left() + 74.0 * scale, foot - 26.0 * scale), label, 16.0 * scale, 90.0 * scale, colour);
-        }
+        let colour = if lit { glow(0.45) } else { Color32::WHITE };
+        self.art.icon(painter, "back", pos2(screen.left() + 42.0 * scale, foot - 26.0 * scale), 40.0 * scale, |_| colour);
+        self.label(painter, pos2(screen.left() + 74.0 * scale, foot - 26.0 * scale), label, 16.0 * scale, 90.0 * scale, colour);
         named(&response, egui::WidgetType::Button, true, label);
         response
     }
@@ -886,7 +877,7 @@ impl Native {
         if text.is_empty() {
             return;
         }
-        let (scale, side) = (self.scale, if self.pause { 110.0 } else { 170.0 } * self.scale);
+        let (scale, side) = (self.scale, if self.pause { 24.0 } else { 170.0 } * self.scale);
         let room = screen.width() - side - 24.0 * scale;
         let size = [17.0, 15.0, 13.0, 11.5].map(|size| size * scale);
         let lay = |size: f32| ui.painter().layout(text.clone(), plain(size), Color32::WHITE, room);
@@ -897,7 +888,7 @@ impl Native {
         let at = pos2(left, screen.bottom() - 26.0 * scale - galley.size().y / 2.0);
         if self.pause {
             // the game's own subtitles are behind it
-            let strip = Rect::from_min_max(pos2(screen.left() + 100.0 * scale, at.y - 6.0 * scale), pos2(screen.right(), (at.y + galley.size().y + 6.0 * scale).min(screen.bottom())));
+            let strip = Rect::from_min_max(pos2(screen.left(), at.y - 6.0 * scale), pos2(screen.right(), (at.y + galley.size().y + 6.0 * scale).min(screen.bottom())));
             ui.painter().rect_filled(strip, 0.0, Color32::from_black_alpha(170));
             for turn in 0..8 {
                 ui.painter().galley_with_override_text_color(at + Vec2::angled(turn as f32 / 8.0 * std::f32::consts::TAU) * 1.5 * scale, galley.clone(), SHADE);
@@ -1016,7 +1007,7 @@ pub struct Words<'a> {
     pub title: &'a str,
     /// under the title over a game
     pub under: &'a str,
-    /// the Back arrow's label
+    /// what leaves the menu is called: Resume's banner over a game, or else the Back arrow
     pub close: &'a str,
     /// along the foot while nothing is pointed at
     pub foot: &'a str,
@@ -1099,7 +1090,7 @@ pub fn tabbed(ctx: &egui::Context, art: &Arc<Art>, pause: bool, words: &Words, t
                 data.insert_temp(egui::Id::new(ROWS), rows);
             });
         }
-        if native.leave(ui, screen, words.close).clicked() {
+        if !pause && native.leave(ui, screen, words.close).clicked() {
             left = Left::Close;
         }
         native.foot(ui, screen, words.foot);

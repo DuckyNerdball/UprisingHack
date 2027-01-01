@@ -4379,16 +4379,21 @@ impl App {
         }
     }
 
-    /// what the Graphics tab says of the preview.
-    fn native_state(&self) -> Vec<String> {
-        if let Some(native) = &self.native {
-            return native.routes().into();
+    /// why the native renderer is off though the game runs and the setting is on
+    fn native_off(&self) -> Option<String> {
+        if self.game.is_none() || !self.settings.native_preview || self.native.is_some() {
+            return None;
         }
-        let why = self.native_failure.as_deref().or(self.native_refused());
-        vec![match why {
-            Some(why) => format!("Off: {why}"),
-            None => "Starts with the next frame".into(),
-        }]
+        self.native_failure.as_deref().or(self.native_refused()).map(|why| format!("Off: {why}"))
+    }
+
+    /// what the Debug window says of the native renderer, nothing while the setting is off
+    fn native_state(&self) -> Vec<String> {
+        match &self.native {
+            Some(native) => native.routes(),
+            None if self.settings.native_preview => vec![self.native_off().unwrap_or_else(|| "Starts with the next frame".into())],
+            None => Vec::new(),
+        }
     }
 
     /// the name the player goes by, the console's too
@@ -4838,9 +4843,11 @@ impl App {
                 ),
                 hdr_supported: self.backend.as_ref().is_some_and(Backend::hdr_supported),
                 hdr_mode: self.backend.as_ref().map_or(zakuro_gpu::HdrOutputMode::Sdr, Backend::hdr_output_mode),
-                state: if self.game.is_some() && self.settings.native_preview { self.native_state() } else { Vec::new() },
+                off: self.native_off(),
             };
         }
+        let shows_debug = self.menus.debug_open && self.settings.developer_tools;
+        let renderer = if shows_debug { self.native_state() } else { Vec::new() };
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
@@ -4871,7 +4878,7 @@ impl App {
             game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
         });
         let paused = self.paused;
-        let debug = self.game.as_mut().filter(|_| self.menus.debug_open && self.settings.developer_tools).and_then(|game| {
+        let debug = self.game.as_mut().filter(|_| shows_debug).and_then(|game| {
             use zakuro_core::aim_mouse::debug_tool;
             let frame = game.frame;
             let system = &mut game.system;
@@ -4886,6 +4893,7 @@ impl App {
                 cauldron: debug_tool::cauldron_chapter(system),
                 refused: debug_tool::warp_refused(system),
                 warping,
+                renderer,
             })
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());

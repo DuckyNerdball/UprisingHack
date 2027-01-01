@@ -51,16 +51,19 @@ pub struct DebugView {
     /// why Warp can't go now
     pub refused: Option<&'static str>,
     pub warping: bool,
+    /// what the native renderer does and its times, empty while it's off in Graphics
+    pub renderer: Vec<String>,
 }
 
-/// Capabilities and live status for the Graphics tab, including before a game starts.
+/// Capabilities for the Graphics tab, including before a game starts.
 #[derive(Default)]
 pub struct GraphicsView {
     pub ray_tracing: bool,
     pub upscaling: bool,
     pub hdr_supported: bool,
     pub hdr_mode: zakuro_gpu::HdrOutputMode,
-    pub state: Vec<String>,
+    /// why the native renderer doesn't run though it's on
+    pub off: Option<String>,
 }
 
 /// a pending local Mod import preview shown inside the Mod List window
@@ -1267,6 +1270,12 @@ impl Menus {
                 }
                 ui.label(RichText::new(format!("Frame {}", view.frame)).weak().small());
             });
+            if !view.renderer.is_empty() {
+                heading(ui, "Native renderer");
+                for line in &view.renderer {
+                    ui.label(RichText::new(line).small());
+                }
+            }
             heading(ui, "Cheats");
             let mut invincible = view.invincible;
             if ui.checkbox(&mut invincible, "Invincible").on_hover_text("Pit takes no damage.").changed() {
@@ -2820,6 +2829,39 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_debug_window_has_the_native_renderers_times_and_graphics_only_why_it_is_off() {
+        let said = |shapes: Vec<egui::epaint::ClippedShape>| {
+            let text = shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            });
+            text.collect::<Vec<_>>()
+        };
+        let (ctx, mut menus) = (egui::Context::default(), Menus { debug_open: true, ..Menus::default() });
+        for renderer in [vec!["Top screen: native".to_owned(), "GPU 6.02 ms".to_owned()], Vec::new()] {
+            let view = DebugView { live: Default::default(), invincible: false, full_health: false, paused: true, frame: 1, parts: Vec::new(), cauldron: None, refused: None, warping: false, renderer: renderer.clone() };
+            let mut words = Vec::new();
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| drop(menus.debug(ui.ctx(), Some(&view))));
+                words = said(std::mem::take(&mut output.shapes));
+                output.drop_without_applying_deltas();
+            }
+            assert!(words.iter().any(|word| word == "Execution"), "{words:?}");
+            assert!(renderer.iter().all(|line| words.contains(line)), "{words:?}");
+            assert_eq!(words.iter().any(|word| word == "Native renderer"), !renderer.is_empty());
+        }
+
+        let graphics = GraphicsView { off: Some("Off: multiplayer".into()), ..Default::default() };
+        let mut menus = Menus { settings_open: true, settings_tab: SettingsTab::Graphics, graphics, ..Menus::default() };
+        let mut settings = Settings { native_preview: true, ..Settings::default() };
+        let mut page = Vec::new();
+        for _ in 0..3 {
+            page = words(&ctx, &mut menus, &mut settings, None);
+        }
+        assert!(page.iter().any(|(word, _)| word == "Off: multiplayer"), "{page:?}");
     }
 
     #[test]

@@ -257,6 +257,24 @@ fn keys_reach_every_part_of_the_pause_menu() {
     assert!(row.left() > 490.0, "{row:?}");
     // and back
     assert_eq!(go(&mut screen, &mut menus, Key::ArrowLeft), first);
+
+    // no Back arrow in the lower left, and a long hint has its room
+    pressed.clear();
+    menus.settings_tab = SettingsTab::Graphics;
+    settings.native_preview = true;
+    screen.frame(click(pos2(58.0, 664.0)), |ui| pressed.extend(over_game(&mut menus, ui, &mut settings)));
+    for _ in 0..2 {
+        screen.frame(Vec::new(), |ui| drop(over_game(&mut menus, ui, &mut settings)));
+    }
+    assert!(pressed.is_empty(), "{pressed:?}");
+    let at = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with("Native only"))).and_then(|id| screen.ctx.read_response(id)).expect("its row is drawn").rect;
+    let mut shown = screen.frame(vec![Event::PointerMoved(at.center())], |ui| drop(over_game(&mut menus, ui, &mut settings)));
+    for _ in 0..2 {
+        shown = screen.frame(Vec::new(), |ui| drop(over_game(&mut menus, ui, &mut settings)));
+    }
+    screen.keep(&shown, "pause-hint");
+    let (_, hint) = shown.words.iter().find(|(word, _)| word.starts_with("The emulator stops drawing")).expect("the hint shows");
+    assert!(hint.left() < 100.0 && hint.left() >= 24.0 && hint.right() <= 1256.0, "{hint:?}");
 }
 
 /// down a page longer than the screen, a row at a time, which scrolls to each
