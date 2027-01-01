@@ -132,23 +132,17 @@ Controls | Overlap: MenOptionControlBt0019, MenOptionControlBt0021 at 320–477 
 Controls | Overlap: MenOptionControlBt0020, MenOptionControlBt0021 at 320–477 wide
 Fiend's Cauldron | Overlap: moveout, rest at 362–853 wide
 File Select | Off-screen: NN_U0007 at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001 at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:heart+heartFukuro at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:sen at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:takaraBox at 320–853 wide
-I'm Finished! | Off-screen: details-card at 320–853 wide
-I'm Finished! | Off-screen: words:hearts-label at 320–853 wide
-I'm Finished! | Off-screen: words:hearts-number at 320–853 wide
-I'm Finished! | Off-screen: words:loot-label at 320–853 wide
-I'm Finished! | Off-screen: words:loot-number at 320–853 wide
-I'm Finished! | Off-screen: words:score-label at 320–853 wide
-I'm Finished! | Off-screen: words:score-number at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:kama_heart+heart_base+lostheart_base at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, PtcCmnMenuKamaMizu at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:kama_heart+heart_base+lostheart_base, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: PtcCmnMenuKamaMizu, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: PtcCmnMenuKamaMizu, MenContinueBt0001:kama_heart+heart_base+lostheart_base at 320–853 wide
+I'm Finished! | Off-screen: MenContinueUp0001 at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:heart+heartFukuro at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:sen at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:takaraBox at 320–490 wide
+I'm Finished! | Off-screen: details-card at 320–490 wide
+I'm Finished! | Off-screen: words:hearts-label at 320–490 wide
+I'm Finished! | Off-screen: words:hearts-number at 320–490 wide
+I'm Finished! | Off-screen: words:loot-label at 320–490 wide
+I'm Finished! | Off-screen: words:loot-number at 320–490 wide
+I'm Finished! | Off-screen: words:score-label at 320–490 wide
+I'm Finished! | Off-screen: words:score-number at 320–490 wide
 Idol Toss | Off-screen: egg-queue at 320–853 wide
 Idol Toss | Overlap: launcher, egg-queue at 320–561 wide
 Main Menu | Overlap: MenTopBt0000, MenTopBt0007 at 320–323 wide

@@ -5756,19 +5756,23 @@ mod tests {
         let new = default_layout();
         let (mut scripted, missing) = layout_file::to_runtime(&new.screens);
         assert!(missing.is_empty());
-        let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
-        old.layers.retain(|layer| layer.screen != chapter);
-        old.hidden.retain(|&(screen, _)| screen != chapter);
-        old.orders.retain(|order| order.screen != chapter);
-        old.navigation.retain(|link| link.screen != chapter);
-        old.folders.retain(|folder| folder.screen != chapter);
-        old.names.retain(|name| name.screen != chapter);
-        scripted.overrides.retain(|&(screen, ..)| screen != chapter);
-        scripted.hidden.retain(|&(screen, _)| screen != chapter);
-        scripted.orders.retain(|&(screen, _)| screen != chapter);
-        scripted.navigation.retain(|link| link.screen != chapter);
-        scripted.folders.retain(|folder| folder.screen != chapter);
-        scripted.names.retain(|name| name.screen != chapter);
+        let rearranged = [
+            zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select"),
+            zakuro_core::aim_mouse::scripted_screen_named("Chapter Results").expect("Chapter Results"),
+            zakuro_core::aim_mouse::scripted_screen_named("I'm Finished!").expect("I'm Finished!"),
+        ];
+        old.layers.retain(|layer| !rearranged.contains(&layer.screen));
+        old.hidden.retain(|&(screen, _)| !rearranged.contains(&screen));
+        old.orders.retain(|order| !rearranged.contains(&order.screen));
+        old.navigation.retain(|link| !rearranged.contains(&link.screen));
+        old.folders.retain(|folder| !rearranged.contains(&folder.screen));
+        old.names.retain(|name| !rearranged.contains(&name.screen));
+        scripted.overrides.retain(|&(screen, ..)| !rearranged.contains(&screen));
+        scripted.hidden.retain(|&(screen, _)| !rearranged.contains(&screen));
+        scripted.orders.retain(|&(screen, _)| !rearranged.contains(&screen));
+        scripted.navigation.retain(|link| !rearranged.contains(&link.screen));
+        scripted.folders.retain(|folder| !rearranged.contains(&folder.screen));
+        scripted.names.retain(|name| !rearranged.contains(&name.screen));
         assert!(new.pause.is_none() && new.cauldron.is_none(), "Pause and the Cauldron are kept by name");
         // the Cauldron's Layers, laid out for 427, place every part where
         // its older rules did at every width, the panel and the dial
@@ -5887,7 +5891,7 @@ mod tests {
         let mut split_pieces = 0;
         let mut split_hidden_pieces = Vec::new();
         for screen in 0..zakuro_core::aim_mouse::scripted_screens() {
-            if screen == together || screen == chapter { continue; }
+            if screen == together || rearranged.contains(&screen) { continue; }
             let counted = !zakuro_core::aim_mouse::armory_rules(screen).is_empty();
             for (piece, parent) in zakuro_core::aim_mouse::scripted_split_layers(screen) {
                 let part = |key: &str| zakuro_core::aim_mouse::scripted_layer_index(screen, key).expect("a split Layer");

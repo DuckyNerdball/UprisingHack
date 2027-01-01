@@ -8493,140 +8493,154 @@ visible = false
 [[screens.layers]]
 key = "MenOnlineRsltteBt0008:bace2+base2"
 role = "Information"
-anchor = "share:0.98888886-share:0.5110759"
+anchor = "bottom-centre"
 offset = [
     0.0,
-    0.0,
+    -6.0,
 ]
 size = [
-    147.2,
-    60.0,
+    184.0,
+    75.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteBt0010:MN_B1010"
 role = "Information"
-anchor = "share:0.98888886-share:0.5110759"
+anchor = "bottom-centre"
 offset = [
     0.0,
-    0.0,
+    -6.0,
 ]
 size = [
-    147.2,
-    60.0,
+    184.0,
+    75.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteBt0001:base+cursor"
 role = "Control"
-anchor = "share:0.99351084-share:0.91346127"
+anchor = "bottom-right"
 offset = [
-    0.0,
-    0.0,
+    -18.0,
+    -6.0,
 ]
 size = [
-    65.35002,
-    24.78794,
+    78.0,
+    30.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteBt0014:base15+heart+fukuro"
-role = "Control"
-anchor = "share:0.86481565-share:0.08667065"
+role = "Information"
+anchor = "bottom-left"
 offset = [
-    0.0,
-    0.0,
+    18.0,
+    -32.0,
 ]
 size = [
-    65.4,
-    20.3,
+    76.0,
+    24.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteBt0014:base+cursor"
 role = "Control"
-anchor = "share:0.97314525-share:0.08607896"
+anchor = "bottom-left"
 offset = [
-    0.0,
-    0.0,
+    19.0,
+    -6.0,
 ]
 size = [
-    63.1,
-    20.3,
+    74.0,
+    24.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "share:0.27826896-share:0.5187279"
+anchor = "top-centre"
 offset = [
     0.0,
     0.0,
 ]
 size = [
-    254.27155,
-    152.56293,
+    256.0,
+    154.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteUp0001:bg_play+kazari"
 role = "Background"
-anchor = "span-share:0.49382883"
+anchor = "span-span"
 offset = [
     0.0,
-    0.33102417,
+    0.0,
 ]
 size = [
-    399.99,
-    240.23785,
+    400.0,
+    240.0,
+]
+scale = "Fit"
+
+[[screens.layers]]
+key = "MenOnlineRsltteUp*"
+role = "Information"
+anchor = "top-centre"
+offset = [
+    0.0,
+    0.0,
+]
+size = [
+    256.0,
+    154.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteUp0006:MN_U6001+nameBase"
 role = "Decoration"
-anchor = "share:0.27826896-share:0.5187279"
+anchor = "top-centre"
 offset = [
     0.0,
     0.0,
 ]
 size = [
-    254.27155,
-    152.56293,
+    256.0,
+    154.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteUp0007:hanko+hanko2"
 role = "Decoration"
-anchor = "share:0.27826896-share:0.5187279"
+anchor = "top-centre"
 offset = [
     0.0,
     0.0,
 ]
 size = [
-    254.27155,
-    152.56293,
+    256.0,
+    154.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenOnlineRsltteUp0005:NN_U5002"
 role = "Decoration"
-anchor = "share:0.27826896-share:0.5187279"
+anchor = "top-centre"
 offset = [
     0.0,
     0.0,
 ]
 size = [
-    254.27155,
-    152.56293,
+    256.0,
+    154.0,
 ]
 scale = "Fit"
 
@@ -9656,169 +9670,169 @@ visible = false
 
 [[screens.layers]]
 key = "MenContinueBt0001:KamaM+OyuN+pPlane1"
-role = "Control"
-anchor = "share:0.3018868-right"
+role = "Information"
+anchor = "top-centre"
 offset = [
-    0.0,
-    0.0,
+    79.0,
+    57.0,
 ]
 size = [
-    210.0,
-    81.0,
+    242.0,
+    93.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "PtcCmnMenuKamaMizu"
-role = "Control"
-anchor = "share:0.3018868-right"
+role = "Decoration"
+anchor = "top-centre"
 offset = [
-    0.0,
-    0.0,
+    79.0,
+    57.0,
 ]
 size = [
-    210.0,
-    81.0,
+    242.0,
+    93.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueBt0001:kama_heart+heart_base+lostheart_base"
-role = "Control"
-anchor = "share:0.3018868-right"
+role = "Information"
+anchor = "top-centre"
 offset = [
-    0.0,
-    0.0,
+    79.0,
+    57.0,
 ]
 size = [
-    210.0,
-    81.0,
+    242.0,
+    93.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueBt0001:base+exe+honki+honkido+Left+Right"
-role = "Control"
-anchor = "share:0.3018868-share:0.96842104"
+role = "Information"
+anchor = "top-centre"
 offset = [
-    0.0,
-    0.0,
+    79.0,
+    57.0,
 ]
 size = [
-    210.0,
-    81.0,
+    242.0,
+    93.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueBt0004"
 role = "Control"
-anchor = "share:0.87058824-right"
+anchor = "bottom-centre"
 offset = [
-    0.0,
-    0.0,
+    -3.0,
+    -2.0,
 ]
 size = [
-    199.0,
-    70.0,
+    204.0,
+    72.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "details-card"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:score-label"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:score-number"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:hearts-label"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:hearts-number"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:loot-label"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "words:loot-number"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
@@ -9839,10 +9853,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueUp0001:yarare+yarare_base"
 role = "Information"
-anchor = "span-span"
+anchor = "top-centre"
 offset = [
     0.0,
-    -6.0,
+    0.0,
 ]
 size = [
     400.0,
@@ -9853,10 +9867,10 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueUp0001:yarare_base"
 role = "Information"
-anchor = "span-span"
+anchor = "top-centre"
 offset = [
     0.0,
-    -6.0,
+    0.0,
 ]
 size = [
     400.0,
@@ -9867,56 +9881,56 @@ scale = "Fit"
 [[screens.layers]]
 key = "MenContinueUp0001"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueUp0001:sen"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueUp0001:heart+heartFukuro"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 
 [[screens.layers]]
 key = "MenContinueUp0001:takaraBox"
 role = "Information"
-anchor = "share:0.30952382-left"
+anchor = "top-centre"
 offset = [
-    -29.0,
-    0.0,
+    -108.0,
+    4.0,
 ]
 size = [
-    260.0,
-    156.0,
+    276.0,
+    166.0,
 ]
 scale = "Fit"
 [[screens]]

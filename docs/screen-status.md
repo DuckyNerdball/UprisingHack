@@ -66,11 +66,11 @@ touch screen beside the large top screen at the lower right. Launch with
 | Vault | ✅ | ✅ | ✅ | ? | ☐ | |
 | Idols | ✅ | ◐ | ✅ | ✅ | ☐ | Idol View orbits on a stick; the viewer has no Outline of its own. |
 | Power Portrait | ◐ | ☐ | ◐ | ☐ | ☐ | Top split recorded; no Outline, a click is a touch. |
-| Chapter Results | ✅ | ✅ | ✅ | ✅ | ☐ | Bottom node layers drawn whole. |
+| Chapter Results | ✅ | ✅ | ✅ | ✅ | ☐ | The card is at the top centre, and the buttons are along the bottom. Bottom node layers drawn whole. |
 | Music Gallery | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 29. Layout authored at 16:9. Top art split into pieces. |
 | Offering | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 30. The wheel rolls the outlined reel; a click on a reel outlines it. Sky split into pieces. |
 | Records | ◐ | ✅ | ✅ | ✅ | ☐ | Screen 31. A click picks a Row; the wheel scrolls the List. Top art split into pieces. |
-| I'm Finished! | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 32. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
+| I'm Finished! | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 32. The stats card is left of the Cauldron, and the button is at the bottom centre. The card passes the left edge below 491 wide. Hover moves the Cursor through its keys; a click is A. A pointer resting on a choice wins over keys, as on every Scripted Menu. |
 | Together | ✅ | ✅ | ✅ | ✅ | ☐ | Screen 34 (`MENUID 15`). Mouse hover moves the Outline on the navigation Controls. Hover and clicks share one native target per Control, including the edges. Show/Hide Stats uses native touch, or the Change View binding (V, controller North) as 3DS X, and draws its label on the button. The saved editor layout is the default. Far Away and Nearby sit side by side along the bottom, with Back at left, Gear and Show/Hide Stats at right, and Battle Stats above. Checked both Stats states at 5:3. Artwork extends beyond its frame and some Control bounds overlap at the widths recorded in the layout baseline. Top art, Stats card and words split into their pieces; the words follow their bars in a layout saved without them. |
 | Fiend's Cauldron | ✅ | ✅ | ✅ | ✅ | ☐ | Ten Layers with rules laid out for 427 (ADR 0019 step 5), the panel and dial a Driver on the bar; edited in the one Menu editor window. One wide screen (#54): bar on top, centred picture and pot, wide Move Out, blue/red backdrop. Dial drag to 9.0 not rechecked: the harness save has no hearts. The top's hearts box (the hearts there are) in the bottom-right corner, with the saved editor positions and sizes for the picture, pot, dial, and top bars, Move Out's fade over the whole screen. The same 4:3 Placements drive the panel, dial and pointer. |
 
