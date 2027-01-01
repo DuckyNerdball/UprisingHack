@@ -680,6 +680,12 @@ or a button. USA addresses; the 2D context is the top battle pass's r4.
   from the pause object (+0x243C): opening and closing take 1/6 second. The
   score stays while paused. In the Practice Range +0x150 is 0 and the
   bar's flags (+0x138) have 0x1000: no bar is drawn.
+- Those flags also say what is in place: 0x10000 the bar, 0x20000 the wing,
+  both set once they have slid in (0x100, started by 0x009F3D3C). In Crisis
+  0x005DB070 clears 0x10000 alone and sets 0x200: the bar shatters, +0x150
+  falls to 0 in 0.8 seconds and stays there, and the wing is left. 0x0058D550
+  takes both away. So the port's Powers, orb and held item use +0x150 only
+  while 0x20000 is clear. (`0x28240` seen in a Crisis.)
 - In a cutscene the HUD flags (+0x31BC) hide health and score at once.
 
 `hud_display::native_alpha` reads those values in the existing flush hook,

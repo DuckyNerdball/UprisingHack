@@ -17,7 +17,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Graphics** is now a top-level tab in Settings and the pause menu. Choose the graphics API, texture packs, native renderer and effects there. **Display** holds resolution, frame rate and screen layout.
 - The native renderer's status and timings moved from **Graphics** to the **Debug** window (F7 with **Developer tools** on). Graphics still says why when the native renderer can't run.
 - **Chapter Results** and **I'm Finished!** are rearranged for wide screens. The results card is at the top in the middle with the buttons along the bottom, and I'm Finished! has your stats beside the Fiend's Cauldron with the button below.
-- The menu over a game no longer has a Back arrow in the lower left, as **Resume** does the same. Its hints take the whole width of the screen.
+- The menu over a game no longer has a Back arrow in the lower left, as **Resume** does the same. Its hints take the whole width of the screen. The line under **Paused** with the game's name and how it runs is gone too.
 - **One settings menu instead of four.** **Options** on the Main Menu and **Options** in a battle's pause now open UprisingHack's own settings, so everything is in one place and looks the same in both. The game's own settings are there too: Guide Arrow, Aim Assist, Shot Homing and Autofire under **Game**, and the Music, Voice and Sound effects volumes, Subtitles and Dialogue under **Sound and interface**. They are still kept in your save. **Profile and SpotPass** under **Game** opens the game's own pages for those. The Main Menu's music plays on behind them, and a volume is heard as you change it.
 
 ### Added
@@ -67,6 +67,8 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- **Remove Display** on the battle's Pause Screen sits right in the bottom right corner.
+- The Powers on the top screen no longer disappear when Pit's health bar shatters in a Crisis, and they sit a little lower, so a Power's name no longer covers the health bar while you cycle through them.
 - The picture no longer freezes for half a second when Magnus finishes his combo with the **Native renderer** and **Native only** on.
 - The tapestry over the doorway stays visible at higher resolutions, including with ambient occlusion enabled.
 - Ray-traced shadows in the native renderer no longer have thin lines across them.

@@ -2233,7 +2233,7 @@ mod tests {
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.game(ui, "Game", None, None, false, false, &[], 0, None, &view, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
+                menus.game(ui, "Game", None, None, false, &[], 0, None, &view, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
             })
             .drop_without_applying_deltas();
         }

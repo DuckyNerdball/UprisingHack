@@ -738,7 +738,7 @@ impl Native {
         } else {
             painter.text(middle, Align2::CENTER_CENTER, name, plain(capital * 1.25), Color32::WHITE);
         }
-        self.art.icon(painter, icon_of(name), pos2(rect.right() - rect.width() * 0.19, rect.center().y), rect.height() * 0.38, |_| Color32::from_rgb(120, 205, 235));
+        self.art.icon(painter, icon_of(name), pos2(rect.right() - rect.width() * 0.235, rect.center().y), rect.height() * 0.38, |_| Color32::from_rgb(120, 205, 235));
         named(&response, egui::WidgetType::Button, true, name);
         response
     }
@@ -1008,8 +1008,6 @@ fn full(ctx: &egui::Context, id: &str, art: &Arc<Art>, pause: bool, add: impl Fn
 /// what a menu with tabs says round its page
 pub struct Words<'a> {
     pub title: &'a str,
-    /// under the title over a game
-    pub under: &'a str,
     /// what leaves the menu is called: Resume's banner over a game, or else the Back arrow
     pub close: &'a str,
     /// along the foot while nothing is pointed at
@@ -1034,13 +1032,6 @@ pub fn tabbed(ctx: &egui::Context, art: &Arc<Art>, pause: bool, words: &Words, t
             painter.rect_filled(band, 0.0, clear(244, 243, 240, 232));
             let title = screen.left_top() + vec2(40.0, 44.0) * scale;
             native.outlined(painter, title, words.title, 46.0 * scale, [Color32::WHITE, SHADE], 2.5 * scale);
-            if tall {
-                let at = screen.left_top() + vec2(42.0, 92.0) * scale;
-                for turn in 0..8 {
-                    painter.text(at + Vec2::angled(turn as f32 / 8.0 * std::f32::consts::TAU) * 1.4 * scale, Align2::LEFT_CENTER, words.under, plain(16.0 * scale), SHADE);
-                }
-                painter.text(at, Align2::LEFT_CENTER, words.under, plain(16.0 * scale), Color32::WHITE);
-            }
             let size = vec2(236.0, 70.0) * scale * if tall { 1.0 } else { 0.8 };
             let from = if tall { pos2(screen.center().x - size.x - 16.0 * scale, screen.top() + 110.0 * scale) } else { pos2(screen.right() - 2.0 * size.x - 40.0 * scale, screen.top() + 8.0 * scale) };
             for (at, name, press) in [(0.0, words.close, Left::Close), (1.0, "Quit", Left::Quit)] {

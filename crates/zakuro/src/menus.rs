@@ -986,7 +986,6 @@ impl Menus {
         name: &str,
         program_id: Option<u64>,
         fps: Option<FpsReadout>,
-        recompiled: bool,
         fast: bool,
         jobs: &[Job],
         waiting: usize,
@@ -1042,16 +1041,10 @@ impl Menus {
         self.from_pause &= self.menu_open;
         self.pause_shown = paused;
         if paused {
-            let under = format!("{name}  ·  {}", if recompiled { "Running its recompiled code" } else { "Interpreted" });
-            let left = self.tabbed(&ctx, &SettingsTab::PAUSED, if self.from_pause { "Back" } else { "Resume" }, &under, own, |menus, ui, tab| match tab {
+            let left = self.tabbed(&ctx, &SettingsTab::PAUSED, if self.from_pause { "Back" } else { "Resume" }, own, |menus, ui, tab| match tab {
                 SettingsTab::Paused => {
-                    // in the game's look they are under the title, and Quit beside Resume
+                    // in the game's look Quit is beside Resume
                     let native = native::look(ui).is_some();
-                    if !native {
-                        ui.label(RichText::new(name).strong());
-                        ui.label(RichText::new(if recompiled { "Running its recompiled code" } else { "Interpreted" }).color(look::soft(ui)));
-                        ui.add_space(8.0);
-                    }
                     let wide = Vec2::new(220.0, 32.0);
                     if look::button(ui, "Reset", wide, false).clicked() {
                         actions.push(Action::Reset);
@@ -1494,7 +1487,7 @@ impl Menus {
             self.settings_tab = SettingsTab::Game;
         }
         let before = settings.clone();
-        if self.tabbed(ctx, &SettingsTab::ALL, "Done", "", own, |menus, ui, tab| {
+        if self.tabbed(ctx, &SettingsTab::ALL, "Done", own, |menus, ui, tab| {
             menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions)
         }) != native::Left::No {
             self.settings_open = false;
@@ -1543,11 +1536,11 @@ impl Menus {
 
     /// the tabs in the game's own look: as its Options Screen, or over a game as the battle's Pause Screen
     #[allow(clippy::too_many_arguments)]
-    fn native_tabbed(&mut self, ctx: &egui::Context, art: &std::sync::Arc<art::Art>, tabs: &[(SettingsTab, &str)], close: &str, under: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
+    fn native_tabbed(&mut self, ctx: &egui::Context, art: &std::sync::Arc<art::Art>, tabs: &[(SettingsTab, &str)], close: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
         let paused = tabs.len() > SettingsTab::ALL.len();
         let title = if paused { "Paused" } else { "Settings" };
         let shown = std::cell::Cell::new(self.settings_tab);
-        let words = native::Words { title, under, close, foot: "", page: self.settings_tab.name() };
+        let words = native::Words { title, close, foot: "", page: self.settings_tab.name() };
         native::tabbed(
             ctx,
             art,
@@ -1584,10 +1577,10 @@ impl Menus {
     }
 
     /// the navy window w/ its tabs down the left and `close` at their foot, or the game's own look once its art is
-    /// read, w/ `under` below its title over a game
-    fn tabbed(&mut self, ctx: &egui::Context, tabs: &[(SettingsTab, &str)], close: &str, under: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
+    /// read
+    fn tabbed(&mut self, ctx: &egui::Context, tabs: &[(SettingsTab, &str)], close: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
         if let Some(art) = self.art.get(ctx) {
-            return self.native_tabbed(ctx, &art, tabs, close, under, own, page);
+            return self.native_tabbed(ctx, &art, tabs, close, own, page);
         }
         let mut closed = false;
         let screen = ctx.content_rect();
@@ -2766,7 +2759,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 4000.0))), ..Default::default() };
                 let output = ctx.run_ui(input, |ui| {
                     let editor = EditorView::default();
-                    assert!(menus.game(ui, "Game", Some(1), None, false, false, &[], 0, None, &editor, None, false, false, settings, false, None).is_empty());
+                    assert!(menus.game(ui, "Game", Some(1), None, false, &[], 0, None, &editor, None, false, false, settings, false, None).is_empty());
                     assert!(menus.settings(ui.ctx(), settings, false, None).is_empty());
                 });
                 shown = output.shapes.iter().filter_map(|shape| match &shape.shape {

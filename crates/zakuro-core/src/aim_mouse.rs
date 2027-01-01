@@ -1521,7 +1521,9 @@ const QUIT_TOUCH: (f32, f32) = (160.0, 222.0);
 
 const MIRRORED: [Mirrored; 9] = [
     Mirrored { site: 0x00A181CC, from: [320.0, 0.0], to: [400.0, 0.0], below: 40.0, size: 1.0, swap_rows: None, hidden: &[0x00A192E4], last: None },
-    Mirrored { site: 0x00A18400, from: [0.0, 194.0], to: [0.0, 0.0], below: 36.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
+    // low enough that the name over the Powers while they are cycled, its
+    // top 16 pixels above `from`, clears the health bar and its wing
+    Mirrored { site: 0x00A18400, from: [0.0, 194.0], to: [0.0, 0.0], below: 46.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
     Mirrored { site: 0x00A18430, from: [0.0, 194.0], to: [0.0, 0.0], below: 36.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
     // The illustration call also draws the bottom screen's black bands.
     // Only its image flush (0x00A0F9E8) belongs on top.
@@ -1530,7 +1532,7 @@ const MIRRORED: [Mirrored; 9] = [
     Mirrored { site: 0x00A18224, from: [0.0; 2], to: [0.0; 2], below: 0.0, size: 1.0, swap_rows: None, hidden: &[], last: None },
     Mirrored { site: 0x00A18130, from: [0.0; 2], to: [0.0; 2], below: 0.0, size: 1.0, swap_rows: None, hidden: &[], last: None },
     Mirrored { site: 0x00A18368, from: [162.0, 118.0], to: [200.0, 0.0], below: 8.0, size: 0.75, swap_rows: None, hidden: &[0x009EAC80],
-        last: Some(Apart { from: [289.0, 209.0], to: [4.0, 0.0], below: 76.0, size: 1.5 }) },
+        last: Some(Apart { from: [289.0, 209.0], to: [4.0, 0.0], below: 86.0, size: 1.5 }) },
     Mirrored { site: QUIT_SITE, from: [224.0, 201.0], to: [400.0, 0.0], below: 4.0, size: 0.75, swap_rows: None, hidden: &[], last: None },
 ];
 

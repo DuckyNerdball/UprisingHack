@@ -10159,10 +10159,10 @@ scale = "Fixed"
 [[screens.layers]]
 key = "corner"
 role = "Control"
-anchor = "bottom-share:0.9999016"
+anchor = "bottom-right"
 offset = [
-    -0.008819714,
-    -0.81681824,
+    0.0,
+    0.0,
 ]
 size = [
     89.624626,

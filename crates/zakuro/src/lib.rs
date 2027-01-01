@@ -4904,7 +4904,7 @@ impl App {
         let (editor_view, editor_changed) = self.menus.refresh_editor(edited, &self.layout_missing);
         let game = self.game.as_ref().map(|game| {
             let fps = menus::FpsReadout::new(high_refresh, shown, game.fps);
-            (game.name.clone(), fps, game.system.recompiled.is_some())
+            (game.name.clone(), fps)
         });
         let fast = self.fast_forwarding;
         let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
@@ -4980,9 +4980,9 @@ impl App {
                 ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
             }
             match &game {
-                Some((name, fps, recompiled)) => {
+                Some((name, fps)) => {
                     actions.extend(menus.game(
-                    ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(),
+                    ui, name, program_id, show_fps.then_some(*fps), fast, jobs, waiting.len(), saved.as_deref(),
                     &editor_view, canvas, editor_open, editor_enabled,
                     settings, program_id.is_some_and(|id| settings.has_own(id)), frame_rate_display_hz,
                 ));
@@ -5835,13 +5835,16 @@ mod tests {
         }
         // the Rust-placed Screens moved onto Layer rules place their
         // Layers where their older rules did, at every width (except Pause's
-        // Back arrow, which was moved to the bottom-left corner with padding)
+        // Back arrow, which was moved to the bottom-left corner with padding,
+        // and Remove Display, which was moved right into the other)
         let (pause, dialog, loading): (PauseRules, DialogRules, LoadingRules) =
             (layout_file::ruled_from(&new.screens), layout_file::ruled_from(&new.screens), layout_file::ruled_from(&new.screens));
         let (old_pause, old_dialog, old_loading) = (old.pause.expect("the old Pause"), old.dialog.expect("the old dialog"), old.loading.expect("the old loading"));
         let mut expected_pause = old_pause.rules();
         expected_pause.rule_mut(QuadRole::Back).anchor = zakuro_core::aim_mouse::Anchor::try_from("bottom-left".to_string()).unwrap();
         expected_pause.rule_mut(QuadRole::Back).offset = [8.0, -6.0];
+        expected_pause.rule_mut(QuadRole::Corner).anchor = zakuro_core::aim_mouse::Anchor::try_from("bottom-right".to_string()).unwrap();
+        expected_pause.rule_mut(QuadRole::Corner).offset = [0.0, 0.0];
         let default_pause = PauseRules::default();
         for role in QuadRole::ROWS {
             *expected_pause.rule_mut(role) = default_pause.rule(role);
@@ -5854,7 +5857,7 @@ mod tests {
                 assert_eq!(old_pause.rule(role).from, role.from(), "{role:?}");
             }
         }
-        let unchanged = |role: &QuadRole| *role != QuadRole::Back && !QuadRole::ROWS.contains(role);
+        let unchanged = |role: &QuadRole| !matches!(role, QuadRole::Back | QuadRole::Corner) && !QuadRole::ROWS.contains(role);
         let old_rules: Vec<_> = zakuro_core::aim_mouse::QuadRole::ALL.into_iter().filter(unchanged).map(|role| old_pause.rule(role))
             .chain([old_dialog.span, old_dialog.panel])
             .chain(zakuro_core::aim_mouse::LoadingRole::ALL.map(|role| old_loading.rule(role))).collect();

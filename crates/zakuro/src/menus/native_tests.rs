@@ -89,7 +89,7 @@ const SIZES: [([f32; 2], f32, &str); 5] =
 
 fn over_game(menus: &mut Menus, ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Action> {
     let editor = EditorView::default();
-    menus.game(ui, "Kid Icarus: Uprising", Some(1), None, true, false, &[], 0, Some("Chapter 9, saved December 30, 21:14"), &editor, None, false, false, settings, false, Some(60.0))
+    menus.game(ui, "Kid Icarus: Uprising", Some(1), None, false, &[], 0, Some("Chapter 9, saved December 30, 21:14"), &editor, None, false, false, settings, false, Some(60.0))
 }
 
 #[test]

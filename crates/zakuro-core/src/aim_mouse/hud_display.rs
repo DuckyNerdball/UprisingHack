@@ -133,10 +133,16 @@ pub(super) const VERSUS_HUD: u32 = 0x218C;
 /// 0.2 + 0.8 of the level as their alpha. The health bar's also has its own
 /// appearing and disappearing, and it goes as the game pauses, which the
 /// score does not (0x009F438C, 0x009F0038, 0x00A018AC).
+///
+/// In Crisis the bar shatters (0x005DB070) and its alpha stays 0, but the
+/// wing beside it is left, and the Powers can still be used: the corner is
+/// gone only when the wing is too (0x0058D550).
 pub(super) fn native_alpha(system: &mut System, context: u32, corner: HudCorner) -> f32 {
     const HEALTH_FLAGS: u32 = 0x138;
     /// the bar is not drawn at all, as in the Practice Range
     const NO_HEALTH_BAR: u32 = 0x1004;
+    /// the wing is in place, with the bar or without it
+    const WING: u32 = 0x20000;
     const HEALTH_ALPHA: u32 = 0x150;
     const HEALTH_LEVEL: u32 = 0x8C8;
     const SCORE_LEVEL: u32 = 0x918;
@@ -156,7 +162,7 @@ pub(super) fn native_alpha(system: &mut System, context: u32, corner: HudCorner)
         HudCorner::Score => 0.2 + 0.8 * level(system, SCORE_LEVEL),
         HudCorner::Health => {
             let behind = 0.2 + 0.8 * level(system, HEALTH_LEVEL);
-            let bar = if read_word(system, context + HEALTH_FLAGS) & NO_HEALTH_BAR != 0 { 1.0 } else { level(system, HEALTH_ALPHA) };
+            let bar = if read_word(system, context + HEALTH_FLAGS) & (NO_HEALTH_BAR | WING) != 0 { 1.0 } else { level(system, HEALTH_ALPHA) };
             behind * bar * (1.0 - pause_level(system, context))
         }
     }
@@ -299,9 +305,14 @@ mod tests {
         check(&[(0x243C, 1), (0x2440, 2), (0x2444, one)], 0.0, 1.0);
         check(&[(0x243C, 1), (0x2440, 4), (0x2444, 0.05f32.to_bits())], 0.3, 1.0);
         check(&[(0x243C, 1), (0x2440, 8)], 1.0, 1.0);
-        // the bar's own alpha counts only where there is a bar
-        check(&[(0x150, 0.5f32.to_bits())], 0.5, 1.0);
+        // the bar's own alpha counts only as the whole corner comes and goes
+        check(&[(0x150, 0.5f32.to_bits()), (0x138, 0x8100)], 0.5, 1.0);
+        check(&[(0x150, 0), (0x138, 0x8600)], 0.0, 1.0);
         check(&[(0x150, 0), (0x138, 0x1000)], 1.0, 1.0);
+        // Crisis: the bar shatters and stays gone, the wing is left
+        check(&[(0x150, 0.5f32.to_bits()), (0x138, 0x28240)], 1.0, 1.0);
+        check(&[(0x150, 0), (0x138, 0x28040)], 1.0, 1.0);
+        check(&[(0x150, 0), (0x138, 0x28040), (0x8C8, 0)], 0.2, 1.0);
         // a cutscene hides both; Together's HUD is another one
         check(&[(0x31BC, 0)], 0.0, 0.0);
         check(&[(0x218C, 1), (0x150, 0), (0x8C8, 0)], 1.0, 1.0);
