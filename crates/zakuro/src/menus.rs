@@ -1,14 +1,19 @@
 //! the Setup Screen, the menu over a game and the settings, drawn w/ egui
 
+mod art;
 mod graphics;
-mod look;
+pub(crate) mod look;
 mod move_data;
+pub(crate) mod native;
+#[cfg(test)]
+mod native_tests;
 mod setup;
 pub mod guides;
 mod layout_editor;
 #[cfg(test)]
 pub(crate) use layout_editor::anchor_from_guides;
 pub use layout_editor::EditorView;
+use look::{heading, Hint};
 use layout_editor::{DraggedLayer, EditorSeen, EditorSnapshot, PendingPanel};
 
 pub use move_data::{MoveData, MoveState};
@@ -359,6 +364,8 @@ impl ImportedLanguages {
 
 #[derive(Default)]
 pub struct Menus {
+    /// the game's own art, which the menu is drawn with once it's read
+    pub art: art::Loader,
     /// the menu over a running game
     pub menu_open: bool,
     /// the Paused menu was drawn last frame, so a fresh opening starts on its Paused tab
@@ -961,11 +968,16 @@ impl Menus {
         }
         self.pause_shown = paused;
         if paused {
-            let resume = self.tabbed(&ctx, &SettingsTab::PAUSED, "Resume", own, |menus, ui, tab| match tab {
+            let under = format!("{name}  ·  {}", if recompiled { "Running its recompiled code" } else { "Interpreted" });
+            let left = self.tabbed(&ctx, &SettingsTab::PAUSED, "Resume", &under, own, |menus, ui, tab| match tab {
                 SettingsTab::Paused => {
-                    ui.label(RichText::new(name).strong());
-                    ui.label(RichText::new(if recompiled { "Running its recompiled code" } else { "Interpreted" }).color(look::SOFT));
-                    ui.add_space(8.0);
+                    // in the game's look they are under the title, and Quit beside Resume
+                    let native = native::look(ui).is_some();
+                    if !native {
+                        ui.label(RichText::new(name).strong());
+                        ui.label(RichText::new(if recompiled { "Running its recompiled code" } else { "Interpreted" }).color(look::soft(ui)));
+                        ui.add_space(8.0);
+                    }
                     let wide = Vec2::new(220.0, 32.0);
                     if look::button(ui, "Reset", wide, false).clicked() {
                         actions.push(Action::Reset);
@@ -977,16 +989,21 @@ impl Menus {
                         actions.push(Action::RunningMods);
                     }
                     heading(ui, "Save states");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut menus.slot).range(1..=9).prefix("Slot "));
-                        ui.label(RichText::new(saved.unwrap_or("empty")).color(look::SOFT));
-                    });
-                    ui.horizontal(|ui| {
-                        if look::button(ui, "Save state", Vec2::new(106.0, 32.0), false).on_hover_text("F5 saves to this slot while playing.").clicked() {
+                    if native {
+                        let slot = menus.slot;
+                        look::choice(ui, &mut menus.slot, "Slot", 1..=9, |slot| slot.to_string()).hint(&format!("Slot {slot}: {}", saved.unwrap_or("empty")));
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut menus.slot).range(1..=9).prefix("Slot "));
+                            ui.label(RichText::new(saved.unwrap_or("empty")).color(look::soft(ui)));
+                        });
+                    }
+                    look::beside(ui, |ui| {
+                        if look::button(ui, "Save state", Vec2::new(106.0, 32.0), false).hint("F5 saves to this slot while playing.").clicked() {
                             actions.push(Action::SaveState);
                         }
                         ui.add_enabled_ui(saved.is_some(), |ui| {
-                            if look::button(ui, "Load state", Vec2::new(106.0, 32.0), false).on_hover_text("F8 loads this slot while playing.").clicked() {
+                            if look::button(ui, "Load state", Vec2::new(106.0, 32.0), false).hint("F8 loads this slot while playing.").clicked() {
                                 actions.push(Action::LoadState);
                             }
                         });
@@ -996,13 +1013,13 @@ impl Menus {
                         progress(ui, job);
                     }
                     if waiting > 0 {
-                        ui.label(RichText::new(format!("{waiting} more waiting to recompile")).color(look::SOFT));
+                        ui.label(RichText::new(format!("{waiting} more waiting to recompile")).color(look::soft(ui)));
                     }
                     ui.add_space(12.0);
                     if look::button(ui, "Back to setup", wide, false).clicked() {
                         actions.push(Action::Library);
                     }
-                    if look::button(ui, "Quit", wide, false).clicked() {
+                    if !native && look::button(ui, "Quit", wide, false).clicked() {
                         actions.push(Action::Quit);
                     }
                 }
@@ -1014,7 +1031,7 @@ impl Menus {
                     if look::button(ui, "Cheats", wide, false).clicked() {
                         menus.cheats_open = true;
                     }
-                    if settings.developer_tools && look::button(ui, "Debug", wide, false).on_hover_text("Warp, invincibility and hearts. F7 opens it while playing.").clicked() {
+                    if settings.developer_tools && look::button(ui, "Debug", wide, false).hint("Warp, invincibility and hearts. F7 opens it while playing.").clicked() {
                         menus.menu_open = false;
                         menus.debug_open = true;
                     }
@@ -1022,7 +1039,7 @@ impl Menus {
                         menus.multiplayer_open = true;
                     }
                     if look::button(ui, "Show the camera a picture", wide, false)
-                        .on_hover_text("Pick a picture for the console's cameras to see, a QR code's say, in place of the computer's camera.")
+                        .hint("Pick a picture for the console's cameras to see, a QR code's say, in place of the computer's camera.")
                         .clicked()
                     {
                         actions.push(Action::ChooseCameraPicture);
@@ -1039,8 +1056,10 @@ impl Menus {
                 }
                 tab => menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions),
             });
-            if resume {
-                actions.push(Action::Resume);
+            match left {
+                native::Left::No => {}
+                native::Left::Close => actions.push(Action::Resume),
+                native::Left::Quit => actions.push(Action::Quit),
             }
         }
         self.layout_editor(&ctx, editor_view, canvas, editor_open, &mut actions);
@@ -1395,9 +1414,9 @@ impl Menus {
         }
         let before = settings.clone();
         let tabs = if matches!(self.settings_tab, SettingsTab::Pc(_)) { pc::TABS } else { &SettingsTab::ALL };
-        if self.tabbed(ctx, tabs, "Done", own, |menus, ui, tab| {
+        if self.tabbed(ctx, tabs, "Done", "", own, |menus, ui, tab| {
             menus.settings_page(ui, settings, tab, frame_rate_display_hz, &mut actions)
-        }) {
+        }) != native::Left::No {
             self.settings_open = false;
         }
         if !self.settings_open {
@@ -1432,9 +1451,58 @@ impl Menus {
         }
     }
 
-    /// the navy window w/ its tabs down the left and `close` at their foot;
-    /// true when `close` is pressed
-    fn tabbed(&mut self, ctx: &egui::Context, tabs: &[(SettingsTab, &str)], close: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> bool {
+    /// the tabs in the game's own look: as its Options Screen, or over a game as the battle's Pause Screen
+    #[allow(clippy::too_many_arguments)]
+    fn native_tabbed(&mut self, ctx: &egui::Context, art: &std::sync::Arc<art::Art>, tabs: &[(SettingsTab, &str)], close: &str, under: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
+        let paused = tabs.len() > SettingsTab::ALL.len();
+        let title = match (paused, self.settings_tab) {
+            (true, _) => "Paused",
+            (false, SettingsTab::Pc(_)) => "PC Settings",
+            (false, _) => "Settings",
+        };
+        let shown = std::cell::Cell::new(self.settings_tab);
+        let words = native::Words { title, under, close, foot: "", page: self.settings_tab.name() };
+        native::tabbed(
+            ctx,
+            art,
+            paused,
+            &words,
+            |ui, native| {
+                for (at, &(tab, name)) in tabs.iter().enumerate() {
+                    let response = native.tab(ui, name, shown.get() == tab);
+                    if at == 0 && paused {
+                        native::up_to_resume(&response);
+                    }
+                    if response.clicked() {
+                        shown.set(tab);
+                    }
+                }
+            },
+            |ui| {
+                self.show_tab(shown.get());
+                if own && self.settings_tab.has_own() {
+                    ui.label(RichText::new("This game has settings of its own, which go over these. They are in More, Settings for this game.").color(look::soft(ui)));
+                }
+                ui.push_id(self.settings_tab.name(), |ui| page(self, ui, shown.get()));
+            },
+        )
+    }
+
+    fn show_tab(&mut self, tab: SettingsTab) {
+        if self.settings_tab != tab {
+            self.settings_tab = tab;
+            self.rebinding_action = None;
+            self.binding_conflict = None;
+            self.pending_reset = None;
+        }
+    }
+
+    /// the navy window w/ its tabs down the left and `close` at their foot, or the game's own look once its art is
+    /// read, w/ `under` below its title over a game
+    fn tabbed(&mut self, ctx: &egui::Context, tabs: &[(SettingsTab, &str)], close: &str, under: &str, own: bool, mut page: impl FnMut(&mut Self, &mut egui::Ui, SettingsTab)) -> native::Left {
+        if let Some(art) = self.art.get(ctx) {
+            return self.native_tabbed(ctx, &art, tabs, close, under, own, page);
+        }
         let mut closed = false;
         let screen = ctx.content_rect();
         let size = Vec2::new((screen.width() - 32.0).min(760.0), (screen.height() - 32.0).min(600.0));
@@ -1467,11 +1535,8 @@ impl Menus {
                     let tab_height = (ui.available_height() - 44.0).max(0.0);
                     egui::ScrollArea::vertical().id_salt("settings tabs").max_height(tab_height).show(ui, |ui| {
                         for &(tab, name) in tabs {
-                            if look::tab(ui, name, self.settings_tab == tab).clicked() && self.settings_tab != tab {
-                                self.settings_tab = tab;
-                                self.rebinding_action = None;
-                                self.binding_conflict = None;
-                                self.pending_reset = None;
+                            if look::tab(ui, name, self.settings_tab == tab).clicked() {
+                                self.show_tab(tab);
                             }
                             ui.add_space(2.0);
                         }
@@ -1495,38 +1560,38 @@ impl Menus {
                     });
                 });
             });
-        closed
+        if closed { native::Left::Close } else { native::Left::No }
     }
 
     /// a device's Action Bindings, section by section, w/ each section's other choices
     fn controls(&mut self, ui: &mut egui::Ui, settings: &mut Settings, device: crate::bindings::Device) {
         use crate::bindings::{Device, Resolve, Section};
         use crate::preferences::Category;
-        ui.label(RichText::new("Click a binding, then press its new input. Escape cancels; right-click clears.").color(look::SOFT));
+        ui.label(RichText::new("Click a binding, then press its new input. Escape cancels; right-click clears.").color(look::soft(ui)));
         if !settings.pc.review.is_empty() {
             ui.label(
                 RichText::new(format!(
                     "Your old {} bindings have no single action now; check the actions below.",
                     settings.pc.review.join(", ")
                 ))
-                .color(Color32::YELLOW),
+                .color(look::warn(ui)),
             );
-            if ui.button("Got it").clicked() {
+            if look::press(ui, "Got it").clicked() {
                 settings.pc.review.clear();
             }
         }
         if let Some((action, slot, source, others)) = self.binding_conflict.clone() {
             let names: Vec<&str> = others.iter().map(|other| other.name()).collect();
-            ui.label(RichText::new(format!("{} is already {}.", source.name(), names.join(", "))).color(Color32::YELLOW));
+            ui.label(RichText::new(format!("{} is already {}.", source.name(), names.join(", "))).color(look::warn(ui)));
             ui.horizontal(|ui| {
                 let mut resolve = None;
-                if ui.button("Swap").clicked() {
+                if look::press(ui, "Swap").clicked() {
                     resolve = Some(Resolve::Swap);
                 }
-                if ui.button("Replace").clicked() {
+                if look::press(ui, "Replace").clicked() {
                     resolve = Some(Resolve::Replace);
                 }
-                if ui.button("Cancel").clicked() {
+                if look::press(ui, "Cancel").clicked() {
                     self.binding_conflict = None;
                 }
                 if let Some(resolve) = resolve {
@@ -1544,15 +1609,12 @@ impl Menus {
         for section in Section::ALL {
             let id = format!("{key}/{}", section.name().to_lowercase());
             let folded = settings.folded_sections.contains(&id);
-            let response = egui::CollapsingHeader::new(RichText::new(section.name()).strong().color(look::SKY))
-                .id_salt(&id)
-                .open(Some(!folded))
-                .show(ui, |ui| {
-                    self.binding_rows(ui, settings, device, section, &id);
-                    self.section_settings(ui, settings, device, section);
-                });
+            let pressed = look::section(ui, &id, section.name(), folded, |ui| {
+                self.binding_rows(ui, settings, device, section, &id);
+                self.section_settings(ui, settings, device, section);
+            });
             // the folds are kept with the settings, across runs
-            if response.header_response.clicked() {
+            if pressed {
                 if folded {
                     settings.folded_sections.retain(|shut| shut != &id);
                 } else {
@@ -1577,36 +1639,54 @@ impl Menus {
     /// one section's actions on a device: the name, then the primary and
     /// secondary input, each a button to rebind and right-click to clear.
     fn binding_rows(&mut self, ui: &mut egui::Ui, settings: &mut Settings, device: crate::bindings::Device, section: crate::bindings::Section, id: &str) {
-        use crate::bindings::Action as Act;
+        let native = native::look(ui);
+        if let Some(native) = &native {
+            for action in section.actions(device) {
+                let texts = [0, 1].map(|slot| self.binding_text(settings, device, action, slot));
+                let keys = [0, 1].map(|slot| (texts[slot].as_str(), self.rebinding_action == Some((action, device, slot))));
+                let caps = ui.push_id((id, action.name()), |ui| native.binding(ui, binding_name(settings, action), keys)).inner;
+                for (slot, cap) in caps.iter().enumerate() {
+                    self.rebind(settings, cap, device, action, slot);
+                }
+            }
+            return;
+        }
         // every section's columns as wide, so the inputs line up
         egui::Grid::new(id).num_columns(3).spacing([12.0, 4.0]).min_col_width(120.0).show(ui, |ui| {
             for action in section.actions(device) {
-                // held, Walk runs when the keys walk by themselves
-                let reversed = action == Act::Walk && settings.pc.movement.walk_by_default;
-                ui.label(if reversed { "Run (hold)" } else { action.name() });
+                ui.label(binding_name(settings, action));
                 for slot in 0..2 {
-                    let bound = settings.pc.bindings.sources(device, action).get(slot).copied();
-                    let text = match (self.rebinding_action == Some((action, device, slot)), bound) {
-                        (true, _) if action.stick() => "move a stick…".to_owned(),
-                        (true, _) if device == crate::bindings::Device::Controller => "press a button…".to_owned(),
-                        (true, _) => "press…".to_owned(),
-                        (false, Some(source)) => source.name(),
-                        (false, None) => "—".to_owned(),
-                    };
+                    let text = self.binding_text(settings, device, action, slot);
                     let button = ui.add_sized([120.0, 20.0], egui::Button::new(text));
-                    if button.clicked() {
-                        self.rebinding_action = Some((action, device, slot));
-                        self.binding_conflict = None;
-                    }
-                    if button.secondary_clicked() && bound.is_some() {
-                        if let Err(error) = settings.pc.bindings.clear(device, action, slot) {
-                            self.message = Some(binding_refused(error));
-                        }
-                    }
+                    self.rebind(settings, &button, device, action, slot);
                 }
                 ui.end_row();
             }
         });
+    }
+
+    /// an input of an action as its button says it
+    fn binding_text(&self, settings: &Settings, device: crate::bindings::Device, action: crate::bindings::Action, slot: usize) -> String {
+        match (self.rebinding_action == Some((action, device, slot)), settings.pc.bindings.sources(device, action).get(slot)) {
+            (true, _) if action.stick() => "move a stick…".to_owned(),
+            (true, _) if device == crate::bindings::Device::Controller => "press a button…".to_owned(),
+            (true, _) => "press…".to_owned(),
+            (false, Some(source)) => source.name(),
+            (false, None) => "—".to_owned(),
+        }
+    }
+
+    /// waits for a new input once the button of this one is pressed, and clears it on a right click
+    fn rebind(&mut self, settings: &mut Settings, button: &egui::Response, device: crate::bindings::Device, action: crate::bindings::Action, slot: usize) {
+        if button.clicked() {
+            self.rebinding_action = Some((action, device, slot));
+            self.binding_conflict = None;
+        }
+        if button.secondary_clicked() && settings.pc.bindings.sources(device, action).get(slot).is_some() {
+            if let Err(error) = settings.pc.bindings.clear(device, action, slot) {
+                self.message = Some(binding_refused(error));
+            }
+        }
     }
 
     /// the choices a section has on a device besides its bindings: Walk's
@@ -1631,7 +1711,7 @@ impl Menus {
             (Device::Controller, Section::Aim) => {
                 ui.label(RichText::new("The right stick always aims. These add buttons that aim too.").weak());
                 controls(ui, settings, Group::Stick);
-                if ui.button("Calibrate").on_hover_text("Lay the controller still for a second").clicked() {
+                if look::action(ui, "Calibrate").hint("Lay the controller still for a second").clicked() {
                     self.calibrate_gyro = true;
                 }
                 ui.label(RichText::new(&self.gyro_status).weak());
@@ -1643,29 +1723,23 @@ impl Menus {
     /// a Restore Defaults button for one category, asking before it does.
     fn reset_button(&mut self, ui: &mut egui::Ui, settings: &mut Settings, category: crate::preferences::Category, text: &str) {
         if self.pending_reset != Some(category) {
-            if ui.button(text).clicked() {
+            if look::action(ui, text).clicked() {
                 self.pending_reset = Some(category);
             }
             return;
         }
         ui.horizontal(|ui| {
             ui.label(format!("{text}?"));
-            if ui.button("Restore").clicked() {
+            if look::press(ui, "Restore").clicked() {
                 category.restore_defaults(settings);
                 self.rebinding_action = None;
                 self.pending_reset = None;
             }
-            if ui.button("Cancel").clicked() {
+            if look::press(ui, "Cancel").clicked() {
                 self.pending_reset = None;
             }
         });
     }
-}
-
-/// a heading inside a Settings tab: sky blue, w/ a little room above
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(8.0);
-    ui.label(RichText::new(text).strong().size(15.0).color(look::SKY));
 }
 
 mod host;
@@ -1674,18 +1748,17 @@ mod pc;
 /// the Game tab: the dump and how the console is emulated
 fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, languages: impl FnOnce(&mut egui::Ui, &mut Settings, &mut Vec<Action>), actions: &mut Vec<Action>) {
     heading(ui, "Dump");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         match &settings.dump {
             Some(dump) => ui.label(dump.display().to_string()),
-            None => ui.label(RichText::new("none").color(look::SOFT)),
+            None => ui.label(RichText::new("none").color(look::soft(ui))),
         };
-        if ui.button("Choose…").clicked() {
+        if look::press(ui, "Choose…").clicked() {
             actions.push(Action::ChooseDump);
         }
         if settings.dump.is_some()
-            && ui
-                .button("Export for Android…")
-                .on_hover_text("Compile an Android ARM64 .so from your dump to import into the Android app.")
+            && look::press(ui, "Export for Android…")
+                .hint("Compile an Android ARM64 .so from your dump to import into the Android app.")
                 .clicked()
         {
             actions.push(Action::ExportAndroid);
@@ -1701,15 +1774,15 @@ fn game_tab(ui: &mut egui::Ui, settings: &mut Settings, languages: impl FnOnce(&
             ui.label("Picture");
             match &settings.camera_picture {
                 Some(path) => ui.label(path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()),
-                None => ui.label(RichText::new("none").color(look::SOFT)),
+                None => ui.label(RichText::new("none").color(look::soft(ui))),
             };
-            if ui.button("Choose…").clicked() {
+            if look::press(ui, "Choose…").clicked() {
                 actions.push(Action::ChooseCameraPicture);
             }
         });
     }
     host::show(ui, settings, host::Group::Input, host::NO_DUMP, None);
-    ui.label(RichText::new("It changes with the next game started, or Reset.").color(look::SOFT));
+    ui.label(RichText::new("It changes with the next game started, or Reset.").color(look::soft(ui)));
 }
 
 /// the Display tab's emulator half: how the screens are drawn and laid out
@@ -1720,7 +1793,7 @@ fn display_tab(ui: &mut egui::Ui, settings: &mut Settings, frame_rate_display_hz
     host::show(ui, settings, host::Group::Screens, host::NO_DUMP, frame_rate_display_hz);
     heading(ui, "3D");
     host::show(ui, settings, host::Group::Stereo, host::NO_DUMP, frame_rate_display_hz);
-    ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone.").color(look::SOFT));
+    ui.label(RichText::new("F9 switches layouts while playing, F10 between the top and the bottom screen alone.").color(look::soft(ui)));
 }
 
 impl Menus {
@@ -1731,11 +1804,9 @@ impl Menus {
         host::show(ui, settings, host::Group::Languages, (program_id, self.languages.of(program_id)), None);
         let imports = program_id.is_some_and(|id| zakuro_core::aim_mouse::language_folders(id).is_some());
         let own = VoiceSelection::own_name(program_id);
-        ui.horizontal(|ui| {
+        look::beside(ui, |ui| {
             let chosen = if settings.voice_pack.is_original() { own } else { settings.voice_pack.label() }.to_owned();
-            egui::ComboBox::from_label("Voice language")
-                .selected_text(chosen)
-                .show_ui(ui, |ui| {
+            look::list(ui, "Voice language", &chosen, |ui| {
                     ui.selectable_value(&mut settings.voice_pack, VoiceSelection::Original, own);
                     if program_id == Some(zakuro_core::aim_mouse::PROGRAM_ID) {
                         if self.languages.voices {
@@ -1749,8 +1820,7 @@ impl Menus {
                         ui.selectable_value(&mut settings.voice_pack, sel, &pack.name);
                     }
                 })
-                .response
-                .on_hover_text("The language the characters speak, whatever language the subtitles and menus are in.");
+                .hint("The language the characters speak, whatever language the subtitles and menus are in.");
             ui.menu_button("Add voice pack…", |ui| {
                 if ui.button("From ZIP…").clicked() {
                     actions.push(Action::VoicePackPickZip);
@@ -1762,7 +1832,7 @@ impl Menus {
                 }
             });
             if let Some(name) = settings.voice_pack.pack_name() {
-                if ui.button("Remove").clicked() {
+                if look::press(ui, "Remove").clicked() {
                     actions.push(Action::VoicePackRemove(name.to_owned()));
                 }
             }
@@ -1771,18 +1841,18 @@ impl Menus {
             ui.label(RichText::new(note).weak());
         }
         if self.language_restart {
-            ui.label(RichText::new("Restart the game to change its languages.").color(Color32::from_rgb(220, 180, 100)));
+            ui.label(RichText::new("Restart the game to change its languages.").color(look::warn(ui)));
         }
         if imports {
             ui.horizontal(|ui| {
-                let button = ui.add_enabled(!self.languages.importing, egui::Button::new("Add languages from another dump…"));
+                let button = ui.add_enabled_ui(!self.languages.importing, |ui| look::press(ui, "Add languages from another dump…")).inner;
                 let hover = "Copies the languages this game lacks from your dump of another region's Kid Icarus: Uprising. A European one has German and Italian subtitles and menus. A Japanese one has Japanese subtitles, menus and voices. Your saves stay this game's.";
-                if button.on_hover_text(hover).clicked() {
+                if button.hint(hover).clicked() {
                     actions.push(Action::ImportLanguages);
                 }
                 if self.languages.importing {
                     ui.spinner();
-                    ui.label(RichText::new("Copying the languages…").color(look::SOFT));
+                    ui.label(RichText::new("Copying the languages…").color(look::soft(ui)));
                 }
             });
         }
@@ -1800,12 +1870,12 @@ impl Menus {
         if let Some(reason) = management.self_update_blocked_reason() {
             ui.label(RichText::new(reason).weak());
         } else {
-            ui.horizontal(|ui| {
+            look::beside(ui, |ui| {
                 host::show(ui, settings, host::Group::Updates, host::NO_DUMP, None);
-                if ui.add_enabled(!self.update_checking, egui::Button::new("Check for updates")).clicked() {
+                if ui.add_enabled_ui(!self.update_checking, |ui| look::action(ui, "Check for updates")).inner.clicked() {
                     actions.push(Action::CheckForUpdates);
                 }
-                if self.update_can_rollback && ui.button("Roll back update").clicked() {
+                if self.update_can_rollback && look::action(ui, "Roll back update").clicked() {
                     actions.push(Action::RollbackUpdate);
                 }
             });
@@ -1821,6 +1891,11 @@ impl Menus {
             }
         }
     }
+}
+
+/// an action as its row names it: held, Walk runs when the keys walk by themselves
+fn binding_name(settings: &Settings, action: crate::bindings::Action) -> &'static str {
+    if action == crate::bindings::Action::Walk && settings.pc.movement.walk_by_default { "Run (hold)" } else { action.name() }
 }
 
 /// why an Action Binding was not changed.
@@ -2372,95 +2447,65 @@ fn own<T: Clone>(ui: &mut egui::Ui, own: &mut Option<T>, general: &T, row: impl 
 }
 
 fn rasterizer(ui: &mut egui::Ui, value: &mut bool) {
-    ui.checkbox(value, "Draw the 3D on the GPU");
+    look::toggle(ui, value, "Draw the 3D on the GPU");
 }
 
 fn resolution(ui: &mut egui::Ui, value: &mut u32) {
-    ui.add(egui::Slider::new(value, 1..=8).text("Resolution").suffix("x"))
-        .on_hover_text("How many times the console's resolution the 3D is drawn at. Past what the window shows, the extra pixels smooth the edges, at a cost to the GPU that grows fast.");
+    look::Slide::new(value, 1..=8, "Resolution").suffix("x").show(ui)
+        .hint("How many times the console's resolution the 3D is drawn at. Past what the window shows, the extra pixels smooth the edges, at a cost to the GPU that grows fast.");
 }
 
 fn texture_packs(ui: &mut egui::Ui, value: &mut bool) {
-    ui.checkbox(value, "Texture packs")
-        .on_hover_text("Draw a game's texture pack, made for Citra or Azahar, put in the textures folder of the game's mods folder, and its Dynamic Input Textures: the button pictures in its textures drawn as your keys and controller buttons.");
+    look::toggle(ui, value, "Texture packs")
+        .hint("Draw a game's texture pack, made for Citra or Azahar, put in the textures folder of the game's mods folder, and its Dynamic Input Textures: the button pictures in its textures drawn as your keys and controller buttons.");
 }
 
 /// Dual Screen Mode, which brings the bottom screen back into the window
 /// as it goes on and leaves the top screen alone as it goes off
 fn dual_screen(ui: &mut egui::Ui, settings: &mut Settings) {
-    let response = ui
-        .checkbox(&mut settings.dual_screen, "Dual screen mode")
-        .on_hover_text("Shows both screens as the 3DS does: the menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them. The top screen stays as wide as before. Turning it on shows the top over the bottom, and Screens picks another arrangement.");
+    let response = look::toggle(ui, &mut settings.dual_screen, "Dual screen mode")
+        .hint("Shows both screens as the 3DS does: the menus, pause menu, Fiend's Cauldron, hearts and narration stay on the bottom screen, where the mouse touches them. The top screen stays as wide as before. Turning it on shows the top over the bottom, and Screens picks another arrangement.");
     if response.changed() {
         settings.set_dual_screen(settings.dual_screen);
     }
 }
 
 fn window_scale(ui: &mut egui::Ui, value: &mut u32) {
-    ui.add(egui::Slider::new(value, 1..=6).text("Window scale"));
+    look::Slide::new(value, 1..=6, "Window scale").show(ui);
 }
 
 fn screens(ui: &mut egui::Ui, value: &mut Screens) {
-    egui::ComboBox::from_label("Screens").selected_text(value.name()).show_ui(ui, |ui| {
-        for layout in Screens::ALL {
-            ui.selectable_value(value, layout, layout.name());
-        }
-    });
+    look::choice(ui, value, "Screens", Screens::ALL, |choice| choice.name());
 }
 
 fn rotation(ui: &mut egui::Ui, value: &mut Orientation) {
-    egui::ComboBox::from_label("Rotation").selected_text(value.name()).show_ui(ui, |ui| {
-        for orientation in Orientation::ALL {
-            ui.selectable_value(value, orientation, orientation.name());
-        }
-    });
+    look::choice(ui, value, "Rotation", Orientation::ALL, |choice| choice.name());
 }
 
 fn filter(ui: &mut egui::Ui, value: &mut Filter) {
-    egui::ComboBox::from_label("Filter")
-        .selected_text(value.name())
-        .show_ui(ui, |ui| {
-            for filter in Filter::ALL {
-                ui.selectable_value(value, filter, filter.name());
-            }
-        })
-        .response
-        .on_hover_text("How the screens' pixels look scaled up: smooth, sharp with soft edges, or plain squares.");
+    look::choice(ui, value, "Filter", Filter::ALL, |choice| choice.name())
+        .hint("How the screens' pixels look scaled up: smooth, sharp with soft edges, or plain squares.");
 }
 
 fn integer_scale(ui: &mut egui::Ui, value: &mut bool) {
-    ui.checkbox(value, "Scale by whole numbers only").on_hover_text("Every pixel gets the same size, with a border around the screens.");
+    look::toggle(ui, value, "Scale by whole numbers only").hint("Every pixel gets the same size, with a border around the screens.");
 }
 
 fn top_shape(ui: &mut egui::Ui, value: &mut TopShape) {
-    egui::ComboBox::from_label("Top screen shape")
-        .selected_text(value.name())
-        .show_ui(ui, |ui| {
-            for shape in TopShape::ALL {
-                ui.selectable_value(value, shape, shape.name());
-            }
-        })
-        .response
-        .on_hover_text("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. Fit the window makes the top screen as wide as the window leaves it beside or over the bottom screen, up to 32:9.");
+    look::choice(ui, value, "Top screen shape", TopShape::ALL, |choice| choice.name())
+        .hint("Shows the top screen wider than the console's. Games still draw it at the console's shape, so only turn this on with a widescreen code for the game, which draws a wider scene to match. Kid Icarus: Uprising draws a wider view by itself. Fit the window makes the top screen as wide as the window leaves it beside or over the bottom screen, up to 32:9.");
 }
 
 /// Stereo 3D's output (ADR 0020)
 fn stereo_3d(ui: &mut egui::Ui, value: &mut Stereo3d) {
-    egui::ComboBox::from_label("Stereo 3D")
-        .selected_text(value.name())
-        .show_ui(ui, |ui| {
-            for mode in Stereo3d::ALL {
-                ui.selectable_value(value, mode, mode.name());
-            }
-        })
-        .response
-        .on_hover_text("Shows the top screen in 3D, a picture for each eye, as the console's 3D screen does. Side by side and top and bottom are for 3D TVs and for VR headsets through an app that shows a 3D desktop or window. Only while it is on does the game draw the top screen twice. Menus stay flat for now.");
+    look::choice(ui, value, "Stereo 3D", Stereo3d::ALL, |choice| choice.name())
+        .hint("Shows the top screen in 3D, a picture for each eye, as the console's 3D screen does. Side by side and top and bottom are for 3D TVs and for VR headsets through an app that shows a 3D desktop or window. Only while it is on does the game draw the top screen twice. Menus stay flat for now.");
 }
 
 /// how deep the 3D is, the console's 3D slider
 fn depth_3d(ui: &mut egui::Ui, value: &mut u32) {
-    ui.add(egui::Slider::new(value, 0..=100).text("Depth"))
-        .on_hover_text("How far apart the eyes' pictures are, the console's 3D slider. 0 is flat.");
+    look::Slide::new(value, 0..=100, "Depth").show(ui)
+        .hint("How far apart the eyes' pictures are, the console's 3D slider. 0 is flat.");
 }
 
 /// the language of the subtitles and menus, which is the console's: those the
@@ -2481,24 +2526,24 @@ fn language(ui: &mut egui::Ui, value: &mut Language, program_id: Option<u64>, im
         _ => "The console's system language, which titles pick their localised text and files by. It changes with the next game started, or Reset.".to_owned(),
     };
     ui.add_enabled_ui(has.len() > 1, |ui| {
-        egui::ComboBox::from_label("Subtitles and menus")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
+        let response = look::list(ui, "Subtitles and menus", &shown, |ui| {
                 for &language in &has {
                     ui.selectable_value(value, language, language.name());
                 }
                 for (language, dump) in crate::language_pack::missing(program_id, &has) {
                     ui.add_enabled(false, egui::Button::selectable(false, format!("{} (needs a {dump} dump)", language.name())));
                 }
-            })
-            .response
-            .on_hover_text(&hover)
-            .on_disabled_hover_text(&hover);
+            });
+        response.hint(&hover).on_disabled_hover_text(&hover);
     });
 }
 
 /// what runs the game's code
 fn code(ui: &mut egui::Ui, recompiled: &mut bool) {
+    if native::look(ui).is_some() {
+        look::choice(ui, recompiled, "Game code", [true, false], |on| if *on { "Recompiled" } else { "Interpreter only" }).hint("What runs the game's code: its recompiled code when there is some, or the interpreter, which is much slower.");
+        return;
+    }
     ui.radio_value(recompiled, true, "Recompiled code when there is some");
     ui.radio_value(recompiled, false, "Interpreter only");
 }

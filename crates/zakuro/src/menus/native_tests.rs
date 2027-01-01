@@ -1,0 +1,297 @@
+//! The Frontend Menu in the game's look, from a dump on this computer: KIU_MENU_DUMP names it, KIU_MENU_PACK a
+//! texture pack's folder to put over it, and KIU_MENU_OUT a folder to keep pictures of what is checked in. Without a
+//! dump there is nothing to check.
+
+use std::path::{Path, PathBuf};
+
+use egui::{pos2, vec2, Event, Key, Pos2, Rect, Vec2};
+
+use super::*;
+use crate::soft_raster::SoftRaster;
+
+struct Screen {
+    ctx: egui::Context,
+    raster: SoftRaster,
+    size: Vec2,
+    /// pixels a point
+    fine: f32,
+    time: f64,
+}
+
+/// a frame's words, where they are, and its picture
+struct Shown {
+    words: Vec<(String, Rect)>,
+    primitives: Vec<egui::ClippedPrimitive>,
+}
+
+impl Shown {
+    fn says(&self, text: &str) -> bool {
+        self.words.iter().any(|(word, _)| word.contains(text))
+    }
+}
+
+impl Screen {
+    fn new(size: [f32; 2], fine: f32) -> Screen {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::gui::fonts(Vec::new()));
+        Screen { ctx, raster: SoftRaster::default(), size: size.into(), fine, time: 0.0 }
+    }
+
+    fn frame(&mut self, events: Vec<Event>, draw: impl FnMut(&mut egui::Ui)) -> Shown {
+        self.time += 0.1;
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.fine);
+        let mut output = self.ctx.run_ui(input, draw);
+        let shapes = std::mem::take(&mut output.shapes);
+        self.raster.set_textures(&output.textures_delta);
+        output.drop_without_applying_deltas();
+        let words = shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()))),
+            _ => None,
+        });
+        Shown { words: words.collect(), primitives: self.ctx.tessellate(shapes, self.fine) }
+    }
+
+    fn keep(&mut self, shown: &Shown, name: &str) {
+        let Some(out) = std::env::var_os("KIU_MENU_OUT") else { return };
+        let size = [(self.size.x * self.fine) as usize, (self.size.y * self.fine) as usize];
+        let mut pixels = vec![0; size[0] * size[1]];
+        self.raster.draw(&shown.primitives, self.fine, size, [92, 70, 60], &mut pixels);
+        let picture = image::RgbImage::from_fn(size[0] as u32, size[1] as u32, |x, y| {
+            let [_, r, g, b] = pixels[y as usize * size[0] + x as usize].to_be_bytes();
+            image::Rgb([r, g, b])
+        });
+        picture.save(Path::new(&out).join(format!("{name}.png"))).unwrap();
+    }
+}
+
+fn click(pos: Pos2) -> Vec<Event> {
+    let press = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    vec![Event::PointerMoved(pos), press(true), press(false)]
+}
+
+/// the dump to check with, and the menu with its art
+fn menu(ctx: &egui::Context) -> Option<(Menus, PathBuf)> {
+    let dump = PathBuf::from(std::env::var_os("KIU_MENU_DUMP")?);
+    let packs: Vec<PathBuf> = std::env::var_os("KIU_MENU_PACK").map(PathBuf::from).into_iter().collect();
+    let began = std::time::Instant::now();
+    let art = art::Loader::read_now(ctx, &dump, &packs).expect("the dump has the menu's art");
+    println!("read in {:?}", began.elapsed());
+    Some((Menus { art, graphics: GraphicsView { upscaling: true, ray_tracing: true, ..GraphicsView::default() }, slot: 3, ..Menus::default() }, dump))
+}
+
+const SIZES: [([f32; 2], f32, &str); 5] =
+    [([1280.0, 720.0], 1.5, "720"), ([800.0, 360.0], 1.0, "short"), ([640.0, 480.0], 1.0, "small"), ([1720.0, 720.0], 1.0, "wide"), ([1280.0, 800.0], 1.0, "deck")];
+
+fn over_game(menus: &mut Menus, ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Action> {
+    let editor = EditorView::default();
+    menus.game(ui, "Kid Icarus: Uprising", Some(1), None, true, false, &[], 0, Some("Chapter 9, saved December 30, 21:14"), &editor, None, false, false, settings, false, Some(60.0))
+}
+
+#[test]
+fn every_page_draws_in_the_games_look() {
+    for (size, fine, name) in SIZES {
+        let mut screen = Screen::new(size, fine);
+        let Some((mut menus, dump)) = menu(&screen.ctx) else { return };
+        let mut settings = Settings { dump: Some(dump), native_preview: true, ..Settings::default() };
+        let before = settings.clone();
+        for paused in [false, true] {
+            menus.settings_open = !paused;
+            menus.menu_open = paused;
+            let tabs: &[(SettingsTab, &str)] = if paused { &SettingsTab::PAUSED } else { &SettingsTab::ALL };
+            for &(tab, title) in tabs.iter().chain(if paused { &[][..] } else { pc::TABS }) {
+                menus.settings_tab = tab;
+                let mut shown = None;
+                for _ in 0..3 {
+                    menus.pause_shown = paused;
+                    shown = Some(screen.frame(Vec::new(), |ui| {
+                        let actions = if paused { over_game(&mut menus, ui, &mut settings) } else { menus.settings(ui.ctx(), &mut settings, false, Some(60.0)) };
+                        assert!(actions.is_empty(), "{title} did {actions:?}");
+                    }));
+                }
+                let shown = shown.unwrap();
+                let area = screen.ctx.memory(|memory| memory.area_rect(egui::Id::new("settings"))).unwrap();
+                assert!(Rect::from_min_size(Pos2::ZERO, size.into()).contains_rect(area), "{title} at {area:?}");
+                assert!(native::active(&screen.ctx).is_none(), "the look ends with its window");
+                screen.keep(&shown, &format!("{name}-{}-{}", if paused { "pause" } else { "settings" }, title.to_lowercase().replace(' ', "-")));
+            }
+        }
+        assert!(settings == before, "drawing a page changes nothing");
+    }
+}
+
+#[test]
+fn the_setup_screen_draws_each_step_in_the_games_look() {
+    let id = 0x0004_0000_0003_0100;
+    for (size, fine, name) in SIZES {
+        let mut screen = Screen::new(size, fine);
+        let Some((mut menus, dump)) = menu(&screen.ctx) else { return };
+        let steps = [
+            ("ready", Built::Current, vec![]),
+            ("new", Built::No, vec![]),
+            ("going", Built::No, vec![Job::at_stage(id, Stage::Compiling { done: 3, total: 9 })]),
+            ("failed", Built::No, vec![Job::at_stage(id, Stage::Failed("the compiler stopped".to_owned()))]),
+        ];
+        for (step, built, jobs) in steps {
+            menus.setup.program_id = Some(id);
+            menus.setup.built = built;
+            let mut settings = Settings { dump: Some(dump.clone()), ..Settings::default() };
+            let mut shown = None;
+            for _ in 0..3 {
+                shown = Some(screen.frame(Vec::new(), |ui| assert!(menus.setup(ui, &mut settings, &jobs, &[], false).is_empty())));
+            }
+            let shown = shown.unwrap();
+            // a short window scrolls to it
+            assert!(name == "short" || shown.says("Choose another dump") == jobs.iter().all(|job| job.stage().finished()));
+            screen.keep(&shown, &format!("{name}-setup-{step}"));
+        }
+    }
+}
+
+/// a click on a row changes its setting, its arrows step a choice, a wedge is dragged and the arrow keys move it
+#[test]
+fn rows_take_clicks_drags_and_keys() {
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, dump)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings { dump: Some(dump), ..Settings::default() };
+    menus.settings_open = true;
+    menus.settings_tab = SettingsTab::SoundInterface;
+    let run = |screen: &mut Screen, menus: &mut Menus, settings: &mut Settings, events: Vec<Event>| screen.frame(events, |ui| drop(menus.settings(ui.ctx(), settings, false, None)));
+    for _ in 0..3 {
+        run(&mut screen, &mut menus, &mut settings, Vec::new());
+    }
+    let rows = |screen: &Screen| -> Vec<(String, Rect)> {
+        screen.ctx.data(|data| data.get_temp(egui::Id::new("native rows"))).unwrap_or_default()
+    };
+    let row = |screen: &Screen, label: &str| rows(screen).into_iter().find(|(name, _)| name == label).unwrap_or_else(|| panic!("no {label} in {:?}", rows(screen))).1;
+    // a toggle
+    let (muted, at) = (settings.mute, row(&screen, "Mute"));
+    run(&mut screen, &mut menus, &mut settings, click(at.center()));
+    assert_ne!(settings.mute, muted);
+    // the wedge, pressed halfway
+    let at = row(&screen, "Volume");
+    let (from, to) = (at.right() - 234.0, at.right() - 98.0);
+    run(&mut screen, &mut menus, &mut settings, click(pos2((from + to) / 2.0, at.center().y)));
+    assert!((settings.volume - 0.5).abs() < 0.02, "{}", settings.volume);
+    // a press on its label leaves it
+    run(&mut screen, &mut menus, &mut settings, click(at.left_center() + vec2(60.0, 0.0)));
+    assert!((settings.volume - 0.5).abs() < 0.02, "{}", settings.volume);
+    // its focus takes left and right
+    run(&mut screen, &mut menus, &mut settings, Vec::new());
+    let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with("Volume"))).unwrap();
+    screen.ctx.memory_mut(|memory| memory.request_focus(id));
+    run(&mut screen, &mut menus, &mut settings, Vec::new());
+    let had = settings.volume;
+    run(&mut screen, &mut menus, &mut settings, crate::gui::tap(Key::ArrowRight).to_vec());
+    assert!(settings.volume > had, "{} after {had}", settings.volume);
+    // a choice's arrows, and its list
+    menus.settings_tab = SettingsTab::Graphics;
+    for _ in 0..3 {
+        run(&mut screen, &mut menus, &mut settings, Vec::new());
+    }
+    let (at, api) = (row(&screen, "Graphics API"), settings.renderer);
+    let middle = at.right() - 134.0;
+    run(&mut screen, &mut menus, &mut settings, click(pos2(middle + 94.0, at.center().y)));
+    assert!(settings.renderer != api);
+    run(&mut screen, &mut menus, &mut settings, click(pos2(middle - 94.0, at.center().y)));
+    assert!(settings.renderer == api);
+    run(&mut screen, &mut menus, &mut settings, click(at.center()));
+    for _ in 0..2 {
+        run(&mut screen, &mut menus, &mut settings, Vec::new());
+    }
+    assert!(egui::Popup::is_any_open(&screen.ctx));
+    let shown = run(&mut screen, &mut menus, &mut settings, vec![Event::PointerMoved(pos2(middle, at.bottom() + 24.0))]);
+    screen.keep(&shown, "list");
+    // the Back arrow closes it
+    run(&mut screen, &mut menus, &mut settings, crate::gui::tap(Key::Escape).to_vec());
+    run(&mut screen, &mut menus, &mut settings, Vec::new());
+    run(&mut screen, &mut menus, &mut settings, click(pos2(40.0, 694.0)));
+    assert!(!menus.settings_open);
+}
+
+/// the whole menu from a controller: Tab goes in, the arrow keys move and Enter presses
+#[test]
+fn keys_reach_every_part_of_the_pause_menu() {
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, _)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings::default();
+    menus.menu_open = true;
+    for _ in 0..3 {
+        screen.frame(Vec::new(), |ui| drop(over_game(&mut menus, ui, &mut settings)));
+    }
+    let mut pressed = Vec::new();
+    for key in [Key::Tab, Key::Enter] {
+        screen.frame(crate::gui::tap(key).to_vec(), |ui| pressed.extend(over_game(&mut menus, ui, &mut settings)));
+        let shown = screen.frame(Vec::new(), |ui| pressed.extend(over_game(&mut menus, ui, &mut settings)));
+        screen.keep(&shown, "pause-focus");
+    }
+    assert_eq!(pressed, [Action::Resume]);
+    let focus = |screen: &Screen| {
+        let id = screen.ctx.memory(|memory| memory.focused()).expect("something has focus");
+        screen.ctx.read_response(id).expect("it is drawn").rect
+    };
+    let mut go = |screen: &mut Screen, menus: &mut Menus, key: Key| {
+        screen.frame(crate::gui::tap(key).to_vec(), |ui| drop(over_game(menus, ui, &mut settings)));
+        for _ in 0..2 {
+            screen.frame(Vec::new(), |ui| drop(over_game(menus, ui, &mut settings)));
+        }
+        focus(screen)
+    };
+    // down from Resume goes to the tab shown, each tab in turn, and back up to Resume
+    let resume = focus(&screen);
+    let first = go(&mut screen, &mut menus, Key::ArrowDown);
+    assert!(first.top() > resume.bottom() && first.right() < 490.0, "{first:?}");
+    let mut last = first;
+    for _ in 1..SettingsTab::PAUSED.len() {
+        let next = go(&mut screen, &mut menus, Key::ArrowDown);
+        assert!((next.top() - last.bottom()).abs() < 10.0, "{next:?} after {last:?}");
+        last = next;
+    }
+    for _ in 1..SettingsTab::PAUSED.len() {
+        go(&mut screen, &mut menus, Key::ArrowUp);
+    }
+    assert_eq!(go(&mut screen, &mut menus, Key::ArrowUp), resume);
+    // and right of them is the page
+    go(&mut screen, &mut menus, Key::ArrowDown);
+    let row = go(&mut screen, &mut menus, Key::ArrowRight);
+    assert!(row.left() > 490.0, "{row:?}");
+    // and back
+    assert_eq!(go(&mut screen, &mut menus, Key::ArrowLeft), first);
+}
+
+/// down a page longer than the screen, a row at a time, which scrolls to each
+#[test]
+fn a_controller_reaches_the_foot_of_a_long_page() {
+    let mut screen = Screen::new([1280.0, 720.0], 1.0);
+    let Some((mut menus, _)) = menu(&screen.ctx) else { return };
+    let mut settings = Settings { native_preview: true, ..Settings::default() };
+    menus.settings_open = true;
+    menus.settings_tab = SettingsTab::Graphics;
+    let mut go = |screen: &mut Screen, key: Option<Key>| {
+        let keys = key.map(|key| crate::gui::tap(key).to_vec()).unwrap_or_default();
+        screen.frame(keys, |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None)));
+        // the page moves over a few frames
+        for _ in 0..4 {
+            screen.frame(Vec::new(), |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None)));
+        }
+    };
+    go(&mut screen, None);
+    let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with("Graphics API"))).unwrap();
+    screen.ctx.memory_mut(|memory| memory.request_focus(id));
+    let mut passed = Vec::new();
+    for _ in 0..40 {
+        go(&mut screen, Some(Key::ArrowDown));
+        let id = screen.ctx.memory(|memory| memory.focused()).unwrap();
+        if passed.last() != Some(&id) {
+            passed.push(id);
+        }
+        let rect = screen.ctx.read_response(id).unwrap().rect;
+        assert!(rect.top() > 0.0 && rect.bottom() < 720.0, "{rect:?} is off the screen");
+    }
+    for label in ["Texture packs", "Native only", "Filtering", "LOD bias", "Shadows", "RT Reflections", "Motion blur", "Film grain"] {
+        let id = screen.ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::new("native row").with(label))).unwrap();
+        assert!(passed.contains(&id), "{label} is passed over");
+    }
+    let shown = screen.frame(Vec::new(), |ui| drop(menus.settings(ui.ctx(), &mut settings, false, None)));
+    screen.keep(&shown, "foot-of-graphics");
+}

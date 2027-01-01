@@ -1342,6 +1342,25 @@ impl App {
 
     /// reads the remembered dump again, and how far its recompiled code is, for the Setup Screen; its program id when it boots
     fn check_dump(&mut self) -> Option<u64> {
+        let found = self.read_dump();
+        self.read_menu_art();
+        found
+    }
+
+    /// the Frontend Menu's art, from the running game or the remembered dump, w/ the texture packs of the Mods switched on over it
+    fn read_menu_art(&mut self) {
+        // the game running may be one a launcher named, which Setup hasn't seen
+        let running = self.game.as_ref().zip(self.program_id()).filter(|(_, id)| zakuro_core::aim_mouse::kid_icarus(*id)).map(|(game, id)| (id, game.path.clone()));
+        let found = running.or_else(|| self.menus.setup.program_id.zip(self.settings.dump.clone()));
+        let packs = match (&self.data_dir, found.as_ref()) {
+            (Some(data_dir), Some((program_id, _))) if self.settings.texture_packs => zakuro_core::mods::texture_packs(data_dir, *program_id),
+            _ => Vec::new(),
+        };
+        self.menus.art.want(found.map(|(_, dump)| dump), packs);
+        self.menus.art.packs_on = self.settings.texture_packs;
+    }
+
+    fn read_dump(&mut self) -> Option<u64> {
         let path = self.settings.dump.clone()?;
         match library::read_dump(&path) {
             Ok(program_id) => {
@@ -1541,6 +1560,7 @@ impl App {
         }
         self.started_languages = (self.active.language, self.active.voice_pack.clone());
         self.apply_layout();
+        self.read_menu_art();
         started
     }
 
@@ -3398,6 +3418,7 @@ impl App {
                 if self.program_id() == Some(program_id) {
                     self.reload_textures();
                 }
+                self.read_menu_art();
             }
             Action::GatherLoose(wanted, name) => {
                 let Some(data_dir) = &self.data_dir else { return };
@@ -3447,6 +3468,8 @@ impl App {
                     Ok(report) => {
                         self.act(Action::Mods(wanted.clone()), event_loop);
                         let modded = zakuro_core::mods::present(&data_dir, wanted.program_id);
+                        self.menus.art.stale();
+                        self.read_menu_art();
                         for game in self.library.games.iter_mut().filter(|game| game.program_id == wanted.program_id) {
                             game.modded = modded;
                         }
@@ -3739,7 +3762,12 @@ impl App {
                 }
             }
             Action::Quit => event_loop.exit(),
-            Action::Settings => self.apply_settings(),
+            Action::Settings => {
+                self.apply_settings();
+                if self.menus.art.packs_on != self.settings.texture_packs {
+                    self.read_menu_art();
+                }
+            }
             Action::Keyboard(text, button) => {
                 if let Some(game) = &mut self.game {
                     game.system.answer_keyboard(&text, button);

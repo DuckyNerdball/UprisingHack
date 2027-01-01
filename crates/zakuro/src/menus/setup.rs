@@ -5,7 +5,8 @@ use std::path::Path;
 
 use egui::{Color32, RichText, Vec2};
 
-use super::look::{self, NIGHT, PROBLEM, SKY, SOFT};
+use super::look::{self, Hint, NIGHT, PROBLEM, SKY, SOFT};
+use super::native;
 use super::{cover, Action, Menus};
 use crate::recompile::{Job, Stage, Wanted};
 use crate::settings::Settings;
@@ -69,6 +70,79 @@ fn step<'a>(dump: Option<&Path>, job: Option<&'a Job>, waiting: Option<Wait>, bu
     }
 }
 
+/// what the card says for a step, and what can be pressed there
+#[derive(Default)]
+struct Card<'a> {
+    heading: &'static str,
+    text: &'a str,
+    note: &'static str,
+    failed: bool,
+    /// something goes on w/o a bar to show how far it is
+    busy: bool,
+    going: Option<&'a Job>,
+    /// what to press to go on
+    primary: Option<(&'static str, Action)>,
+    others: Vec<(&'static str, Action)>,
+}
+
+impl<'a> Card<'a> {
+    fn new(step: &'a Step, wanted: Option<&Wanted>) -> Card<'a> {
+        let play = || wanted.map(|wanted| Action::Play(wanted.path.clone()));
+        let recompile = || wanted.map(|wanted| Action::Recompile(vec![wanted.clone()]));
+        let named = |name: &'static str, action: Option<Action>| action.map(|action| (name, action));
+        match step {
+            Step::Choose => Card {
+                text: "UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file, or one compressed by Azahar (.zcci, .zcxi, .zcia).",
+                note: "Drop it on this window or choose it below. UprisingHack remembers where it is, so leave it there. Its update can sit next to it.",
+                primary: Some(("Choose your dump…", Action::ChooseDump)),
+                ..Card::default()
+            },
+            Step::Recompiling(job) => Card {
+                heading: "Recompiling the game",
+                text: "UprisingHack turns the game's code into native code once, and again after each update. It takes a few minutes, and the game starts when it's done.",
+                going: Some(job),
+                others: named("Play now, slower until it's done", play()).into_iter().chain(wanted.map(|wanted| ("Cancel", Action::CancelRecompile(wanted.program_id)))).collect(),
+                ..Card::default()
+            },
+            Step::Waiting(Wait::Checking) => Card {
+                heading: "Looking for a C compiler",
+                text: "UprisingHack tries the C compilers on this computer, and one it downloaded before. This can take a minute, and the recompile starts after.",
+                busy: true,
+                ..Card::default()
+            },
+            Step::Waiting(Wait::Offer) => Card { heading: "Waiting to recompile", text: "Choose a C compiler in the Recompile window and the recompile starts.", ..Card::default() },
+            Step::Waiting(Wait::Turn) => Card { heading: "Waiting to recompile", text: "The recompile starts once the one before it is done.", ..Card::default() },
+            Step::Failed(error) => Card {
+                heading: "Recompiling failed",
+                text: error,
+                failed: true,
+                primary: named("Try again", recompile()),
+                others: named("Play without recompiling (slower)", play()).into_iter().collect(),
+                ..Card::default()
+            },
+            Step::Ready(_) if wanted.is_none() => Card::default(),
+            Step::Ready(Built::Current) => Card {
+                text: "Recompiled and ready to play.",
+                primary: named("Play", play()),
+                others: named("Recompile again", recompile()).into_iter().collect(),
+                ..Card::default()
+            },
+            Step::Ready(Built::Outdated) => Card {
+                text: "Recompiled by an older UprisingHack. Recompiling it again, a few minutes, makes it run better.",
+                primary: named("Recompile", recompile()),
+                others: named("Play anyway", play()).into_iter().collect(),
+                ..Card::default()
+            },
+            Step::Ready(Built::No) => Card {
+                text: "Not recompiled yet. Recompiling takes a few minutes, and the game runs much slower without it.",
+                primary: named("Recompile", recompile()),
+                others: named("Play without recompiling (slower)", play()).into_iter().collect(),
+                ..Card::default()
+            },
+        }
+    }
+}
+
 /// a stage of the recompile as the bar says it
 fn stage_text(job: &Job) -> String {
     let text = match job.stage() {
@@ -122,6 +196,19 @@ impl Menus {
         let step = step(dump.as_deref(), job, wait, self.setup.built);
         let wanted = dump.as_deref().zip(program_id).map(|(path, program_id)| Wanted { program_id, path: path.to_owned() });
 
+        let card = Card::new(&step, wanted.as_ref());
+        if let Some(art) = self.art.get(&ctx) {
+            // the Settings fill the window over it
+            if !self.settings_open {
+                let logo = self.logo(&ctx);
+                self.native_setup(&ctx, &art, logo, settings, card, wanted.as_ref(), &mut actions);
+            }
+            return actions;
+        }
+        if self.art.soon() {
+            return actions;
+        }
+
         let screen = ctx.content_rect();
         let width = (screen.width() - 32.0).clamp(280.0, WIDTH);
         egui::Window::new("Setup")
@@ -135,12 +222,7 @@ impl Menus {
             .max_width(width)
             .show(&ctx, |ui| {
                 look::visuals(ui.visuals_mut());
-                let logo = self.setup.logo.get_or_insert_with(|| {
-                    let image = image::load_from_memory(look::LOGO).map(|image| image.to_rgba8()).unwrap_or_default();
-                    let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
-                    ctx.load_texture("uprisinghack logo", pixels, egui::TextureOptions::LINEAR)
-                });
-                let logo = logo.id();
+                let logo = self.logo(&ctx);
                 ui.scope(|ui| {
                     ui.vertical_centered(|ui| {
                         ui.add(egui::Image::new((logo, Vec2::splat(48.0))).corner_radius(12));
@@ -166,90 +248,40 @@ impl Menus {
                         ui.add_space(12.0);
                     }
 
-                    match &step {
-                        Step::Choose => {
-                            ui.label("UprisingHack needs your own decrypted dump of Kid Icarus: Uprising (USA, Europe or Japan), or the homuhomu Undub: a .3ds, .cci, .cxi or .cia file, or one compressed by Azahar (.zcci, .zcxi, .zcia).");
-                            ui.add_space(4.0);
-                            ui.label(RichText::new("Drop it on this window or choose it below. UprisingHack remembers where it is, so leave it there. Its update can sit next to it.").color(SOFT));
-                            ui.add_space(10.0);
-                            if centred(ui, |ui| look::button(ui, "Choose your dump…", BUTTON, true)).clicked() {
-                                actions.push(Action::ChooseDump);
-                            }
-                        }
-                        Step::Recompiling(job) => {
-                            ui.label(RichText::new("Recompiling the game").strong().size(14.0));
-                            ui.add_space(4.0);
-                            ui.label("UprisingHack turns the game's code into native code once, and again after each update. It takes a few minutes, and the game starts when it's done.");
-                            ui.add_space(12.0);
-                            look::progress(ui, job.stage().fraction(), &stage_text(job));
-                            ui.add_space(10.0);
-                            if let Some(wanted) = &wanted {
-                                if centred(ui, |ui| look::button(ui, "Play now, slower until it's done", BUTTON, false)).clicked() {
-                                    actions.push(Action::Play(wanted.path.clone()));
-                                }
-                                ui.add_space(8.0);
-                                if centred(ui, |ui| look::button(ui, "Cancel", SMALL, false)).clicked() {
-                                    actions.push(Action::CancelRecompile(wanted.program_id));
-                                }
-                            }
-                        }
-                        Step::Waiting(Wait::Checking) => {
+                    let Card { heading, text, note, failed, busy, going, primary, others } = card;
+                    let say = |ui: &mut egui::Ui, colour: Color32| {
+                        if !heading.is_empty() {
                             ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new("Looking for a C compiler").strong().size(14.0));
+                                if busy {
+                                    ui.spinner();
+                                }
+                                ui.label(RichText::new(heading).strong().size(14.0).color(colour));
                             });
                             ui.add_space(4.0);
-                            ui.label("UprisingHack tries the C compilers on this computer, and one it downloaded before. This can take a minute, and the recompile starts after.");
                         }
-                        Step::Waiting(Wait::Offer) => {
-                            ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
-                            ui.add_space(4.0);
-                            ui.label("Choose a C compiler in the Recompile window and the recompile starts.");
+                        if !text.is_empty() {
+                            ui.label(text);
                         }
-                        Step::Waiting(Wait::Turn) => {
-                            ui.label(RichText::new("Waiting to recompile").strong().size(14.0));
-                            ui.add_space(4.0);
-                            ui.label("The recompile starts once the one before it is done.");
-                        }
-                        Step::Failed(error) => {
-                            look::panel(ui, PROBLEM, |ui| {
-                                ui.label(RichText::new("Recompiling failed").strong().size(14.0).color(PROBLEM));
-                                ui.add_space(4.0);
-                                ui.label(error.as_str());
-                            });
-                            ui.add_space(10.0);
-                            if let Some(wanted) = &wanted {
-                                if centred(ui, |ui| look::button(ui, "Try again", BUTTON, true)).clicked() {
-                                    actions.push(Action::Recompile(vec![wanted.clone()]));
-                                }
-                                ui.add_space(8.0);
-                                if centred(ui, |ui| look::button(ui, "Play without recompiling (slower)", BUTTON, false)).clicked() {
-                                    actions.push(Action::Play(wanted.path.clone()));
-                                }
-                            }
-                        }
-                        Step::Ready(built) => {
-                            if let Some(wanted) = &wanted {
-                                let (line, play, recompile) = match built {
-                                    Built::Current => ("Recompiled and ready to play.", "Play", "Recompile again"),
-                                    Built::Outdated => ("Recompiled by an older UprisingHack. Recompiling it again, a few minutes, makes it run better.", "Recompile", "Play anyway"),
-                                    Built::No => ("Not recompiled yet. Recompiling takes a few minutes, and the game runs much slower without it.", "Recompile", "Play without recompiling (slower)"),
-                                };
-                                ui.label(line);
-                                ui.add_space(10.0);
-                                let (first, second) = if *built == Built::Current {
-                                    (Action::Play(wanted.path.clone()), Action::Recompile(vec![wanted.clone()]))
-                                } else {
-                                    (Action::Recompile(vec![wanted.clone()]), Action::Play(wanted.path.clone()))
-                                };
-                                if centred(ui, |ui| look::button(ui, play, BUTTON, true)).clicked() {
-                                    actions.push(first);
-                                }
-                                ui.add_space(8.0);
-                                if centred(ui, |ui| look::button(ui, recompile, BUTTON, false)).clicked() {
-                                    actions.push(second);
-                                }
-                            }
+                    };
+                    if failed {
+                        look::panel(ui, PROBLEM, |ui| say(ui, PROBLEM));
+                    } else {
+                        say(ui, look::TEXT);
+                    }
+                    if !note.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(note).color(SOFT));
+                    }
+                    if let Some(job) = going {
+                        ui.add_space(12.0);
+                        look::progress(ui, job.stage().fraction(), &stage_text(job));
+                    }
+                    let presses = primary.into_iter().map(|press| (true, press)).chain(others.into_iter().map(|press| (false, press)));
+                    for (at, (first, (label, action))) in presses.enumerate() {
+                        ui.add_space(if at == 0 { 10.0 } else { 8.0 });
+                        let size = if label == "Cancel" { SMALL } else { BUTTON };
+                        if centred(ui, |ui| look::button(ui, label, size, first)).clicked() {
+                            actions.push(action);
                         }
                     }
 
@@ -324,6 +356,116 @@ impl Menus {
                 });
             });
         actions
+    }
+}
+
+impl Menus {
+    fn logo(&mut self, ctx: &egui::Context) -> egui::TextureId {
+        let logo = self.setup.logo.get_or_insert_with(|| {
+            let image = image::load_from_memory(look::LOGO).map(|image| image.to_rgba8()).unwrap_or_default();
+            let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
+            ctx.load_texture("uprisinghack logo", pixels, egui::TextureOptions::LINEAR)
+        });
+        logo.id()
+    }
+
+    /// the Setup Screen in the game's own look
+    #[allow(clippy::too_many_arguments)]
+    fn native_setup(&mut self, ctx: &egui::Context, art: &std::sync::Arc<super::art::Art>, logo: egui::TextureId, settings: &mut Settings, card: Card, wanted: Option<&Wanted>, actions: &mut Vec<Action>) {
+        let Card { heading, text, note, failed, busy, going, primary, others } = card;
+        // one line goes along the foot of the screen, as the game's own help does
+        let foot = if heading.is_empty() && note.is_empty() { text } else { "" };
+        let mut open_settings = false;
+        let quit = native::setup(ctx, art, foot, |ui, native| {
+            let scale = native.scale;
+            let line = |ui: &mut egui::Ui, text: RichText| drop(ui.vertical_centered(|ui| ui.add(egui::Label::new(text).wrap())));
+            let problem = Color32::from_rgb(190, 0, 34);
+            ui.vertical_centered(|ui| ui.add(egui::Image::new((logo, Vec2::splat(70.0 * scale))).corner_radius(18.0 * scale)));
+            native.name(ui, "Kid Icarus: Uprising");
+            if self.setup.dropping {
+                line(ui, RichText::new("Drop your dump to use it").size(18.0 * scale).color(native::INK));
+            }
+            if let Some(said) = &self.setup.problem {
+                line(ui, RichText::new("That file can't be booted").size(18.0 * scale).color(problem));
+                line(ui, RichText::new(said));
+            }
+            if !heading.is_empty() {
+                let colour = if failed { problem } else { native::INK };
+                line(ui, RichText::new(heading).size(18.0 * scale).color(colour));
+            }
+            if foot.is_empty() && !text.is_empty() {
+                line(ui, RichText::new(text));
+            }
+            if !note.is_empty() {
+                line(ui, RichText::new(note).color(ui.visuals().weak_text_color()));
+            }
+            if busy {
+                ui.vertical_centered(|ui| ui.add(egui::Spinner::new().size(24.0 * scale)));
+            }
+            if let Some(job) = going {
+                native.progress(ui, job.stage().fraction());
+                line(ui, RichText::new(stage_text(job)));
+            }
+            if let Some((label, action)) = primary {
+                ui.add_space(4.0 * scale);
+                if ui.vertical_centered(|ui| native.main(ui, label)).inner.clicked() {
+                    actions.push(action);
+                }
+            }
+            let mut rows: Vec<(&str, Option<Action>, &str)> = others.into_iter().map(|(label, action)| (label, Some(action), "")).collect();
+            if let Some(wanted) = wanted {
+                rows.push(("Mods", Some(Action::Mods(wanted.clone())), "Switch the game's Mods on or off, and set which wins where two change the same thing."));
+                rows.push(("Manage saves", Some(Action::ManageSaves(wanted.program_id)), "Preview, import, export, or restore saves for this game."));
+            }
+            rows.push(("Settings", None, "The settings of UprisingHack and the game's controls."));
+            // a long label has a line to itself, the others go in pairs
+            let mut next = rows.into_iter().peekable();
+            while let Some(row) = next.next() {
+                let pair = if row.0.len() < 20 { next.next_if(|other| other.0.len() < 20) } else { None };
+                let mut press = |ui: &mut egui::Ui, (label, action, help): (&str, Option<Action>, &str)| {
+                    let response = native.action(ui, label);
+                    let response = if help.is_empty() { response } else { response.hint(help) };
+                    if response.clicked() {
+                        match action {
+                            Some(action) => actions.push(action),
+                            None => open_settings = true,
+                        }
+                    }
+                };
+                match pair {
+                    Some(other) => ui.columns(2, |columns| {
+                        press(&mut columns[0], row);
+                        press(&mut columns[1], other);
+                    }),
+                    None => press(ui, row),
+                }
+            }
+            if let Some(dump) = settings.dump.as_deref() {
+                let shown = dump.display().to_string();
+                ui.add_space(2.0 * scale);
+                ui.vertical_centered(|ui| ui.add(egui::Label::new(format!("Dump  {shown}")).truncate())).inner.hint(&shown);
+                if going.is_none() {
+                    native.centred(ui, "links", |ui| {
+                        if ui.link("Choose another dump…").clicked() {
+                            actions.push(Action::ChooseDump);
+                        }
+                        ui.add_space(12.0 * scale);
+                        if ui.link("Export for Android…").hint("Compile an Android ARM64 .so from your dump to import into the Android app.").clicked() {
+                            actions.push(Action::ExportAndroid);
+                        }
+                    });
+                    if look::toggle(ui, &mut settings.recompile_on_startup, "Ask to recompile at launch").hint("When off, launch uses a compatible build or opens the Setup Screen without prompting to recompile.").changed() {
+                        actions.push(Action::Settings);
+                    }
+                }
+            }
+        });
+        if open_settings {
+            self.open_general_settings();
+        }
+        if quit {
+            actions.push(Action::Quit);
+        }
     }
 }
 

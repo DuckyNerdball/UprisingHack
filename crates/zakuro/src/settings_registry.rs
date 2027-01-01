@@ -1,4 +1,5 @@
 //! Typed bindings for the HUD catalogue. No second store of player settings.
+use crate::menus::look::{self, Hint};
 use crate::preferences::Presentation;
 use crate::settings::Language;
 #[cfg(test)]
@@ -128,30 +129,18 @@ fn widget(
 ) {
     ui.push_id(&field.id, |ui| {
         let response = match (&field.control, value) {
-            (Control::Toggle, Value::Toggle(on)) => ui.checkbox(on, label),
+            (Control::Toggle, Value::Toggle(on)) => look::toggle(ui, on, label),
             (Control::Slider { min, max, step }, Value::Number(n)) => {
                 // Existing desktop values can fall between two pause-menu steps.
-                ui.add(
-                    egui::Slider::new(n, *min..=*max)
-                        .text(label)
-                        .step_by(*step)
-                        .clamping(egui::SliderClamping::Edits),
-                )
+                look::Slide::new(n, *min..=*max, label).step(*step).show(ui)
             }
             (Control::Choice { choices }, Value::Choice(choice)) => {
-                egui::ComboBox::from_label(label)
-                    .selected_text(name(choice))
-                    .show_ui(ui, |ui| {
-                        for option in choices {
-                            ui.selectable_value(choice, option.clone(), name(option));
-                        }
-                    })
-                    .response
+                look::choice(ui, choice, label, choices.iter().cloned(), |choice| name(choice))
             }
             _ => return,
         };
         if !help.is_empty() {
-            response.on_hover_text(help);
+            response.hint(help);
         }
     });
 }
