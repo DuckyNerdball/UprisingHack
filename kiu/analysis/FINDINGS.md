@@ -502,6 +502,25 @@ digit around its panel's bottom corner (0,240 or 400,240), with widescreen
 correction on x. Headless screenshots checked in both modes at 16:9 and
 21:9 with HUD scale 0.7; a unit test checks shared slice edges stay joined.
 
+## Warnings of attacks from out of view
+
+The orange warnings at the top screen's edges, 1 January 2027, USA. The HUD
+draw calls 0x0092EEC4 from 0x009F2F74 (the only caller) with the 2D context
+in r1 and a mask of the warnings lit in r2, from the HUD object's +0x18.
+That ends in the sprite flush, so the flush returns to 0x009F2F78. Each bit
+is one quad of a table built at 0x00DB7630 on first use, four corners of
+three floats, clockwise from the top: x 112..288 y 0..7, x 283..408 y 0..59,
+x 392..408 y 63..177, x 283..408 y 181..240, x 112..288 y 233..240, and the
+left side's three, the mirror of the right's. So all lit make one frame.
+
+The generic fallback in `shrink_hud` took them for a menu's 2D. In 4:3 it
+drew them toward y 120, the top bar at y 24 of 240. Wider than 5:3 it scaled
+those lit together around one anchor, and the top bar slid right when a right
+one was lit too. `place_warnings` scales each around its own edge, corner or
+edge's middle. They keep the game's size, not the HUD scale. Reproduced with
+the Chapter 1 Land Battle checkpoints 6 and 8 (`wide 1.3333333`, 121 and 60
+frames in).
+
 ## Upper subtitles and Score Display
 
 Native rendering, 28 December 2026. At the USA Upper draw (0x009E9B94,

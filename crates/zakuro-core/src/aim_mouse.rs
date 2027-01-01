@@ -5801,6 +5801,33 @@ fn place_training_hud(quads: &mut [u8], scale: f32, widen: f32) {
     }
 }
 
+/// The orange warnings of attacks from out of view (drawn by 0x0092EEC4)
+/// share one flush: up to eight pieces of a frame around the screen.
+const WARNING_HUD: u32 = 0x009F_2F78;
+
+/// Keep each warning's shape on its own edge or corner, however many are
+/// lit. The ones along an edge are centred on it.
+fn place_warnings(quads: &mut [u8], widen: f32, stretch: f32) {
+    let anchor = |min: f32, max: f32, size: f32| {
+        if min <= 0.0 {
+            0.0
+        } else if max >= size {
+            size
+        } else {
+            size * 0.5
+        }
+    };
+    for quad in quads.chunks_exact_mut(0x60) {
+        let [left, top, right, bottom] = quad_bounds(quad);
+        let (across, down) = (anchor(left, right, 400.0), anchor(top, bottom, 240.0));
+        for corner in (0..0x60).step_by(0x18) {
+            let (x, y) = (get(quad, corner), get(quad, corner + 4));
+            set(quad, corner, across + (x - across) / widen);
+            set(quad, corner + 4, down + (y - down) / stretch);
+        }
+    }
+}
+
 /// whether a sprite batch flushed from caller draws the top screen's HUD,
 /// which the narration's line is part of while it is drawn there.
 fn top_hud(system: &System, caller: u32) -> bool {
@@ -5870,6 +5897,15 @@ fn shrink_hud(system: &mut System) {
         if let Some((at, mut quads)) = flushed_quads(system) {
             place_training_hud(&mut quads, scale, widen);
             system.memory.write_bytes(at, &quads);
+        }
+        return;
+    }
+    if drawing(system).is_none() && region::usa(system, system.cpu.regs[14]) == WARNING_HUD {
+        if widen != 1.0 || stretch != 1.0 {
+            if let Some((at, mut quads)) = flushed_quads(system) {
+                place_warnings(&mut quads, widen, stretch);
+                system.memory.write_bytes(at, &quads);
+            }
         }
         return;
     }
@@ -6661,6 +6697,58 @@ mod tests {
             assert!((get(&quads, 4) - 212.0).abs() < 0.001);
             assert!((get(&quads, 0x18) - 39.0 * 0.7 / widen).abs() < 0.001);
             assert!((get(&quads, 3 * 0x60 + 0x18) - (400.0 - 17.0 * 0.7 / widen)).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn warnings_stay_on_their_edge_however_many_are_lit() {
+        // the game's table at 0x00DB7630, clockwise from the top
+        const WARNINGS: [[f32; 4]; 8] = [
+            [112.0, 0.0, 288.0, 7.0], [283.0, 0.0, 408.0, 59.0], [392.0, 63.0, 408.0, 177.0], [283.0, 181.0, 408.0, 240.0],
+            [112.0, 233.0, 288.0, 240.0], [-8.0, 181.0, 117.0, 240.0], [-8.0, 63.0, 8.0, 177.0], [-8.0, 0.0, 117.0, 59.0],
+        ];
+        let mut system = armory_test_system();
+        let batch = 0x1400_0000;
+        let vertices = batch + 0x1000;
+        system.cpu.regs[0] = batch;
+        system.cpu.regs[14] = WARNING_HUD;
+        let sizes = [zakuro_gpu::TopSize::FOUR_THREE, zakuro_gpu::TopSize::NATIVE, (240.0 * 16.0 / 9.0).into(), (240.0 * 21.0 / 9.0).into()];
+        for size in sizes {
+            let mut place = |lit: &[usize]| -> Vec<[f32; 4]> {
+                let mut quads: Vec<u8> = lit.iter().flat_map(|&index| {
+                    let [left, top, right, bottom] = WARNINGS[index];
+                    panel_quad(UiBox { min: [left, top], max: [right, bottom] })
+                }).collect();
+                let count = lit.len() as u32;
+                system.memory.write_bytes(vertices, &quads);
+                for (offset, value) in [(0x38, vertices + count * 0x60), (0x3C, count), (0x40, 0)] {
+                    system.memory.write_bytes(batch + offset, &value.to_le_bytes());
+                }
+                let mut mouse = AimMouse { hud_scale: 0.7, screens: vec![(batch, 0)], ..AimMouse::default() };
+                mouse.set_top_size(size);
+                system.aim_mouse = Some(mouse);
+                shrink_hud(&mut system);
+                system.memory.read_bytes(vertices, &mut quads);
+                quads.chunks_exact(0x60).map(quad_bounds).collect()
+            };
+            let together = place(&[0, 1, 2, 3, 4, 5, 6, 7]);
+            let (widen, stretch) = (size.width / 400.0, size.stretch());
+            for (index, (shown, native)) in together.iter().zip(WARNINGS).enumerate() {
+                assert_eq!(place(&[index])[0], *shown, "warning {index} moves with the others at {size:?}");
+                let close = |a: f32, b: f32| assert!((a - b).abs() < 0.001, "warning {index} at {size:?}: {shown:?}");
+                close((shown[2] - shown[0]) * widen, native[2] - native[0]);
+                close((shown[3] - shown[1]) * stretch, native[3] - native[1]);
+                // how far it is from the edge it is by, or the middle
+                for (axis, length, scale) in [(0, 400.0, widen), (1, 240.0, stretch)] {
+                    if native[axis] <= 0.0 {
+                        close(shown[axis] * scale, native[axis]);
+                    } else if native[axis + 2] >= length {
+                        close((shown[axis + 2] - length) * scale, native[axis + 2] - length);
+                    } else {
+                        close(shown[axis] + shown[axis + 2], length);
+                    }
+                }
+            }
         }
     }
 

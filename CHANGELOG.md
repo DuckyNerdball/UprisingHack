@@ -72,6 +72,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 ### Fixed
 
 - **Remove Display** on the battle's Pause Screen sits right in the bottom right corner.
+- The orange warnings of attacks from out of view stay on the edge of the screen in 4:3. On wide screens they no longer slide sideways when several show at once.
 - The Powers on the top screen no longer disappear when Pit's health bar shatters in a Crisis, and they sit a little lower, so a Power's name no longer covers the health bar while you cycle through them.
 - The picture no longer freezes for half a second when Magnus finishes his combo with the **Native renderer** and **Native only** on.
 - The tapestry over the doorway stays visible at higher resolutions, including with ambient occlusion enabled.
