@@ -68,6 +68,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Fixed
 
+- The picture no longer freezes for half a second when Magnus finishes his combo with the **Native renderer** and **Native only** on.
 - The tapestry over the doorway stays visible at higher resolutions, including with ambient occlusion enabled.
 - Ray-traced shadows in the native renderer no longer have thin lines across them.
 - Long hints in **Solo Pause → Options**, such as Guide Arrow's, no longer run over the Back arrow.

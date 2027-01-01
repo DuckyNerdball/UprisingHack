@@ -56,8 +56,9 @@ These also reach a geometry shader as points. Register `28A` has the entry point
 | None | Smoke, sparks, most others | `Camera`: upright on the screen, turned by the third angle |
 | 1 and 2 | Wing light, flames | `Axis`: upright along its own y, and turned about it to the camera |
 | 1 and 3 | One smoke set in slot 9 | `Plane`: as its three angles say |
+| 4 | The end of Magnus's combo | `Plane` made for the camera in use: faces it with its space's y up, turned by the third angle |
 
-The boss's flames are in a space stretched along one axis. `Axis` therefore has the space's three directions and not only a size. The probe refuses other bools. A particle that faces the camera in a stretched space becomes a `Plane` made for the camera in use, as the shader's instructions 138 to 189 flatten it.
+The boss's flames are in a space stretched along one axis. `Axis` therefore has the space's three directions and not only a size. The shader asks for bool 3 first, then 2, then 4. Bool 1 only makes the turn that 2 and 3 use, so the probe refuses 2 or 3 without it and nothing else. A particle that faces the camera in a stretched space becomes a `Plane` made for the camera in use, as the shader's instructions 138 to 189 flatten it. One with bool 4 does too, in any space (instructions 119 to 137). On 34 draws of a fight as Magnus, run through the game's shader with each set of bools, the corners of particles that face the camera, level or not, are within 0.03 pixels.
 
 **Markers.** A place, a size, an angle, two opposite corners, a color and a part of the texture. A marker is above its target because both corners are. A turn of 8 or more, 16 too much, makes it a beam from the place to another, as thick as its size and longer by half of that at each end. Seen from its end it is a round sprite at its beginning, with the picture left of the beam's, and in between it is some of both. No capture has a beam. They are in fights, for example after a power, and were found and checked [live](r5-live.md). They are made for the camera in use.
 

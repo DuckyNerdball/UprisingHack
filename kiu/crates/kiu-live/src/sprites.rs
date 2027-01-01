@@ -80,7 +80,8 @@ fn length(v: [f32; 3]) -> f32 {
     v.iter().map(|v| v * v).sum::<f32>().sqrt()
 }
 
-/// Bools 1 to 4 choose how a particle is turned. Chapter 1's battles have three of the ways.
+/// Bools 1 to 4 choose how a particle is turned. The shader asks for the third first, then the second, then the fourth. The
+/// first makes the turn that the third and second need, and changes nothing else.
 fn particles(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>, switches: u32) -> Result<Vec<Sprite>, String> {
     let rows = |first: u32| -> Result<[Row; 3], String> { Ok([row(first)?, row(first + 1)?, row(first + 2)?]) };
     // zeros are not always sent
@@ -92,6 +93,7 @@ fn particles(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>, switche
         let seen = to_view.map(|row| dot(row, direction));
         std::array::from_fn(|i| (0..3).map(|k| view[k][i] * seen[k]).sum())
     };
+    let is_on = |bool: u32| switches >> bool & 1 != 0;
     inputs
         .iter()
         .map(|input| {
@@ -103,11 +105,13 @@ fn particles(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>, switche
             let right = [cy * cz, cy * sz, -sy];
             let up = [sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy];
             let space = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(world);
-            let (facing, turn, stretch) = match switches >> 1 & 15 {
-                0b0000 => {
+            let (facing, turn, stretch) = match [1, 2, 3, 4].map(is_on) {
+                [true, _, true, _] => (Facing::Plane([world(right), world(up)]), 0.0, 1.0),
+                [true, true, false, _] => (Facing::Axis { axis: up, space }, 0.0, 1.0),
+                [_, false, false, is_level] => {
                     let sizes = space.map(length);
-                    if sizes.iter().any(|size| (size / sizes[0] - 1.0).abs() > 0.01) {
-                        let sides = flattened(rows(32)?, to_view, angles[2]).ok_or("a space without a depth")?;
+                    if is_level || sizes.iter().any(|size| (size / sizes[0] - 1.0).abs() > 0.01) {
+                        let sides = flattened(rows(32)?, to_view, angles[2], is_level).ok_or("a space without a depth")?;
                         // from the screen into the world
                         let world = |[x, y]: [f32; 2]| std::array::from_fn(|i| view[0][i] * x + view[1][i] * y);
                         (Facing::Plane(sides.map(world)), 0.0, 1.0)
@@ -115,9 +119,7 @@ fn particles(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>, switche
                         (Facing::Camera, angles[2], sizes[0])
                     }
                 }
-                0b0011 => (Facing::Axis { axis: up, space }, 0.0, 1.0),
-                0b0101 => (Facing::Plane([world(right), world(up)]), 0.0, 1.0),
-                way => return Err(format!("particles turned in way {way:04b}")),
+                _ => return Err(format!("particles turned in way {:04b}", switches >> 1 & 15)),
             };
             // the pivot is in halves of the size
             let corner = |sign: f32| std::array::from_fn(|i| (sign - pivot[i]) * half[i] * stretch);
@@ -130,13 +132,20 @@ fn particles(inputs: &[Input], row: impl Fn(u32) -> Result<Row, String>, switche
         .collect()
 }
 
-/// The sides on the screen of a particle that faces the camera in a stretched space, as instructions 138 to 189 make them:
+/// The sides on the screen of a particle that faces the camera in a stretched space, as instructions 119 to 189 make them:
 /// right and up are square to the camera's direction in the space itself, and the screen gets their shadows, turned.
-fn flattened(from_view: [Row; 3], to_view: [Row; 3], turn: f32) -> Option<[[f32; 2]; 2]> {
+/// A level one has the space's y up, or its x seen along y, and not the camera's.
+fn flattened(from_view: [Row; 3], to_view: [Row; 3], turn: f32, is_level: bool) -> Option<[[f32; 2]; 2]> {
+    /// how far from y the shader still takes it, as a cosine
+    const ALONG_Y: f32 = 0.999_984_74;
     let normalized = |v: [f32; 3]| Some(v.map(|x| x / length(v))).filter(|v| v.iter().all(|x| x.is_finite()));
     let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let back = normalized(from_view.map(|row| row[2]))?;
-    let up = normalized(from_view.map(|row| row[1]))?;
+    let up = match is_level {
+        true if back[1].abs() < ALONG_Y => [0.0, 1.0, 0.0],
+        true => [1.0, 0.0, 0.0],
+        false => normalized(from_view.map(|row| row[1]))?,
+    };
     let up = normalized(cross(back, cross(up, back)))?;
     let right = normalized(cross(up, back))?;
     let (sin, cos) = turn.sin_cos();
@@ -618,7 +627,12 @@ mod tests {
         let Facing::Plane([right, up]) = sprite(input, uniform, 0b1010).unwrap().facing else { panic!("no plane") };
         assert!(near(right, [0.0, 2.0, 0.0]) && near(up, [-2.0, 0.0, 0.0]), "{right:?} {up:?}");
 
-        assert!(sprite(input, uniform, 0b10010).unwrap_err().contains("way 1001"));
+        // the third bool goes before the second, and both before the fourth
+        assert_eq!(sprite(input, uniform, 0b11110), sprite(input, uniform, 0b01010));
+        assert_eq!(sprite(input, uniform, 0b10110), sprite(input, uniform, 0b00110));
+        assert_eq!(sprite(input, uniform, 0b00010), sprite(input, uniform, 0));
+        // without the first, those two have no turn
+        assert!(sprite(input, uniform, 0b00100).unwrap_err().contains("way 0010"));
         let stretched = |number| if number == 31 { Some([0.0, 0.0, 3.0, 0.0]) } else { uniform(number) };
         assert!(sprite(input, stretched, 0).unwrap_err().contains("uniform 32"));
         assert!(sprite(input, stretched, 0b0110).is_ok());
@@ -631,10 +645,10 @@ mod tests {
         let near = |a: [[f32; 2]; 2], b: [[f32; 2]; 2]| a.as_flattened().iter().zip(b.as_flattened()).all(|(a, b)| (a - b).abs() < 1e-5);
         let row = |x, y, z| [x, y, z, 0.0];
         // twice as big all over is the same as without the detour
-        let plain = flattened([row(0.5, 0.0, 0.0), row(0.0, 0.5, 0.0), row(0.0, 0.0, 0.5)], [row(2.0, 0.0, 0.0), row(0.0, 2.0, 0.0), row(0.0, 0.0, 2.0)], FRAC_PI_2);
+        let plain = flattened([row(0.5, 0.0, 0.0), row(0.0, 0.5, 0.0), row(0.0, 0.0, 0.5)], [row(2.0, 0.0, 0.0), row(0.0, 2.0, 0.0), row(0.0, 0.0, 2.0)], FRAC_PI_2, false);
         assert!(near(plain.unwrap(), [[0.0, 2.0], [-2.0, 0.0]]), "{plain:?}");
         // a depth stretched along the camera does not show
-        let deep = flattened([row(1.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 0.0, 0.25)], [row(1.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 0.0, 4.0)], 0.0);
+        let deep = flattened([row(1.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 0.0, 0.25)], [row(1.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 0.0, 4.0)], 0.0, false);
         assert!(near(deep.unwrap(), [[1.0, 0.0], [0.0, 1.0]]), "{deep:?}");
         // z of 2 seen from halfway between y and z: up in the space is 1 of y for 2 of z
         let half = std::f32::consts::FRAC_1_SQRT_2;
@@ -642,10 +656,36 @@ mod tests {
             [row(1.0, 0.0, 0.0), row(0.0, half, half), row(0.0, -half / 2.0, half / 2.0)],
             [row(1.0, 0.0, 0.0), row(0.0, half, -2.0 * half), row(0.0, half, 2.0 * half)],
             0.0,
+            false,
         );
         let up = half * (0.2f32.sqrt() + 2.0 * 2.0 * 0.2f32.sqrt());
         assert!(near(tilted.unwrap(), [[1.0, 0.0], [0.0, up]]), "{tilted:?} {up}");
-        assert_eq!(flattened([row(0.0, 0.0, 0.0); 3], [row(1.0, 0.0, 0.0); 3], 0.0), None);
+        assert_eq!(flattened([row(0.0, 0.0, 0.0); 3], [row(1.0, 0.0, 0.0); 3], 0.0, false), None);
+    }
+
+    #[test]
+    fn a_level_particle_has_its_spaces_y_up() {
+        // the camera leans an eighth of a turn to its left, and its place in the space does not matter
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let leaning = |number| match number {
+            29 | 90 => Some([half, half, 0.0, 5.0]),
+            30 | 91 => Some([-half, half, 0.0, 6.0]),
+            32 => Some([half, -half, 0.0, 7.0]),
+            33 => Some([half, half, 0.0, 8.0]),
+            31 | 34 => Some([0.0, 0.0, 1.0, 9.0]),
+            _ => uniform(number),
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        for switches in [0b10000, 0b10010] {
+            let Facing::Plane([right, up]) = sprite(particle(), leaning, switches).unwrap().facing else { panic!("no plane") };
+            assert!(near(right, [1.0, 0.0, 0.0]) && near(up, [0.0, 1.0, 0.0]), "{right:?} {up:?}");
+        }
+        // one that isn't level leans with the camera
+        assert_eq!(sprite(particle(), leaning, 0).unwrap().facing, Facing::Camera);
+
+        // seen from above, where y is at the camera, x is up
+        let (to_view, from_view) = ([[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0]]);
+        assert_eq!(flattened(from_view, to_view, 0.0, true), Some([[1.0, 0.0], [0.0, 1.0]]));
     }
 
     #[test]
