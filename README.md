@@ -34,6 +34,11 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - One settings menu: **Options** on the Main Menu and in a battle's pause opens UprisingHack's settings, which hold the game's own (assists, volumes, subtitles) beside the PC's: bindings, sensitivities, field of view, camera distance, a toggle for each part of the battle display, resolution, screen layout and frame rate.
 - Sharp text: without a dumped system font, the stand-in font is drawn from outlines on the GPU, so it stays smooth when scaled up.
 
+### Graphics
+
+- Resolutions up to 9x, and the menus' art and lettering taken from your own dump.
+- An optional native renderer, off by default and unfinished, for the USA game's battles: antialiasing, sun shadows, ray-traced shadows and reflections, ambient occlusion and motion blur, with presets from Low to High. FSR 3.1 upscaling and HDR work with it. Turn it on under **Settings**, **Graphics**.
+
 ### Performance
 
 - High Refresh Mode: 60 FPS by default, and the display's own rate on 120 Hz, 144 Hz and VRR screens ([see below](#high-refresh-mode)).
@@ -130,7 +135,7 @@ Both are built in, so Darkshade's C-Stick & Gyro Patch isn't needed. If you inst
 
 ### Mods
 
-Mods can provide [settings and optional texture variants](docs/settings-registry.md). Open **Mods** from Setup, the paused Frontend Menu or Solo Pause → Options → System. Expand the settings under a Mod and choose **Apply**.
+Mods can provide [settings and optional texture variants](docs/settings-registry.md). Open **Mods** from Setup or from the UprisingHack menu over a game. Expand the settings under a Mod and choose **Apply**.
 
 The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`UserData` next to `UprisingHack.exe` with the Windows zip, `%APPDATA%\UprisingHack\` on Windows without `portable.txt`, `~/.local/share/UprisingHack/` on Linux, or the launcher's folder from RecompLauncher). Put each Mod in a folder of its own there:
 

@@ -23,7 +23,7 @@ Every pull request that changes something a player can notice adds a line under 
    - bumps `version` under `[workspace.package]` in `Cargo.toml` and runs `cargo update -w` so `Cargo.lock` follows;
    - renames `## [Unreleased]` in CHANGELOG.md to `## [X.Y.0] - YYYY-MM-DD`, adds a fresh empty `## [Unreleased]` above it, writes a short highlights paragraph under the new heading, and updates the compare links at the bottom;
    - updates the recompile time in `kiu/packaging/install.md` and `recomplauncher.json` if it changed.
-2. Merge it, and wait for main's build to pass.
+2. Merge it, and wait for main's build to pass. Go through the [release checklist](release-checklist.md) with that build's archives.
 3. Tag the merge commit and push the tag:
 
    ```sh
@@ -46,7 +46,7 @@ When main has nothing unreleased but fixes, release a patch from main as above. 
 
 2. Cherry-pick the fix commits onto a branch from `release/X.Y` (`git cherry-pick -x <commit>`) and open a PR into `release/X.Y`. Its build and tests run like main's.
 3. In the same PR or a second one into `release/X.Y`, bump the version to `X.Y.Z` and add a `## [X.Y.Z] - YYYY-MM-DD` section to CHANGELOG.md with the fixes.
-4. Merge, tag the release branch's head as `vX.Y.Z`, push the tag, and publish the draft as above.
+4. Merge, go through the **Must** items of the [release checklist](release-checklist.md), tag the release branch's head as `vX.Y.Z`, push the tag, and publish the draft as above.
 5. On main, add the same `## [X.Y.Z]` section to CHANGELOG.md (below Unreleased) and remove those fixes from Unreleased, so main's changelog stays complete.
 
 ## What stays manual

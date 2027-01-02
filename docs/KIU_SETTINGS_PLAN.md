@@ -71,7 +71,7 @@ These are starting anchors, not claims that the new Screens or input behavior al
 | `crates/zakuro/src/menus.rs` | Existing Frontend Menu settings and rebinding; remove the normal-player duplicate path after cutover, retain explicit diagnostic/recovery functions |
 | `crates/zakuro-core/src/aim_mouse.rs` | Native input hooks, camera behavior, host gestures and Screen interaction |
 | `crates/zakuro-core/src/aim_mouse/screen_transform.rs` | Existing ScreenSpec registry and Placement contract |
-| `crates/zakuro-core/src/aim_mouse/menu_top.rs` | Existing Scripted Menu layout, native model/text handling |
+| `crates/zakuro-core/src/aim_mouse/menu_top/` | Existing Scripted Menu layout, native model/text handling |
 | `crates/zakuro-core/src/services/hid.rs` | Emulated accelerometer/gyro samples from tilt; not proof of physical sensor input |
 | `crates/zakuro-core/src/services/prompts.rs` | Existing prompt representations used by keyboard/controller input |
 | `kiu/tools/kiutrace/src/main.rs` | Native state, interaction, screenshots and save-state scenario harness |

@@ -21,6 +21,13 @@ Write the line for a player, not a developer, and end it with the pull request n
 - The menu over a game no longer has a Back arrow in the lower left, as **Resume** does the same. Its hints take the whole width of the screen. The line under **Paused** with the game's name and how it runs is gone too.
 - **One settings menu instead of four.** **Options** on the Main Menu and **Options** in a battle's pause now open UprisingHack's own settings, so everything is in one place and looks the same in both. The game's own settings are there too: Guide Arrow, Aim Assist, Shot Homing and Autofire under **Game**, and the Music, Voice and Sound effects volumes, Subtitles and Dialogue under **Sound and interface**. They are still kept in your save. **Profile and SpotPass** under **Game** opens the game's own pages for those. The Main Menu's music plays on behind them, and a volume is heard as you change it.
 - The **Defeated!** card no longer covers the Battle Results on the top screen after a boss. The bottom screen still shows it.
+- **Together** now places Far Away and Nearby side by side along the bottom, with Battle Stats in the upper right.
+- The native renderer preview can now keep battle functions running in recompiled code after the USA game library is rebuilt.
+- With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes. The speakers' portraits on the top screen dim too, each while Pit or the reticle is behind it. (#157)
+- With the battle UI on the top screen, the pictures shown during dialogue, the "You got treasure!" box and the subtitles now dim too, each while Pit or the reticle is behind it. (#162)
+- The battle UI on the top screen fades only when Pit or the reticle is right behind it. The areas now follow the UI's size and the window's shape, and the reticle counts by its ring rather than a much larger box. (#165)
+- When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
+- The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 
 ### Added
 
@@ -51,7 +58,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Add languages from another dump** (Settings Window → Game): the USA game and the Undub can play in German and Italian from your own European dump, and in Japanese from your own Japanese one, subtitles included, keeping their saves.
 - **Japanese voices** (Settings Window → Game → Voice language): the USA game can play with the Japanese voices from your own Japanese dump and text in any language, with the subtitles in time with the voices. **Add languages from another dump** copies them; add the dump again if you added Japanese before.
 - **Voice language** on the Settings Window (Game), beside **Subtitles and menus**: install and select an optional local voice pack overlay for USA and European games without replacing saves or text language, while preserving the Undub boot path.
-- **Check for updates** on the Settings Window (Sound & interface): discover Stable or Nightly releases with release notes, SHA-256 and signature-gated installation, rollback, and automatic launcher-managed detection.
+- **Check for updates** in Settings → Sound and interface: see whether a newer Stable or Nightly release is out, with its release notes and download link. You install it yourself. Copies installed by RecompLauncher are updated by the launcher.
 - **Together** single-screen layout: Far Away, Nearby, Gear, Show/Hide Stats, and Back now draw and respond on the top screen alongside the Together artwork and stats card at 5:3, 16:9, and 21:9.
 - **Multiplayer stability**: opening the Settings Window or Frontend Menu no longer pauses connected local-wireless sessions, abrupt peer disconnects are pruned cleanly, and pause, fast-forward, and save states are disabled while connected.
 - In the Layout editor, the top picture of every button on Options, Other, Controls, Reticle/Camera, Volume, Profile, Arms Altar, Armory — Gear, Practice Range and the Vault is its own layer, to move, resize or hide apart from the others. So are the page title and its gears on the Options pages, the titles on Arms Altar and Practice Range, and the book on Profile. Saved layouts look as they did. (#158)
@@ -60,16 +67,6 @@ Write the line for a player, not a developer, and end it with the pull request n
 - In the Layout editor, the layers of every other menu are sorted into folders too: Buttons, List, Dialog, one per card, one per button picture, Page title and Background. Pause, Retreat Dialog, Midstage Loading and the Fiend's Cauldron can now hold folders. A menu whose folders you changed and saved keeps yours. (#163)
 - Drag a corner in the Layout editor with Shift to change proportions, Ctrl to resize from the center, or both together.
 - The Layout editor can show and adjust text clipping separately from a Layer's size and restore the original text proportions.
-
-### Changed
-
-- **Together** now places Far Away and Nearby side by side along the bottom, with Battle Stats in the upper right.
-- The native renderer preview can now keep battle functions running in recompiled code after the USA game library is rebuilt.
-- With the battle UI on the top screen, the Powers, Special Attack orb and held item now fade together with the health bar, and the hearts box with the score, as when Pit flies behind them. The Powers, orb and held item also fade out while paused and stay hidden in cutscenes. The speakers' portraits on the top screen dim too, each while Pit or the reticle is behind it. (#157)
-- With the battle UI on the top screen, the pictures shown during dialogue, the "You got treasure!" box and the subtitles now dim too, each while Pit or the reticle is behind it. (#162)
-- The battle UI on the top screen fades only when Pit or the reticle is right behind it. The areas now follow the UI's size and the window's shape, and the reticle counts by its ring rather than a much larger box. (#165)
-- When a recompile finishes while you play, a small note at the top says so for a moment, instead of a popup you have to close. (#155)
-- The Layout editor outlines what each layer shows instead of its whole box, and you pick, drag, resize, align and snap layers by that. Only the selected layer and the one under the pointer are bright and named. (#149)
 
 ### Fixed
 
@@ -140,7 +137,6 @@ Chapter Select once again shows the chapter artwork beside your records, above t
 
 - Menu hover and clicks keep working in 16:9 fullscreen and at other window sizes affected by rounding.
 - Chapter Select shows the full difficulty name for chapters cleared at 9.0 intensity.
-
 - Restored the Chapter Select artwork and records layout and hid the extra band and board.
 - Hades appears after Continue in Chapter 25 at high refresh rates. (#148)
 - A stationary mouse no longer steals the highlight from keyboard or controller navigation in Options. Dual Screen Mode shows the new Controls lists on the lower screen. (#147)
