@@ -2089,7 +2089,6 @@ name = "kiutrace"
 version = "0.1.0"
 dependencies = [
  "env_logger",
- "kiu-adapter",
  "kiu-engine",
  "kiu-live",
  "kiu-renderer",
@@ -4101,7 +4100,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "uprising-android"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libloading",
  "log",
@@ -4919,7 +4918,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "zakuro"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "cpal",
@@ -4956,7 +4955,7 @@ dependencies = [
 
 [[package]]
 name = "zakuro-common"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bitflags 2.13.2",
  "log",
@@ -4965,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "zakuro-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "bitflags 2.13.2",
@@ -4993,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "zakuro-cpu"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "log",
  "serde",
@@ -5002,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "zakuro-fs"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crc32fast",
  "log",
@@ -5014,7 +5013,7 @@ dependencies = [
 
 [[package]]
 name = "zakuro-gpu"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ash",
  "ash-window",
