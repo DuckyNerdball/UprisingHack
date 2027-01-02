@@ -347,6 +347,7 @@ pub fn draw(
             ..FrameSample::default()
         };
 
+        let top_clear = system.aim_mouse.as_ref().map_or(CLEAR, |aim_mouse| aim_mouse.top_clear_colour(system.frames));
         let Some(live) = live(probe) else {
             sample.frame_total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
             samples.push(sample);
@@ -367,6 +368,7 @@ pub fn draw(
                 None => continue,
             };
             total_reclaimed += renderer.reclaim_retired(&mut live.feed.store);
+            let clear = if is_top { top_clear } else { CLEAR };
             let target_size = [(if is_top { 400 } else { 320 }) * scale, 240 * scale];
             let draw_start = Instant::now();
             if do_readback {
@@ -378,7 +380,7 @@ pub fn draw(
                         &mut live.feed.store,
                         &snapshot,
                         Eye::Left,
-                        CLEAR,
+                        clear,
                         ProjectionMode::PicaPivoted,
                         None,
                     )
@@ -407,7 +409,7 @@ pub fn draw(
                                 &mut live.feed.store,
                                 &snapshot,
                                 Eye::Left,
-                                CLEAR,
+                                clear,
                                 ProjectionMode::PicaPivoted,
                                 None,
                             )
@@ -425,7 +427,7 @@ pub fn draw(
                         &mut live.feed.store,
                         &snapshot,
                         Eye::Left,
-                        CLEAR,
+                        clear,
                         ProjectionMode::PicaPivoted,
                     )
                     .map_err(|error| error.to_string())?;
@@ -437,7 +439,7 @@ pub fn draw(
                         &mut live.feed.store,
                         &snapshot,
                         Eye::Left,
-                        CLEAR,
+                        clear,
                         ProjectionMode::PicaPivoted,
                         Sampled::Beside,
                         target_size,

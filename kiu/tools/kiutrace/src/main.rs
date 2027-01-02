@@ -83,8 +83,8 @@
 //!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
 //!                                 launch of the frontend starts from (without them the rule-placed Layers
 //!                                 fall back to unruled boxes no player sees)
-//!   portlook                      portlayout, and that file's hidden Layers and orders too, and its Pause rules:
-//!                                 a Scripted Menu or the Pause screen as a player sees it
+//!   portlook                      portlayout plus hidden Layers, orders and the Pause and Cauldron rules
+//!                                 a Scripted Menu, Pause or the Fiend's Cauldron as a player sees it
 //!   layoutfile <file>             a data folder's menu-layout.toml over the port's layout, by the frontend's own
 //!                                 code: the Scripted Menus as that player sees them
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
@@ -1101,7 +1101,9 @@ fn main() {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before portlook");
                 let (hidden, orders) = port_stacking();
                 mouse.set_editor_overrides(port_layout());
-                mouse.set_pause_rules(layout_file::ruled_from(&port_screens()));
+                let screens = port_screens();
+                mouse.set_pause_rules(layout_file::ruled_from(&screens));
+                mouse.set_cauldron_rules(layout_file::ruled_from(&screens));
                 mouse.set_editor_hidden_layers(hidden);
                 mouse.set_editor_orders(orders);
             }

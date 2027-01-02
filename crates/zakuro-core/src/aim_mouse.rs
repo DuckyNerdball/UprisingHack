@@ -46,7 +46,7 @@ pub use menu_top::{armory_rules, current_menu, current_scripted_screen, scripted
     scripted_layers_at, check_scripted_screen};
 pub use layer_rule::{Anchor, Edge, LayerRule, Role, Room, RuledLayers, ScaleMode};
 pub use screen_transform::{CauldronRole, CauldronRules, LegacyCauldronRules, DialogRules, LegacyDialogRules, LegacyLoadingRules, LoadingRole, LoadingRules, LegacyPauseRules, PauseRules, QuadRole, PAUSE_PARTS, Placement, PlacementRule, RuleScale, Screen, ScreenRate};
-use screen_transform::{Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
+use screen_transform::{board_art, Activate, ScreenLayout, ScreenTransform, CAULDRON_CONTROLS};
 
 /// Kid Icarus: Uprising, the USA cartridge.
 pub const PROGRAM_ID: u64 = 0x0004_0000_0003_0100;
@@ -1184,13 +1184,11 @@ fn cauldron_group(name: &str) -> usize {
     CAULDRON_PARTS.iter().position(|part| part.contains(&name)).unwrap_or(CAULDRON_REST)
 }
 
-/// the top screen's picture, a model, and its background, two of its mesh
-/// nodes: the dark frame around the board and the hearts' box, with a
-/// hole where the board shows, and the shading over it. the board is one
-/// of a strip of them, the one for each intensity, which the frame hides
-/// the rest of.
+/// Omit the dark frame with the cutout for the native hearts counter, and
+/// the shading that fits it: the board is shown whole, and the viewport
+/// masks the boards beside it.
 const TOP_PICTURE: &str = "MenBetheartUp0000";
-const TOP_BACKGROUND: [&str; 2] = ["polySurface45", "polySurface51"];
+const TOP_FRAME: [&str; 2] = ["polySurface51", "polySurface45"];
 /// and its intensity's panel, the name and the number, another node,
 /// drawn in a place of its own.
 const TOP_PANEL: &str = "polySurface47";
@@ -1214,6 +1212,17 @@ const TOP_HEARTS: [&str; 3] = ["MenBetheartUp0001", "MenBetheartUp0002", "MenBet
 const TOP_HEARTS_NODES: [&str; 1] = ["NN_U0000"];
 const CAULDRON_HEARTS_SETUP: usize = 10;
 const CAULDRON_HEARTS_DRAW: usize = 11;
+/// the board's ghosts, chests and hearts, and its border, with the corners.
+/// The game's own frame hid where the first run out past the border, and
+/// into the next board: the picture draws its paper alone, then the steps of
+/// top_screen_cauldron draw the art, cut at the border's line, and the
+/// border over it.
+const TOP_ART: &str = "polySurface44";
+const TOP_BORDER: &str = "polySurface49";
+const CAULDRON_ART_SETUP: usize = 12;
+const CAULDRON_ART_DRAW: usize = 13;
+const CAULDRON_BORDER_SETUP: usize = 14;
+const CAULDRON_BORDER_DRAW: usize = 15;
 
 /// the top's scene drawing's own parts, called again for the panel: the
 /// viewport and the camera, then the 3D, the drawing in r0 and the scene
@@ -2790,6 +2799,16 @@ impl AimMouse {
         cauldron_backdrop_colour(mix)
     }
 
+    /// what shows on the top screen where nothing is drawn, as RGBA from 0
+    /// to 1: the Cauldron's backdrop as its last clear had it, else black.
+    /// The native renderer clears its own picture, so it asks for it.
+    pub fn top_clear_colour(&self, frame: u64) -> [f32; 4] {
+        match self.cauldron_backdrop.filter(|_| self.cauldron_on_top_shown(frame)) {
+            Some((mix, _)) => cauldron_backdrop_colour(mix).to_be_bytes().map(|channel| f32::from(channel) / 255.0),
+            None => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
     /// the bottom screen pixel a touch of the top screen's pixel x, y, x of
     /// its 400, touches on the Screen shown there, frame as for
     /// pause_menu_shown, pressed whether the mouse's button is held. none
@@ -2827,14 +2846,15 @@ impl AimMouse {
             self.cursor_wanted = over.and_then(|part| CAULDRON_CONTROLS[part].cursor);
             self.hovered_part = over;
         }
-        let part = match self.touched_part.filter(|_| pressed) {
-            Some(part) => part,
-            None => over?,
-        };
-        self.touched_part = pressed.then_some(part);
+        // Release the drag even off every Control, before returning for a miss.
+        self.touched_part = if pressed { self.touched_part.or(over) } else { None };
+        let part = self.touched_part.or(over)?;
         let control = &CAULDRON_CONTROLS[part];
         let place = layout.place(if control.grab.is_some() { CauldronRole::Bar } else { control.role })?;
         let [bottom_x, bottom_y] = place.unmap_point([x, y]);
+        // Native bar taps select a two-pixel offset from a held dial.
+        // At x=145 the game taps 3.9, while x=147 and a drag to 145 select 4.0.
+        let bottom_x = if control.role == CauldronRole::Bar { bottom_x.round() + 2.0 } else { bottom_x };
         let bottom_y = control.grab.unwrap_or(bottom_y);
         Some((bottom_x.clamp(0.0, 319.0), bottom_y.clamp(0.0, 239.0)))
     }
@@ -4081,7 +4101,7 @@ fn top_screen_cauldron(system: &mut System) {
                 call_here(system, TOP_SCENE_3D_DRAW, top, scene, Drawing::Cauldron(1), back.moved);
                 return;
             }
-            if part == CAULDRON_FADE_SETUP || part == CAULDRON_HEARTS_SETUP {
+            if matches!(part, CAULDRON_FADE_SETUP | CAULDRON_HEARTS_SETUP | CAULDRON_ART_SETUP | CAULDRON_BORDER_SETUP) {
                 let scene = read_word(system, top + 0x40);
                 call_here(system, TOP_SCENE_3D_DRAW, top, scene, Drawing::Cauldron(part + 1), back.moved);
                 return;
@@ -4100,7 +4120,11 @@ fn top_screen_cauldron(system: &mut System) {
             if part == CAULDRON_FADE_DRAW {
                 return;
             }
-            part + 1
+            if part == CAULDRON_ART_DRAW && top_border(system, top) {
+                return;
+            }
+            // the bottom's parts, after the board's
+            if matches!(part, CAULDRON_ART_DRAW | CAULDRON_BORDER_DRAW) { 2 } else { part + 1 }
         }
         None => {
             let top_moved = std::mem::take(&mut aim_mouse.top_moved);
@@ -4111,6 +4135,9 @@ fn top_screen_cauldron(system: &mut System) {
             put_back(system, &top_moved);
             if let Some((at, projection, _)) = top_projection {
                 system.memory.write_bytes(at, &projection);
+            }
+            if top_art(system, top) {
+                return;
             }
             2
         }
@@ -4216,6 +4243,10 @@ fn replay_cauldron_part(system: &mut System, top: u32, bottom: u32, place: Place
             change(system, &mut moved, list + 0x1C, &(start + bytes.len() as u32).to_le_bytes());
         }
         for &model in &kept {
+            if group == CAULDRON_RING_GROUP {
+                // The opaque sheet would cover the intensity tint. Keep both animated rings.
+                show_nodes(system, &mut moved, model, |node| node != "base01");
+            }
             if group == CAULDRON_REST && model_name(system, model) == CAULDRON_PAN.0 {
                 show_nodes(system, &mut moved, model, |node| node != CAULDRON_PAN.1);
             }
@@ -4606,7 +4637,7 @@ fn crop_camera(system: &mut System, camera: u32, from: [f32; 4], size: [f32; 2],
 /// only the panel's node of the picture's models shown, then (see
 /// top_screen_cauldron) its 3D, without the hint (see top_text_viewport).
 fn top_panel(system: &mut System, top: u32, place: Placement) {
-    top_part(system, top, place, |name| name == TOP_PANEL, &[], Drawing::Cauldron(0));
+    top_part(system, top, place.whole(), |name| name == TOP_PANEL, &[], Drawing::Cauldron(0));
 }
 
 /// starts drawing the top's hearts box (TOP_HEARTS) in its Hearts
@@ -4614,18 +4645,30 @@ fn top_panel(system: &mut System, top: u32, place: Placement) {
 /// top_screen_cauldron) the fade; straight to the fade with none.
 fn top_hearts(system: &mut System, top: u32) {
     let place = cauldron_scenes(system, top).and_then(|(layout, _)| layout.place(CauldronRole::Hearts));
-    let started = place.is_some_and(|place| top_part(system, top, place, |name| TOP_HEARTS_NODES.contains(&name), &TOP_HEARTS, Drawing::Cauldron(CAULDRON_HEARTS_SETUP)));
+    let started = place.is_some_and(|place| top_part(system, top, place.whole(), |name| TOP_HEARTS_NODES.contains(&name), &TOP_HEARTS, Drawing::Cauldron(CAULDRON_HEARTS_SETUP)));
     if !started {
         top_fade(system, top);
     }
 }
 
-/// starts drawing a part of the top's picture in place: the top's scene
-/// drawing's own setup with the whole screen's viewport and its camera moved
-/// and scaled as placed, the picture's nodes that shown says, and of the
+/// starts drawing the board's art (TOP_ART) inside its border's line, if the
+/// picture is shown.
+fn top_art(system: &mut System, top: u32) -> bool {
+    let Some(place) = cauldron_scenes(system, top).and_then(|(layout, _)| layout.place(CauldronRole::Top)) else { return false };
+    top_layer_drawn(system, top) && top_part(system, top, board_art(place), |name| name == TOP_ART, &[], Drawing::Cauldron(CAULDRON_ART_SETUP))
+}
+
+/// starts drawing the board's border (TOP_BORDER) over its art.
+fn top_border(system: &mut System, top: u32) -> bool {
+    let Some(place) = cauldron_scenes(system, top).and_then(|(layout, _)| layout.place(CauldronRole::Top)) else { return false };
+    top_part(system, top, place, |name| name == TOP_BORDER, &[], Drawing::Cauldron(CAULDRON_BORDER_SETUP))
+}
+
+/// starts drawing a part of the top's picture in place, cut at its box (give
+/// Placement::whole for one that is not): the top's scene drawing's own
+/// setup with that viewport and its camera moved and scaled as placed, the picture's nodes that shown says, and of the
 /// layer's other models only those named in models, all their nodes.
 fn top_part(system: &mut System, top: u32, place: Placement, shown: fn(&str) -> bool, models: &[&str], drawing: Drawing) -> bool {
-    let place = place.whole();
     let scene = read_word(system, top + 0x40);
     let layers = read_word(system, scene + SCENE_LAYERS);
     let list = read_word(system, layers + TOP_LAYER * LAYER_SIZE + 4);
@@ -4765,9 +4808,9 @@ fn top_scene_viewport(system: &mut System) {
     };
     system.memory.write_bytes(top + 0x44, &smaller);
     let mut moved = Vec::new();
-    // the picture's background and its panel
+    // the picture's background, without what is drawn after it
     for model in top_pictures(system, list) {
-        show_nodes(system, &mut moved, model, |name| picture.is_some() && !TOP_BACKGROUND.contains(&name) && name != TOP_PANEL && !TOP_HEARTS_NODES.contains(&name));
+        show_nodes(system, &mut moved, model, |name| picture.is_some() && !TOP_FRAME.contains(&name) && ![TOP_PANEL, TOP_ART, TOP_BORDER].contains(&name) && !TOP_HEARTS_NODES.contains(&name));
     }
     // the fade is drawn last, through the whole screen (see top_fade), and
     // the hearts box in a place of its own (see top_hearts)
@@ -4955,8 +4998,9 @@ fn c_string(system: &mut System, at: u32) -> String {
 /// whole screen's viewport and the game's projection, and what is drawn
 /// after with the smaller one and the part's again.
 fn top_text_viewport(system: &mut System, place: u32) {
-    if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::Cauldron(1 | CAULDRON_HEARTS_DRAW | CAULDRON_FADE_DRAW))) {
-        // the panel's, the hearts box's and the fade's, past the text
+    if place == TOP_TEXT && matches!(drawing(system), Some(Drawing::Cauldron(1 | CAULDRON_HEARTS_DRAW | CAULDRON_FADE_DRAW | CAULDRON_ART_DRAW | CAULDRON_BORDER_DRAW))) {
+        // the board's art's and border's, the panel's, the hearts box's and
+        // the fade's, past the text
         system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
         return;
     }
@@ -6801,7 +6845,12 @@ mod tests {
             last = colour;
         }
         assert_eq!(last, red);
+        // the native renderer clears its picture to the same colour
+        let shown = 10 + CAULDRON_FADE as u64;
+        assert_eq!(aim_mouse.top_clear_colour(shown).map(|channel| (channel * 255.0).round() as u8), red.to_be_bytes());
+        assert_eq!(aim_mouse.top_clear_colour(shown + 60), [0.0, 0.0, 0.0, 1.0], "shown no more");
         aim_mouse.cauldron_on_top = false;
+        assert_eq!(aim_mouse.top_clear_colour(shown), [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(aim_mouse.memory_fill_value(31, CAULDRON_TOP_COLOUR, 4, 7), 7, "the flag off is the game's");
     }
 
@@ -6824,9 +6873,14 @@ mod tests {
         let off = bar.map_x(bottom_x + 40.0);
         assert_eq!(aim_mouse.top_screen_touch(11, off, 5.0, true), Some(((bottom_x + 40.0).clamp(0.0, 319.0), 60.0)));
         aim_mouse.top_screen_touch(11, off, 5.0, false);
+        // A fresh click on Move Out must not keep dragging the dial.
+        let [go_x, go_y] = move_out.map_point([160.0, 215.0]);
+        let [bx, by] = move_out.unmap_point([go_x, go_y]);
+        assert_eq!(aim_mouse.top_screen_touch(11, go_x, go_y, true), Some((bx, by)));
+        aim_mouse.top_screen_touch(11, go_x, go_y, false);
         // the bar beside the dial is the bar's, the bottom screen's point under it
         let [bar_x, bar_y] = [bar.to[0] + 2.0, middle(bar)[1]];
-        assert_eq!(aim_mouse.top_screen_touch(11, bar_x, bar_y, false), Some((bar.unmap_x(bar_x), bar.unmap_point([bar_x, bar_y])[1])));
+        assert_eq!(aim_mouse.top_screen_touch(11, bar_x, bar_y, false), Some((bar.unmap_x(bar_x).round() + 2.0, bar.unmap_point([bar_x, bar_y])[1])));
         // Move Out's place has room around its button that is not touched
         let [left, top, _, _] = move_out.to;
         aim_mouse.top_screen_touch(11, left + 0.5, top + 0.5, false);

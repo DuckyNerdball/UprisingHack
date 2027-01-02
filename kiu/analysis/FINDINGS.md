@@ -2003,8 +2003,8 @@ How the screens are drawn (all from `trace/s12.state`):
   the screen's right and bottom) and the camera, then 0x00727C24 draws
   layers 0xB..0xE, each the right eye, the left eye, then its text
   (0x00718120 at 0x00727F10; the hint is layer 0xB's). Layer 0xB: the
-  picture, one model `MenBetheartUp0000` (nodes: polySurface45 the dark
-  frame around the board and the hearts' box, polySurface51 the shading,
+  picture, one model `MenBetheartUp0000` (nodes: polySurface51 the dark
+  frame around the board and the hearts' box, polySurface45 the shading,
   polySurface47 the intensity panel), the hearts' number and icon.
 - The bottom's drawing (vtable 0x00CF6D6C, 0x007C8ECC): the viewport, the
   bottom camera, layers 0xF..0x12 when +0x5D is set (loop ends at
@@ -2022,7 +2022,10 @@ How the screens are drawn (all from `trace/s12.state`):
   the materials' face culling (GPU register 0x40, `00010040` after the
   value in the CMDL's commands) then drops them.
 - The pot task's +0x6C is the intensity (float). The dial on the bottom
-  screen is at x 33 + 28.3 per 1; the top's panel slides under the board,
+  screen is at x 25 + 30 per 1, the centres of the bar's ten digit quads
+  (an earlier 33 + 28.3 put it inside both end marks). A tap on the bar
+  picks a value two pixels left of a held dial's: 145 taps 3.9, and a
+  drag to 145 gives 4.0. The top's panel slides under the board,
   its middle at x 64 + 30 per 1.
 - The cursor (what the arrow keys light): a task, vtable 0x00CEE170,
   updated by 0x0027B100. It names what is lit at +0xD8 (hash, string):
@@ -3427,7 +3430,9 @@ From a new file's Chapter 1, retreated (0 hearts; `/mnt/project-files/states/cau
 
 - The bottom scene's models by group: bar and dial `MenBetHeartBt0002`, `Bt0005`; Back `Bt9999`; Move Out `Bt0000`; the rest `Bt0003` (pot), `Bt0004` (pan and the hearts bet), `Bt0007`, `Bt0008`, `PtcCmnMenuKamaMizu`, `PtcCmnMenuKamaRestartB`; the ring `Bt0010`.
 - `Bt0004`'s nodes: `HNKD`, `Ht000`–`Ht017`, `SaraM`, `effct`, `effct1`, `line`, `num`, `saracount1`. `HNKD` sits off the bottom screen's right edge, around (330..370, 0..30), a white box with the dial's skull; the native screen never shows it. The rest replay hides that node by name. Cutting the rest at the bottom screen's edges instead (as first done) clipped the hearts counter, whose right border is flush with x 320.
-- The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. Everything outside the board is that clear once the dark frame (`polySurface45`) is hidden.
+- The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. With the ring off, everything outside the picture is that clear.
+- Isolating the two picture nodes at 7.2 corrected the earlier labels. Keeping only `polySurface51` of the pair showed an empty cutout for the relocated hearts box. Keeping only `polySurface45` preserved the shading along the foot without the cutout. On `Bt0010`, omitting `base01` let the intensity tint show through the rings. Dropping `base00` or `base02` alone left the black sheet. Checked the tint and rings at 9.0 and 0.5 after dragging the dial.
+- The board's strip (`polySurface49` the corners and lines, `50` the paper, `44` the ghosts, chests and hearts) has ten boards side by side. One is 356.2 by 174.2 with its corners' spikes, at (21.9, 35.9) on the top screen for an intensity of 0. Above and below it the paper's edge is stretched. `polySurface51` and `45` cover all but (31, 45, 338, 155). The strip jumps in one frame as the tenth shown reaches a whole number and stands still between, at 60 and 120 Hz. Its step is 0.037 more than a board, so the corners creep left by 0.3 over the ten; the game's frame hides that. The chests and ghosts are placed by hand on each board and do not line up from one to the next. Those near a board's side reach over the next one's edge, so the port draws `44` by itself, cut at the border's line: (15.1, 13) to (341.3, 158.6) from the board's corner.
 - The pot task's value (+0x6C, `0x1403E60C` in that state) can be poked; the dial's and panel's placements follow it, though the game's own dial and panel keep the value they had. With 0 hearts the dial does not move from 2.0, by keys or drag.
 
 

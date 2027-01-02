@@ -2312,7 +2312,7 @@ impl CauldronRole {
     /// dial's slide with the pot's value (`CauldronRules::boxes`).
     pub fn from(self) -> [f32; 4] {
         match self {
-            CauldronRole::Top => [36.0, 22.0, 328.0, 190.0],
+            CauldronRole::Top => BOARD,
             CauldronRole::Panel => [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0],
             CauldronRole::Bar => [14.0, 0.0, 312.0, 32.0],
             CauldronRole::Dial => [DIAL_ZERO - DIAL_SIZE[0] * 0.5, DIAL_TOP, DIAL_SIZE[0], DIAL_SIZE[1]],
@@ -2337,13 +2337,38 @@ impl From<CauldronRole> for usize {
     }
 }
 
+/// one whole board of the top picture's strip, out to its corners' spikes,
+/// for an intensity of 0. The game steps the strip by a little more than a
+/// board for each 1, which its own frame hides: the source follows by that
+/// much, so every board stays in the same place.
+const BOARD: [f32; 4] = [21.9, 35.9, 356.2, 174.2];
+const BOARD_STEP: f32 = -0.037;
+/// the middle of its border's line, left, top, right and bottom, from the
+/// board's corner.
+const BOARD_LINE: [f32; 4] = [15.1, 13.0, 341.3, 158.6];
+
+/// where the board's art goes, given where the board does: inside the
+/// border's line. A viewport is whole pixels, so the box is, and its source
+/// is what the board, drawn through a viewport too, has there.
+pub(super) fn board_art(board: Placement) -> Placement {
+    let edges = |[x, y, w, h]: [f32; 4]| [x.round(), y.round(), w.round(), h.round()];
+    let drawn = Placement { from: board.from, to: edges(board.to) };
+    let [left, top] = drawn.map_point([board.from[0] + BOARD_LINE[0], board.from[1] + BOARD_LINE[1]]).map(f32::round);
+    let [right, bottom] = drawn.map_point([board.from[0] + BOARD_LINE[2], board.from[1] + BOARD_LINE[3]]).map(f32::round);
+    let [x, y] = drawn.unmap_point([left, top]);
+    let [end_x, end_y] = drawn.unmap_point([right, bottom]);
+    Placement { from: [x, y, end_x - x, end_y - y], to: [left, top, right - left, bottom - top] }
+}
+
 /// the width, as shown, the Cauldron's layout is made for: 16:9.
 const CAULDRON_WIDTH: f32 = 427.0;
 /// where on the bottom screen the dial points for an intensity of 0 and
 /// how far it goes for each 1, the box around it under the bar from its
 /// arrow's tip, and how wide and high that is.
-const DIAL_ZERO: f32 = 33.0;
-const DIAL_STEP: f32 = 28.3;
+// The ten digit quads on the native bar are centred at 25 through 295.
+// A tenth is exactly three native pixels, including during a drag.
+const DIAL_ZERO: f32 = 25.0;
+const DIAL_STEP: f32 = 30.0;
 const DIAL_TOP: f32 = 30.0;
 const DIAL_SIZE: [f32; 2] = [54.0, 54.0];
 /// the dial's size on the top screen against the bar's: a little under the
@@ -2576,6 +2601,8 @@ impl CauldronRules {
             place.from[0] += value * from_step;
             place.to[0] = point - place.to[2] * 0.5;
         }
+        // the board changes as the tenth shown reaches a whole number
+        boxes[CauldronRole::Top as usize].from[0] += ((value * 10.0).round() / 10.0).floor() * BOARD_STEP;
         boxes
     }
 
@@ -3256,7 +3283,7 @@ mod tests {
             let rest = 0.8 * k;
             assert!(near(to(CauldronRole::Rest), fitted([middle(320.0 * rest), 31.0 + 134.0 * (0.8 - rest), 320.0 * rest, 240.0 * rest], 0.5, false)), "{widen}");
             // the dial's arrow on the bar where the bottom screen's points,
-            // 33 + 28.3 per 1, its tip on the bar's lower edge
+            // 25 + 30 per 1, its tip on the bar's lower edge
             let bar = layout.place(CauldronRole::Bar).unwrap();
             let dial = layout.place(CauldronRole::Dial).unwrap();
             let tip = DIAL_ZERO + 4.0 * DIAL_STEP;
@@ -3267,6 +3294,30 @@ mod tests {
             let panel = layout.place(CauldronRole::Panel).unwrap();
             assert!((panel.to[0] + panel.to[2] * 0.5 - bar.map_x(tip)).abs() < 0.001);
             assert!((panel.from[0] + panel.from[2] * 0.5 - (PANEL_ZERO + 4.0 * PANEL_STEP)).abs() < 0.001);
+        }
+        // the board's source follows the strip's step from one whole number
+        // to the next, and no sooner, and its place never moves
+        let board = |value| CauldronRules::default().layout(10, 427.0 / 400.0, Some(value)).place(CauldronRole::Top).unwrap();
+        let to = board(0.0).to;
+        for (value, steps) in [(0.0, 0.0), (0.9, 0.0), (4.94, 4.0), (4.96, 5.0), (5.9, 5.0), (9.0, 9.0)] {
+            assert!((board(value).from[0] - BOARD[0] - steps * BOARD_STEP).abs() < 0.0001, "{value}");
+            assert_eq!(board(value).to, to);
+        }
+        // its art stays inside the border, in whole pixels, where the board
+        // has it
+        for widen in [320.0 / 400.0, 1.0, 427.0 / 400.0, 853.0 / 400.0] {
+            let board = CauldronRules::default().layout(10, widen, Some(6.0)).place(CauldronRole::Top).unwrap();
+            let drawn = Placement { from: board.from, to: board.to.map(f32::round) };
+            let art = board_art(board);
+            assert_eq!(art.to, art.to.map(f32::round));
+            for corner in [[0.0, 0.0], [1.0, 1.0]] {
+                let point = [art.from[0] + art.from[2] * corner[0], art.from[1] + art.from[3] * corner[1]];
+                let (want, got) = (drawn.map_point(point), art.map_point(point));
+                assert!((want[0] - got[0]).abs() < 0.01 && (want[1] - got[1]).abs() < 0.01, "{widen}: {want:?} {got:?}");
+                let line = [BOARD_LINE[0] + (BOARD_LINE[2] - BOARD_LINE[0]) * corner[0], BOARD_LINE[1] + (BOARD_LINE[3] - BOARD_LINE[1]) * corner[1]];
+                let shown = drawn.map_point([board.from[0] + line[0], board.from[1] + line[1]]);
+                assert!((shown[0] - got[0]).abs() <= 0.51 && (shown[1] - got[1]).abs() <= 0.51, "{widen}: on the line");
+            }
         }
         // with no value there is nothing to point at
         let layout = CauldronRules::default().layout(10, 1.0, None);
@@ -3284,9 +3335,10 @@ mod tests {
         rules.rule_mut(CauldronRole::Dial).offset[0] += 7.0;
         rules.rule_mut(CauldronRole::Panel).offset[0] -= 5.0;
         for widen in [1.0, 533.0 / 400.0] {
-            for value in [0.0, 2.1, 8.4, 9.0] {
+            for tenth in 0..=90 {
+                let value = tenth as f32 / 10.0;
                 let layout = rules.layout(10, widen, Some(value));
-                let point = layout.place(CauldronRole::Bar).unwrap().map_x(DIAL_ZERO + value * DIAL_STEP);
+                let point = layout.place(CauldronRole::Bar).unwrap().map_x(25.0 + 3.0 * tenth as f32);
                 for role in [CauldronRole::Dial, CauldronRole::Panel] {
                     let place = layout.place(role).unwrap();
                     assert!((place.to[0] + place.to[2] * 0.5 - point).abs() < 0.001, "{role:?} at {value}, widen {widen}");
@@ -3366,7 +3418,8 @@ mod tests {
     fn older_cauldron_rules_place_every_part_the_same() {
         let port = LegacyCauldronRules::default();
         assert_eq!(port.rules(), CauldronRules::default());
-        for role in CauldronRole::ALL { assert_eq!(port.rule(role).from, role.from(), "{role:?}"); }
+        // the older rules showed less of the board
+        for role in CauldronRole::ALL.into_iter().filter(|&role| role != CauldronRole::Top) { assert_eq!(port.rule(role).from, role.from(), "{role:?}"); }
         let mut edited = port;
         for (index, role) in CauldronRole::ALL.into_iter().enumerate() {
             let rule = edited.rule_mut(role);

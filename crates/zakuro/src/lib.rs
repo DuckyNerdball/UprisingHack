@@ -5541,9 +5541,10 @@ mod tests {
         assert!(!loaded.rule(CauldronRole::Back).visible);
         assert_eq!(loaded.rule(CauldronRole::Hearts), LegacyCauldronRules::default().rule(CauldronRole::Hearts));
         let start = editor_start(&dir).cauldron;
-        let port: CauldronRules = layout_file::ruled_from(&default_layout().screens);
         assert!(!start.rule(CauldronRole::Back).visible, "the edit is kept");
-        assert_eq!(start.rule(CauldronRole::Hearts), port.rule(CauldronRole::Hearts));
+        // an edited set is kept whole, so the hearts go where that layout's
+        // other parts leave room for them, not to the port's corner now
+        assert_eq!(start.rule(CauldronRole::Hearts), LegacyCauldronRules::default().rules().rule(CauldronRole::Hearts));
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
@@ -5823,14 +5824,19 @@ mod tests {
         scripted.folders.retain(|folder| !rearranged.contains(&folder.screen));
         scripted.names.retain(|name| !rearranged.contains(&name.screen));
         assert!(new.pause.is_none() && new.cauldron.is_none(), "Pause and the Cauldron are kept by name");
-        // the Cauldron's Layers, laid out for 427, place every part where
-        // its older rules did at every width, the panel and the dial
-        // riding the bar's value as before
+        // Check conversion separately from the redesigned Cauldron layout.
         let old_cauldron = old.cauldron.clone().expect("the old Cauldron");
-        let cauldron: CauldronRules = layout_file::ruled_from(&new.screens);
-        assert_eq!(cauldron, old_cauldron.rules());
+        let cauldron = old_cauldron.rules();
         for role in zakuro_core::aim_mouse::CauldronRole::ALL {
-            assert_eq!(old_cauldron.rule(role).from, role.from(), "{role:?} is drawn from the same box");
+            // Legacy files centred the dial at 33. The live source follows the
+            // measured zero mark, independent of saved offsets and sizes.
+            // They cut the board at the sides too; it is shown whole now.
+            let source = match role {
+                zakuro_core::aim_mouse::CauldronRole::Dial => [6.0, 30.0, 54.0, 54.0],
+                zakuro_core::aim_mouse::CauldronRole::Top => [36.0, 22.0, 328.0, 190.0],
+                _ => role.from(),
+            };
+            assert_eq!(old_cauldron.rule(role).from, source);
             for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
                 let widen: f32 = width / 400.0;
                 let (want, got) = (old_cauldron.rule(role).placement(widen).to, cauldron.boxes(widen, 0.0)[role as usize].to);
@@ -6042,6 +6048,31 @@ mod tests {
         let scripted = StartLayout::of(default_layout()).scripted;
         for (part, key) in scripted_layer_keys(chapter).iter().enumerate() {
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (chapter, part)), "Chapter Select's {key} has no rule");
+        }
+    }
+
+    #[test]
+    fn the_committed_cauldron_keeps_the_dial_and_panel_clear_of_the_pot() {
+        use zakuro_core::aim_mouse::CauldronRole::*;
+        let rules = StartLayout::of(default_layout()).cauldron;
+        assert!(rules.rule(Ring).visible);
+        for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
+            for value in [0.0, 2.0, 4.5, 9.0] {
+                let boxes = rules.boxes(width / 400.0, value);
+                let [x, _, w, _] = boxes[Ring as usize].to;
+                assert!(x <= 0.01 && x + w >= 399.99);
+                // the board at its own proportions, not stretched
+                let board = boxes[Top as usize];
+                let across = board.to[2] * width / 400.0 / board.from[2];
+                assert!((across / (board.to[3] / board.from[3]) - 1.0).abs() < 0.002, "{width}: {board:?}");
+                let [dx, dy, dw, dh] = boxes[Dial as usize].to;
+                let [px, py, pw, ph] = boxes[Panel as usize].to;
+                assert!((dx + dw * 0.5 - px - pw * 0.5).abs() < 0.01);
+                assert!(px >= 0.0 && px + pw <= 400.0);
+                assert!(dy + dh <= py + 0.01);
+                // The pan itself begins below the empty top of its source box.
+                assert!(py + ph <= boxes[Rest as usize].map_point([160.0, 46.0])[1]);
+            }
         }
     }
 

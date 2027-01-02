@@ -31,7 +31,7 @@ use zakuro_gpu::{GpuScreen, ScreenTransfer, SharedDevice};
 /// is three that did not come.
 const PATIENCE: u64 = CPU_CLOCK_HZ / 10;
 
-/// every picture has something drawn all over
+/// most pictures have something drawn all over, the Cauldron's has not
 const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// what the game draws its top and bottom screen into
@@ -49,6 +49,8 @@ struct Shown {
     picture: Option<SceneSnapshot>,
     /// that picture as it was drawn, and its size
     drawn: Option<(GpuScreen, [u32; 2])>,
+    /// the colour behind it, where nothing is drawn
+    clear: [f32; 4],
     /// the last one that was drawn, which the renderer keeps until it draws
     /// another or at another size
     last: Option<(GpuScreen, [u32; 2])>,
@@ -64,7 +66,7 @@ struct Shown {
 
 impl Shown {
     fn new() -> Shown {
-        Shown { picture: None, drawn: None, last: None, since: 0, reason: NOTHING_YET.into(), kept: 0, times_kept: 0 }
+        Shown { picture: None, drawn: None, clear: CLEAR, last: None, since: 0, reason: NOTHING_YET.into(), kept: 0, times_kept: 0 }
     }
 
     fn drop_picture(&mut self, reason: impl Into<String>) {
@@ -462,6 +464,9 @@ impl NativePreview {
         live.feed.follows_motion = self.renderer.upscaling() != Upscaling::Off;
         let identity = live.feed.view_identity();
         let (top, bottom) = (Live::take(live), Live::take_below(live));
+        if matches!(top, Some(Ok(_))) {
+            self.top.clear = system.aim_mouse.as_ref().map_or(CLEAR, |aim_mouse| aim_mouse.top_clear_colour(system.frames));
+        }
         for (name, shown, made) in [("top", &mut self.top, top), ("bottom", &mut self.bottom, bottom)] {
             // a picture never outlives its scene
             let is_cut = shown.picture.as_ref().is_some_and(|picture| (picture.scene_generation, picture.shot) != identity);
@@ -524,7 +529,7 @@ impl NativePreview {
         let Some(live) = live::live(&mut self.probe) else { return Ok(None) };
         // another size takes the last one's place, drawn or not
         shown.last = shown.last.filter(|&(_, last)| last == size);
-        let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, CLEAR, ProjectionMode::PicaPivoted, sampled, size);
+        let drawn = self.renderer.draw_for_shaders(&mut live.feed.store, picture, Eye::Left, shown.clear, ProjectionMode::PicaPivoted, sampled, size);
         live.fence = self.renderer.last_fence();
         let waited = self.renderer.take_waits();
         self.waits.fence += waited.fence;

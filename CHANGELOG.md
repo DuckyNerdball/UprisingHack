@@ -12,6 +12,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 
 ### Changed
 
+- **Fiend's Cauldron** brings back the animated rings, and shows the whole board at its own proportions, in the same place at every intensity, with its ghosts and chests inside the border and the corners in front. The cauldron, bar, dial and Back arrow are smaller and keep to the edges, with the hearts at top left and Move Out at bottom right, so nothing hides Pit and the ghosts. The dial now points at the exact number on the bar. The blue and red backdrop shows with the native renderer too. Releasing the dial outside a control no longer redirects the next click.
 - **The Setup Screen, Settings and the pause menu now look like the game's own menus.** Setup and Settings take after the game's Options, and the menu over a game takes after the battle's Pause Screen. The art and lettering come from your own dump, and from a texture pack such as HD Glyphs when one is on. Help for what you point at shows along the foot of the screen. Until a dump is chosen they keep the plain blue look, and a Japanese dump uses a plain font.
 - **Debug → Warp** selects your current chapter when you open Debug or enter another chapter. You can still choose a different destination.
 - **Graphics** is now a top-level tab in Settings and the pause menu. Choose the graphics API, texture packs, native renderer and effects there. **Display** holds resolution, frame rate and screen layout.
