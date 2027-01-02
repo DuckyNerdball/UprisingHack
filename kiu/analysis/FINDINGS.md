@@ -606,6 +606,10 @@ sprite. The saved fixture is `trace/ui-probe/hewdraw-blue.state`.
   to y 0..64, then place the title at y 8, 160 x 32 HUD pixels. Preserve
   their common x transform so the texture seam stays joined.
 - `0x00A18224` calls the boss overlay/effect drawing `0x00A14320`.
+  It is one timed animation, the "Defeated!" torn across the boss card
+  after a win, and returns at once while its time (s0) is not above 0. It
+  stays up through the Battle Results, whose score it covered on top, so the
+  mirror leaves it off there (Twinbellows defeat fixture).
   `0x00A18130` calls the alternate text drawing `0x00A15C90`; its first
   full-screen black flush (`0x00A15D3C`) is omitted on top. Those paths use
   the boss region. No separate boss-health draw appeared in the inspected

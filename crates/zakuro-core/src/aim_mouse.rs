@@ -5333,8 +5333,10 @@ fn place_battle_panel(system: &mut System, index: usize, widen: f32) -> bool {
         BOSS_CARD | BOSS_EFFECT | BOSS_STATUS => (
             UiBox { min: [0.0; 2], max: [320.0, if combat && index == BOSS_CARD { 64.0 } else { 240.0 }] },
             boss_area(hud, combat), 200.0, false,
-            // The boss artwork and its baked-in title stay off the top screen.
-            index == BOSS_CARD || (index == BOSS_STATUS && caller == 0x00A15D3C), false),
+            // The boss artwork with its baked-in title, and the "Defeated!"
+            // torn across it, which covered the Battle Results, stay off the
+            // top screen.
+            matches!(index, BOSS_CARD | BOSS_EFFECT) || (index == BOSS_STATUS && caller == 0x00A15D3C), false),
         PICKUP if boss.is_some() && caller != TOP_UI_AFTER_HUD => (
             UiBox { min: [23.0, 118.0], max: [301.0, 191.0] },
             pickup_below_boss(hud, portrait, combat), 200.0, false, caller == 0x009EAC80, false),

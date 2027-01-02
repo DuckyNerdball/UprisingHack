@@ -19,6 +19,7 @@ Write the line for a player, not a developer, and end it with the pull request n
 - **Chapter Results** and **I'm Finished!** are rearranged for wide screens. The results card is at the top in the middle with the buttons along the bottom, and I'm Finished! has your stats beside the Fiend's Cauldron with the button below.
 - The menu over a game no longer has a Back arrow in the lower left, as **Resume** does the same. Its hints take the whole width of the screen. The line under **Paused** with the game's name and how it runs is gone too.
 - **One settings menu instead of four.** **Options** on the Main Menu and **Options** in a battle's pause now open UprisingHack's own settings, so everything is in one place and looks the same in both. The game's own settings are there too: Guide Arrow, Aim Assist, Shot Homing and Autofire under **Game**, and the Music, Voice and Sound effects volumes, Subtitles and Dialogue under **Sound and interface**. They are still kept in your save. **Profile and SpotPass** under **Game** opens the game's own pages for those. The Main Menu's music plays on behind them, and a volume is heard as you change it.
+- The **Defeated!** card no longer covers the Battle Results on the top screen after a boss. The bottom screen still shows it.
 
 ### Added
 
