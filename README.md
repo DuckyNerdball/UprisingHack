@@ -20,7 +20,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - Rebindable keyboard, mouse and controller input.
 - Tap Dodge in Land or Air Battles with Left Ctrl or the controller’s south face button (A on Xbox). Rebind it under Movement in Controls.
 - Menus work with the mouse, using the game's own cursor and confirm logic.
-- **Esc** (or **F12**) opens the UprisingHack menu over the game. In battle, **Enter** opens the game's pause menu, and **Backspace** goes back in its menus.
+- **Esc** (or **F12**) opens the UprisingHack menu over the game. On a controller it's Home, or Select and Start together; to use one button instead, set **UprisingHack Menu** under Controller → Screens. In battle, **Enter** opens the game's pause menu, and **Backspace** goes back in its menus.
 
 ### Screens
 
@@ -31,8 +31,13 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 - Chapter Select and Fiend's Cauldron fit a PC screen, with full records, a corner hearts pouch and a clean Move Out! fade. The Armory and Treasure Hunt use the 3DS's two screens for now.
 - HUD, reticle and portrait size, camera distance and field of view settings. The dialogue line follows the game's own Subtitles option (Options > Other): Upper shows it, smaller, at the bottom of the top screen. Lower shows it on the bottom screen in Dual Screen Mode and nowhere on one screen. Off hides it. The voices always play.
 - Stereo 3D for the top screen: side by side or top and bottom, for 3D TVs and VR through a 3D desktop app, with a Depth slider. With it off, the game draws one eye only.
-- New rows in the game's own menus, built with Darkshade's art: **Motion Control**, **Show FPS**, and a toggle for each part of the battle display. Solo **Pause → Options** opens to categories: Volume, Accessibility, Commentary, Controls, HUD and System, with the PC's inversions, Walk by Default, Dual Screen, Integer Scale and Mute among them. **Controls → Aim** there sets the sensitivities and dead zone, and **Controls → Bindings** changes the battle's controller buttons. Field of view, camera distance, HUD and portrait size, screen layout, filter and frame rate are Rows there too.
+- One settings menu: **Options** on the Main Menu and in a battle's pause opens UprisingHack's settings, which hold the game's own (assists, volumes, subtitles) beside the PC's: bindings, sensitivities, field of view, camera distance, a toggle for each part of the battle display, resolution, screen layout and frame rate.
 - Sharp text: without a dumped system font, the stand-in font is drawn from outlines on the GPU, so it stays smooth when scaled up.
+
+### Graphics
+
+- Resolutions up to 9x, and the menus' art and lettering taken from your own dump.
+- An optional native renderer, off by default and unfinished, for the USA game's battles: antialiasing, sun shadows, ray-traced shadows and reflections, ambient occlusion and motion blur, with presets from Low to High. FSR 3.1 upscaling and HDR work with it. Turn it on under **Settings**, **Graphics**.
 
 ### Performance
 
@@ -44,6 +49,7 @@ A PC port of Kid Icarus: Uprising with mouse aim and a single-screen layout. Wor
 ### Games and Mods
 
 - USA, European and Japanese games, plus the homuhomu Undub. The European game plays in English, French, German, Italian or Spanish.
+- The USA game (and the Undub) can take German and Italian text from your own European dump, and Japanese text from your own Japanese one.
 - Plain or Azahar-compressed dumps (`.3ds`, `.cci`, `.cxi`, `.cia`, `.zcci`, `.zcxi`, `.zcia`).
 - 3DS Mods in the Luma3DS and Citra layout, with a Mod List to switch and order them, Citra and Azahar texture packs, and Citra cheats ([see below](#mods)).
 - Save states.
@@ -72,6 +78,10 @@ Get the [**latest release**](https://github.com/patricksmill/UprisingHack/releas
 You need your own **decrypted** dump of Kid Icarus: Uprising (USA, 0004000000030100, Europe, 0004000000030200, or Japan, 0004000000030000). No game data is included. The homuhomu Undub (0004000000854200) runs the USA game's code and works too; its Mods go in `mods/0004000000854200/`.
 
 The European and Japanese games have mouse aim, the moved HUD and menus, High Refresh Mode and the screen layouts as the USA game does: the port's hooks reach their code through a table of each one's addresses (`kiu/scripts/region_map.py`). The European game's language follows **Language** in Settings (English, French, German, Italian or Spanish), and its Mods go in `mods/0004000000030200/`.
+
+To play the USA game in German, Italian or Japanese, choose **Settings → Game → Add languages from another dump…** and pick your decrypted European or Japanese dump, then pick the language under **Subtitles and menus**. The text, subtitles and menu art are copied into `language_packs/` in the data folder, about 310 MB for German or Italian and 560 MB for Japanese, which includes the Japanese voices. Your saves stay the USA game's, and Mods still go over the text.
+
+The voices are picked on their own, under **Voice language** beside it, so any text language goes with English or Japanese voices: Japanese voices with English subtitles, for example. The subtitles change in time with the voices picked. A new voice language starts with the next start of the game. A save state made with the Japanese voices only loads with them; one made with the English voices keeps those until the game starts again. The movies keep the USA game's sound.
 
 The Japanese game is always in Japanese, and its Mods go in `mods/0004000000030000/`. Code Mods made for the USA game's addresses fit neither of them.
 
@@ -124,6 +134,8 @@ Gyro aim adds a controller's gyroscope (DualShock 4, DualSense, Switch Pro and J
 Both are built in, so Darkshade's C-Stick & Gyro Patch isn't needed. If you installed it, see [Coming from the C-Stick & Gyro Patch](#coming-from-the-c-stick--gyro-patch).
 
 ### Mods
+
+Mods can provide [settings and optional texture variants](docs/settings-registry.md). Open **Mods** from Setup or from the UprisingHack menu over a game. Expand the settings under a Mod and choose **Apply**.
 
 The port loads Mods made for a 3DS, laid out the way Luma3DS and Citra take them. A game's Mods go in its mods folder, `mods/0004000000030100/` inside UprisingHack's data folder (`UserData` next to `UprisingHack.exe` with the Windows zip, `%APPDATA%\UprisingHack\` on Windows without `portable.txt`, `~/.local/share/UprisingHack/` on Linux, or the launcher's folder from RecompLauncher). Put each Mod in a folder of its own there:
 

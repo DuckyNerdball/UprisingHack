@@ -55,7 +55,7 @@ fn main() {
             .expect("read the dumped texture");
         let texels: Vec<[u8; 4]> = image
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|texel| [texel[0], texel[1], texel[2], texel[3]])
             .collect();
         let made = zakuro_gpu::dynamic::compose(texture, &texels, image.width, image.height);

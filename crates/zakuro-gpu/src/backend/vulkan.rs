@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use ash::vk;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use zakuro_common::slow_frames::{self, Kind};
 
 use super::vulkan_overlay::OverlayPainter;
-use super::{place, GpuScreen, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+use super::{place, GpuScreen, HdrConfig, HdrOutputMode, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, ScreenTransfer, Shown, Stereo, StereoMode, Viewport};
 use crate::raster::hardware::{can_render, render_device};
 use crate::SharedDevice;
 
@@ -23,10 +24,11 @@ const VERT_CONSTANTS_OFFSET: u32 = 0;
 const FRAG_CONSTANTS_OFFSET: u32 = 16;
 
 /// the bytes of push constants the fragment shader reads
-/// where the screen lies in its image, the bounds its samples stay inside and the filter,
+/// where the screen lies in its image, the bounds its samples stay inside, the filter,
+/// output mode, source transfer and paper white nits,
 /// and for 3D how the eyes show plus the right eye's place in its image
-const CONSTANTS: u32 = 36;
-const STEREO_CONSTANTS: u32 = 80;
+const CONSTANTS: u32 = 48;
+const STEREO_CONSTANTS: u32 = 96;
 
 /// how many frames may be recorded b4 waiting on the oldest
 const FRAMES_IN_FLIGHT: usize = 2;
@@ -108,6 +110,14 @@ pub struct VulkanPresenter {
     shared: Option<Arc<SharedDevice>>,
     /// does a present wait for the display, like FIFO does
     waits: bool,
+    /// says when a picture was shown, where the device can
+    present_wait: Option<ash::khr::present_wait::Device>,
+    /// sets static HDR10/scRGB mastering display metadata when supported
+    hdr_metadata: Option<ash::ext::hdr_metadata::Device>,
+    hdr_config: HdrConfig,
+    hdr_supported: bool,
+    output_mode: HdrOutputMode,
+    queued: Queued,
     /// the present mode the frontend asks for, None for the default
     preferred: Option<super::PresentMode>,
     /// the present mode the swapchain was last built with
@@ -134,6 +144,49 @@ pub struct VulkanPresenter {
     stereo: Stereo,
     /// set when the swapchain no longer matches the window
     stale: bool,
+}
+
+/// how long the last picture may take to be shown before the wait for it is given up. a window nobody sees may
+/// never be shown one
+const SHOWN_WITHIN: std::time::Duration = std::time::Duration::from_millis(100);
+/// the presents that then go without the wait
+const UNWAITED: u32 = 30;
+
+/// the pictures handed to the display, by number, for the wait that keeps them from piling up
+///
+/// a display that shows them one by one takes as many as the swapchain holds, so with time to spare the game ran two
+/// or three refreshes ahead of what was on screen, and a turn of the mouse was seen as much later. waiting for the
+/// last picture to be up before the next one is begun leaves one in the queue, for a frame that takes longer
+#[derive(Default)]
+struct Queued {
+    last: u64,
+    /// the swapchain's first
+    first: u64,
+    /// presents left to go without waiting, after one that was not shown in time
+    unwaited: u32,
+}
+
+impl Queued {
+    /// a new swapchain, whose pictures the numbers before don't tell about
+    fn restart(&mut self) {
+        self.first = self.last + 1;
+        self.unwaited = 0;
+    }
+
+    /// the number of the picture presented next
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// the picture to wait for now that the last one is queued, the one before it
+    fn awaited(&mut self) -> Option<u64> {
+        if self.unwaited > 0 {
+            self.unwaited -= 1;
+            return None;
+        }
+        (self.last > self.first).then(|| self.last - 1)
+    }
 }
 
 impl VulkanPresenter {
@@ -201,20 +254,28 @@ impl VulkanPresenter {
         };
         // not destroyed on the way out of a failure below, which leaves what was made from it, like everything else here does
         let shared = ManuallyDrop::new(shared);
-        let device = match shared.as_deref() {
-            Some(shared) => shared.device.clone(),
+        let (device, has_hdr_metadata) = match shared.as_deref() {
+            Some(shared) => (shared.device.clone(), shared.hdr_metadata),
             None => {
+                let available = unsafe { instance.enumerate_device_extension_properties(physical_device) }.unwrap_or_default();
+                let has_hdr_meta = available
+                    .iter()
+                    .any(|e| e.extension_name_as_c_str() == Ok(ash::ext::hdr_metadata::NAME));
                 let priorities = [1.0f32];
                 let queue_info = [vk::DeviceQueueCreateInfo::default()
                     .queue_family_index(queue_family)
                     .queue_priorities(&priorities)];
                 let mut extensions = swapchain_extension.to_vec();
+                if has_hdr_meta {
+                    extensions.push(ash::ext::hdr_metadata::NAME.as_ptr());
+                }
                 extensions.extend(crate::instance::portability_subset(&instance, physical_device).map(CStr::as_ptr));
                 let device_info = vk::DeviceCreateInfo::default()
                     .queue_create_infos(&queue_info)
                     .enabled_extension_names(&extensions);
-                unsafe { instance.create_device(physical_device, &device_info, None) }
-                    .map_err(vk_fail("creating the device"))?
+                let device = unsafe { instance.create_device(physical_device, &device_info, None) }
+                    .map_err(vk_fail("creating the device"))?;
+                (device, has_hdr_meta)
             }
         };
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
@@ -222,7 +283,14 @@ impl VulkanPresenter {
         log::info!("Vulkan on {}{sharing}", name.to_string_lossy());
 
         let swapchain_device = ash::khr::swapchain::Device::new(&instance, &device);
-        let surface_format = choose_format(&surface_instance, physical_device, surface)?;
+        let present_wait = shared.as_ref().filter(|shared| shared.present_wait).map(|_| ash::khr::present_wait::Device::new(&instance, &device));
+        let hdr_metadata = has_hdr_metadata.then(|| ash::ext::hdr_metadata::Device::new(&instance, &device));
+        let hdr_config = HdrConfig::default();
+        let (surface_format, output_mode, hdr_supported) =
+            choose_format(&surface_instance, physical_device, surface, hdr_config.enabled)?;
+        if hdr_supported {
+            log::info!("Vulkan surface advertises HDR output support");
+        }
         let render_pass = create_render_pass(&device, surface_format.format)?;
 
         let descriptor_layout = create_descriptor_layout(&device, 1)?;
@@ -231,8 +299,8 @@ impl VulkanPresenter {
         let stereo_layout = create_descriptor_layout(&device, 2)?;
         let (stereo_pipeline_layout, stereo_pipeline) =
             create_pipeline(&device, render_pass, stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS)?;
-        let srgb = matches!(surface_format.format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB);
-        let overlay = OverlayPainter::new(&device, render_pass, FRAMES_IN_FLIGHT, srgb)?;
+        let overlay_mode = shader_output_mode(surface_format.format, output_mode);
+        let overlay = OverlayPainter::new(&device, render_pass, FRAMES_IN_FLIGHT, overlay_mode, hdr_config.ui_nits)?;
 
         let sampler = unsafe {
             device.create_sampler(
@@ -396,6 +464,12 @@ impl VulkanPresenter {
             gpu_sets,
             shared: ManuallyDrop::into_inner(shared),
             waits: true,
+            present_wait,
+            hdr_metadata,
+            hdr_config,
+            hdr_supported,
+            output_mode,
+            queued: Queued::default(),
             preferred: None,
             mode: None,
             command_pool,
@@ -421,6 +495,81 @@ impl VulkanPresenter {
     }
 
     fn build_swapchain(&mut self) -> Result<(), PresentError> {
+        // what the surface offers changes when HDR is turned on or off for the display
+        let (new_format, new_mode, supported) = choose_format(
+            &self.surface_instance,
+            self.physical_device,
+            self.surface,
+            self.hdr_config.enabled,
+        )?;
+        self.hdr_supported = supported;
+        if new_format != self.surface_format || new_mode != self.output_mode {
+            let new_render_pass = create_render_pass(&self.device, new_format.format)?;
+            let (new_pipeline_layout, new_pipeline) = create_pipeline(
+                &self.device,
+                new_render_pass,
+                self.descriptor_layout,
+                FRAGMENT_SPIRV,
+                CONSTANTS,
+            )?;
+            let (new_stereo_layout, new_stereo_pipeline) = match create_pipeline(
+                &self.device,
+                new_render_pass,
+                self.stereo_layout,
+                STEREO_FRAGMENT_SPIRV,
+                STEREO_CONSTANTS,
+            ) {
+                Ok(made) => made,
+                Err(err) => {
+                    unsafe {
+                        self.device.destroy_pipeline(new_pipeline, None);
+                        self.device.destroy_pipeline_layout(new_pipeline_layout, None);
+                        self.device.destroy_render_pass(new_render_pass, None);
+                    }
+                    return Err(err);
+                }
+            };
+            let overlay_mode = shader_output_mode(new_format.format, new_mode);
+            if let Some(painter) = &mut self.overlay {
+                if let Err(err) = painter.rebuild_pipeline(
+                    &self.device,
+                    new_render_pass,
+                    overlay_mode,
+                    self.hdr_config.ui_nits,
+                ) {
+                    unsafe {
+                        self.device.destroy_pipeline(new_stereo_pipeline, None);
+                        self.device.destroy_pipeline_layout(new_stereo_layout, None);
+                        self.device.destroy_pipeline(new_pipeline, None);
+                        self.device.destroy_pipeline_layout(new_pipeline_layout, None);
+                        self.device.destroy_render_pass(new_render_pass, None);
+                    }
+                    return Err(err);
+                }
+            }
+            self.destroy_swapchain_resources();
+            unsafe {
+                self.device.destroy_pipeline(self.pipeline, None);
+                self.device.destroy_pipeline_layout(self.pipeline_layout, None);
+                self.device.destroy_pipeline(self.stereo_pipeline, None);
+                self.device.destroy_pipeline_layout(self.stereo_pipeline_layout, None);
+                self.device.destroy_render_pass(self.render_pass, None);
+            }
+            self.render_pass = new_render_pass;
+            self.pipeline_layout = new_pipeline_layout;
+            self.pipeline = new_pipeline;
+            self.stereo_pipeline_layout = new_stereo_layout;
+            self.stereo_pipeline = new_stereo_pipeline;
+            self.surface_format = new_format;
+            self.output_mode = new_mode;
+            log::info!(
+                "Vulkan swapchain switched to {} (format {}, color_space {})",
+                new_mode.label(),
+                new_format.format.as_raw(),
+                new_format.color_space.as_raw(),
+            );
+        }
+
         let capabilities = unsafe {
             self.surface_instance
                 .get_physical_device_surface_capabilities(self.physical_device, self.surface)
@@ -526,6 +675,8 @@ impl VulkanPresenter {
 
         self.swapchain = swapchain;
         self.extent = extent;
+        self.queued.restart();
+        self.apply_hdr_metadata();
 
         let images = unsafe { self.swapchain_device.get_swapchain_images(swapchain) }
             .map_err(vk_fail("getting swapchain images"))?;
@@ -677,6 +828,70 @@ impl VulkanPresenter {
             self.preferred = mode;
             self.stale = true;
         }
+    }
+
+    /// Whether the Vulkan surface advertises an HDR swapchain format/color space.
+    pub fn hdr_supported(&self) -> bool {
+        self.hdr_supported
+    }
+
+    /// Asks the surface again whether it has HDR, which asks the display server. Says if that changed.
+    pub fn check_hdr_support(&mut self) -> bool {
+        let found = choose_format(&self.surface_instance, self.physical_device, self.surface, false);
+        let Ok((_, _, is_supported)) = found else { return false };
+        std::mem::replace(&mut self.hdr_supported, is_supported) != is_supported
+    }
+
+    /// The swapchain's active HDR output encoding mode.
+    pub fn hdr_output_mode(&self) -> HdrOutputMode {
+        self.output_mode
+    }
+
+    /// Updates HDR output configuration. Toggling `enabled` rebuilds the swapchain live on the next frame;
+    /// luminance slider adjustments take effect immediately via push constants and HDR metadata.
+    pub fn set_hdr(&mut self, config: HdrConfig) {
+        let enabled_changed = config.enabled != self.hdr_config.enabled;
+        let metadata_changed = (config.peak_nits - self.hdr_config.peak_nits).abs() > 0.5
+            || (config.paper_white_nits - self.hdr_config.paper_white_nits).abs() > 0.5;
+        self.hdr_config = config;
+        if let Some(painter) = &mut self.overlay {
+            painter.set_ui_nits(config.ui_nits);
+        }
+        if enabled_changed {
+            self.stale = true;
+        } else if metadata_changed {
+            self.apply_hdr_metadata();
+        }
+    }
+
+    fn apply_hdr_metadata(&self) {
+        if self.output_mode == HdrOutputMode::Sdr || self.swapchain == vk::SwapchainKHR::null() {
+            return;
+        }
+        let Some(ext) = &self.hdr_metadata else { return };
+        let (r, g, b) = match self.output_mode {
+            HdrOutputMode::Hdr10Pq => (
+                vk::XYColorEXT { x: 0.708, y: 0.292 },
+                vk::XYColorEXT { x: 0.170, y: 0.797 },
+                vk::XYColorEXT { x: 0.131, y: 0.046 },
+            ),
+            HdrOutputMode::ScRgbLinear | HdrOutputMode::Sdr => (
+                vk::XYColorEXT { x: 0.640, y: 0.330 },
+                vk::XYColorEXT { x: 0.300, y: 0.600 },
+                vk::XYColorEXT { x: 0.150, y: 0.060 },
+            ),
+        };
+        let meta = vk::HdrMetadataEXT::default()
+            .display_primary_red(r)
+            .display_primary_green(g)
+            .display_primary_blue(b)
+            .white_point(vk::XYColorEXT { x: 0.3127, y: 0.3290 })
+            .max_luminance(self.hdr_config.peak_nits.max(80.0))
+            .min_luminance(0.001)
+            .max_content_light_level(self.hdr_config.peak_nits.max(80.0))
+            .max_frame_average_light_level(self.hdr_config.paper_white_nits.max(80.0));
+        // SAFETY: `self.swapchain` belongs to this device and `VK_EXT_hdr_metadata` is enabled.
+        unsafe { ext.set_hdr_metadata(&[self.swapchain], &[meta]) };
     }
 
     /// what a screen gets drawn from this frame, pixels uploaded to its own image or one of the renderer's images the frame's set points at
@@ -831,16 +1046,22 @@ impl VulkanPresenter {
                     .clear_values(&clear),
                 vk::SubpassContents::INLINE,
             );
-            // each screen's set and place in its image
+            // each screen's set, place in its image, and transfer space
             let crop = |index: usize| match sources[index] {
                 Source::Nothing => None,
-                Source::Own => Some((self.screens[index].descriptor, WHOLE)),
+                Source::Own => Some((self.screens[index].descriptor, WHOLE, false)),
                 Source::Gpu(gpu) => {
                     let [x, y, width, height] = gpu.area;
                     let [left, top, right, bottom] = gpu.bounds;
-                    Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom]))
+                    Some((
+                        self.gpu_sets[self.frame][index],
+                        [x, y, width, height, left, top, right, bottom],
+                        gpu.transfer == ScreenTransfer::ExtendedSrgb,
+                    ))
                 }
             };
+            let output_mode = shader_output_mode(self.surface_format.format, self.output_mode) as i32;
+            let paper_white = self.hdr_config.paper_white_nits.max(80.0);
             let places = place(self.extent.width, self.extent.height, self.arrangement, self.orientation, self.top_size, self.integer, self.stereo, right);
             for (viewport, shown) in places {
                 let index = match shown {
@@ -848,14 +1069,17 @@ impl VulkanPresenter {
                     Shown::Bottom => 1,
                     Shown::Right => 2,
                 };
-                let Some((descriptor, area)) = crop(index) else { continue };
+                let Some((descriptor, area, is_hdr)) = crop(index) else { continue };
                 let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
                 constants.extend_from_slice(&self.filter.mode().to_le_bytes());
+                constants.extend_from_slice(&output_mode.to_le_bytes());
+                constants.extend_from_slice(&i32::from(is_hdr).to_le_bytes());
+                constants.extend_from_slice(&paper_white.to_le_bytes());
                 let (pipeline, layout, set) = if shown == Shown::Both {
                     // then how the eyes show, and the right eye's place
-                    let Some((_, right)) = crop(2) else { continue };
+                    let Some((_, right, right_hdr)) = crop(2) else { continue };
                     let stereo = if self.stereo.mode == StereoMode::Anaglyph { 1i32 } else { 2 };
-                    for word in [stereo, self.stereo.swap as i32, 0] {
+                    for word in [stereo, self.stereo.swap as i32, i32::from(right_hdr), 0] {
                         constants.extend_from_slice(&word.to_le_bytes());
                     }
                     constants.extend(right.iter().flat_map(|c| c.to_le_bytes()));
@@ -913,12 +1137,14 @@ impl Presenter for VulkanPresenter {
         let frame = self.frame;
         let fence = self.in_flight[frame];
         unsafe {
+            let _span = slow_frames::span(Kind::GpuWait, 1, 0);
             self.device
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(vk_fail("waiting for a fence"))?;
         }
 
         let acquired = unsafe {
+            let _span = slow_frames::span(Kind::DisplayWait, 0, 0);
             self.swapchain_device.acquire_next_image(
                 self.swapchain,
                 u64::MAX,
@@ -993,13 +1219,31 @@ impl Presenter for VulkanPresenter {
 
         let swapchains = [self.swapchain];
         let indices = [image_index];
-        let present = vk::PresentInfoKHR::default()
+        let ids = [self.queued.next()];
+        let mut numbered = vk::PresentIdKHR::default().present_ids(&ids);
+        let mut present = vk::PresentInfoKHR::default()
             .wait_semaphores(&signal)
             .swapchains(&swapchains)
             .image_indices(&indices);
-        let result = unsafe { self.swapchain_device.queue_present(self.queue, &present) };
+        if self.present_wait.is_some() {
+            present = present.push_next(&mut numbered);
+        }
+        let result = unsafe {
+            let _span = slow_frames::span(Kind::DisplayWait, 1, 0);
+            self.swapchain_device.queue_present(self.queue, &present)
+        };
 
         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
+        if let (Some(shown), true, Ok(_)) = (&self.present_wait, self.waits, &result) {
+            if let Some(id) = self.queued.awaited() {
+                let _span = slow_frames::span(Kind::DisplayWait, 2, 0);
+                // SAFETY: the swapchain is this presenter's, and was presented the picture with this number.
+                // An error is the swapchain's, and the next present reports it.
+                if unsafe { shown.wait_for_present(self.swapchain, id, SHOWN_WITHIN.as_nanos() as u64) } == Err(vk::Result::TIMEOUT) {
+                    self.queued.unwaited = UNWAITED;
+                }
+            }
+        }
 
         match result {
             // Android can report SUBOPTIMAL on every rotated frame with
@@ -1142,18 +1386,65 @@ fn pick_device(
         .ok_or_else(|| fail("no Vulkan device can present to this window"))
 }
 
+fn shader_output_mode(format: vk::Format, mode: HdrOutputMode) -> u32 {
+    match mode {
+        HdrOutputMode::Hdr10Pq => 2,
+        HdrOutputMode::ScRgbLinear => 3,
+        HdrOutputMode::Sdr => {
+            if matches!(format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB) {
+                1
+            } else {
+                0
+            }
+        }
+    }
+}
+
 fn choose_format(
     surface_instance: &ash::khr::surface::Instance,
     physical_device: vk::PhysicalDevice,
     surface: vk::SurfaceKHR,
-) -> Result<vk::SurfaceFormatKHR, PresentError> {
+    want_hdr: bool,
+) -> Result<(vk::SurfaceFormatKHR, HdrOutputMode, bool), PresentError> {
     let formats = unsafe {
         surface_instance.get_physical_device_surface_formats(physical_device, surface)
     }
     .map_err(vk_fail("querying surface formats"))?;
 
+    let pq = formats.iter().copied().find(|f| {
+        matches!(
+            f.format,
+            vk::Format::A2B10G10R10_UNORM_PACK32 | vk::Format::A2R10G10B10_UNORM_PACK32
+        ) && f.color_space == vk::ColorSpaceKHR::HDR10_ST2084_EXT
+    });
+    let scrgb = formats.iter().copied().find(|f| {
+        f.format == vk::Format::R16G16B16A16_SFLOAT
+            && f.color_space == vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT
+    });
+    let hdr_supported = pq.is_some() || scrgb.is_some();
+
+    if want_hdr {
+        let prefer_scrgb = match std::env::var("ZAKURO_HDR_FORMAT").as_deref() {
+            Ok("scrgb" | "SCRGB") => true,
+            Ok("pq" | "PQ" | "hdr10" | "HDR10") => false,
+            _ => cfg!(windows),
+        };
+        let picked = if prefer_scrgb {
+            scrgb
+                .map(|f| (f, HdrOutputMode::ScRgbLinear))
+                .or_else(|| pq.map(|f| (f, HdrOutputMode::Hdr10Pq)))
+        } else {
+            pq.map(|f| (f, HdrOutputMode::Hdr10Pq))
+                .or_else(|| scrgb.map(|f| (f, HdrOutputMode::ScRgbLinear)))
+        };
+        if let Some((fmt, mode)) = picked {
+            return Ok((fmt, mode, true));
+        }
+        log::warn!("HDR requested, but the Vulkan surface exposes no HDR10 or scRGB format; staying in SDR");
+    }
+
     // the emulator makes straight sRGB ish bytes, so an UNORM target keeps them looking like the console does
-    formats
+    let sdr = formats
         .iter()
         .copied()
         .find(|f| {
@@ -1161,7 +1452,8 @@ fn choose_format(
                 && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
         })
         .or_else(|| formats.first().copied())
-        .ok_or_else(|| fail("the surface reports no formats"))
+        .ok_or_else(|| fail("the surface reports no formats"))?;
+    Ok((sdr, HdrOutputMode::Sdr, hdr_supported))
 }
 
 fn create_render_pass(
@@ -1626,5 +1918,38 @@ impl Screen {
             device.free_memory(self.staging_memory, None);
         }
         let _ = self.staging_size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_picture_stays_queued_behind_the_one_waited_for() {
+        let mut queued = Queued::default();
+        queued.restart();
+        // the first has none before it
+        assert_eq!((queued.next(), queued.awaited()), (1, None));
+        assert_eq!((queued.next(), queued.awaited()), (2, Some(1)));
+        assert_eq!((queued.next(), queued.awaited()), (3, Some(2)));
+        // a new swapchain never shows the old one's
+        queued.restart();
+        assert_eq!((queued.next(), queued.awaited()), (4, None));
+        assert_eq!((queued.next(), queued.awaited()), (5, Some(4)));
+    }
+
+    #[test]
+    fn a_window_nobody_sees_is_not_waited_for_each_time() {
+        let mut queued = Queued::default();
+        queued.restart();
+        queued.next();
+        queued.next();
+        queued.unwaited = UNWAITED;
+        for _ in 0..UNWAITED {
+            queued.next();
+            assert_eq!(queued.awaited(), None);
+        }
+        assert_eq!((queued.next(), queued.awaited()), (33, Some(32)));
     }
 }

@@ -1,6 +1,7 @@
 //! gsp::Gpu, the GPU service
 
 use zakuro_common::memory_map::{FCRAM_PADDR, PAGE_SIZE};
+use zakuro_common::slow_frames;
 use zakuro_cpu::Bus;
 
 use crate::kernel::ipc::{CommandBuffer, Descriptor, Header};
@@ -537,6 +538,7 @@ fn execute_command(system: &mut System, command: GxCommand) {
         command.id,
         &command.data[..5]
     );
+    let _span = slow_frames::span(slow_frames::Kind::GpuTransfer, u32::from(command.id), command.data[2]);
     match command.id {
         // RequestDma(source, destination, size)
         0x00 => {

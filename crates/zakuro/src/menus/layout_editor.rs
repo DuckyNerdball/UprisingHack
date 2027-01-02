@@ -325,7 +325,7 @@ impl Menus {
                 let at = |index: usize| rect_of(arts[index]);
                 let shown = |index: usize| visibility.get(index).copied().unwrap_or(true);
                 // the front-most layer: first in the stacking, else the latest
-                let front = |index: usize| order.iter().position(|&layer| layer == index).map_or(usize::MAX - index, |at| at);
+                let front = |index: usize| order.iter().position(|&layer| layer == index).unwrap_or(usize::MAX - index);
                 let under = |point: egui::Pos2| (0..layers.len())
                     .filter(|&index| shown(index) && at(index).contains(point))
                     .min_by_key(|&index| front(index));
@@ -2233,7 +2233,7 @@ mod tests {
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                menus.game(ui, "Game", None, None, false, false, &[], 0, None, &view, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
+                menus.game(ui, "Game", None, None, false, &[], 0, None, &view, Some([500.0, 0.0, 400.0, 240.0]), true, true, &mut Settings::default(), false, None);
             })
             .drop_without_applying_deltas();
         }

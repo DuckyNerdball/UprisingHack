@@ -66,7 +66,17 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
     let controls = (crate::aim_mouse::region::Build::of(title.program_id()).is_some()
         && std::env::var("ZAKURO_MENUS_TOP").as_deref() != Ok("0"))
         .then_some(&crate::aim_mouse::MORE_CONTROLS_EDIT);
-    crate::mods::lay_with_edit(&mut title, config.data_dir.as_deref(), config.voice_pack_dir.as_deref(), controls);
+    let folders = crate::aim_mouse::language_folders(title.program_id());
+    let voices = config.voices_dir.as_deref().filter(|dir| dir.is_dir()).zip(folders).map(|(dir, (over, _))| zakuro_fs::layered::Voices { dir, over });
+    let voiced = voices.is_some();
+    let language = config.language_pack_dir.as_deref().filter(|dir| dir.is_dir()).and_then(|dir| {
+        let (over, like) = folders?;
+        Some(zakuro_fs::layered::Language { dir, locale: dir.file_name()?.to_str()?, over, like })
+    });
+    crate::mods::lay_over(&mut title, config.data_dir.as_deref(), config.voice_pack_dir.as_deref(), &zakuro_fs::layered::Own { language: language.as_ref(), voices: voices.as_ref(), edit: controls });
+    if !voiced {
+        config.voices_dir = None;
+    }
     let dlc = load_dlc(&title, &config.dlc);
 
     let exheader = &title.exheader;
@@ -158,6 +168,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         app_bytes / (1024 * 1024)
     );
 
+    let build = crate::aim_mouse::region::Build::of(title.program_id()).unwrap_or_default();
     if let Some(linked) = &system.config.linked {
         if linked.program_id() != title.program_id() {
             log::warn!(
@@ -174,7 +185,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
                 ),
                 Ok(mut library) => {
                     log::info!("running the recompiled code linked in, {}", library.describe());
-                    let stale = library.check(&mut system.memory);
+                    let stale = library.check(&mut system.memory, build);
                     if stale > 0 {
                         log::warn!(
                             "{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter"
@@ -200,7 +211,7 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
                 if library.outdated() {
                     log::warn!("an older 3dsrecomp made {}, recompiling the game again brings the newest improvements", path.display());
                 }
-                let stale = library.check(&mut system.memory);
+                let stale = library.check(&mut system.memory, build);
                 if stale > 0 {
                     log::warn!(
                         "{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter"
@@ -252,7 +263,10 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
     }
 
     // the hooks' addresses are the USA cartridge's, another build's code goes by its own
-    system.build = crate::aim_mouse::region::Build::of(title.program_id()).unwrap_or_default();
+    system.build = build;
+    if voiced {
+        crate::aim_mouse::voice_timing::follow_japanese(&mut system);
+    }
     system.title = Some(title);
     Ok(system)
 }
@@ -281,7 +295,7 @@ pub fn swap_recompiled(system: &mut System, path: &std::path::Path) -> Result<()
         }
     }
     log::info!("running recompiled code from {} from here on, {}", path.display(), library.describe());
-    let stale = library.check(&mut system.memory);
+    let stale = library.check(&mut system.memory, system.build);
     if stale > 0 {
         log::warn!("{stale} functions changed since the game was recompiled, by a mod or in another version of the game, they run in the interpreter");
     }

@@ -12,7 +12,7 @@ use winit::window::{Window, WindowAttributes};
 
 use zakuro_gpu::backend::gl::GlPresenter;
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::{Overlay, PresentError, PresentMode, Presenter, RendererKind, ScreenImage, ScreenLayout, ScreenOrientation, SharedDevice};
+use zakuro_gpu::{HdrConfig, HdrOutputMode, Overlay, PresentError, PresentMode, Presenter, RendererKind, ScreenImage, ScreenLayout, ScreenOrientation, SharedDevice};
 
 // exactly one backend exists per process, so the size of the largest variant isn't worth an extra allocation to avoid
 #[allow(clippy::large_enum_variant)]
@@ -125,6 +125,34 @@ impl Backend {
             Backend::OpenGl { presenter, .. } => presenter.set_stereo(stereo),
             Backend::Vulkan(presenter) => presenter.set_stereo(stereo),
             Backend::None => {}
+        }
+    }
+
+    pub fn hdr_supported(&self) -> bool {
+        match self {
+            Backend::Vulkan(presenter) => presenter.hdr_supported(),
+            _ => false,
+        }
+    }
+
+    /// asks the display server again, and says if the answer changed
+    pub fn check_hdr_support(&mut self) -> bool {
+        match self {
+            Backend::Vulkan(presenter) => presenter.check_hdr_support(),
+            _ => false,
+        }
+    }
+
+    pub fn hdr_output_mode(&self) -> HdrOutputMode {
+        match self {
+            Backend::Vulkan(presenter) => presenter.hdr_output_mode(),
+            _ => HdrOutputMode::Sdr,
+        }
+    }
+
+    pub fn set_hdr(&mut self, config: HdrConfig) {
+        if let Backend::Vulkan(presenter) = self {
+            presenter.set_hdr(config);
         }
     }
 

@@ -3,15 +3,15 @@
 
 mod app_dir;
 pub mod archive;
-mod audio;
-mod bindings;
+pub mod audio;
+pub mod bindings;
 mod camera;
 mod cli;
-mod gamepad;
+pub mod gamepad;
 mod editor_window;
 mod gui;
-mod gyro;
-mod input;
+pub mod gyro;
+pub mod input;
 mod layout_file;
 mod layout_storage;
 mod library;
@@ -19,16 +19,23 @@ mod menu_pad;
 mod menus;
 pub mod mod_import;
 mod move_data;
-mod preferences;
+mod native_preview;
+mod mouse_speed;
+use mouse_speed::MouseSpeed;
+pub mod preferences;
 mod microphone;
 mod present;
 mod recompile;
 mod report;
 pub mod save_transfer;
 mod row_settings;
-mod settings;
+mod settings_registry;
+mod setup_flow;
+pub mod settings;
 mod soft_raster;
 pub mod voice_pack;
+pub mod language_pack;
+pub mod graphics_pack;
 mod compiler;
 pub mod updater;
 
@@ -41,7 +48,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-use zakuro_common::Screen;
+use zakuro_common::{slow_frames, Screen};
 use zakuro_core::aim_mouse::{CauldronRules, DialogRules, LayerRule, LoadingRules, NavigationLink, PauseRules};
 use zakuro_core::{loader, Config, FrameOutcome, System};
 use zakuro_gpu::{layout, GpuScreen, Overlay, PresentError, RendererKind, ScreenImage, TopSize};
@@ -252,6 +259,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         waiting: Vec::new(),
         compiler_check: None,
         update_check: None,
+        importing_languages: None,
+        started_languages: Default::default(),
+        setup_flow: setup_flow::SetupFlow::new(),
         compiler_choice: CompilerChoice::Ask,
         boot_when_built: false,
         adopting_dump: false,
@@ -269,6 +279,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         idol_panning: false,
         idol_orbit_from: None,
         aim_captured: false,
+        mouse_speed: MouseSpeed::default(),
         menu_chord: false,
         released_for_pause: false,
         battle_seen: false,
@@ -280,6 +291,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         shown: FrameRate::new(),
         spent: Spent::default(),
         paused: false,
+        frame_steps: 0,
         fast_forward_key: false,
         texture_watch: TextureWatch::default(),
         fast_forwarding: false,
@@ -291,6 +303,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         last_vblank: Instant::now(),
         variable_carry: 0.0,
         repeats_left: 0,
+        slow_frame: 0,
         host_epoch: Instant::now(),
         frame_host: Duration::ZERO,
         older_frame_host: Duration::ZERO,
@@ -306,6 +319,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
         dlp_own: None,
         wireless_reboot: None,
         maximized_before_full_screen: false,
+        native: None,
+        native_failure: None,
         resize_after_full_screen: false,
     };
 
@@ -355,6 +370,8 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
     };
     app.apply_volume();
 
+    // the window's events and the game's frames both run on this thread
+    slow_frames::start_from_env();
     let event_loop = EventLoop::new().expect("create an event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     if let Err(error) = event_loop.run_app(&mut app) {
@@ -586,7 +603,10 @@ struct Running {
 }
 
 impl Running {
-    fn new(system: System, path: PathBuf, name: String) -> Running {
+    fn new(mut system: System, path: PathBuf, name: String) -> Running {
+        if std::env::var("KIU_HOST_TIMING").as_deref() == Ok("1") {
+            system.host_timings = Some(Default::default());
+        }
         Running {
             system,
             path,
@@ -652,6 +672,11 @@ struct App {
     /// the games waiting for their turn to recompile, the next one first
     waiting: Vec<Wanted>,
     compiler_check: Option<std::thread::JoinHandle<Result<compiler::Found, String>>>,
+    /// the languages of the text and voices the running game was started with, which it keeps
+    started_languages: (settings::Language, voice_pack::VoiceSelection),
+    setup_flow: setup_flow::SetupFlow,
+    /// another dump's languages being copied, `language_pack::import`
+    importing_languages: Option<std::thread::JoinHandle<Result<Vec<settings::Language>, String>>>,
     update_check: Option<std::sync::mpsc::Receiver<Result<updater::UpdateCheck, updater::UpdaterError>>>,
     /// what the player answered the compiler download offer w/, for the next recompile
     compiler_choice: CompilerChoice,
@@ -718,7 +743,9 @@ struct App {
     /// bottom screen is held touched in its middle and the left button
     /// fires.
     aim_captured: bool,
-    /// whether a controller held Select and Start together at the last poll.
+    mouse_speed: MouseSpeed,
+    /// whether a controller held Select and Start together at the last poll,
+    /// with no button of the player's own for the Frontend Menu.
     menu_chord: bool,
     /// the mouse was let go for the pause menu on the top screen, and is
     /// held again once it is gone.
@@ -745,6 +772,7 @@ struct App {
     spent: Spent,
     /// stopped w/ F1, w/o the menu
     paused: bool,
+    frame_steps: u32,
     /// Tab is held down, for fast forward
     fast_forward_key: bool,
     /// the game runs as fast as it can, its sound left out
@@ -767,6 +795,8 @@ struct App {
     variable_carry: f64,
     /// a refresh lock's refreshes the last game frame is still shown for
     repeats_left: u32,
+    /// the game's frame the slow frame recorder saw last
+    slow_frame: u64,
     /// the host time the picture clock counts from, so a picture in
     /// between can be drawn at the fraction of the way it belongs at.
     host_epoch: Instant,
@@ -800,7 +830,14 @@ struct App {
     /// the layout or the scale changed while the window was full screen, which kept its size,
     /// so leaving full screen fits the window to them
     resize_after_full_screen: bool,
+    /// the native renderer's preview while it runs, and why it stopped until
+    /// it is turned on again (ADR 0023)
+    native: Option<native_preview::NativePreview>,
+    native_failure: Option<String>,
 }
+
+/// a screen's pixels, or where they are on the GPU
+type Picture = (zakuro_core::Screen, Option<GpuScreen>);
 
 /// how long each step of the loop took, its mean and its longest
 #[derive(Default)]
@@ -904,7 +941,14 @@ fn display_hz(step: Duration) -> f64 {
 }
 
 /// the shortest guest frame the variable step runs, 1/480 s: a refresh can't be shorter than the guest needs to present
+/// only a frame that started early comes near it, next_start keeps them a 240th apart
 const VARIABLE_SHORTEST_CYCLES: u64 = zakuro_core::kernel::thread::CPU_CLOCK_HZ / 480;
+
+/// when the variable step's next frame may start: at `due`, but never sooner than the shortest update after the last
+/// one began, or a display that takes every picture ran the game fast in scenes the machine draws quicker than that
+fn next_start(due: Instant, began: Instant, now: Instant) -> Instant {
+    due.max(now).max(began + Duration::from_secs_f64(1.0 / settings::FASTEST_FPS))
+}
 
 /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
 const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
@@ -913,7 +957,7 @@ const MAX_SKIPPED: u32 = 4;
 
 /// does what the actions a press started do outside the console's buttons:
 /// a power, or a vehicle's ability or exit.
-fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
+pub fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started: Vec<bindings::Action>) {
     for action in started {
         match action {
             bindings::Action::Dodge => mouse.dodge(frame),
@@ -922,6 +966,21 @@ fn do_actions(mouse: &mut zakuro_core::aim_mouse::AimMouse, frame: u64, started:
             bindings::Action::ExitVehicle => _ = mouse.use_vehicle(frame, true),
             _ => {}
         }
+    }
+}
+
+/// takes the aiming stick out of a battle's input, and gives what it and
+/// the gyroscope's turning aim by.
+pub fn take_analog_aim(aim: &preferences::Aim, input: &mut zakuro_core::services::hid::InputState, turning: [f32; 3]) -> zakuro_core::aim_mouse::AnalogAim {
+    let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
+    (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
+    // the console's y is up and its gyro turns left and
+    // up positive; the reticle's go right and down
+    let [pitch, yaw, _] = turning;
+    zakuro_core::aim_mouse::AnalogAim {
+        stick: [lean[0], -lean[1]],
+        stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
+        gyro: [-yaw, -pitch],
     }
 }
 
@@ -936,7 +995,7 @@ fn menu_wheel_delta(delta: MouseScrollDelta, shift: bool) -> [f32; 2] {
 
 /// the way the wheel turns, up being away from the player, and how far,
 /// in notches.
-fn wheel_turn(delta: MouseScrollDelta) -> f32 {
+pub fn wheel_turn(delta: MouseScrollDelta) -> f32 {
     match delta {
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
@@ -1097,7 +1156,13 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             // keys let go while another window has the keyboard never come
-            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::Focused(true) => {
+                self.focused = true;
+                // HDR may have been turned on or off for the display meanwhile
+                if self.backend.as_mut().is_some_and(Backend::check_hdr_support) {
+                    self.apply_native_hdr();
+                }
+            }
             WindowEvent::Focused(false) => {
                 self.focused = false;
                 self.battle_seen = false;
@@ -1189,7 +1254,7 @@ impl ApplicationHandler for App {
                 self.menus.setup.dropping = false;
                 if let Some(wanted) = self.menus.mod_list.as_ref().map(|list| list.wanted.clone()) {
                     self.preview_mod_import(&wanted, &path);
-                } else if self.game.is_none() && self.menus.move_data.is_none() {
+                } else if self.game.is_none() && self.menus.move_data.is_none() && !self.give_language_dump(&path) {
                     self.choose_dump(path, true);
                 }
             }
@@ -1210,7 +1275,14 @@ impl ApplicationHandler for App {
                 // scaled as the game takes it, by the kind of battle then
                 aim_mouse.sensitivity = [aim.air_mouse_sensitivity, aim.land_mouse_sensitivity];
                 let flip = |invert: bool| if invert { -1.0 } else { 1.0 };
-                aim_mouse.add(delta.0 as f32 * flip(aim.mouse_invert_x), delta.1 as f32 * flip(aim.mouse_invert_y));
+                let (dx, dy) = (delta.0 as f32, delta.1 as f32);
+                let gain = if aim.mouse_acceleration {
+                    self.mouse_speed.gain(dx.hypot(dy), Instant::now())
+                } else {
+                    self.mouse_speed = MouseSpeed::default();
+                    1.0
+                };
+                aim_mouse.add(dx * gain * flip(aim.mouse_invert_x), dy * gain * flip(aim.mouse_invert_y));
             }
         }
     }
@@ -1241,17 +1313,18 @@ impl App {
     /// the console's settings for a game, from the command line and the settings it plays w/
     fn config(&self, settings: &Settings, program_id: Option<u64>) -> Config {
         let interpret = self.options.interpreter || !settings.recompiled;
-        let voice_pack_dir = self
-            .data_dir
-            .as_deref()
-            .zip(program_id)
-            .and_then(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack).pack_dir);
+        let voices = self.data_dir.as_deref().zip(program_id).map(|(data_dir, id)| voice_pack::resolve_overlay(data_dir, id, &settings.voice_pack));
+        let (voice_pack_dir, voices_dir) = voices.map_or((None, None), |voices| (voices.pack_dir, voices.japanese_dir));
+        let (language, language_pack_dir) = language_pack::playing(self.data_dir.as_deref(), program_id, settings.language);
         Config {
             new3ds: self.options.new3ds,
             data_dir: self.data_dir.clone(),
             voice_pack_dir,
-            // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked
-            language: settings.language.for_title(program_id).code(),
+            voices_dir,
+            // the language the Settings Window shows it playing in, a Kid Icarus dump's own when it has no text for the one picked.
+            // an imported one stands in for the English, so that's what the console speaks
+            language: if language_pack_dir.is_some() { settings::Language::English } else { language }.code(),
+            language_pack_dir,
             recompiled: self.options.recompiled.clone().filter(|_| !interpret).map(Into::into),
             linked: self.linked.filter(|_| !interpret),
             find_recompiled: !interpret,
@@ -1274,7 +1347,26 @@ impl App {
 
     /// reads the remembered dump again, and how far its recompiled code is, for the Setup Screen; its program id when it boots
     fn check_dump(&mut self) -> Option<u64> {
-        let path = self.settings.dump.clone()?;
+        let found = self.read_dump();
+        self.read_menu_art();
+        found
+    }
+
+    /// the Frontend Menu's art, from the running game or the remembered dump, w/ the texture packs of the Mods switched on over it
+    fn read_menu_art(&mut self) {
+        // the game running may be one a launcher named, which Setup hasn't seen
+        let running = self.game.as_ref().zip(self.program_id()).filter(|(_, id)| zakuro_core::aim_mouse::kid_icarus(*id)).map(|(game, id)| (id, game.path.clone()));
+        let found = running.or_else(|| self.menus.setup.program_id.zip(self.setup_dump()));
+        let packs = match (&self.data_dir, found.as_ref()) {
+            (Some(data_dir), Some((program_id, _))) if self.settings.texture_packs => zakuro_core::mods::texture_packs(data_dir, *program_id),
+            _ => Vec::new(),
+        };
+        self.menus.art.want(found.map(|(_, dump)| dump), packs);
+        self.menus.art.packs_on = self.settings.texture_packs;
+    }
+
+    fn read_dump(&mut self) -> Option<u64> {
+        let path = self.setup_dump()?;
         match library::read_dump(&path) {
             Ok(program_id) => {
                 self.menus.setup.problem = None;
@@ -1356,8 +1448,11 @@ impl App {
             }
         }
         self.settings.dump = Some(path);
-        self.save_settings();
-        self.boot_dump(allow_recompile);
+        // remembered once the choices are made, so one left halfway starts over
+        if !self.choose_first(allow_recompile) {
+            self.save_settings();
+            self.boot_dump(allow_recompile);
+        }
     }
 
     /// starts copying the data the Move Data Window found into UserData
@@ -1403,7 +1498,7 @@ impl App {
                 self.apply_settings();
                 show_log_window(self.settings.show_log);
                 if self.settings.dump.is_some() {
-                    self.boot_dump(self.settings.recompile_on_startup);
+                    self.boot_or_offer();
                 } else if let Some(folder) = self.settings.games.clone() {
                     self.library.scan(&folder);
                     self.adopting_dump = true;
@@ -1424,7 +1519,7 @@ impl App {
             let system = paint_test_pattern(self.config(&self.settings, None));
             self.game = Some(Running::new(system, PathBuf::new(), "test pattern".to_owned()));
             self.paused = true;
-        } else if let Some(rom) = self.options.rom.clone() {
+        } else if let Some(rom) = self.options.rom.clone().filter(|rom| !self.offer_to_launcher(rom)) {
             if let Err(error) = self.play(Path::new(&rom)) {
                 eprintln!("zakuro: {error}");
                 std::process::exit(1);
@@ -1439,9 +1534,10 @@ impl App {
                     Err(error) => println!("zakuro: state not loaded, {error}"),
                 }
             }
-        } else {
-            self.boot_dump(self.settings.recompile_on_startup);
+        } else if self.menus.setup.launched.is_none() {
+            self.boot_or_offer();
         }
+        self.look_for_graphics();
         if self.options.profile {
             if let Some(game) = &mut self.game {
                 game.system.enable_profiler();
@@ -1452,9 +1548,18 @@ impl App {
     /// starts the game at path in place of any other, w/ what it has of its own in the settings
     fn play(&mut self, path: &Path) -> Result<(), String> {
         // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
+        self.native = None;
+        self.native_failure = None;
         self.game = None;
+        self.menus.stop_behind();
         self.scripted_layout_fallback = false;
         self.overlay_corner = None;
+        self.setup_over();
+        // no game reads the pictures now
+        if self.data_dir.as_deref().is_some_and(graphics_pack::activate) {
+            // the menu's art comes from them too
+            self.menus.art.stale();
+        }
         if let Some(audio) = &self.audio {
             audio.clear();
         }
@@ -1469,7 +1574,9 @@ impl App {
         if started.is_err() {
             self.active = self.settings.clone();
         }
+        self.started_languages = (self.active.language, self.active.voice_pack.clone());
         self.apply_layout();
+        self.read_menu_art();
         started
     }
 
@@ -1508,6 +1615,7 @@ impl App {
         if system.title.as_ref().is_some_and(|title| zakuro_core::aim_mouse::ported(title.program_id())) {
             interpret_aim_stops(&mut system);
             // the HUD, reticle and portraits at the PC Preferences' scales
+            system.gpu.set_target_markers(self.settings.pc.presentation.target_markers);
             let hud_scale = self.settings.pc.presentation.hud_scale;
             let portrait_scale = self.settings.pc.presentation.portrait_scale;
             // and its options lit by the mouse over them, as on a PC, ZAKURO_MENU_HOVER=0 as a stylus
@@ -1515,8 +1623,11 @@ impl App {
             let mut aim_mouse = zakuro_core::aim_mouse::AimMouse::new(hud_scale, false, portrait_scale, false, false, menu_hover);
             aim_mouse.native_unfinished_menus = !self.options.menu_editor;
             aim_mouse.flick_to_dash = self.settings.pc.movement.flick_to_dash;
+            aim_mouse.modern_aim.enabled = self.settings.pc.aim.modern_aiming;
+            aim_mouse.modern_aim.aim_assist = self.settings.pc.aim.aim_assist;
             // the bottom screen's parts on the top one, unless Dual Screen Mode shows both
             set_screen_mode(&mut aim_mouse, self.settings.dual_screen);
+            aim_mouse.replace_settings_pages();
             aim_mouse.land_camera_distance = self.settings.pc.presentation.land_camera_distance();
             aim_mouse.field_of_view = self.settings.pc.presentation.field_of_view();
             system.aim_mouse = Some(aim_mouse);
@@ -1634,6 +1745,7 @@ impl App {
 
     /// the Setup Screen in place of the game
     fn back_to_library(&mut self) {
+        self.native = None;
         self.game = None;
         self.scripted_layout_fallback = false;
         self.apply_present_mode();
@@ -1780,6 +1892,9 @@ impl App {
         // a window the menu opened closes with it, the game going on
         if self.menus.menu_open || self.menus.child_open() {
             self.menus.close_over_game();
+            if let Some(gui) = &self.gui {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Back);
+            }
         } else {
             self.menus.menu_open = true;
         }
@@ -1800,17 +1915,8 @@ impl App {
         if !self.keyboard.acting() {
             return (vec![self.settings.pad.a], vec![self.settings.pad.b]);
         }
-        let pads = |action| {
-            self.settings.pc.bindings
-                .sources(bindings::Device::Controller, action)
-                .iter()
-                .filter_map(|source| match source {
-                    bindings::Source::Pad(button) => Some(*button),
-                    _ => None,
-                })
-                .collect()
-        };
-        (pads(bindings::Action::Confirm), pads(bindings::Action::Back))
+        let bindings = &self.settings.pc.bindings;
+        (bindings.buttons(bindings::Action::Confirm), bindings.buttons(bindings::Action::Back))
     }
 
     /// does what a controller asks of Zakuro's windows, thru egui's own
@@ -1825,6 +1931,7 @@ impl App {
             // an open list or a text being typed in lets go first
             menu_pad::Nav::Back if egui::Popup::is_any_open(&gui.ctx) || gui.ctx.text_edit_focused() => gui.press_key(egui::Key::Escape),
             menu_pad::Nav::Back => {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Back);
                 if self.menus.back() && !self.menus.over_game() {
                     // the game goes on, as Resume has it
                     self.keyboard.release();
@@ -1975,9 +2082,11 @@ impl App {
         }
         let navigating = self.pad_navigates();
         let (confirm, back) = self.menu_buttons();
-        // Select and Start together open and close the Frontend Menu, for a
-        // controller whose Home button is the system's
-        let chord = self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
+        // the buttons that open and close the Frontend Menu besides Home,
+        // which can be the system's: the player's own, or else Select and
+        // Start together
+        let menu = if self.keyboard.acting() { self.settings.pc.bindings.buttons(bindings::Action::OpenMenu) } else { Vec::new() };
+        let chord = menu.is_empty() && self.gamepads.holding(gamepad::Button::Select) && self.gamepads.holding(gamepad::Button::Start);
         let chord_started = chord && !self.menu_chord;
         self.menu_chord = chord;
         for (button, pressed) in buttons {
@@ -2000,6 +2109,10 @@ impl App {
                 continue;
             }
             if pressed && self.capture_row(button) {
+                continue;
+            }
+            if pressed && menu.contains(&button) && self.game.is_some() {
+                self.toggle_frontend_menu();
                 continue;
             }
             if navigating && button != gamepad::Button::Mode {
@@ -2025,6 +2138,9 @@ impl App {
             if let Some(nav) = self.menu_pad.tick(self.gamepads.stick(bindings::Stick::Left), Instant::now()) {
                 self.menu_nav(nav);
             }
+            if let Some(gui) = &mut self.gui {
+                gui.stick = self.gamepads.stick(bindings::Stick::Right);
+            }
         } else {
             self.menu_pad.release();
         }
@@ -2034,6 +2150,12 @@ impl App {
         }
         if let Some(faces) = self.gamepads.used() {
             self.prompt_faces = Some(faces);
+            if let Some(gui) = &self.gui {
+                menus::cursor::to_keys(&gui.ctx);
+            }
+            if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                mouse.modern_aim.controller_aiming = true;
+            }
         }
     }
 
@@ -2093,6 +2215,7 @@ impl App {
             self.keyboard.release_notches();
             self.wheel_rest = 0.0;
         }
+        self.mouse_speed = MouseSpeed::default();
         self.aim_captured = captured;
         self.mouse_down = false;
         if let Some(aim_mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
@@ -2417,6 +2540,12 @@ impl App {
             backend.set_present_mode(mode);
         }
         self.active = self.settings.for_game(self.program_id());
+        if let Some(game) = &mut self.game {
+            if game.system.gpu.draws_on_gpu() && game.system.gpu.scale() != self.active.resolution {
+                let scale = game.system.set_resolution(self.active.resolution);
+                log::info!("resolution changed to {scale}x");
+            }
+        }
         // a cap change takes effect at once, and the pacer starts over so
         // no picture keeps the old pace
         let host_step = self.settings.high_refresh_cap.step(self.display_step);
@@ -2441,8 +2570,14 @@ impl App {
             if game.system.config.slider_3d != slider {
                 game.system.set_slider_3d(slider);
             }
+            game.system.gpu.set_target_markers(self.settings.pc.presentation.target_markers);
             if let Some(mouse) = game.system.aim_mouse.as_mut() {
                 mouse.flick_to_dash = self.settings.pc.movement.flick_to_dash;
+                mouse.modern_aim.enabled = self.settings.pc.aim.modern_aiming;
+                mouse.modern_aim.aim_assist = self.settings.pc.aim.aim_assist;
+                if !mouse.modern_aim.enabled {
+                    mouse.modern_aim.reset();
+                }
                 show_view(mouse, &self.settings.pc.presentation);
                 // Dual Screen Mode switched at once: what the top screen was showing goes back below, or comes up
                 if set_screen_mode(mouse, self.settings.dual_screen || self.scripted_layout_fallback) {
@@ -2578,31 +2713,8 @@ impl App {
                     aim.gyro = if rows.motion_control { GyroMode::Always } else { GyroMode::Off };
                     changed = true;
                 }
-                let shown = &mut self.settings.pc.presentation;
-                for (setting, row) in [
-                    (&mut shown.show_health, rows.health), (&mut shown.show_score, rows.score),
-                    (&mut shown.show_battery, rows.battery), (&mut shown.show_wifi, rows.wifi), (&mut shown.show_view, rows.view),
-                    (&mut shown.show_autosave, rows.autosave), (&mut shown.show_portraits, rows.portraits),
-                    (&mut shown.show_special_orb, rows.special_orb), (&mut shown.show_powers, rows.powers),
-                    (&mut shown.show_hearts, rows.hearts),
-                ] {
-                    if *setting != row {
-                        *setting = row;
-                        changed = true;
-                    }
-                }
-                let movement = &mut self.settings.pc.movement;
-                let aim = &mut self.settings.pc.aim;
-                for (setting, row) in [
-                    (&mut movement.walk_by_default, rows.walk_by_default), (&mut aim.mouse_invert_x, rows.mouse_invert_x),
-                    (&mut aim.mouse_invert_y, rows.mouse_invert_y), (&mut aim.stick_invert_y, rows.stick_invert_y),
-                    (&mut aim.gyro_invert_y, rows.gyro_invert_y),
-                ] {
-                    if *setting != row {
-                        *setting = row;
-                        changed = true;
-                    }
-                }
+                changed |= settings_registry::receive(&mut self.settings.pc.presentation, &rows);
+                changed |= row_settings::receive(&mut self.settings.pc, &rows);
                 // the Rows that change the window or the sound put the
                 // settings to use as the app's own window does
                 if self.settings.mute != rows.mute {
@@ -2610,12 +2722,7 @@ impl App {
                     apply = true;
                 }
                 if self.settings.dual_screen != rows.dual_screen {
-                    self.settings.dual_screen = rows.dual_screen;
-                    self.settings.layout = match (rows.dual_screen, self.settings.layout) {
-                        (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
-                        (false, _) => Screens::TopOnly,
-                        (true, both) => both,
-                    };
+                    self.settings.set_dual_screen(rows.dual_screen);
                     apply = true;
                 }
                 if self.active.integer_scale != rows.integer_scale {
@@ -2631,23 +2738,8 @@ impl App {
             None => {
                 mouse.row_settings.show_fps = self.settings.show_fps;
                 mouse.row_settings.motion_control = self.settings.pc.aim.gyro != crate::preferences::GyroMode::Off;
-                let shown = &self.settings.pc.presentation;
-                mouse.row_settings.health = shown.show_health;
-                mouse.row_settings.score = shown.show_score;
-                mouse.row_settings.battery = shown.show_battery;
-                mouse.row_settings.wifi = shown.show_wifi;
-                mouse.row_settings.view = shown.show_view;
-                mouse.row_settings.autosave = shown.show_autosave;
-                mouse.row_settings.portraits = shown.show_portraits;
-                mouse.row_settings.special_orb = shown.show_special_orb;
-                mouse.row_settings.powers = shown.show_powers;
-                mouse.row_settings.hearts = shown.show_hearts;
-                let (aim, movement) = (&self.settings.pc.aim, &self.settings.pc.movement);
-                mouse.row_settings.walk_by_default = movement.walk_by_default;
-                mouse.row_settings.mouse_invert_x = aim.mouse_invert_x;
-                mouse.row_settings.mouse_invert_y = aim.mouse_invert_y;
-                mouse.row_settings.stick_invert_y = aim.stick_invert_y;
-                mouse.row_settings.gyro_invert_y = aim.gyro_invert_y;
+                settings_registry::send(&self.settings.pc.presentation, &mut mouse.row_settings);
+                row_settings::send(&self.settings.pc, &mut mouse.row_settings);
                 mouse.row_settings.mute = self.settings.mute;
                 mouse.row_settings.dual_screen = self.settings.dual_screen;
                 mouse.row_settings.integer_scale = self.active.integer_scale;
@@ -2871,7 +2963,7 @@ impl App {
                 self.check_dump();
                 let boot = std::mem::take(&mut self.boot_when_built);
                 if boot && stage == Stage::Done && self.game.is_none() {
-                    self.boot_dump(true);
+                    self.boot_when_set_up();
                 }
             }
         }
@@ -2972,6 +3064,10 @@ impl App {
             return;
         }
         if !std::mem::take(&mut watch.changed) { return; }
+        self.reload_textures();
+    }
+
+    fn reload_textures(&mut self) {
         let Some(game) = self.game.as_mut() else { return };
         if !game.system.config.texture_packs { return; }
         let Some(program_id) = game.system.title.as_ref().map(|title| title.program_id()) else { return };
@@ -3106,6 +3202,13 @@ impl App {
                     self.choose_dump(path, true);
                 }
             }
+            Action::ChooseLanguageDump(program_id) => self.choose_language_dump(program_id),
+            Action::FinishChoices => self.finish_choices(),
+            Action::SkipChoices => self.skip_choices(),
+            Action::AskGraphics => self.ask_graphics(),
+            Action::SetGraphics(graphics) => self.set_graphics(graphics),
+            Action::GetGraphics => self.get_graphics(),
+            Action::CancelGraphics => self.cancel_graphics(),
             Action::ExportAndroid => {
                 if self.android_export.as_ref().is_some_and(|job| !job.stage().finished()) {
                     return;
@@ -3183,6 +3286,24 @@ impl App {
                         }
                     }
                 }
+            }
+            Action::ImportLanguages => {
+                if self.importing_languages.is_some() {
+                    return;
+                }
+                let Some(data_dir) = self.data_dir.clone() else {
+                    self.menus.message = Some("Languages need a data folder.".to_owned());
+                    return;
+                };
+                let Some(source) = rfd::FileDialog::new()
+                    .set_title("Choose a European or Japanese Kid Icarus: Uprising dump")
+                    .add_filter("3DS games", &library::GAME_FILES)
+                    .pick_file()
+                else {
+                    return;
+                };
+                self.menus.languages.importing = true;
+                self.importing_languages = Some(std::thread::spawn(move || language_pack::import(&source, &data_dir)));
             }
             Action::VoicePackPickZip => {
                 let Some(zip_path) = rfd::FileDialog::new()
@@ -3285,6 +3406,17 @@ impl App {
                     }
                 }
             }
+            Action::RunningMods => {
+                if let (Some(game), Some(program_id)) = (&self.game, self.program_id()) {
+                    let wanted = recompile::Wanted { program_id, path: game.path.clone() };
+                    self.act(Action::Mods(wanted), event_loop);
+                }
+            }
+            Action::RefreshModTextures(id) => {
+                if self.program_id() == Some(id) {
+                    self.reload_textures();
+                }
+            }
             Action::Mods(wanted) => {
                 let Some(data_dir) = &self.data_dir else {
                     self.menus.message = Some("Mods need a data folder.".to_owned());
@@ -3295,7 +3427,7 @@ impl App {
                 // a refresh keeps what the open list knew changed the code, so a recompile is still asked for
                 let code_at_open = self.menus.mod_list.as_ref().filter(|list| list.wanted.program_id == wanted.program_id).map(|list| list.code_at_open.clone());
                 let gather_name = zakuro_core::mods::loose_name(data_dir, wanted.program_id);
-                let mut list = menus::ModList::new(wanted, name, mods);
+                let mut list = menus::ModList::new(wanted, name, mods, data_dir);
                 list.gather_name = gather_name;
                 if let Some(code_at_open) = code_at_open {
                     list.code_at_open = code_at_open;
@@ -3314,6 +3446,10 @@ impl App {
                 for game in self.library.games.iter_mut().filter(|game| game.program_id == program_id) {
                     game.modded = modded;
                 }
+                if self.program_id() == Some(program_id) {
+                    self.reload_textures();
+                }
+                self.read_menu_art();
             }
             Action::GatherLoose(wanted, name) => {
                 let Some(data_dir) = &self.data_dir else { return };
@@ -3363,6 +3499,8 @@ impl App {
                     Ok(report) => {
                         self.act(Action::Mods(wanted.clone()), event_loop);
                         let modded = zakuro_core::mods::present(&data_dir, wanted.program_id);
+                        self.menus.art.stale();
+                        self.read_menu_art();
                         for game in self.library.games.iter_mut().filter(|game| game.program_id == wanted.program_id) {
                             game.modded = modded;
                         }
@@ -3453,6 +3591,13 @@ impl App {
                     }
                 }
             }
+            Action::GameOptions => {
+                self.menus.close_over_game();
+                self.keyboard.release();
+                if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
+                    mouse.open_game_options();
+                }
+            }
             Action::Library => self.back_to_library(),
             Action::Fullscreen => self.toggle_fullscreen(),
             Action::CopyReport => {
@@ -3506,6 +3651,16 @@ impl App {
                     log::info!("debug {} {}", if invincible { "invincible" } else { "full health" }, if on { "on" } else { "off" });
                 }
             }
+            Action::DebugPause(paused) => {
+                self.paused = paused;
+                if !paused {
+                    self.frame_steps = 0;
+                }
+            }
+            Action::DebugStepFrames(count) => {
+                self.paused = true;
+                self.frame_steps = self.frame_steps.saturating_add(count);
+            }
             Action::DebugHearts(hearts) => {
                 if let Some(game) = &mut self.game {
                     zakuro_core::aim_mouse::debug_tool::set_total_hearts(&mut game.system, hearts);
@@ -3521,6 +3676,124 @@ impl App {
                 if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                     mouse.debug.warp(stage);
                 }
+            }
+            Action::Native(on) => {
+                self.settings.native_preview = on;
+                self.native_failure = None;
+                self.save_settings();
+            }
+            Action::NativeOnly(only) => {
+                self.settings.native_only = only;
+                if let Some(native) = &mut self.native {
+                    native.set_only(only);
+                }
+                self.save_settings();
+            }
+            Action::NativeQuality(quality) => {
+                quality.apply(&mut self.settings);
+                if let Some(native) = &mut self.native {
+                    native.set_anisotropy(quality.filtering);
+                    native.set_antialiasing(quality.samples);
+                    native.set_ao(quality.ao);
+                    native.set_shadows(quality.shadows);
+                    native.set_rt_reflections(quality.reflections);
+                }
+                self.save_settings();
+            }
+            Action::NativeAnisotropy(af) => {
+                self.settings.native_anisotropy = af;
+                if let Some(native) = &mut self.native {
+                    native.set_anisotropy(af);
+                }
+                self.save_settings();
+            }
+            Action::NativeLodBias(bias) => {
+                self.settings.native_lod_bias = bias;
+                if let Some(native) = &mut self.native {
+                    native.set_lod_bias(bias);
+                }
+                self.save_settings();
+            }
+            Action::NativeAo(ao) => {
+                self.settings.native_ao = ao;
+                if let Some(native) = &mut self.native {
+                    native.set_ao(ao);
+                }
+                self.save_settings();
+            }
+            Action::NativeAntialiasing(samples) => {
+                self.settings.native_antialiasing = samples;
+                if let Some(native) = &mut self.native {
+                    native.set_antialiasing(samples);
+                }
+                self.save_settings();
+            }
+            Action::NativeShadows(res) => {
+                self.settings.native_shadows = res;
+                if let Some(native) = &mut self.native {
+                    native.set_shadows(res);
+                }
+                self.save_settings();
+            }
+            Action::NativeRtReflections(strength) => {
+                self.settings.native_rt_reflections = strength;
+                if let Some(native) = &mut self.native {
+                    native.set_rt_reflections(strength);
+                }
+                self.save_settings();
+            }
+            Action::NativeMotionBlur(enabled) => {
+                self.settings.native_motion_blur = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_motion_blur(enabled);
+                }
+                self.save_settings();
+            }
+            Action::NativeUpscaling(mode) => {
+                self.settings.native_upscaling = mode;
+                if let Some(native) = &mut self.native {
+                    native.set_upscaling(mode);
+                }
+                self.save_settings();
+            }
+            Action::NativeChromaticAberration(enabled) => {
+                self.settings.native_chromatic_aberration = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_chromatic_aberration(enabled);
+                }
+                self.save_settings();
+            }
+            Action::NativeFilmGrain(enabled) => {
+                self.settings.native_film_grain = enabled;
+                if let Some(native) = &mut self.native {
+                    native.set_film_grain(enabled);
+                }
+                self.save_settings();
+            }
+            Action::NativeHdr(enabled) => {
+                self.settings.native_hdr = enabled;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::NativeHdrPeak(nits) => {
+                self.settings.native_hdr_peak_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::NativeHdrPaperWhite(nits) => {
+                self.settings.native_hdr_paper_white_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::NativeHdrUi(nits) => {
+                self.settings.native_hdr_ui_nits = nits;
+                self.apply_native_hdr();
+                self.save_settings();
+            }
+            Action::NativeHdrBoost(boost) => {
+                self.settings.native_hdr_boost = boost;
+                self.apply_native_hdr();
+                self.save_settings();
             }
             Action::ReloadCheats => {
                 if let (Some(path), Some(game)) = (self.cheats_path(), &mut self.game) {
@@ -3538,7 +3811,12 @@ impl App {
                 }
             }
             Action::Quit => event_loop.exit(),
-            Action::Settings => self.apply_settings(),
+            Action::Settings => {
+                self.apply_settings();
+                if self.menus.art.packs_on != self.settings.texture_packs {
+                    self.read_menu_art();
+                }
+            }
             Action::Keyboard(text, button) => {
                 if let Some(game) = &mut self.game {
                     game.system.answer_keyboard(&text, button);
@@ -3560,6 +3838,8 @@ impl App {
         self.adopt_dump();
         self.poll_jobs();
         self.poll_update_check();
+        self.poll_language_import();
+        self.poll_setup_flow();
         self.watch_textures();
         self.poll_gamepads();
         self.update_prompts();
@@ -3577,8 +3857,22 @@ impl App {
             self.paused = false;
             self.fast_forward_key = false;
         }
-        let playing =
-            self.game.is_some() && !(self.paused && !multiplayer) && (!self.menus.over_game() || multiplayer) && !typing;
+        let stepping = self.game.is_some()
+            && self.paused
+            && !multiplayer
+            && self.frame_steps > 0
+            && !self.menus.over_game()
+            && !typing;
+        if stepping {
+            self.frame_steps -= 1;
+        }
+        // Settings in place of the Main Menu's Options leaves its music on
+        let behind = self.menus.plays_on();
+        let playing = (self.game.is_some()
+            && !(self.paused && !multiplayer)
+            && (!self.menus.over_game() || multiplayer || behind)
+            && !typing)
+            || stepping;
         // Tab or a controller's right trigger, or the right stick's click
         // while ZR has the trigger, whichever no binding is on
         let free = |button: gamepad::Button| match self.keyboard.acting() {
@@ -3587,7 +3881,7 @@ impl App {
         };
         let trigger = [gamepad::Button::RightTrigger2, gamepad::Button::RightThumb].into_iter().find(|&button| free(button));
         let pad = self.focused || !self.options.focus_pad;
-        let fast = playing && !multiplayer && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
+        let fast = playing && !multiplayer && !behind && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
         if fast {
             // the output waits out fast forward instead of running dry
             if let Some(audio) = &self.audio {
@@ -3607,7 +3901,7 @@ impl App {
         }
 
         // a picture on every refresh of the display, or one a console frame
-        let variable = playing && !fast && self.game.as_ref().is_some_and(|game| game.system.variable_step());
+        let variable = playing && !stepping && !fast && self.game.as_ref().is_some_and(|game| game.system.variable_step());
         if !variable {
             // fast forward and pauses run the console's fixed frames, not the last refresh's length: fast forward
             // ran n refreshes, not n console frames, in a frame's time
@@ -3619,7 +3913,7 @@ impl App {
             self.variable_carry = 0.0;
             self.repeats_left = 0;
         }
-        let host_rate = !variable && playing && draws_in_between(self.high_refresh(), fast);
+        let host_rate = !variable && !stepping && playing && draws_in_between(self.high_refresh(), fast);
         if variable {
             self.step_at_variable_rate(event_loop);
         } else if host_rate {
@@ -3632,8 +3926,28 @@ impl App {
         let now = Instant::now();
         let due = if host_rate || variable { self.next_frame.min(self.next_host) } else { self.next_frame };
         if now < due {
+            let _span = slow_frames::span(slow_frames::Kind::Sleep, 0, 0);
             std::thread::sleep(due - now);
         }
+        self.end_slow_frame(playing);
+    }
+
+    /// ends the frame the slow frame recorder watches, which goes from one of the game's to the next, with what the
+    /// window did between them. A pause isn't one.
+    fn end_slow_frame(&mut self, playing: bool) {
+        if !slow_frames::on() {
+            return;
+        }
+        match self.game.as_mut().filter(|_| playing) {
+            // a step the game didn't run in belongs to the frame after
+            Some(game) if game.frame == self.slow_frame => return,
+            Some(game) => {
+                self.slow_frame = game.frame;
+                slow_frames::end_frame(game.frame, || game.system.slow_frame_context());
+            }
+            None => slow_frames::drop_frame(),
+        }
+        slow_frames::begin_frame();
     }
 
     /// the console's own pace, one picture a console frame, a few skipped
@@ -3788,10 +4102,10 @@ impl App {
             }
             // the next on the cap's schedule, or at once when this one ran past it: waiting a whole step more
             // idled ~7 ms after every late frame at 144 Hz
-            (None, Some(hz)) => (self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz))).max(Instant::now()),
-            // Uncapped, or a lock without a presenter that waits: as soon as the last is done
+            (None, Some(hz)) => next_start(self.next_host + Duration::from_secs_f64(1.0 / f64::from(hz)), self.last_vblank, Instant::now()),
+            // Uncapped, or a lock without a presenter that waits: as soon as the last is done, 240 times a second at most
             // a lock without one keeps the lock's rate on a timer, a picture every n refreshes' time
-            (None, None) => (self.next_host + self.display_step * refreshes.unwrap_or(0)).max(Instant::now()),
+            (None, None) => next_start(self.next_host + self.display_step * refreshes.unwrap_or(0), self.last_vblank, Instant::now()),
         };
         self.next_frame = self.next_host;
     }
@@ -3807,7 +4121,23 @@ impl App {
         if let Some(game) = &mut self.game {
             // read even when no frame ran, so a stall drops the game's rate
             game.fps = game.rate.read(now);
+            if let Some(native) = &mut self.native {
+                native.report_timing();
+            }
             let Spent { emulating, showing } = std::mem::take(&mut self.spent);
+            if let Some(host) = &mut game.system.host_timings {
+                let h = std::mem::take(host);
+                let calls: Duration = h.syscalls.values().map(|span| span.elapsed).sum();
+                let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0 / emulating.count.max(1) as f64;
+                if emulating.count > 0 {
+                    log::info!(
+                        target: "zakuro::host",
+                        "frames={} ms/frame compiled={:.3} interpreted={:.3} hooks={:.3} audio={:.3} end={:.3} syscalls={:.3} gpu_in_syscalls={:.3}",
+                        emulating.count, ms(h.compiled.elapsed), ms(h.interpreted.elapsed), ms(h.hooks.elapsed),
+                        ms(h.audio.elapsed), ms(h.frame.elapsed), ms(calls), ms(h.gpu_commands.elapsed)
+                    );
+                }
+            }
             // the variable step's research build logs its pace to the file, where the player can send it
             let level = if game.system.variable_step() { log::Level::Info } else { log::Level::Debug };
             log::log!(
@@ -3839,6 +4169,7 @@ impl App {
         self.older_frame_host = self.frame_host;
         self.frame_host = host_clock;
         let high_refresh = self.high_refresh();
+        self.update_native();
         let Some(game) = &mut self.game else { return };
         game.system.host_clock = host_clock;
         // Kid Icarus: Uprising draws a view as wide as the top screen shows
@@ -3852,10 +4183,12 @@ impl App {
         if let Some(aim_mouse) = &mut game.system.aim_mouse {
             aim_mouse.set_top_size(top_size);
             self.keyboard.set_context(context);
+            self.keyboard.set_in_vehicle(aim_mouse.in_vehicle(game.system.frames));
             let started = self.keyboard.step_notches();
             do_actions(aim_mouse, game.system.frames, started);
             let movement = &self.settings.pc.movement;
             self.keyboard.set_walk(movement.walk_lean(), movement.walk_by_default);
+            self.keyboard.set_on_land(aim_mouse.on_land());
         }
         let aim = &self.settings.pc.aim;
         let sticks = match self.keyboard.acting() {
@@ -3871,9 +4204,21 @@ impl App {
         let analog_battle = battle && self.keyboard.acting() && !self.menus.any_open();
         if let Some(mouse) = game.system.aim_mouse.as_mut() {
             mouse.analog = zakuro_core::aim_mouse::AnalogAim::default();
+            mouse.modern_aim.enabled = aim.modern_aiming;
+            mouse.modern_aim.aim_assist = aim.aim_assist;
+            if analog_battle {
+                mouse.modern_aim.aim_held = self.keyboard.aim_held();
+            } else {
+                mouse.modern_aim.aim_held = false;
+                if !battle {
+                    mouse.modern_aim.reset();
+                }
+            }
         }
         let input = match &mut game.replay {
             Some(replay) => replay.input(game.frame),
+            // the menu has the input, not the game behind it
+            None if self.menus.plays_on() => zakuro_core::services::hid::InputState::default(),
             // with --focus-pad, a window in front of the game keeps the controller
             None if self.options.focus_pad && !self.focused => self.keyboard.state(),
             None => {
@@ -3885,16 +4230,10 @@ impl App {
                     // and the game sees neither: the C-stick and gyroscope
                     // would only aim again through a patch made for them
                     Some(mouse) if analog_battle => {
-                        let lean = gamepad::stick_response([input.c_stick_x, input.c_stick_y]);
-                        (input.c_stick_x, input.c_stick_y) = (0.0, 0.0);
-                        // the console's y is up and its gyro turns left and
-                        // up positive; the reticle's go right and down
-                        let [pitch, yaw, _] = turning;
-                        mouse.analog = zakuro_core::aim_mouse::AnalogAim {
-                            stick: [lean[0], -lean[1]],
-                            stick_sensitivity: [aim.air_stick_sensitivity, aim.land_stick_sensitivity],
-                            gyro: [-yaw, -pitch],
-                        };
+                        mouse.analog = take_analog_aim(aim, &mut input, turning);
+                        if mouse.analog.stick != [0.0, 0.0] || mouse.analog.gyro != [0.0, 0.0] {
+                            mouse.modern_aim.controller_aiming = true;
+                        }
                     }
                     Some(_) => {}
                     None if self.keyboard.acting() => input.gyro = turning,
@@ -3936,7 +4275,10 @@ impl App {
         }
         game.system.set_input(input);
         let pictures = game.system.pictures();
-        let outcome = game.system.run_frame();
+        let outcome = match &mut self.native {
+            Some(native) => native.run_frame(&mut game.system, game.frame),
+            None => game.system.run_frame(),
+        };
         // the overlay reads the game the program was built on, not another one its library opened
         let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
         if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
@@ -3983,6 +4325,110 @@ impl App {
         }
     }
 
+    /// why the native renderer's preview can't run now, if it can't.
+    fn native_refused(&self) -> Option<&'static str> {
+        native_preview::refused(&native_preview::Situation {
+            shares_device: self.backend.as_ref().is_some_and(|backend| backend.shared_device().is_some()),
+            multiplayer: self.in_multiplayer(),
+            stereo: self.active.stereo != settings::Stereo3d::Off,
+            in_between: self.high_refresh(),
+            program_id: self.program_id(),
+        })
+    }
+
+    /// starts and stops the native renderer's preview between two frames, as
+    /// the settings and what else is going on say.
+    fn update_native(&mut self) {
+        let wanted = self.settings.native_preview;
+        if !wanted {
+            self.native_failure = None;
+        }
+        let runs = wanted && self.native_failure.is_none() && self.native_refused().is_none();
+        if runs == self.native.is_some() {
+            return;
+        }
+        let Some(game) = &mut self.game else { return };
+        if let Some(native) = self.native.take() {
+            native.stop(&mut game.system);
+            if let Some(backend) = &mut self.backend {
+                backend.set_hdr(zakuro_gpu::HdrConfig::default());
+            }
+            log::info!("native renderer preview off");
+            return;
+        }
+        let Some(device) = self.backend.as_ref().and_then(Backend::shared_device) else { return };
+        let hdr_supported = self.backend.as_ref().is_some_and(Backend::hdr_supported);
+        let mut hdr_settings = self.settings.native_hdr_settings();
+        if !hdr_supported {
+            hdr_settings.enabled = false;
+        }
+        match native_preview::NativePreview::start(
+            &mut game.system,
+            device,
+            self.settings.native_anisotropy,
+            self.settings.native_lod_bias,
+            self.settings.native_antialiasing,
+            self.settings.native_ao,
+            self.settings.native_shadows,
+            self.settings.native_rt_reflections,
+            self.settings.native_motion_blur,
+            self.settings.native_upscaling,
+            self.settings.native_chromatic_aberration,
+            self.settings.native_film_grain,
+            hdr_settings,
+            self.settings.native_only,
+        ) {
+            Ok(native) => {
+                let hdr_on = native.hdr_enabled() && hdr_supported;
+                self.native = Some(native);
+                if let Some(backend) = &mut self.backend {
+                    let mut cfg = self.settings.presenter_hdr_config(true);
+                    cfg.enabled = hdr_on;
+                    backend.set_hdr(cfg);
+                }
+                log::info!("native renderer preview on");
+            }
+            Err(error) => {
+                log::warn!("the native renderer preview could not start: {error}");
+                self.native_failure = Some(error);
+            }
+        }
+    }
+
+    fn apply_native_hdr(&mut self) {
+        let supported = self.backend.as_ref().is_some_and(Backend::hdr_supported);
+        let mut hdr = self.settings.native_hdr_settings();
+        if !supported {
+            hdr.enabled = false;
+        }
+        if let Some(native) = &mut self.native {
+            native.set_hdr(hdr);
+        }
+        let active = self.native.as_ref().is_some_and(native_preview::NativePreview::hdr_enabled) && supported;
+        if let Some(backend) = &mut self.backend {
+            let mut cfg = self.settings.presenter_hdr_config(active);
+            cfg.enabled = active;
+            backend.set_hdr(cfg);
+        }
+    }
+
+    /// why the native renderer is off though the game runs and the setting is on
+    fn native_off(&self) -> Option<String> {
+        if self.game.is_none() || !self.settings.native_preview || self.native.is_some() {
+            return None;
+        }
+        self.native_failure.as_deref().or(self.native_refused()).map(|why| format!("Off: {why}"))
+    }
+
+    /// what the Debug window says of the native renderer, nothing while the setting is off
+    fn native_state(&self) -> Vec<String> {
+        match &self.native {
+            Some(native) => native.routes(),
+            None if self.settings.native_preview => vec![self.native_off().unwrap_or_else(|| "Starts with the next frame".into())],
+            None => Vec::new(),
+        }
+    }
+
     /// the name the player goes by, the console's too
     fn nickname(&self) -> String {
         match self.settings.nickname.trim() {
@@ -4006,11 +4452,37 @@ impl App {
         self.game.as_ref().is_some_and(|game| game.system.session_state().is_multiplayer())
     }
 
+    fn refresh_languages(&mut self) {
+        self.menus.languages.program_id = self.program_id().or(self.menus.setup.program_id);
+        self.menus.languages.installed = self.data_dir.as_deref().map(language_pack::installed).unwrap_or_default();
+        self.menus.languages.voices = self.data_dir.as_deref().is_some_and(|data_dir| language_pack::voices(data_dir, zakuro_core::aim_mouse::PROGRAM_ID).is_some());
+    }
+
+    /// once the languages of another dump are copied: says which there are now, or what went wrong
+    fn poll_language_import(&mut self) {
+        if !self.importing_languages.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+            return;
+        }
+        let Some(importing) = self.importing_languages.take() else { return };
+        self.menus.languages.importing = false;
+        self.refresh_languages();
+        match importing.join().unwrap_or_else(|_| Err("The copy stopped unexpectedly.".to_owned())) {
+            Ok(added) => {
+                let names: Vec<&str> = added.iter().map(|language| language.name()).collect();
+                let voices = if added.contains(&settings::Language::Japanese) { " Its voices are under Voice language, below it." } else { "" };
+                self.menus.toast = Some((format!("Added {}. Pick it under Subtitles and menus.{voices}", names.join(" and ")), Instant::now()));
+            }
+            Err(error) => self.menus.message = Some(format!("No languages were added. {error}")),
+        }
+        self.next_language_import();
+        self.letter_new_languages();
+    }
+
     fn refresh_voice_packs(&mut self) {
         let Some(data_dir) = &self.data_dir else {
             self.menus.voice_packs.clear();
             self.menus.voice_pack_note = None;
-            self.menus.voice_pack_restart = false;
+            self.menus.language_restart = false;
             return;
         };
         self.menus.voice_packs = voice_pack::list_packs(data_dir);
@@ -4023,11 +4495,10 @@ impl App {
                 resolved.note
             }
         });
-        self.menus.voice_pack_restart = voice_pack::selection_change_requires_restart(
-            &self.active.voice_pack,
-            &self.settings.voice_pack,
-            self.game.is_some(),
-        );
+        let running = self.game.is_some();
+        let (text, voices) = &self.started_languages;
+        self.menus.language_restart = running && self.active.language != *text
+            || voice_pack::selection_change_requires_restart(voices, &self.settings.voice_pack, running);
     }
 
     fn install_voice_pack_from(&mut self, source: &Path) {
@@ -4295,6 +4766,9 @@ impl App {
         match loaded {
             Ok(()) => {
                 log::info!("loaded the state from {}", path.display());
+                if let Some(native) = &mut self.native {
+                    native.restart(&mut game.system);
+                }
                 if self.options.menu_editor {
                     if let Some(mouse) = self.game.as_mut().and_then(|game| game.system.aim_mouse.as_mut()) {
                         mouse.set_editor_navigation(self.navigation.clone());
@@ -4304,6 +4778,7 @@ impl App {
                 }
                 self.menus.toast = Some((format!("Loaded slot {slot}"), Instant::now()));
                 self.menus.menu_open = false;
+                self.menus.stop_behind();
                 // the overlay's line was about the memory b4, the next frame gives the one about the state
                 self.overlay_corner = None;
                 if let Some(audio) = &self.audio {
@@ -4337,6 +4812,36 @@ impl App {
     /// the menus, and the actions they asked for, done
     fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
         self.poll_move_data();
+        if self.game.as_mut().and_then(|g| g.system.aim_mouse.as_mut()).is_some_and(|m| m.take_open_bindings()) {
+            self.set_aim_captured(false);
+            self.keyboard.release();
+            self.menu_pad.release();
+            self.menus.open_bindings(self.prompt_faces.is_some());
+        }
+        // the game's Options and Pause → Options are this menu (ADR 0027)
+        if let Some(doorway) = self.game.as_mut().and_then(|g| g.system.aim_mouse.as_mut()).and_then(|m| m.take_doorway()) {
+            self.set_aim_captured(false);
+            self.keyboard.release();
+            self.menu_pad.release();
+            self.menus.open_doorway(doorway, self.prompt_faces.is_some());
+            // the game's own page would have been heard opening
+            if let Some(gui) = &self.gui {
+                menus::sounds::play(&gui.ctx, menus::sounds::Sound::Confirm);
+            }
+        }
+        if let Some(command) = self.game.as_mut().and_then(|g| g.system.aim_mouse.as_mut()).and_then(|m| m.take_pause_command()) {
+            use zakuro_core::aim_mouse::PauseCommand;
+            self.set_aim_captured(false);
+            self.keyboard.release();
+            self.menu_pad.release();
+            match command {
+                PauseCommand::Mods => self.act(Action::RunningMods, event_loop),
+                PauseCommand::PcSettings => self.menus.open_doorway(zakuro_core::aim_mouse::Doorway::Pause, false),
+            }
+        }
+        if self.menus.settings_open || self.menus.menu_open || self.menus.game_settings.is_some() {
+            self.refresh_languages();
+        }
         if self.menus.settings_open || self.menus.menu_open {
             self.refresh_voice_packs();
         }
@@ -4368,6 +4873,29 @@ impl App {
             })
         };
         let program_id = self.program_id();
+        if self.game.is_none() || self.menus.graphics_open() {
+            self.show_setup_flow();
+        }
+        if self.menus.graphics_open() {
+            self.menus.graphics = menus::GraphicsView {
+                ray_tracing: self.native.as_ref().map_or_else(
+                    || self.backend.as_ref().and_then(Backend::shared_device).is_some_and(|device| device.raw().ray_tracing),
+                    native_preview::NativePreview::supports_ray_tracing,
+                ),
+                upscaling: self.native.as_ref().map_or_else(
+                    || self.backend.as_ref().and_then(Backend::shared_device).is_some_and(|device| device.raw().storage_formats),
+                    native_preview::NativePreview::supports_upscaling,
+                ),
+                hdr_supported: self.backend.as_ref().is_some_and(Backend::hdr_supported),
+                hdr_mode: self.backend.as_ref().map_or(zakuro_gpu::HdrOutputMode::Sdr, Backend::hdr_output_mode),
+                off: self.native_off(),
+            };
+        }
+        let shows_debug = self.menus.debug_open && self.settings.developer_tools;
+        let renderer = if shows_debug { self.native_state() } else { Vec::new() };
+        let preferences = self.game.as_mut().filter(|_| self.menus.settings_open || self.menus.menu_open)
+            .and_then(|game| zakuro_core::aim_mouse::game_preferences(&mut game.system));
+        self.menus.game_preferences = preferences;
         let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
         let show_fps = self.settings.show_fps;
         let editor_open = self.menus.editor_open;
@@ -4381,7 +4909,7 @@ impl App {
         let (editor_view, editor_changed) = self.menus.refresh_editor(edited, &self.layout_missing);
         let game = self.game.as_ref().map(|game| {
             let fps = menus::FpsReadout::new(high_refresh, shown, game.fps);
-            (game.name.clone(), fps, game.system.recompiled.is_some())
+            (game.name.clone(), fps)
         });
         let fast = self.fast_forwarding;
         let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
@@ -4397,18 +4925,23 @@ impl App {
         let cheats = self.game.as_ref().filter(|_| self.menus.cheats_open).map(|game| {
             game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
         });
-        let debug = self.game.as_mut().filter(|_| self.menus.debug_open && self.settings.developer_tools).and_then(|game| {
+        let paused = self.paused;
+        let debug = self.game.as_mut().filter(|_| shows_debug).and_then(|game| {
             use zakuro_core::aim_mouse::debug_tool;
+            let frame = game.frame;
             let system = &mut game.system;
             let (invincible, full_health, warping) = system.aim_mouse.as_ref().map(|mouse| (mouse.debug.invincible, mouse.debug.full_health, mouse.debug.warping()))?;
             Some(menus::DebugView {
                 live: debug_tool::live(system),
                 invincible,
                 full_health,
+                paused,
+                frame,
                 parts: (0..debug_tool::CHAPTERS).map(|chapter| debug_tool::chapter_parts(system, chapter)).collect(),
                 cauldron: debug_tool::cauldron_chapter(system),
                 refused: debug_tool::warp_refused(system),
                 warping,
+                renderer,
             })
         });
         let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -4446,18 +4979,15 @@ impl App {
         let overlay = gui.frame(window, |ui| {
             if let Some(([x, y, w, h], [track, thumb], width)) = controls_scrollbar {
                 let pixels = ui.ctx().pixels_per_point();
-                let rect = |[left, top, width, height]: [f32; 4]| egui::Rect::from_min_size(
-                    egui::pos2((x + left * w / width) / pixels, (y + top * h / 240.0) / pixels),
-                    egui::vec2(width * w / width / pixels, height * h / 240.0 / pixels),
-                );
+                let rect = |bounds| controls_rect([x, y, w, h], width, pixels, bounds);
                 let rail = rect(track).shrink2(egui::vec2(3.0 * w / width / pixels, 0.0));
                 ui.painter().rect_filled(rail, 2.0, egui::Color32::from_gray(52));
                 ui.painter().rect_filled(rect(thumb), 3.0, egui::Color32::from_rgb(234, 213, 164));
             }
             match &game {
-                Some((name, fps, recompiled)) => {
+                Some((name, fps)) => {
                     actions.extend(menus.game(
-                    ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref(),
+                    ui, name, program_id, show_fps.then_some(*fps), fast, jobs, waiting.len(), saved.as_deref(),
                     &editor_view, canvas, editor_open, editor_enabled,
                     settings, program_id.is_some_and(|id| settings.has_own(id)), frame_rate_display_hz,
                 ));
@@ -4474,7 +5004,7 @@ impl App {
             let own = program_id.is_some_and(|id| settings.has_own(id));
             actions.extend(menus.settings(ui.ctx(), settings, own, frame_rate_display_hz));
             actions.extend(menus.game_settings(ui.ctx(), settings));
-            actions.extend(menus.mod_list(ui.ctx()));
+            actions.extend(menus.mod_list(ui.ctx(), settings));
             actions.extend(menus.save_manager(ui.ctx(), game.is_some()));
             if menus.multiplayer_open {
                 actions.extend(menus.multiplayer(ui.ctx(), settings, room.as_ref()));
@@ -4482,9 +5012,7 @@ impl App {
             if let Some(cheats) = &cheats {
                 actions.extend(menus.cheats(ui.ctx(), cheats));
             }
-            if let Some(debug) = debug.as_ref().filter(|_| settings.developer_tools) {
-                actions.extend(menus.debug(ui.ctx(), debug));
-            }
+            actions.extend(menus.debug(ui.ctx(), debug.as_ref().filter(|_| settings.developer_tools)));
             if let Some(request) = &keyboard {
                 actions.extend(menus.keyboard(ui.ctx(), request));
             }
@@ -4516,6 +5044,18 @@ impl App {
             }
         }
         self.library.changed = false;
+        // what was pressed is heard as in the game's own menus, as loud as its effects are set
+        let sound = gui.sound.take().filter(|_| !menus.editor_open);
+        if let (Some(sound), Some(audio), Some(art)) = (sound, &self.audio, menus.art.get(&gui.ctx)) {
+            if let Some(sounds) = &art.sounds {
+                log::debug!("menu sound {sound:?}");
+                let clip = sounds.clip(sound);
+                audio.play(&clip.samples, clip.rate, menus.game_preferences.map_or(1.0, |game| game.sfx));
+            }
+        }
+        if let (Some(game), Some(to)) = (&mut self.game, self.menus.game_preferences.filter(|to| Some(*to) != preferences)) {
+            zakuro_core::aim_mouse::set_game_preferences(&mut game.system, &to);
+        }
         for action in actions {
             self.act(action, event_loop);
         }
@@ -4530,7 +5070,38 @@ impl App {
         overlay
     }
 
+    /// the screens with the native renderer's pictures where it has them.
+    fn with_native(&mut self, top: Picture, bottom: Picture) -> (Picture, Picture) {
+        let (Some(native), Some(game)) = (&mut self.native, &mut self.game) else { return (top, bottom) };
+        let scale = game.system.gpu.scale();
+        let layout = self.layout.screens();
+        let mut screens = [(Screen::Bottom, bottom), (Screen::Top, top)];
+        for (screen, picture) in &mut screens {
+            let hidden = if *screen == Screen::Top { zakuro_gpu::ScreenLayout::BottomOnly } else { zakuro_gpu::ScreenLayout::TopOnly };
+            if layout == hidden {
+                continue;
+            }
+            // as large as the emulator's, so the presenter treats both the same
+            let size = [screen.width() * scale, screen.height() * scale];
+            let is_old = game.system.gpu.is_old(*screen);
+            match native.picture(*screen, size, is_old) {
+                Ok(Some(gpu)) => *picture = ((std::sync::Arc::new(Vec::new()), size[0], size[1]), Some(gpu)),
+                // `present` did not ask for one that isn't drawn
+                Ok(None) if game.system.gpu.is_undrawn() => *picture = shown(&mut game.system, *screen),
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("the native renderer preview failed: {error}");
+                    self.native_failure = Some(error);
+                    break;
+                }
+            }
+        }
+        let [(_, bottom), (_, top)] = screens;
+        (top, bottom)
+    }
+
     fn present(&mut self, event_loop: &ActiveEventLoop, host_rate: bool) {
+        let _span = slow_frames::span(slow_frames::Kind::Present, 0, 0);
         let overlay = self.interface(event_loop);
         let blank = |screen: Screen| ((std::sync::Arc::new(Vec::new()), screen.width(), screen.height()), None);
         // the right eye's picture only while the 3D shows
@@ -4553,6 +5124,8 @@ impl App {
                 shown_real(&mut game.system, Screen::Bottom),
                 stereo.then(|| shown_right_real(&mut game.system)).flatten(),
             ),
+            // the native renderer has both
+            Some(game) if game.system.gpu.is_undrawn() => (blank(Screen::Top), blank(Screen::Bottom), None),
             Some(game) => (
                 shown(&mut game.system, Screen::Top),
                 shown(&mut game.system, Screen::Bottom),
@@ -4566,6 +5139,7 @@ impl App {
             self.shown_host += self.host_step;
         }
         let right = right.unwrap_or_else(|| blank(Screen::Top));
+        let (top, bottom) = self.with_native(top, bottom);
         let Some(backend) = &mut self.backend else { return };
         let (((top, top_width, top_height), top_gpu), ((bottom, bottom_width, bottom_height), bottom_gpu)) = (top, bottom);
         let ((right, right_width, right_height), right_gpu) = right;
@@ -4785,10 +5359,26 @@ fn interpret_aim_stops(system: &mut zakuro_core::System) -> bool {
     false
 }
 
+/// Convert the same logical bounds used by Controls hit testing into egui points.
+fn controls_rect([x, y, w, h]: [f32; 4], screen_width: f32, pixels: f32, [left, top, width, height]: [f32; 4]) -> egui::Rect {
+    let sx = w / screen_width / pixels;
+    let sy = h / 240.0 / pixels;
+    egui::Rect::from_min_size(egui::pos2(x / pixels + left * sx, y / pixels + top * sy), egui::vec2(width * sx, height * sy))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zakuro_core::aim_mouse::{NavigationDirection, NavigationLink, QuadRole};
+
+    #[test]
+    fn controls_scrollbar_uses_the_canvas_width_on_both_screens() {
+        for width in [320.0, 400.0, 480.0] {
+            let rect = controls_rect([10.0, 40.0, 3.0 * width, 720.0], width, 2.0, [180.0, 50.0, 12.0, 60.0]);
+            assert_eq!(rect.min, egui::pos2(275.0, 95.0));
+            assert_eq!(rect.size(), egui::vec2(18.0, 90.0));
+        }
+    }
 
     #[test]
     fn scripted_fallback_places_the_small_touch_screen_at_the_lower_right() {
@@ -4951,9 +5541,10 @@ mod tests {
         assert!(!loaded.rule(CauldronRole::Back).visible);
         assert_eq!(loaded.rule(CauldronRole::Hearts), LegacyCauldronRules::default().rule(CauldronRole::Hearts));
         let start = editor_start(&dir).cauldron;
-        let port: CauldronRules = layout_file::ruled_from(&default_layout().screens);
         assert!(!start.rule(CauldronRole::Back).visible, "the edit is kept");
-        assert_eq!(start.rule(CauldronRole::Hearts), port.rule(CauldronRole::Hearts));
+        // an edited set is kept whole, so the hearts go where that layout's
+        // other parts leave room for them, not to the port's corner now
+        assert_eq!(start.rule(CauldronRole::Hearts), LegacyCauldronRules::default().rules().rule(CauldronRole::Hearts));
         std::fs::remove_dir_all(&dir).expect("the test's folder goes");
     }
 
@@ -5215,28 +5806,37 @@ mod tests {
         let new = default_layout();
         let (mut scripted, missing) = layout_file::to_runtime(&new.screens);
         assert!(missing.is_empty());
-        let chapter = zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select");
-        old.layers.retain(|layer| layer.screen != chapter);
-        old.hidden.retain(|&(screen, _)| screen != chapter);
-        old.orders.retain(|order| order.screen != chapter);
-        old.navigation.retain(|link| link.screen != chapter);
-        old.folders.retain(|folder| folder.screen != chapter);
-        old.names.retain(|name| name.screen != chapter);
-        scripted.overrides.retain(|&(screen, ..)| screen != chapter);
-        scripted.hidden.retain(|&(screen, _)| screen != chapter);
-        scripted.orders.retain(|&(screen, _)| screen != chapter);
-        scripted.navigation.retain(|link| link.screen != chapter);
-        scripted.folders.retain(|folder| folder.screen != chapter);
-        scripted.names.retain(|name| name.screen != chapter);
+        let rearranged = [
+            zakuro_core::aim_mouse::scripted_screen_named("Chapter Select").expect("Chapter Select"),
+            zakuro_core::aim_mouse::scripted_screen_named("Chapter Results").expect("Chapter Results"),
+            zakuro_core::aim_mouse::scripted_screen_named("I'm Finished!").expect("I'm Finished!"),
+        ];
+        old.layers.retain(|layer| !rearranged.contains(&layer.screen));
+        old.hidden.retain(|&(screen, _)| !rearranged.contains(&screen));
+        old.orders.retain(|order| !rearranged.contains(&order.screen));
+        old.navigation.retain(|link| !rearranged.contains(&link.screen));
+        old.folders.retain(|folder| !rearranged.contains(&folder.screen));
+        old.names.retain(|name| !rearranged.contains(&name.screen));
+        scripted.overrides.retain(|&(screen, ..)| !rearranged.contains(&screen));
+        scripted.hidden.retain(|&(screen, _)| !rearranged.contains(&screen));
+        scripted.orders.retain(|&(screen, _)| !rearranged.contains(&screen));
+        scripted.navigation.retain(|link| !rearranged.contains(&link.screen));
+        scripted.folders.retain(|folder| !rearranged.contains(&folder.screen));
+        scripted.names.retain(|name| !rearranged.contains(&name.screen));
         assert!(new.pause.is_none() && new.cauldron.is_none(), "Pause and the Cauldron are kept by name");
-        // the Cauldron's Layers, laid out for 427, place every part where
-        // its older rules did at every width, the panel and the dial
-        // riding the bar's value as before
+        // Check conversion separately from the redesigned Cauldron layout.
         let old_cauldron = old.cauldron.clone().expect("the old Cauldron");
-        let cauldron: CauldronRules = layout_file::ruled_from(&new.screens);
-        assert_eq!(cauldron, old_cauldron.rules());
+        let cauldron = old_cauldron.rules();
         for role in zakuro_core::aim_mouse::CauldronRole::ALL {
-            assert_eq!(old_cauldron.rule(role).from, role.from(), "{role:?} is drawn from the same box");
+            // Legacy files centred the dial at 33. The live source follows the
+            // measured zero mark, independent of saved offsets and sizes.
+            // They cut the board at the sides too; it is shown whole now.
+            let source = match role {
+                zakuro_core::aim_mouse::CauldronRole::Dial => [6.0, 30.0, 54.0, 54.0],
+                zakuro_core::aim_mouse::CauldronRole::Top => [36.0, 22.0, 328.0, 190.0],
+                _ => role.from(),
+            };
+            assert_eq!(old_cauldron.rule(role).from, source);
             for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
                 let widen: f32 = width / 400.0;
                 let (want, got) = (old_cauldron.rule(role).placement(widen).to, cauldron.boxes(widen, 0.0)[role as usize].to);
@@ -5245,18 +5845,36 @@ mod tests {
             }
         }
         // the Rust-placed Screens moved onto Layer rules place their
-        // Layers where their older rules did, at every width
+        // Layers where their older rules did, at every width (except Pause's
+        // Back arrow, which was moved to the bottom-left corner with padding,
+        // and Remove Display, which was moved right into the other)
         let (pause, dialog, loading): (PauseRules, DialogRules, LoadingRules) =
             (layout_file::ruled_from(&new.screens), layout_file::ruled_from(&new.screens), layout_file::ruled_from(&new.screens));
         let (old_pause, old_dialog, old_loading) = (old.pause.expect("the old Pause"), old.dialog.expect("the old dialog"), old.loading.expect("the old loading"));
-        assert_eq!((pause, dialog, loading), (old_pause.rules(), old_dialog.rules(), old_loading.rules()));
-        // Pause's parts are drawn from the same boxes as before
-        for role in zakuro_core::aim_mouse::QuadRole::ALL { assert_eq!(old_pause.rule(role).from, role.from(), "{role:?}"); }
-        let old_rules: Vec<_> = zakuro_core::aim_mouse::QuadRole::ALL.map(|role| old_pause.rule(role)).into_iter()
+        let mut expected_pause = old_pause.rules();
+        expected_pause.rule_mut(QuadRole::Back).anchor = zakuro_core::aim_mouse::Anchor::try_from("bottom-left".to_string()).unwrap();
+        expected_pause.rule_mut(QuadRole::Back).offset = [8.0, -6.0];
+        expected_pause.rule_mut(QuadRole::Corner).anchor = zakuro_core::aim_mouse::Anchor::try_from("bottom-right".to_string()).unwrap();
+        expected_pause.rule_mut(QuadRole::Corner).offset = [0.0, 0.0];
+        let default_pause = PauseRules::default();
+        for role in QuadRole::ROWS {
+            *expected_pause.rule_mut(role) = default_pause.rule(role);
+        }
+        assert_eq!((pause, dialog, loading), (expected_pause, old_dialog.rules(), old_loading.rules()));
+        // Pause's non-row parts are drawn from the same boxes as before; Option
+        // rows were proportionally shrunk to fit seven visible rows.
+        for role in zakuro_core::aim_mouse::QuadRole::ALL {
+            if !QuadRole::ROWS.contains(&role) {
+                assert_eq!(old_pause.rule(role).from, role.from(), "{role:?}");
+            }
+        }
+        let unchanged = |role: &QuadRole| !matches!(role, QuadRole::Back | QuadRole::Corner) && !QuadRole::ROWS.contains(role);
+        let old_rules: Vec<_> = zakuro_core::aim_mouse::QuadRole::ALL.into_iter().filter(unchanged).map(|role| old_pause.rule(role))
             .chain([old_dialog.span, old_dialog.panel])
             .chain(zakuro_core::aim_mouse::LoadingRole::ALL.map(|role| old_loading.rule(role))).collect();
         use zakuro_core::aim_mouse::RuledLayers;
-        let new_rules: Vec<_> = pause.rules().into_iter().chain(dialog.rules()).chain(loading.rules()).collect();
+        let new_rules: Vec<_> = QuadRole::ALL.into_iter().filter(unchanged).map(|role| pause.rule(role))
+            .chain(dialog.rules()).chain(loading.rules()).collect();
         for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
             let widen: f32 = width / 400.0;
             for (old, new) in old_rules.iter().zip(&new_rules) {
@@ -5331,7 +5949,7 @@ mod tests {
         let mut split_pieces = 0;
         let mut split_hidden_pieces = Vec::new();
         for screen in 0..zakuro_core::aim_mouse::scripted_screens() {
-            if screen == together || screen == chapter { continue; }
+            if screen == together || rearranged.contains(&screen) { continue; }
             let counted = !zakuro_core::aim_mouse::armory_rules(screen).is_empty();
             for (piece, parent) in zakuro_core::aim_mouse::scripted_split_layers(screen) {
                 let part = |key: &str| zakuro_core::aim_mouse::scripted_layer_index(screen, key).expect("a split Layer");
@@ -5365,7 +5983,11 @@ mod tests {
             ("Vault", &["MenCollectionTopUp0002", "MenCollectionTopUp0003", "MenCollectionTopUp0004", "MenCollectionTopUp0007",
                 "MenCollectionTopUp0008", "MenCollectionTopUp0009", "MenCollectionTopUp0010"]),
         ].into_iter().map(|(name, keys)| (picture(name, keys[0]).0, keys.iter().map(|key| picture(name, key).1).collect())).collect();
-        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?))).chain(split_hidden).chain(split_hidden_pieces);
+        // and Medusa behind Solo's title, hidden once, which shows as in the game
+        let medusa = picture("Main Menu", "MenTopUp0000:NN_U0006");
+        assert!(!scripted.hidden.contains(&medusa), "Medusa shows");
+        let hidden = old.hidden.iter().filter_map(|&(screen, part)| Some((screen, shift(screen, part)?)))
+            .filter(|&layer| layer != medusa).chain(split_hidden).chain(split_hidden_pieces);
         assert_eq!(sorted(scripted.hidden.clone()), sorted(hidden.collect()));
         let mut orders: Vec<_> = scripted.orders.iter().filter(|&&(screen, _)| screen != together).cloned().collect();
         let mut old_orders: Vec<_> = old.orders.iter()
@@ -5409,7 +6031,9 @@ mod tests {
             assert!(scripted.names.contains(&name), "{name:?}");
         }
         assert!(scripted.names.iter().any(|n| n.screen == other && n.part == hidden_options && n.name == "Hidden Options"));
-        assert_eq!(scripted.names.len(), old.names.len() + 1 + added.len());
+        // Together was added after the indexed snapshot. Its editor labels
+        // are independent of the names migrated from that snapshot.
+        assert_eq!(scripted.names.iter().filter(|n| n.screen != together).count(), old.names.len() + 1 + added.len());
         assert!(moved.is_empty(), "Layers away from seat_override's place:
 {}", moved.join("
 "));
@@ -5424,6 +6048,31 @@ mod tests {
         let scripted = StartLayout::of(default_layout()).scripted;
         for (part, key) in scripted_layer_keys(chapter).iter().enumerate() {
             assert!(scripted.overrides.iter().any(|&(screen, kept, _)| (screen, kept) == (chapter, part)), "Chapter Select's {key} has no rule");
+        }
+    }
+
+    #[test]
+    fn the_committed_cauldron_keeps_the_dial_and_panel_clear_of_the_pot() {
+        use zakuro_core::aim_mouse::CauldronRole::*;
+        let rules = StartLayout::of(default_layout()).cauldron;
+        assert!(rules.rule(Ring).visible);
+        for width in [320.0, 400.0, 427.0, 560.0, 853.0] {
+            for value in [0.0, 2.0, 4.5, 9.0] {
+                let boxes = rules.boxes(width / 400.0, value);
+                let [x, _, w, _] = boxes[Ring as usize].to;
+                assert!(x <= 0.01 && x + w >= 399.99);
+                // the board at its own proportions, not stretched
+                let board = boxes[Top as usize];
+                let across = board.to[2] * width / 400.0 / board.from[2];
+                assert!((across / (board.to[3] / board.from[3]) - 1.0).abs() < 0.002, "{width}: {board:?}");
+                let [dx, dy, dw, dh] = boxes[Dial as usize].to;
+                let [px, py, pw, ph] = boxes[Panel as usize].to;
+                assert!((dx + dw * 0.5 - px - pw * 0.5).abs() < 0.01);
+                assert!(px >= 0.0 && px + pw <= 400.0);
+                assert!(dy + dh <= py + 0.01);
+                // The pan itself begins below the empty top of its source box.
+                assert!(py + ph <= boxes[Rest as usize].map_point([160.0, 46.0])[1]);
+            }
         }
     }
 
@@ -5585,6 +6234,20 @@ mod tests {
 
     /// fast forward shows the title's own frames only, never a picture
     /// drawn in between, whether the mode was on or off.
+    /// an update covers at least a 240th of a second, so frames any closer ran the game fast
+    #[test]
+    fn frames_start_no_closer_than_the_shortest_update() {
+        let began = Instant::now();
+        let ms = Duration::from_millis;
+        let shortest = Duration::from_secs_f64(1.0 / settings::FASTEST_FPS);
+        // Uncapped, a scene drawn in a millisecond, and one that took longer than an update
+        assert_eq!(next_start(began, began, began + ms(1)), began + shortest);
+        assert_eq!(next_start(began, began, began + ms(9)), began + ms(9));
+        // a cap's schedule, on time and catching up after a late frame
+        assert_eq!(next_start(began + ms(8), began, began + ms(1)), began + ms(8));
+        assert_eq!(next_start(began - ms(2), began, began + ms(1)), began + shortest);
+    }
+
     #[test]
     fn a_lock_never_runs_the_game_faster_than_the_display() {
         // read as 60 Hz, the display at 144: each frame is the time it took, not a 60th

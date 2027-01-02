@@ -54,7 +54,7 @@ pub(super) fn bottom_slots(parts: &mut [Part], count: usize) {
     for part in parts {
         part.place.to = part.place.from;
         if let Some(model) = part.model {
-            if let Some(i) = CONTROLS_BUTTONS.iter().position(|&button| button == model) {
+            if let Some(i) = controls::buttons().iter().position(|&button| button == model) {
                 let width = if count > 3 { 256.0 } else { 320.0 };
                 part.place.to = [(320.0 - width) * 0.5, 12.0 + i as f32 * pitch, width, pitch];
             } else if MORE_CONTROLS_ROWS.contains(&model) {
@@ -75,7 +75,7 @@ pub(crate) fn begin_bottom_controls(system: &mut System, bottom: u32) {
     if !models.iter().any(|(name, _)| generated_row(name).is_some()) { return; }
     let more = read_word(system, object + 0x11C) & 0x100 != 0;
     let mut parts = layout(5, 400.0).1;
-    let count = CONTROLS_BUTTONS.iter().filter(|&&model| models.iter().any(|(name, _)| name == model)).count();
+    let count = controls::buttons().iter().filter(|&&model| models.iter().any(|(name, _)| name == model)).count();
     bottom_slots(&mut parts, count);
     prepare_controls(system, object, &mut parts, more, Some(&models));
     let mut moved = Vec::new();
@@ -802,6 +802,21 @@ pub(crate) fn scissor_done(system: &mut System) {
     }
 }
 
+/// how far above its band a hint's furigana reaches.
+const FURIGANA: f32 = 8.0;
+
+/// whether the game's text has furigana: it is the Japanese game, or has its language.
+pub(super) fn furigana(system: &System) -> bool {
+    system.build == region::Build::Jpn || system.config.language_pack_dir.as_deref().and_then(|dir| dir.file_name()).is_some_and(|locale| locale == "jp")
+}
+
+/// the top screen without the band of its `hint`, which the hint's own part
+/// draws, and without the furigana over a band at the foot of the screen.
+pub(super) fn off_hint([_, y, _, height]: [f32; 4], width: f32, furigana: bool) -> [f32; 4] {
+    if y == 0.0 { return [0.0, height, width, 240.0 - height]; }
+    [0.0, 0.0, width, 240.0 - height - if furigana { FURIGANA } else { 0.0 }]
+}
+
 pub(crate) fn text(system: &mut System, place: u32) -> bool {
     if drawing(system) == Some(Drawing::Viewport(place)) && system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.text_parent.is_some()) {
         let mouse = system.aim_mouse.as_mut().unwrap();
@@ -846,11 +861,9 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
         }
         if let Some((index, _, _, _)) = system.aim_mouse.as_ref().unwrap().menu_top.active.filter(|&(index, _, _, _)| !details_of(index)) {
             let hint_index = index;
-            if let Some([_, y, _, height]) = hint_of(hint_index) {
+            if let Some(hint) = hint_of(hint_index) {
                 let width = 400.0 * system.aim_mouse.as_ref().unwrap().widen;
-                let rect = if place == TOP_TEXT {
-                    [0.0, if y == 0.0 { height } else { 0.0 }, width, 240.0 - height]
-                } else { [0.0, 0.0, width, 240.0] };
+                let rect = if place == TOP_TEXT { off_hint(hint, width, furigana(system)) } else { [0.0, 0.0, width, 240.0] };
                 system.aim_mouse.as_mut().unwrap().menu_top.clip = Some((Placement {
                     from: rect, to: rect,
                 }, true));
@@ -864,6 +877,7 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
         }
     }
     if let Some(Drawing::MenuTop(step)) = drawing(system) {
+        let readings = furigana(system);
         let mouse = system.aim_mouse.as_mut().unwrap();
         // Split replays normally inherit the mesh scissor. Only a padded
         // text pass needs to install its own clip before drawing glyphs.
@@ -874,7 +888,9 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
                 mouse.menu_top.part(step / 8).is_some_and(|part|
                     top_layers(index).iter().any(|&(layer, ..)| Some(layer) == part.model)
                     // the heart counter's part owns its number, as in the native pass
-                    || (part.backdrop && heart_layout(index))))) {
+                    // Controls has only hint text. Multiline glyphs can extend
+                    // above the stock hint band, so clipping alone leaks a copy.
+                    || (part.backdrop && (heart_layout(index) || index == 5))))) {
                 // Mesh-only layers must not allocate another copy of the details text.
                 system.cpu.regs[15] = region::game(system, TOP_TEXT_DRAWN);
                 return true;
@@ -885,8 +901,8 @@ pub(crate) fn text(system: &mut System, place: u32) -> bool {
             if place == TOP_TEXT {
                 if let (Some((index, ..)), Some(part)) = (mouse.menu_top.active, mouse.menu_top.part(step / 8).cloned()) {
                     if part.backdrop && !details_of(index) && !top_layers(index).is_empty() {
-                        if let Some([_, y, _, height]) = hint_of(index) {
-                            let from = [0.0, if y == 0.0 { height } else { 0.0 }, 400.0, 240.0 - height];
+                        if let Some(hint) = hint_of(index) {
+                            let from = off_hint(hint, 400.0, readings);
                             mouse.menu_top.clip = Some((Placement { from, to: part.place.to_box(from) }, true));
                         }
                     }
@@ -944,7 +960,7 @@ pub(crate) fn font(system: &mut System) {
     if let Some(Drawing::MenuTop(step)) = replay {
         if system.aim_mouse.as_ref().is_some_and(|mouse| mouse.menu_top.active.is_some_and(|(index, ..)|
             mouse.menu_top.part(step / 8).is_some_and(|part| part.top
-                && part.model.is_some_and(|name| top_layers(index).iter().any(|&(layer, ..)| layer == name))))) {
+                && ((index == 5 && part.backdrop) || part.model.is_some_and(|name| top_layers(index).iter().any(|&(layer, ..)| layer == name)))))) {
             // These layers own meshes only; native Details and Hint own glyphs.
             system.cpu.regs[15] += 4;
             return;
@@ -1437,14 +1453,19 @@ pub(super) fn draw_part(system: &mut System, top: u32, next: usize) -> bool {
         // the screen's edge draws, and its words keep their place on it.
         let from = CARD_BAND;
         place_scene(system, top, drawing, Placement { from, to: part.place.to_box(from) }, false, true, &mut moved);
-    } else if !node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
-        && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()) {
+    } else if (part.top
+        && index < ScreenTransform::scripted_len()
+        && ScreenTransform::scripted(index).id == super::screen_transform::Screen::Idols
+        && matches!(part.model, Some(IDOL_VIEW_LAYER | "Shadow")))
+        || (!node_layer && !part.dialog && !hint_word(index, part.model) && (part.file_book().is_some() || row.is_some() || part.idol.is_some_and(IdolGroup::uncut) || part.model.is_some() && !part_cut(index, part.model)
+            && !system.aim_mouse.as_ref().unwrap().menu_top.file_select()))
+    {
         let canvas = system.aim_mouse.as_ref().unwrap().top_size().bounds();
         let scale = [part.place.to[2] / part.place.from[2], part.place.to[3] / part.place.from[3]];
         let source = [part.place.from[0] + (canvas[0] - part.place.to[0]) / scale[0],
             part.place.from[1] + (canvas[1] - part.place.to[1]) / scale[1], canvas[2] / scale[0], canvas[3] / scale[1]];
         // Put the transform in the projection so the viewport never cuts
-        // an animated mesh at its original screen or nominal button box.
+        // an animated mesh or zoomed/panned Idol at its nominal box.
         place_scene(system, top, drawing, Placement { from: source, to: canvas }, part.top, true, &mut moved);
     } else {
         // Node groups keep the native viewport mapping; enlarging it for a

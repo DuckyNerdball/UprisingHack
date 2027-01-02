@@ -13,6 +13,7 @@
 //!                                 set refresh to <hz>, run <seconds> of simulation time (optionally
 //!                                 replaying a simulation-time input sequence), print frame-time and
 //!                                 input-latency stats, and write a JSON report to out/<json>
+//!   coverage <frames> [places]    what the interpreter still runs of a recompiled game, by why and by where
 //!   profile <frames>              sample host-step PCs (biased toward interpreted code)
 //!   hold <buttons...>             hold buttons (A B X Y L R START SELECT UP DOWN LEFT RIGHT ZL ZR), none releases
 //!   touch <x> <y> / untouch       touch the bottom screen at a pixel, or let go
@@ -40,6 +41,8 @@
 //!   code <addr> <word>            write a word of code, past the page's permissions
 //!   checkcode                    recheck the library after loading a state or patching code
 //!   dump <addr> <len> <name>      write len bytes of memory at addr as out/<name>.bin
+//!   clocks <frames> <name>        run the frames in four equal parts and write what the game's memory advances steadily as
+//!                                 out/<name>.csv, for scripts/rate_check.py
 //!   watch <addr> <len>            add a range to the trace
 //!   trace <frames>                run instruction by instruction, printing each write to a watched range (the first 3 at each pc, KIUTRACE_WATCH_LIMIT=<n> for more)
 //!   audio <frames> <name>         run, writing what the DSP played as out/<name>.wav
@@ -56,8 +59,15 @@
 //!   camdist <scale>               the PC Preference Land Battle camera distance, with Zakuro's hook
 //!   portraits <scale>             draw the portraits on the top screen too at scale, with Zakuro's hook
 //!   narrtop                       draw the narration on the top screen too, with Zakuro's hook
+//!   sample <on|slow|file>         sample where the CPU's time goes from here, until written to out/<file> for
+//!                                 scripts/cpu_profile.py. slow keeps only what pace's frames over KIU_SLOW_FRAMES ran
 //!   pausetop                      draw the pause menu on the top screen too, with Zakuro's hook
 //!   type <text>                   answer the open software keyboard with text and its confirm button
+//!   doorways                      the game's settings pages open the port's Settings instead, as in the port
+//!   doorway                       whose settings page was asked for since the last time
+//!   gameoptions                   opens the game's own Options from the Main Menu with doorways on
+//!   preferences                   the settings the game keeps in its save
+//!   preference <name> <value>     sets one of them, such as `preference music 0.5`
 //!   menutop [0|1]                 draw scripted menus on the top screen (default on)
 //!   mhover <x> <y>                hover over the top screen, in its 400 by 240 pixels
 //!   mfrom <x> <y> [button hash]   hover there using an original bottom-screen point
@@ -73,8 +83,8 @@
 //!   portlayout                    the port's Scripted Menu Layer rules from kiu/menu-layout.toml, as every
 //!                                 launch of the frontend starts from (without them the rule-placed Layers
 //!                                 fall back to unruled boxes no player sees)
-//!   portlook                      portlayout, and that file's hidden Layers and orders too: a Scripted Menu as
-//!                                 a player sees it
+//!   portlook                      portlayout plus hidden Layers, orders and the Pause and Cauldron rules
+//!                                 a Scripted Menu, Pause or the Fiend's Cauldron as a player sees it
 //!   layoutfile <file>             a data folder's menu-layout.toml over the port's layout, by the frontend's own
 //!                                 code: the Scripted Menus as that player sees them
 //!   order <screen> <part>...      a saved menu-layout.toml layer order, back to front
@@ -112,6 +122,21 @@
 //!   interpolation [0|1]           inspect or toggle frame interpolation (requires KIUTRACE_DIRECT=1)
 //!   wide <aspect>                 set the top screen aspect (width / height), with Zakuro’s hooks
 //!   hud <scale>                   draw the top screen's HUD and reticle at scale, with Zakuro's hook
+//!   cameras <frames>              USA interpreter only: trace camera inputs, CMDL transforms and battle Eye order
+//!   owners <frames>               USA only: trace each GPU draw back to its model, mesh and material as JSON lines
+//!   surfaces <frames> [place]      what kiu-engine takes each mesh in the frames for, one line for each kind of draw
+//!   overlays <frames> [x,y]      list what the native renderer draws flat, or only what is at x,y of a screen
+//!   live <frames> [name]          draw the frames with kiu-renderer from what the game has in memory, each to <name>_<tick>.ppm
+//!   play [frames] [name] [view] [layout]   the same in a window, with sound, keyboard, mouse and controller, once a script. After so many refreshes, if not 0, it
+//!                                 closes and writes what the window had to <name>.ppm. <view> is auto, native or game,
+//!                                 and <layout> where the bottom screen is: below, right, corner or hidden
+//!   pace <frames> <off|sites|probe|draw|native> <file> [seq=<path>] [check]   run at the console's pace and write what each refresh spent on
+//!                                 the game, probe, adapter and Vulkan to out/<file>, with none, the functions, all of the
+//!                                 live probe, or also the drawing. One a script: what the probe has interpreted stays so.
+//!                                 With check, print a digest of each picture drawn, and do not keep the pace.
+//!                                 play writes the same to KIUTRACE_PACE=<path>
+//!   resources <frames> <dir>      as owners, and read each drawn mesh, material and texture, write them to dir and hold them
+//!                                 against the GPU's registers
 //!   calls <addr> <frames> [max]   print r0..r3, lr, sp, s0..s3 and r0's first words each time addr runs, up to max (8) a frame;
 //!                                 addr can be several, a,b,c, printed in the order they run
 //!   capture <list> <n> <frames> <dir>  as each function in list (hex, odd for Thumb) is entered, up to n
@@ -140,16 +165,74 @@ use zakuro_core::{Config, FrameOutcome, StepOutcome, System};
 #[allow(dead_code)]
 #[path = "../../../../crates/zakuro/src/layout_file.rs"]
 mod layout_file;
+mod camera;
+mod clocks;
+mod live;
+mod overlays;
+mod pacing;
+mod controls;
+mod play;
 mod sample_prompts;
+mod sampling;
 mod timing;
+
+use kiu_live::{owners, resources};
 
 /// the vtables of the three aim controller classes in the USA build.
 const AIM_VTABLES: [(u32, &str); 3] = [(0x00CEDA50, "aim (stub input)"), (0x00CF1B40, "aim (0x76E854)"), (0x00CF1B94, "aim (0x76EBF0)")];
+
+/// what the interpreter still ran of a recompiled game, by why and by where
+fn print_coverage(system: &System, coverage: &zakuro_core::coverage::Coverage, (interpreted, recompiled): (u64, u64), most: usize) {
+    use std::collections::BTreeMap;
+    use zakuro_core::coverage::Gap;
+    let Some(library) = &system.recompiled else {
+        println!("  coverage needs KIUTRACE_LIB");
+        return;
+    };
+    let handed: u64 = coverage.handed.values().sum();
+    println!("  {interpreted} interpreted, {recompiled} recompiled ({:.4}%), {handed} of those handed back", interpreted as f64 * 100.0 / (interpreted + recompiled).max(1) as f64);
+    let mut places: BTreeMap<(&str, u32), (u64, u64)> = BTreeMap::new();
+    for (start, count) in &coverage.stretches {
+        let (why, around) = if start.declined {
+            ("no budget for a block", start.at)
+        } else {
+            let (gap, around) = library.gap(start.at);
+            let why = match gap {
+                Gap::Unknown if system.cro.modules.iter().any(|m| (m.base..m.base + m.size).contains(&start.at)) => "module code",
+                Gap::Unknown => "not recompiled",
+                Gap::Inside => "inside a recompiled function",
+                Gap::Stopped => "function a hook stops in or a patch changed",
+            };
+            (why, around.unwrap_or(start.at))
+        };
+        let place = places.entry((why, around)).or_default();
+        place.0 += count.times;
+        place.1 += count.instructions;
+    }
+    let mut whys: BTreeMap<&str, Vec<(u32, u64, u64)>> = BTreeMap::new();
+    for ((why, at), (times, instructions)) in places {
+        whys.entry(why).or_default().push((at, times, instructions));
+    }
+    for (why, mut places) in whys {
+        let total = |i: fn(&(u32, u64, u64)) -> u64, p: &[_]| p.iter().map(i).sum::<u64>();
+        println!("  {why}: {} instructions in {} stretches at {} places", total(|p| p.2, &places), total(|p| p.1, &places), places.len());
+        places.sort_by_key(|&(at, _, instructions)| (std::cmp::Reverse(instructions), at));
+        for (at, times, instructions) in places.into_iter().take(most) {
+            println!("    0x{at:08X} {times:8} times {instructions:9} instructions");
+        }
+    }
+    let mut handed: Vec<_> = coverage.handed.iter().collect();
+    handed.sort_by_key(|&(at, count)| (std::cmp::Reverse(*count), *at));
+    for (at, count) in handed.into_iter().take(most) {
+        println!("  handed back at 0x{at:08X}: {count}");
+    }
+}
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stdout)
         .init();
+    zakuro_common::slow_frames::start_from_env();
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
         eprintln!("usage: kiutrace <rom> <script> [out dir]");
@@ -195,7 +278,11 @@ fn main() {
     }
     let mut input = InputState::default();
     let mut watches: Vec<(u32, u32)> = Vec::new();
+    let mut probe = owners::Owners::default();
+    // what `pace … native` draws with, from one line of the script to the next
+    let mut kept_renderer = None;
     let mut frame: u64 = 0;
+    let mut sampler: Option<sampling::Sampler> = None;
 
     for (number, line) in script.lines().enumerate() {
         let line = line.split('#').next().unwrap().trim();
@@ -207,6 +294,26 @@ fn main() {
         let float = |i: usize| -> f32 { words.get(i).and_then(|w| w.parse().ok()).unwrap_or(0.0) };
         println!("[{frame}] {line}");
         match words[0] {
+            "sample" => match (words.get(1).copied(), sampler.take()) {
+                (Some(mode @ ("on" | "slow")), _) => match sampling::Sampler::start(mode == "slow") {
+                    Ok(started) => sampler = Some(started),
+                    Err(error) => println!("  {error}"),
+                },
+                (Some(name), Some(started)) => sampling::write(&started.stop(), &out.join(name)).expect("write the samples"),
+                _ => println!("  no sampling is on"),
+            },
+            "coverage" => {
+                system.coverage = Some(Box::default());
+                let before = (system.interpreted_instructions, system.recompiled_instructions);
+                for _ in 0..num(1) {
+                    if !run_frame(&mut system, input, &mut frame) {
+                        return;
+                    }
+                }
+                let counts = (system.interpreted_instructions - before.0, system.recompiled_instructions - before.1);
+                let coverage = system.coverage.take().expect("coverage was on");
+                print_coverage(&system, &coverage, counts, words.get(2).and_then(|w| w.parse().ok()).unwrap_or(15));
+            }
             "run" | "bench" | "profile" | "timed" => {
                 if words[0] == "profile" {
                     system.enable_profiler();
@@ -215,6 +322,7 @@ fn main() {
                     system.host_timings = Some(zakuro_core::HostTimings::default());
                 }
                 let start = std::time::Instant::now();
+                let cpu = sampling::thread_seconds();
                 let before = (system.interpreted_instructions, system.recompiled_instructions);
                 for _ in 0..num(1) {
                     if !run_frame(&mut system, input, &mut frame) {
@@ -227,12 +335,13 @@ fn main() {
                     }
                 }
                 let seconds = start.elapsed().as_secs_f64();
+                let cpu = sampling::thread_seconds() - cpu;
                 if words[0] != "run" && num(1) > 0 {
                     let interpreted = system.interpreted_instructions - before.0;
                     let recompiled = system.recompiled_instructions - before.1;
                     println!(
-                        "  {} frames in {seconds:.3}s: {:.2} ms/frame, {:.1} emulated refreshes/s; {interpreted} interpreted, {recompiled} recompiled instructions; GPU {}",
-                        num(1), seconds * 1000.0 / num(1) as f64, num(1) as f64 / seconds, system.gpu.draws_on_gpu()
+                        "  {} frames in {seconds:.3}s: {:.2} ms/frame, {:.3} of it CPU time, {:.1} emulated refreshes/s; {interpreted} interpreted, {recompiled} recompiled instructions; GPU {}",
+                        num(1), seconds * 1000.0 / num(1) as f64, cpu * 1000.0 / num(1) as f64, num(1) as f64 / seconds, system.gpu.draws_on_gpu()
                     );
                 }
                 if words[0] == "timed" {
@@ -262,13 +371,7 @@ fn main() {
                         record_host_timings = true;
                     }
                 }
-                let sequence = match seq_path {
-                    Some(path) => {
-                        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read input sequence {path}: {e}"));
-                        timing::InputSequence::parse(&text).unwrap_or_else(|e| panic!("parse input sequence {path}: {e}"))
-                    }
-                    None => timing::InputSequence::default(),
-                };
+                let sequence = read_sequence(seq_path);
                 system.set_refresh_hz(target_hz);
                 let cycles_per_frame = system.cycles_per_frame();
                 let target_frames = timing::frames_for_duration(target_hz, duration_secs);
@@ -286,18 +389,7 @@ fn main() {
                 for i in 0..target_frames {
                     let sim_s = (system.cpu.cycles.saturating_sub(start_cycles)) as f64 / zakuro_core::kernel::thread::CPU_CLOCK_HZ as f64;
                     let eval = sequence.evaluate_frame(input, sim_s, frame_dt_s, &mut fired);
-                    if let Some((dx, dy)) = eval.aim_delta {
-                        let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
-                        aim_mouse.captured = true;
-                        aim_mouse.add(dx, dy);
-                    }
-                    if eval.trigger_dodge {
-                        system.aim_mouse.get_or_insert_with(Default::default).dodge(system.frames);
-                    }
-                    if eval.trigger_power {
-                        let frames = system.frames;
-                        system.aim_mouse.get_or_insert_with(Default::default).use_power(frames);
-                    }
+                    pacing::steer(&mut system, &eval);
                     let f_start = std::time::Instant::now();
                     if !run_frame(&mut system, eval.hid, &mut frame) {
                         return;
@@ -456,7 +548,27 @@ fn main() {
                 Some("controller") => sample_prompts::sample(true),
                 _ => zakuro_core::services::prompts::Prompts::default(),
             }),
-            "load" => system.load_state(&std::fs::read(words[1]).expect("read the state")).expect("load the state"),
+            "load" => {
+                system.load_state(&std::fs::read(words[1]).expect("read the state")).expect("load the state");
+                // A saved state may contain code patches (such as High Refresh Mode's 60 FPS patch)
+                // that differ from the unpatched recompiled library; recheck so modified functions
+                // run in the interpreter instead of mixing patched data with unpatched code.
+                if let Some(library) = system.recompiled.as_mut() {
+                    if library.checks_itself() {
+                        let stale = library.check(&mut system.memory, system.build);
+                        if stale > 0 {
+                            println!("  recompiled code check: {stale} patched functions run in the interpreter");
+                        }
+                    }
+                }
+                // A restore can return to the same cycle with different owners.
+                if kept_renderer.is_some() {
+                    // as the window does, so that it isn't given new models under old keys
+                    probe.interrupted();
+                } else {
+                    probe = owners::Owners::default();
+                }
+            }
             "scan" => scan(&mut system),
             "peek" => {
                 for i in 0..num(2) {
@@ -471,6 +583,19 @@ fn main() {
                 system.memory.read_bytes(num(1), &mut bytes);
                 let _ = std::fs::write(out.join(format!("{}.bin", words[3])), &bytes);
             }
+            "clocks" => {
+                let mut looks = [const { Vec::new() }; clocks::LOOKS];
+                for (index, look) in looks.iter_mut().enumerate() {
+                    let part = if index == 0 { 0 } else { num(1) / (clocks::LOOKS as u32 - 1) };
+                    if !(0..part).all(|_| run_frame(&mut system, input, &mut frame)) {
+                        break;
+                    }
+                    *look = clocks::look(&mut system);
+                }
+                let found = clocks::steady(&looks);
+                println!("  {} steady values", found.len());
+                let _ = std::fs::write(out.join(format!("{}.csv", words[2])), clocks::table(&found));
+            }
             "code" => {
                 if !system.memory.write32_privileged(num(1), num(2)) {
                     println!("  could not write {:08X}", num(1));
@@ -478,7 +603,7 @@ fn main() {
             }
             "checkcode" => {
                 if let Some(library) = &mut system.recompiled {
-                    let stale = library.check(&mut system.memory);
+                    let stale = library.check(&mut system.memory, system.build);
                     println!("  {stale} functions differ from the recompiled code");
                 }
             }
@@ -754,6 +879,30 @@ fn main() {
             "rowarrows" => system.aim_mouse.get_or_insert_with(Default::default).set_row_arrows(words[1], num(2) != 0, num(3) != 0),
             "rowsteps" => println!("row steps {:?}", system.aim_mouse.get_or_insert_with(Default::default).take_row_steps()),
             "endrowwait" => system.aim_mouse.get_or_insert_with(Default::default).end_row_wait(),
+            // the game's settings pages open the port's Settings, `doorways`, whose was asked for last, `doorway`,
+            // and its own Options after all, `gameoptions`
+            "doorways" => system.aim_mouse.get_or_insert_with(Default::default).replace_settings_pages(),
+            "doorway" => println!("  doorway {:?}", system.aim_mouse.get_or_insert_with(Default::default).take_doorway()),
+            "gameoptions" => system.aim_mouse.get_or_insert_with(Default::default).open_game_options(),
+            // the Game Preferences, or one of them set, `preference music 0.5`
+            "preferences" => println!("  {:?}", zakuro_core::aim_mouse::game_preferences(&mut system)),
+            "preference" => {
+                use zakuro_core::aim_mouse::SubtitlePlace;
+                let mut all = zakuro_core::aim_mouse::game_preferences(&mut system).expect("a save is loaded");
+                match words[1] {
+                    "guide_arrow" => all.guide_arrow = num(2) != 0,
+                    "aim_assist" => all.aim_assist = num(2) != 0,
+                    "shot_homing" => all.shot_homing = num(2) != 0,
+                    "autofire" => all.autofire = num(2) != 0,
+                    "subtitles" => all.subtitles = [SubtitlePlace::Off, SubtitlePlace::Upper, SubtitlePlace::Lower][num(2) as usize],
+                    "dialogue" => all.dialogue = Some(num(2) != 0),
+                    "music" => all.music = float(2),
+                    "voice" => all.voice = float(2),
+                    "sfx" => all.sfx = float(2),
+                    other => panic!("no preference {other}"),
+                }
+                zakuro_core::aim_mouse::set_game_preferences(&mut system, &all);
+            }
             "syncrows" => {
                 let aim_mouse = system.aim_mouse.get_or_insert_with(Default::default);
                 match words.get(1) {
@@ -952,6 +1101,9 @@ fn main() {
                 let mouse = system.aim_mouse.as_mut().expect("menutop before portlook");
                 let (hidden, orders) = port_stacking();
                 mouse.set_editor_overrides(port_layout());
+                let screens = port_screens();
+                mouse.set_pause_rules(layout_file::ruled_from(&screens));
+                mouse.set_cauldron_rules(layout_file::ruled_from(&screens));
                 mouse.set_editor_hidden_layers(hidden);
                 mouse.set_editor_orders(orders);
             }
@@ -1105,6 +1257,85 @@ fn main() {
                 system.aim_mouse.get_or_insert_with(Default::default).set_top_size(size);
             }
             "hud" => system.aim_mouse.get_or_insert_with(Default::default).hud_scale = float(1),
+            "cameras" => {
+                camera::check(&system);
+                for _ in 0..num(1) {
+                    system.set_input(input);
+                    let outcome = system.run_frame_observed(|system| camera::observe(system, frame));
+                    frame += 1;
+                    if outcome != FrameOutcome::Completed {
+                        eprintln!("camera trace stopped at {frame}: {outcome:?}");
+                        return;
+                    }
+                }
+            }
+            command @ ("owners" | "resources") => {
+                if let Err(error) = owners::check(&mut system) {
+                    eprintln!("line {}: {error}", number + 1);
+                    return;
+                }
+                match command {
+                    "owners" => probe.resources = None,
+                    _ if probe.resources.is_none() => probe.resources = Some(resources::Resources::new(out.join(words[2]))),
+                    _ => {}
+                }
+                probe.begin(&system);
+                for _ in 0..num(1) {
+                    system.set_input(input);
+                    let outcome = system.run_frame_with_hooks(|system| probe.observe(system, frame));
+                    frame += 1;
+                    if outcome != FrameOutcome::Completed {
+                        eprintln!("owner trace stopped at {frame}: {outcome:?}");
+                        return;
+                    }
+                }
+                probe.end(&system);
+            }
+            "play" => {
+                let view = words.get(3).copied().unwrap_or("auto");
+                let Some(view) = play::View::named(view) else {
+                    eprintln!("line {}: no view {view}", number + 1);
+                    return;
+                };
+                let layout = words.get(4).copied().unwrap_or("below");
+                let Some(layout) = play::Layout::named(layout) else {
+                    eprintln!("line {}: no layout {layout}", number + 1);
+                    return;
+                };
+                if let Err(error) = play::play(&mut system, &mut probe, &mut frame, num(1), words.get(2).filter(|name| **name != "-").map(|name| out.join(name)), view, layout) {
+                    eprintln!("play stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "live" => {
+                if let Err(error) = live::draw(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).map(|name| out.join(name))) {
+                    eprintln!("live stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "surfaces" => {
+                if let Err(error) = live::surfaces(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).copied().unwrap_or("-")) {
+                    eprintln!("surfaces stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "overlays" => {
+                if let Err(error) = overlays::list(&mut system, &mut probe, input, num(1), &mut frame, words.get(2).copied().unwrap_or("-")) {
+                    eprintln!("overlays stopped at {frame}: {error}");
+                    return;
+                }
+            }
+            "pace" => {
+                let (Some(probing), Some(file)) = (words.get(2).and_then(|name| pacing::Probing::named(name)), words.get(3)) else {
+                    eprintln!("line {}: pace <frames> <off|sites|probe|draw|native> <file> [seq=<path>]", number + 1);
+                    return;
+                };
+                let sequence = read_sequence(words.iter().find_map(|word| word.strip_prefix("seq=")));
+                if let Err(error) = pacing::measure(&mut system, &mut probe, input, &mut frame, num(1), probing, &out.join(file), &sequence, words.contains(&"check"), &mut kept_renderer) {
+                    eprintln!("pace stopped at {frame}: {error}");
+                    return;
+                }
+            }
             "calls" => {
                 let addresses: Vec<u32> = words[1].split(',').map(parse).collect();
                 if let Some(library) = system.recompiled.as_mut() {
@@ -1241,6 +1472,12 @@ fn main() {
             other => eprintln!("line {}: unknown command {other}", number + 1),
         }
     }
+}
+
+fn read_sequence(path: Option<&str>) -> timing::InputSequence {
+    let Some(path) = path else { return timing::InputSequence::default() };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read input sequence {path}: {e}"));
+    timing::InputSequence::parse(&text).unwrap_or_else(|e| panic!("parse input sequence {path}: {e}"))
 }
 
 fn print_host_timings(timing: &zakuro_core::HostTimings, frames: u32, seconds: f64) {
@@ -1520,7 +1757,7 @@ fn mouse_frame(system: &mut System, input: InputState, dx: f32, dy: f32, frame: 
                 let y = f32::from_bits(read32(system, out + 4)) + dy / dt;
                 system.memory.write_bytes(out, &x.to_bits().to_le_bytes());
                 system.memory.write_bytes(out + 4, &y.to_bits().to_le_bytes());
-                if *frame % 30 == 0 {
+                if (*frame).is_multiple_of(30) {
                     println!("  aim {aim:08X} dt {dt} delta ({x}, {y})");
                 }
             }
@@ -1622,7 +1859,7 @@ fn quads_frame(system: &mut System, input: InputState, frame: &mut u64) -> bool 
     zakuro_core::services::hid::update(system, input);
     let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
-        if system.cpu.regs[15] == 0x006CF458 && *frame % 2 == 0 {
+        if system.cpu.regs[15] == 0x006CF458 && (*frame).is_multiple_of(2) {
             let info = system.cpu.regs[1];
             let w: Vec<String> = (0..8).map(|i| format!("{:08X}", read32(system, info + i * 4))).collect();
             println!("  [{frame}] aim tick r0 {:08X} frame info {info:08X}: {}", system.cpu.regs[0], w.join(" "));
@@ -1794,51 +2031,6 @@ fn call_frame(system: &mut System, input: InputState, function: u32, args: [u32;
     true
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zakuro_core::memory::{MemoryRegion, MemoryState, Permission};
-
-    #[test]
-    fn host_timing_preserves_execution_and_counts_syscalls() {
-        let make = || {
-            let mut system = System::new(Config::default());
-            let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
-            system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
-            // mov r0,1; add r0,r0,1; svc GetSystemTick; b back to add
-            for (i, word) in [0xE3A0_0001, 0xE280_0001, 0xEF00_0028, 0xEAFF_FFFC].into_iter().enumerate() {
-                assert!(system.memory.write32_privileged(0x0010_0000 + i as u32 * 4, word));
-            }
-            let id = system.kernel.create_thread("main", 0x0010_0000, 0x0010_0F00, 0, 0x30, 0);
-            system.map_tls_page(id);
-            system.kernel.schedule(&mut system.cpu, 0);
-            system
-        };
-        let mut control = make();
-        let mut measured = make();
-        measured.host_timings = Some(zakuro_core::HostTimings::default());
-        for _ in 0..30 {
-            assert_eq!(control.step(None), measured.step(None));
-        }
-        assert!(control.cpu.snapshot() == measured.cpu.snapshot(), "host timing changed CPU state");
-        assert_eq!(control.cpu.cycles, measured.cpu.cycles);
-        let timing = measured.host_timings.as_ref().unwrap();
-        assert_eq!(timing.interpreted.calls, 30);
-        assert_eq!(timing.syscalls[&0x28].calls, 10);
-        assert_eq!(timing.compiled.calls, 0);
-    }
-
-    #[test]
-    fn peek_reads_executable_memory() {
-        let mut system = System::new(Config::default());
-        let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
-        system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
-        assert!(system.memory.write32_privileged(0x0010_0000, 0xE3A0_003C));
-        assert_eq!(read32(&mut system, 0x0010_0000), 0xE3A0_003C);
-        assert_eq!(read32(&mut system, 0x0020_0000), 0);
-    }
-}
-
 /// a Rust-placed Screen as a script names it: its GLOSSARY.md name with _
 /// for spaces, or loading, dialog or pause.
 fn ruled_screen(word: &str) -> String {
@@ -1849,6 +2041,13 @@ fn ruled_screen(word: &str) -> String {
         "cauldron" => "Fiend's Cauldron".to_owned(),
         _ => word.replace('_', " "),
     }
+}
+
+/// The Screens of the port's `kiu/menu-layout.toml`, as they are saved.
+fn port_screens() -> Vec<layout_file::SavedScreen> {
+    #[derive(serde::Deserialize)]
+    struct Layout { screens: Vec<layout_file::SavedScreen> }
+    toml::from_str::<Layout>(include_str!("../../../menu-layout.toml")).expect("kiu/menu-layout.toml is a layout").screens
 }
 
 /// The Scripted Menus of a data folder's menu-layout.toml saved by name,
@@ -1921,4 +2120,49 @@ fn port_stacking() -> (Vec<(usize, usize)>, Vec<(usize, Vec<usize>)>) {
         }
     }
     (hidden, orders)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zakuro_core::memory::{MemoryRegion, MemoryState, Permission};
+
+    #[test]
+    fn host_timing_preserves_execution_and_counts_syscalls() {
+        let make = || {
+            let mut system = System::new(Config::default());
+            let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+            system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
+            // mov r0,1; add r0,r0,1; svc GetSystemTick; b back to add
+            for (i, word) in [0xE3A0_0001, 0xE280_0001, 0xEF00_0028, 0xEAFF_FFFC].into_iter().enumerate() {
+                assert!(system.memory.write32_privileged(0x0010_0000 + i as u32 * 4, word));
+            }
+            let id = system.kernel.create_thread("main", 0x0010_0000, 0x0010_0F00, 0, 0x30, 0);
+            system.map_tls_page(id);
+            system.kernel.schedule(&mut system.cpu, 0);
+            system
+        };
+        let mut control = make();
+        let mut measured = make();
+        measured.host_timings = Some(zakuro_core::HostTimings::default());
+        for _ in 0..30 {
+            assert_eq!(control.step(None), measured.step(None));
+        }
+        assert!(control.cpu.snapshot() == measured.cpu.snapshot(), "host timing changed CPU state");
+        assert_eq!(control.cpu.cycles, measured.cpu.cycles);
+        let timing = measured.host_timings.as_ref().unwrap();
+        assert_eq!(timing.interpreted.calls, 30);
+        assert_eq!(timing.syscalls[&0x28].calls, 10);
+        assert_eq!(timing.compiled.calls, 0);
+    }
+
+    #[test]
+    fn peek_reads_executable_memory() {
+        let mut system = System::new(Config::default());
+        let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
+        assert!(system.memory.write32_privileged(0x0010_0000, 0xE3A0_003C));
+        assert_eq!(read32(&mut system, 0x0010_0000), 0xE3A0_003C);
+        assert_eq!(read32(&mut system, 0x0020_0000), 0);
+    }
 }

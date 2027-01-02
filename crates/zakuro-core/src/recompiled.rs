@@ -54,6 +54,8 @@ pub struct Library {
     /// the executable's functions the host asked the interpreter to run,
     /// which stay so whenever the code is checked again.
     interpreted: Vec<u32>,
+    /// the game's build, as last checked
+    build: crate::aim_mouse::region::Build,
 }
 
 /// a Library::found slot, an addr and the code found for it
@@ -80,11 +82,22 @@ pub enum Stop {
     Declined,
 }
 
+/// puts the game's own words (at an addr, the game's, a patch's) back in bytes read from address on, where they hold the patch's
+fn as_recompiled(address: u32, bytes: &mut [u8], words: &[(u32, u32, u32)]) {
+    for &(at, original, patched) in words {
+        let word = at.checked_sub(address).and_then(|from| bytes.get_mut(from as usize..from as usize + 4));
+        if let Some(word) = word.filter(|word| **word == patched.to_le_bytes()) {
+            word.copy_from_slice(&original.to_le_bytes());
+        }
+    }
+}
+
 /// what the callbacks reach thru the context
-struct Machine<'a> {
+struct Machine<'a, 'obs> {
     /// the system the code runs in, the lib's out of it meanwhile
     system: *mut System,
     library: &'a Library,
+    observer: Option<&'a mut crate::Observer<'obs>>,
     /// what the interpreter stopped w/ inside a callback
     pending: Option<Exit>,
     /// cycle count and budget when the code started (or went on after an svc), and instrs it ran b4
@@ -111,7 +124,7 @@ struct Machine<'a> {
     tick_wanted: bool,
 }
 
-impl Machine<'_> {
+impl Machine<'_, '_> {
     /// what tick_in_place, wait_in_place and release_in_place would have done for the svcs the code answered
     /// itself since the host last looked
     /// see recomp_abi::Context, the ones in the trail (last at tick_last) or ticks from tick_at for pre v8 code
@@ -213,7 +226,7 @@ impl Machine<'_> {
 /// # Safety
 ///
 /// ctx must be a context run set up, its user field pointing at a live Machine
-unsafe fn machine<'a>(ctx: *mut Context) -> &'a mut Machine<'a> {
+unsafe fn machine<'a, 'obs>(ctx: *mut Context) -> &'a mut Machine<'a, 'obs> {
     unsafe { &mut *((*ctx).user as *mut Machine) }
 }
 
@@ -259,6 +272,9 @@ unsafe extern "C" fn interpret(ctx: *mut Context, address: u32, _opcode: u32) {
         machine.caught_up(ctx);
         machine.take_back(ctx);
         let system = &mut *machine.system;
+        if let Some(coverage) = &mut system.coverage {
+            *coverage.handed.entry(address | ctx.thumb as u32).or_default() += 1;
+        }
         load(ctx, &mut system.cpu);
         system.cpu.regs[15] = address;
         let exit = system.cpu.step(&mut system.memory);
@@ -417,12 +433,26 @@ unsafe extern "C" fn svc(ctx: *mut Context, number: u32) {
 unsafe extern "C" fn hook(ctx: *mut Context, address: u32) {
     unsafe {
         let machine = machine(ctx);
+        let system = &mut *machine.system;
+        // Fast path for observer-only sites (e.g. native preview probe):
+        // skip aim_mouse/60fps dispatch, CPSR sync, mutex take_back, and register writeback.
+        if !crate::aim_mouse::is_hook_address(system, address) {
+            if let Some(observe) = &mut machine.observer {
+                let ctx = &mut *ctx;
+                system.cpu.regs = ctx.r;
+                system.cpu.regs[15] = address;
+                observe(crate::Observation(system));
+            }
+            return;
+        }
         let ctx = &mut *ctx;
         machine.caught_up(ctx);
         machine.take_back(ctx);
-        let system = &mut *machine.system;
         load(ctx, &mut system.cpu);
         system.cpu.regs[15] = address;
+        if let Some(observe) = &mut machine.observer {
+            observe(crate::Observation(system));
+        }
         // Only native code needs to emulate patched instructions. The interpreter
         // reads the patched word and must visit the hook immediately after it.
         crate::aim_mouse::variable_step::apply_sixty_fps(system, address);
@@ -440,6 +470,21 @@ unsafe extern "C" fn hook(ctx: *mut Context, address: u32) {
 }
 
 static HOST: Host = Host { read8, read16, read32, write8, write16, write32, interpret, lookup, svc, hook };
+
+/// has a thread read a library's file once, so the host holds its code before the game gets there
+/// it's 320 MB, and the first launch after a boot took every new piece of it from the disk in the middle of a frame,
+/// 100 ms in the worst one on an NVMe. nothing waits for the thread, or uses what it reads
+fn read_through(path: std::path::PathBuf) -> Option<std::thread::JoinHandle<u64>> {
+    let read = move || {
+        let Ok(mut file) = std::fs::File::open(path) else { return 0 };
+        let (mut piece, mut total) = (vec![0; 1 << 20], 0);
+        while let Ok(read @ 1..) = std::io::Read::read(&mut file, &mut piece) {
+            total += read as u64;
+        }
+        total
+    };
+    std::thread::Builder::new().name("library read".into()).spawn(read).ok()
+}
 
 fn load(ctx: &Context, cpu: &mut Cpu) {
     cpu.regs = ctx.r;
@@ -470,7 +515,9 @@ fn store(cpu: &Cpu, ctx: &mut Context) {
 impl Library {
     /// a lib 3dsrecomp built
     pub fn open(path: &Path) -> Result<Library, String> {
-        recomp_abi::Library::open(path).map(Library::new)
+        let library = recomp_abi::Library::open(path).map(Library::new)?;
+        read_through(path.to_owned());
+        Ok(library)
     }
 
     /// the code linked into the program
@@ -492,6 +539,7 @@ impl Library {
             release_at: Cell::new(recomp_abi::NO_TICKS),
             found: Library::nothing_found(),
             interpreted: Vec::new(),
+            build: Default::default(),
         }
     }
 
@@ -547,6 +595,24 @@ impl Library {
         self.code.has_hook(address)
     }
 
+    /// why there's no code at an addr of the executable, and where the func around it starts
+    pub fn gap(&self, address: u32) -> (crate::coverage::Gap, Option<u32>) {
+        use crate::coverage::Gap;
+        let Some(origins) = self.code.origins(0) else { return (Gap::Unknown, None) };
+        let pieces = origins.pieces();
+        let around = origins.functions().iter().find_map(|function| {
+            let runs = &origins.runs()[function.first as usize..(function.first + function.count) as usize];
+            let mut pieces = runs.iter().flat_map(|run| &pieces[run.first as usize..run.end as usize]);
+            pieces.any(|piece| (piece.start..piece.end).contains(&(address & !1))).then_some(function.start)
+        });
+        match around {
+            None => (Gap::Unknown, None),
+            // a func w/ no code at its own start is stopped in
+            Some(start) if self.has_code(start) => (Gap::Inside, around),
+            Some(_) => (Gap::Stopped, around),
+        }
+    }
+
     /// how many native hook sites are compiled into this library
     pub fn hook_count(&self) -> usize {
         self.code.hook_count()
@@ -554,8 +620,15 @@ impl Library {
 
     /// marks the exe's funcs whose code in memory isn't what they were recompiled from (a mod or another game version does that)
     /// so the interpreter runs them, returns how many
-    pub fn check(&mut self, memory: &mut Memory) -> usize {
-        let stale = self.code.check(0, 0, |address, bytes| memory.read_bytes(address, bytes));
+    /// the 60 FPS patch's instrs don't count where the code has a hook that does what they do, nor the names
+    /// `voice_timing` changes, which the code reads out of memory
+    pub fn check(&mut self, memory: &mut Memory, build: crate::aim_mouse::region::Build) -> usize {
+        self.build = build;
+        let hooked: Vec<_> = crate::aim_mouse::variable_step::sixty_fps_code(build).filter(|&(at, _, _)| self.code.has_hook(at)).chain(crate::aim_mouse::voice_timing::code(build)).collect();
+        let stale = self.code.check(0, 0, |address, bytes| {
+            memory.read_bytes(address, bytes);
+            as_recompiled(address, bytes, &hooked);
+        });
         for &address in &self.interpreted {
             self.code.interpret_at(0, address);
         }
@@ -572,6 +645,17 @@ impl Library {
             self.found = Library::nothing_found();
         }
         marked
+    }
+
+    /// takes back one interpret_at for each of these addresses, so what only
+    /// they kept in the interpreter runs recompiled again.
+    pub fn stop_interpreting(&mut self, addresses: &[u32], memory: &mut Memory) {
+        for address in addresses {
+            if let Some(at) = self.interpreted.iter().rposition(|kept| kept == address) {
+                self.interpreted.remove(at);
+            }
+        }
+        self.check(memory, self.build);
     }
 
     /// tells the code of the module called name where the title loaded it,
@@ -597,6 +681,12 @@ impl Library {
     /// the code runs what svcs it can in place, deadline, event and limit are what the step had for those
     /// the lib must be out of the system, the code gets it to itself
     pub fn run(&self, system: &mut System, budget: u64, deadline: Option<u64>, event: Option<u64>, limit: u64) -> (u64, Stop, Option<u64>) {
+        self.run_observed(system, budget, deadline, event, limit, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_observed(&self, system: &mut System, budget: u64, deadline: Option<u64>, event: Option<u64>, limit: u64,
+        observer: Option<&mut crate::Observer<'_>>) -> (u64, Stop, Option<u64>) {
         let system: *mut System = system;
         let budget = budget.min(i32::MAX as u64) as i32;
         // safe bc everything the code reaches of the system comes from this one ptr, nothing else uses it till the run's over
@@ -661,6 +751,7 @@ impl Library {
         let mut machine = Machine {
             system,
             library: self,
+            observer,
             pending: None,
             cycles,
             budget,
@@ -1232,7 +1323,26 @@ impl Run<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_library_is_read_to_its_end_and_a_missing_one_is_no_error() {
+        let path = std::env::temp_dir().join(format!("read-through-{}", std::process::id()));
+        std::fs::write(&path, vec![7; (2 << 20) + 5]).unwrap();
+        assert_eq!(read_through(path.clone()).unwrap().join().unwrap(), (2 << 20) + 5);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read_through(path).unwrap().join().unwrap(), 0);
+    }
+
     /// a lib that won't open has nothing to run, recompiling fixes it
+    #[test]
+    fn only_a_patchs_own_word_reads_as_the_games() {
+        let words = [(0x104, 0xAAAA_AAAA, 0xBBBB_BBBB), (0x10C, 0xCCCC_CCCC, 0xDDDD_DDDD), (0x200, 1, 2), (0x50, 1, 2)];
+        let memory = |words: [u32; 4]| words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<u8>>();
+        // the second holds something else, and the rest is outside
+        let mut bytes = memory([0xBBBB_BBBB, 0xBBBB_BBBB, 2, 0x1234]);
+        as_recompiled(0x100, &mut bytes, &words);
+        assert_eq!(bytes, memory([0xBBBB_BBBB, 0xAAAA_AAAA, 2, 0x1234]));
+    }
+
     #[test]
     fn a_library_that_cant_be_opened_is_outdated() {
         assert!(outdated(Path::new("/nowhere/at/all.so")));

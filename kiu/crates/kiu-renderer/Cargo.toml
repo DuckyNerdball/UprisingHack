@@ -1,0 +1,22 @@
+[package]
+name = "kiu-renderer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kiu-engine = { path = "../kiu-engine" }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+ash-window = "0.13"
+raw-window-handle = "0.6"
+naga = { version = "30.0.1", features = ["glsl-in", "wgsl-in", "spv-out"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+kiu-adapter = { path = "../kiu-adapter" }
+zakuro-gpu.workspace = true
+serde.workspace = true
+serde_json = "1"
+png = "0.18.1"
+winit = "0.30"

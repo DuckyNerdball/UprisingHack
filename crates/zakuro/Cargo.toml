@@ -16,6 +16,10 @@ path = "src/main.rs"
 zakuro-common.workspace = true
 zakuro-core.workspace = true
 zakuro-fs.workspace = true
+# the native renderer's developer preview
+kiu-engine = { path = "../../kiu/crates/kiu-engine" }
+kiu-live = { path = "../../kiu/crates/kiu-live" }
+kiu-renderer = { path = "../../kiu/crates/kiu-renderer" }
 zakuro-gpu = { workspace = true, features = ["opengl", "vulkan"] }
 log.workspace = true
 env_logger = "0.11"
@@ -35,6 +39,8 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
 sha2 = "0.10"
+# checks that a graphics pack is the maintainer's
+ed25519-dalek = { version = "3", default-features = false }
 # the controllers, their layouts and gyroscopes, and the ones Steam Input
 # hands a game; built into the executable so the Windows release stays one file
 sdl3 = { version = "0.22.1", features = ["build-from-source-static", "build-from-source-unix-console", "hidapi"] }

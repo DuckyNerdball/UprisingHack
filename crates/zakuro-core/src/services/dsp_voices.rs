@@ -584,7 +584,7 @@ fn fade(out: &mut [i32; FRAME_SAMPLES], input: &[f32; FRAME_SAMPLES], from: f32,
 }
 
 /// GC ADPCM, 8 byte frames holding a header and 14 samples of 4 bits, each predicted from the two b4 it, decoded into samples
-fn decode_adpcm(data: &[u8], count: usize, coefficients: &[i16; 16], history: &mut [i16; 2], samples: &mut Vec<i16>) {
+pub fn decode_adpcm(data: &[u8], count: usize, coefficients: &[i16; 16], history: &mut [i16; 2], samples: &mut Vec<i16>) {
     samples.clear();
     samples.reserve(count);
     let [mut yn1, mut yn2] = history.map(|h| h as i32);

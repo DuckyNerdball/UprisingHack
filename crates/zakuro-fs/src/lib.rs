@@ -2,6 +2,7 @@
 //! RomFS and the BLZ compression the CTR SDK applies to .code
 
 pub mod cia;
+pub mod dialogue;
 pub mod dlp;
 pub mod exefs;
 pub mod layered;
@@ -131,7 +132,27 @@ impl RomImage {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
+
+    /// has the host fetch what a title reads now and is likely to read next, w/o waiting for it
+    /// Kid Icarus loads its archives front to back 32 KB at a time, and each piece the host didn't hold yet stopped the
+    /// whole game for as long as the disk took, 180 ms w/ a busy one
+    /// only a hint, what's read and when the title gets it stay the same
+    pub fn read_ahead(&self, start: usize, len: usize) {
+        #[cfg(unix)]
+        {
+            let end = start.saturating_add(len).saturating_add(READ_AHEAD).min(self.map.len());
+            if start < end {
+                let _ = self.map.advise_range(memmap2::Advice::WillNeed, start, end - start);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (start, len);
+    }
 }
+
+/// how far past a read the host is asked to fetch, over 100 ms of the console's own reading
+#[cfg(unix)]
+const READ_AHEAD: usize = 1 << 20;
 
 /// a loaded title, the executable NCCH of a cartridge, w/ its headers parsed and its filesystems located
 pub struct Title {
@@ -317,14 +338,15 @@ impl Title {
 
     /// lays the mods in dirs over the RomFS, the lowest in the load order first, returns what they changed if they changed anything
     pub fn lay_mod_stack(&mut self, dirs: &[&Path]) -> Result<Option<layered::Changes>, FsError> {
-        self.lay_mod_stack_with_edit(dirs, None)
+        self.lay_mod_stack_over(dirs, &layered::Own::default())
     }
 
-    pub fn lay_mod_stack_with_edit(&mut self, dirs: &[&Path], edit: Option<&layered::StockEdit<'_>>) -> Result<Option<layered::Changes>, FsError> {
+    /// `lay_mod_stack` over what stands in for the title's own files
+    pub fn lay_mod_stack_over(&mut self, dirs: &[&Path], own: &layered::Own<'_>) -> Result<Option<layered::Changes>, FsError> {
         let Some(romfs) = &self.romfs else {
             return Ok(None);
         };
-        let layered = layered::Layered::stack_with_edit(romfs, self.image.data(), dirs, edit)?;
+        let layered = layered::Layered::stack_over(romfs, self.image.data(), dirs, own)?;
         let changes = layered.as_ref().map(|layered| layered.changes);
         self.layered = layered.map(std::sync::Arc::new);
         Ok(changes)
@@ -384,6 +406,25 @@ impl Title {
             "{} [{}] title={:016X} v{}",
             self.exheader.title, self.ncch.product_code, self.ncch.program_id, self.ncch.version
         )
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn reading_ahead_takes_any_range_and_changes_nothing() {
+        let path = std::env::temp_dir().join(format!("zakuro-read-ahead-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..3 * 4096 + 17).map(|i| i as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let image = RomImage::open(&path).unwrap();
+        // in the middle of a page, up to the end, past it and nowhere near it
+        for (start, len) in [(5, 100), (0, bytes.len()), (bytes.len() - 1, 1), (bytes.len(), 0), (bytes.len() + 4096, 1), (usize::MAX, usize::MAX)] {
+            image.read_ahead(start, len);
+        }
+        assert_eq!(image.data(), bytes);
+        std::fs::remove_file(&path).unwrap();
     }
 }
 

@@ -72,6 +72,22 @@
     }
 
     #[test]
+    fn controls_hint_has_one_text_pass_even_for_two_lines() {
+        let mut system = System::new(crate::Config::default());
+        for backdrop in [true, false] {
+            let mut mouse = shown(5);
+            mouse.menu_top.active = Some((5, 0x14050000, 0, false));
+            let at = mouse.menu_top.parts.iter().position(|p| if backdrop { p.backdrop } else { is_hint(p) }).unwrap();
+            mouse.menu_top.draw_order = vec![at];
+            mouse.saved = Some(Saved { regs: [0; 16], cpsr: system.cpu.cpsr, vfp: [0; 32], drawing: Drawing::MenuTop(0), moved: Vec::new() });
+            system.aim_mouse = Some(mouse);
+            system.cpu.regs[15] = TOP_TEXT;
+            text(&mut system, TOP_TEXT);
+            assert_eq!(system.cpu.regs[15] == TOP_TEXT_DRAWN, backdrop);
+        }
+    }
+
+    #[test]
     fn more_controls_scrolls_four_rows_and_keeps_try_it_fixed() {
         let (_, before) = layout(5, 400.0);
         let rows = more_rows(7);
@@ -168,7 +184,7 @@
                     bottom_slots(&mut mouse.menu_top.parts, 5);
                 }
                 mouse.menu_top.controls_page = ControlsPage::build(&mouse.menu_top.parts, &mouse.submenus, false);
-                let part = mouse.menu_top.parts.iter().find(|part| part.model == Some(CONTROLS_BUTTONS[3])).unwrap();
+                let part = mouse.menu_top.parts.iter().find(|part| part.model == Some(controls::EXTENDED[3])).unwrap();
                 let [x, y, w, h] = part.place.to;
                 let point = (x + w * 0.5, y + h * 0.5);
                 let hover = |mouse: &mut AimMouse| {
@@ -191,6 +207,39 @@
     }
 
     #[test]
+    fn original_controls_share_their_buttons_with_navigation_and_hit_testing() {
+        for top in [true, false] {
+            let mut mouse = shown(5);
+            mouse.menus_on_top = top;
+            if !top {
+                mouse.menu_top.bottom_controls = Some((10, 0x14050000));
+                bottom_slots(&mut mouse.menu_top.parts, 3);
+            }
+            let page = ControlsPage::from_buttons(&mouse.menu_top.parts, &mouse.submenus, false, &controls::ORIGINAL);
+            let order = [controls::CONFIGURATION.model, controls::CAMERA.model, controls::MORE.model, CONTROLS_BACK];
+            assert_eq!(page.models, order);
+            for i in 0..order.len() {
+                let hash = button_hash(order[i]).unwrap();
+                assert_eq!(page.step(hash, NavigationDirection::Down), button_hash(order[(i + 1) % order.len()]));
+                assert_eq!(page.step(hash, NavigationDirection::Up), button_hash(order[(i + 3) % order.len()]));
+            }
+            mouse.menu_top.controls_page = page;
+            for model in controls::ORIGINAL {
+                let part = mouse.menu_top.parts.iter().find(|p| p.model == Some(model)).unwrap();
+                let [x, y, w, h] = part.place.to;
+                mouse.menus_top_touch(10, x + w / 2.0, y + h / 2.0, false).unwrap();
+                let hit = mouse.menu_top.candidates[0].0;
+                assert_eq!(mouse.menu_top.parts[hit].model, Some(model));
+            }
+            for part in &mouse.menu_top.parts {
+                if part.model.is_some_and(|m| controls::EXTENDED[3..].contains(&m)) {
+                    assert!(!mouse.menu_top.enabled(part));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dual_controls_hit_the_buttons_and_scroll_the_same_slots() {
         let mut mouse = AimMouse { menus_on_top: false, menu_screen: Some((5, 42, 10)), ..AimMouse::default() };
         mouse.menu_top.bottom_controls = Some((10, 42));
@@ -199,7 +248,7 @@
         mouse.menu_top.controls_page = ControlsPage::build(&parts, &mouse.submenus, false);
         mouse.menu_top.parts = parts;
         assert!(!mouse.menus_on_top_shown(10));
-        for (index, model) in CONTROLS_BUTTONS.into_iter().enumerate() {
+        for (index, model) in controls::EXTENDED.into_iter().enumerate() {
             let y = 12.0 + (index as f32 + 0.5) * 37.2;
             mouse.menus_top_touch(10, 160.0, y, false).unwrap();
             let part = mouse.menu_top.candidates[0].0;
@@ -270,7 +319,7 @@
             (anchor.strip_prefix("share:").unwrap().parse::<f64>().unwrap() * (240.0 - height), height)
         };
         let mut bottom = 0.0;
-        for key in CONTROLS_BUTTONS.into_iter().chain(["MenOptionControlBt9999"]) {
+        for key in controls::EXTENDED.into_iter().chain(["MenOptionControlBt9999"]) {
             let (y, height) = top(key);
             assert!(y >= bottom - 0.5, "{key} at {y} over {bottom}");
             bottom = y + height;
@@ -974,6 +1023,28 @@
         assert_eq!(screen_of_row(IDOL_TOSS_FIRST_ROW), IDOL_TOSS_SCREEN);
         assert_eq!(screen_of_row(24), 24);
         assert_eq!(MenuTop::default().saved_as(IDOL_TOSS_SCREEN, 2), Some((IDOL_TOSS_SCREEN, 2)));
+    }
+
+    #[test]
+    fn a_hints_furigana_is_not_drawn_twice() {
+        // the Main Menu's hint is at the foot of the screen, the Armory's at the top
+        let (foot, top) = ([0.0, 210.0, 400.0, 30.0], [0.0, 0.0, 400.0, 30.0]);
+        assert_eq!(off_hint(foot, 400.0, false), [0.0, 0.0, 400.0, 210.0]);
+        assert_eq!(off_hint(foot, 400.0, true), [0.0, 0.0, 400.0, 202.0]);
+        for furigana in [false, true] {
+            assert_eq!(off_hint(top, 533.0, furigana), [0.0, 30.0, 533.0, 210.0]);
+        }
+
+        // only the Japanese language has furigana
+        let mut system = System::new(crate::Config::default());
+        assert!(!replay::furigana(&system));
+        for (locale, has) in [("eu_de", false), ("jp", true)] {
+            system.config.language_pack_dir = Some(format!("language_packs/{locale}").into());
+            assert_eq!(replay::furigana(&system), has);
+        }
+        system.config.language_pack_dir = None;
+        system.build = crate::aim_mouse::region::Build::Jpn;
+        assert!(replay::furigana(&system));
     }
 
     #[test]
@@ -1918,4 +1989,38 @@
             }
         }
         assert!(checked > 1000, "every Screen's layers were checked, {checked} answers");
+    }
+
+    #[test]
+    fn idols_view_takes_pointer_across_the_full_screen_off_controls() {
+        let mut mouse = shown(26);
+        mouse.widen = 16.0 / 9.0 / (400.0 / 240.0);
+        let width = 400.0 * mouse.widen;
+        mouse.menu_top.parts = layout(26, width).1;
+        mouse.menu_top.drawn.as_mut().unwrap().3 = mouse.widen;
+        // Shrink the Idol placement to a small bottom-left box, as in menu-layout.toml.
+        for part in &mut mouse.menu_top.parts {
+            if part.top && matches!(part.model, Some(IDOL_VIEW_LAYER | "Shadow")) {
+                part.place.to = [30.0, 90.0, 220.0, 132.0];
+            }
+        }
+        // Upper-center is outside the nominal Idol box and off every Control:
+        // hover, pan, and wheel zoom all work across the expanded full-screen viewport.
+        let top_open = [200.0, 20.0];
+        mouse.menus_top_touch(11, top_open[0], top_open[1], false);
+        assert_eq!(mouse.idol_view_pointer(11), Some(IdolPointer::Hover));
+        assert!(mouse.idol_view_wheel(11, -1.0));
+        assert!(mouse.idol_view_pan(11, top_open[0], top_open[1], true));
+        assert_eq!(mouse.idol_view_pointer(11), Some(IdolPointer::Pan));
+        assert!(mouse.idol_view_pan(11, top_open[0], top_open[1], false));
+        // Over Back (a bottom Control), the Control wins over Idol View pan and zoom.
+        let back = mouse.menu_top.parts.iter()
+            .find(|part| !part.top && part.model == Some("MenColViewerBt9999"))
+            .unwrap().place.to;
+        let on_back = [(back[0] + back[2] * 0.5) / mouse.widen, back[1] + back[3] * 0.5];
+        mouse.menus_top_touch(11, on_back[0], on_back[1], false);
+        assert!(!mouse.menu_top.candidates.is_empty());
+        assert_eq!(mouse.idol_view_pointer(11), None);
+        assert!(!mouse.idol_view_pan(11, on_back[0], on_back[1], true));
+        assert!(!mouse.idol_view_wheel(11, -1.0));
     }

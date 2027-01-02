@@ -728,9 +728,9 @@ const OTHER: &[(&str, [f32; 4])] = &[
     ("MenOptionOtherBt0003", [88.0, 190.0, 232.0, 50.0]),
 ];
 const CONTROLS: &[(&str, [f32; 4])] = &[
-    ("MenOptionControlBt0001", [0.0, 12.0, 320.0, 62.0]),
-    ("MenOptionControlBt0002", [0.0, 74.0, 320.0, 62.0]),
-    ("MenOptionControlBt0006", [0.0, 136.0, 320.0, 62.0]),
+    super::menu_top::controls::CONFIGURATION.source(),
+    super::menu_top::controls::CAMERA.source(),
+    super::menu_top::controls::MORE.source(),
     ("MenOptionControlBt9999", [0.0, 196.0, 52.0, 44.0]),
     ("MenOptionControlBt0003", [0.0, 154.0, 320.0, 46.0]),
     ("MenOptionControlBt0004", [0.0, 0.0, 320.0, 58.0]),
@@ -1691,27 +1691,31 @@ pub enum QuadRole {
     Row5 = 16,
     Row6 = 17,
     Scrollbar = 18,
+    Row7 = 19,
 }
 
 /// how many parts the pause screen has.
-pub const PAUSE_PARTS: usize = 19;
+pub const PAUSE_PARTS: usize = 20;
 
 impl QuadRole {
     pub const ALL: [QuadRole; PAUSE_PARTS] = [
         QuadRole::Span, QuadRole::Center, QuadRole::LeftButton, QuadRole::RightButton, QuadRole::Corner,
         QuadRole::Band, QuadRole::OptionsButton, QuadRole::Loot, QuadRole::Row1, QuadRole::Row2,
         QuadRole::Row3, QuadRole::Row4, QuadRole::Back, QuadRole::HintBar, QuadRole::Hint, QuadRole::PausedLabel,
-        QuadRole::Row5, QuadRole::Row6, QuadRole::Scrollbar,
+        QuadRole::Row5, QuadRole::Row6, QuadRole::Scrollbar, QuadRole::Row7,
     ];
 
     /// the Options page's rows, top to bottom.
-    pub const ROWS: [QuadRole; 6] = [QuadRole::Row1, QuadRole::Row2, QuadRole::Row3, QuadRole::Row4, QuadRole::Row5, QuadRole::Row6];
+    pub const ROWS: [QuadRole; 7] = [
+        QuadRole::Row1, QuadRole::Row2, QuadRole::Row3, QuadRole::Row4,
+        QuadRole::Row5, QuadRole::Row6, QuadRole::Row7,
+    ];
 
     /// the name in the rules' Rust, change requests and saved layouts.
     pub fn name(self) -> &'static str {
         [
             "span", "center", "left", "right", "corner", "band", "options", "loot",
-            "row1", "row2", "row3", "row4", "back", "hint_bar", "hint", "label", "row5", "row6", "scrollbar",
+            "row1", "row2", "row3", "row4", "back", "hint_bar", "hint", "label", "row5", "row6", "scrollbar", "row7",
         ][self as usize]
     }
 
@@ -1719,7 +1723,7 @@ impl QuadRole {
     pub fn label(self) -> &'static str {
         [
             "Dimming", "Panel", "Resume", "Retreat", "Remove Display", "Band", "Options", "Loot",
-            "Option row 1", "Option row 2", "Option row 3", "Option row 4", "Back", "Hint bar", "Hint", "Paused label", "Option row 5", "Option row 6", "Scrollbar",
+            "Option row 1", "Option row 2", "Option row 3", "Option row 4", "Back", "Hint bar", "Hint", "Paused label", "Option row 5", "Option row 6", "Scrollbar", "Option row 7",
         ][self as usize]
     }
 
@@ -1727,7 +1731,7 @@ impl QuadRole {
     /// dimming, the panel and the band, the part's box for the rest.
     pub fn from(self) -> [f32; 4] {
         let whole = [0.0, 0.0, 320.0, 240.0];
-        let row = |index: f32| [ROW_BOX[0], ROW_BOX[1] + index * ROW_STEP, ROW_BOX[2], ROW_BOX[3]];
+        let row = |index: f32| [ROW_LEFT, ROW_TOP_7 + index * ROW_STEP, ROW_WIDTH, ROW_HEIGHT];
         match self {
             QuadRole::Span | QuadRole::Center | QuadRole::Band => whole,
             QuadRole::LeftButton => RESUME_BOX,
@@ -1739,8 +1743,9 @@ impl QuadRole {
             QuadRole::Row2 => row(1.0),
             QuadRole::Row3 => row(2.0),
             QuadRole::Row4 => row(3.0),
-            QuadRole::Row5 => row(3.0),
-            QuadRole::Row6 => row(4.0),
+            QuadRole::Row5 => row(4.0),
+            QuadRole::Row6 => row(5.0),
+            QuadRole::Row7 => row(6.0),
             QuadRole::Scrollbar => super::pause_settings::SCROLLBAR,
             QuadRole::Back => BACK_BOX,
             QuadRole::HintBar => HINT_BAR_BOX,
@@ -1774,7 +1779,7 @@ impl QuadRole {
         matches!(
             self,
             QuadRole::LeftButton | QuadRole::RightButton | QuadRole::Corner | QuadRole::OptionsButton
-                | QuadRole::Row1 | QuadRole::Row2 | QuadRole::Row3 | QuadRole::Row4 | QuadRole::Row5 | QuadRole::Row6
+                | QuadRole::Row1 | QuadRole::Row2 | QuadRole::Row3 | QuadRole::Row4 | QuadRole::Row5 | QuadRole::Row6 | QuadRole::Row7
                 | QuadRole::Back | QuadRole::Scrollbar
         )
     }
@@ -2024,9 +2029,16 @@ pub(super) const RETREAT_BOX: [f32; 4] = [172.0, 55.0, 148.0, 56.0];
 pub(super) const REMOVE_DISPLAY_BOX: [f32; 4] = [193.0, 204.0, 127.0, 36.0];
 const OPTIONS_BOX: [f32; 4] = [26.0, 119.0, 268.0, 30.0];
 const LOOT_BOX: [f32; 4] = [3.0, 157.0, 71.0, 36.0];
-/// the Options page's first row; the next are ROW_STEP lower.
-const ROW_BOX: [f32; 4] = [26.0, 47.0, 268.0, 30.0];
-pub(super) const ROW_STEP: f32 = 27.0;
+/// the Options page's first row, shrunk proportionally from native 268x30 (step 27)
+/// so 7 rows fit above the hint bar.
+const NATIVE_ROW_BOX: [f32; 4] = [26.0, 47.0, 268.0, 30.0];
+pub(super) const ROW_STEP: f32 = 23.0;
+pub(super) const ROW_SCALE: f32 = ROW_STEP / 27.0;
+pub(super) const ROW_WIDTH: f32 = NATIVE_ROW_BOX[2] * ROW_SCALE;
+pub(super) const ROW_HEIGHT: f32 = NATIVE_ROW_BOX[3] * ROW_SCALE;
+pub(super) const ROW_LEFT: f32 = 160.0 - ROW_WIDTH * 0.5;
+pub(super) const LIST_CENTER_Y: f32 = 101.5;
+pub(super) const ROW_TOP_7: f32 = LIST_CENTER_Y - 3.0 * ROW_STEP - ROW_HEIGHT * 0.5;
 const BACK_BOX: [f32; 4] = [2.0, 197.0, 47.0, 41.0];
 /// and the top screen's own: the Hint's bar across its foot, the Hint's
 /// words on it, and the Paused label in the top left corner.
@@ -2049,7 +2061,7 @@ impl Default for LegacyPauseRules {
             visible: true,
         };
         let middle = |from| part(from, PAUSE_MENU_OFFSET, 160.0);
-        let row = |index: f32| middle([ROW_BOX[0], ROW_BOX[1] + index * ROW_STEP, ROW_BOX[2], ROW_BOX[3]]);
+        let row = |index: f32| middle([ROW_LEFT, ROW_TOP_7 + index * ROW_STEP, ROW_WIDTH, ROW_HEIGHT]);
         // the top screen's own parts stay where the game draws them, and
         // narrow on a wider one as its other 2D does: the Hint about the
         // middle, the Paused label by the left edge, the bar not at all
@@ -2090,7 +2102,7 @@ impl LegacyPauseRules {
             QuadRole::Row2 => self.row2,
             QuadRole::Row3 => self.row3,
             QuadRole::Row4 => self.row4,
-            QuadRole::Row5 | QuadRole::Row6 | QuadRole::Scrollbar => {
+            QuadRole::Row5 | QuadRole::Row6 | QuadRole::Row7 | QuadRole::Scrollbar => {
                 let from = role.from();
                 PlacementRule {
                     from,
@@ -2144,6 +2156,7 @@ impl RuledLayers for PauseRules {
         ("band", "Band"), ("options", "Options"), ("loot", "Loot"), ("row1", "Option row 1"), ("row2", "Option row 2"),
         ("row3", "Option row 3"), ("row4", "Option row 4"), ("back", "Back"), ("hint_bar", "Hint bar"), ("hint", "Hint"),
         ("label", "Paused label"), ("row5", "Option row 5"), ("row6", "Option row 6"), ("scrollbar", "Scrollbar"),
+        ("row7", "Option row 7"),
     ];
 
     fn rule(&self, index: usize) -> LayerRule {
@@ -2299,7 +2312,7 @@ impl CauldronRole {
     /// dial's slide with the pot's value (`CauldronRules::boxes`).
     pub fn from(self) -> [f32; 4] {
         match self {
-            CauldronRole::Top => [36.0, 22.0, 328.0, 190.0],
+            CauldronRole::Top => BOARD,
             CauldronRole::Panel => [PANEL_ZERO - 70.0, 170.0, 140.0, 72.0],
             CauldronRole::Bar => [14.0, 0.0, 312.0, 32.0],
             CauldronRole::Dial => [DIAL_ZERO - DIAL_SIZE[0] * 0.5, DIAL_TOP, DIAL_SIZE[0], DIAL_SIZE[1]],
@@ -2324,13 +2337,38 @@ impl From<CauldronRole> for usize {
     }
 }
 
+/// one whole board of the top picture's strip, out to its corners' spikes,
+/// for an intensity of 0. The game steps the strip by a little more than a
+/// board for each 1, which its own frame hides: the source follows by that
+/// much, so every board stays in the same place.
+const BOARD: [f32; 4] = [21.9, 35.9, 356.2, 174.2];
+const BOARD_STEP: f32 = -0.037;
+/// the middle of its border's line, left, top, right and bottom, from the
+/// board's corner.
+const BOARD_LINE: [f32; 4] = [15.1, 13.0, 341.3, 158.6];
+
+/// where the board's art goes, given where the board does: inside the
+/// border's line. A viewport is whole pixels, so the box is, and its source
+/// is what the board, drawn through a viewport too, has there.
+pub(super) fn board_art(board: Placement) -> Placement {
+    let edges = |[x, y, w, h]: [f32; 4]| [x.round(), y.round(), w.round(), h.round()];
+    let drawn = Placement { from: board.from, to: edges(board.to) };
+    let [left, top] = drawn.map_point([board.from[0] + BOARD_LINE[0], board.from[1] + BOARD_LINE[1]]).map(f32::round);
+    let [right, bottom] = drawn.map_point([board.from[0] + BOARD_LINE[2], board.from[1] + BOARD_LINE[3]]).map(f32::round);
+    let [x, y] = drawn.unmap_point([left, top]);
+    let [end_x, end_y] = drawn.unmap_point([right, bottom]);
+    Placement { from: [x, y, end_x - x, end_y - y], to: [left, top, right - left, bottom - top] }
+}
+
 /// the width, as shown, the Cauldron's layout is made for: 16:9.
 const CAULDRON_WIDTH: f32 = 427.0;
 /// where on the bottom screen the dial points for an intensity of 0 and
 /// how far it goes for each 1, the box around it under the bar from its
 /// arrow's tip, and how wide and high that is.
-const DIAL_ZERO: f32 = 33.0;
-const DIAL_STEP: f32 = 28.3;
+// The ten digit quads on the native bar are centred at 25 through 295.
+// A tenth is exactly three native pixels, including during a drag.
+const DIAL_ZERO: f32 = 25.0;
+const DIAL_STEP: f32 = 30.0;
 const DIAL_TOP: f32 = 30.0;
 const DIAL_SIZE: [f32; 2] = [54.0, 54.0];
 /// the dial's size on the top screen against the bar's: a little under the
@@ -2563,6 +2601,8 @@ impl CauldronRules {
             place.from[0] += value * from_step;
             place.to[0] = point - place.to[2] * 0.5;
         }
+        // the board changes as the tenth shown reaches a whole number
+        boxes[CauldronRole::Top as usize].from[0] += ((value * 10.0).round() / 10.0).floor() * BOARD_STEP;
         boxes
     }
 
@@ -3004,6 +3044,10 @@ impl ScreenTransform {
         self.recorded[index].is_some()
     }
 
+    pub fn peek(&self, index: usize) -> Option<Recorded> {
+        self.recorded[index]
+    }
+
     pub fn take(&mut self, index: usize) -> Option<Recorded> {
         self.recorded[index].take()
     }
@@ -3239,7 +3283,7 @@ mod tests {
             let rest = 0.8 * k;
             assert!(near(to(CauldronRole::Rest), fitted([middle(320.0 * rest), 31.0 + 134.0 * (0.8 - rest), 320.0 * rest, 240.0 * rest], 0.5, false)), "{widen}");
             // the dial's arrow on the bar where the bottom screen's points,
-            // 33 + 28.3 per 1, its tip on the bar's lower edge
+            // 25 + 30 per 1, its tip on the bar's lower edge
             let bar = layout.place(CauldronRole::Bar).unwrap();
             let dial = layout.place(CauldronRole::Dial).unwrap();
             let tip = DIAL_ZERO + 4.0 * DIAL_STEP;
@@ -3250,6 +3294,30 @@ mod tests {
             let panel = layout.place(CauldronRole::Panel).unwrap();
             assert!((panel.to[0] + panel.to[2] * 0.5 - bar.map_x(tip)).abs() < 0.001);
             assert!((panel.from[0] + panel.from[2] * 0.5 - (PANEL_ZERO + 4.0 * PANEL_STEP)).abs() < 0.001);
+        }
+        // the board's source follows the strip's step from one whole number
+        // to the next, and no sooner, and its place never moves
+        let board = |value| CauldronRules::default().layout(10, 427.0 / 400.0, Some(value)).place(CauldronRole::Top).unwrap();
+        let to = board(0.0).to;
+        for (value, steps) in [(0.0, 0.0), (0.9, 0.0), (4.94, 4.0), (4.96, 5.0), (5.9, 5.0), (9.0, 9.0)] {
+            assert!((board(value).from[0] - BOARD[0] - steps * BOARD_STEP).abs() < 0.0001, "{value}");
+            assert_eq!(board(value).to, to);
+        }
+        // its art stays inside the border, in whole pixels, where the board
+        // has it
+        for widen in [320.0 / 400.0, 1.0, 427.0 / 400.0, 853.0 / 400.0] {
+            let board = CauldronRules::default().layout(10, widen, Some(6.0)).place(CauldronRole::Top).unwrap();
+            let drawn = Placement { from: board.from, to: board.to.map(f32::round) };
+            let art = board_art(board);
+            assert_eq!(art.to, art.to.map(f32::round));
+            for corner in [[0.0, 0.0], [1.0, 1.0]] {
+                let point = [art.from[0] + art.from[2] * corner[0], art.from[1] + art.from[3] * corner[1]];
+                let (want, got) = (drawn.map_point(point), art.map_point(point));
+                assert!((want[0] - got[0]).abs() < 0.01 && (want[1] - got[1]).abs() < 0.01, "{widen}: {want:?} {got:?}");
+                let line = [BOARD_LINE[0] + (BOARD_LINE[2] - BOARD_LINE[0]) * corner[0], BOARD_LINE[1] + (BOARD_LINE[3] - BOARD_LINE[1]) * corner[1]];
+                let shown = drawn.map_point([board.from[0] + line[0], board.from[1] + line[1]]);
+                assert!((shown[0] - got[0]).abs() <= 0.51 && (shown[1] - got[1]).abs() <= 0.51, "{widen}: on the line");
+            }
         }
         // with no value there is nothing to point at
         let layout = CauldronRules::default().layout(10, 1.0, None);
@@ -3267,9 +3335,10 @@ mod tests {
         rules.rule_mut(CauldronRole::Dial).offset[0] += 7.0;
         rules.rule_mut(CauldronRole::Panel).offset[0] -= 5.0;
         for widen in [1.0, 533.0 / 400.0] {
-            for value in [0.0, 2.1, 8.4, 9.0] {
+            for tenth in 0..=90 {
+                let value = tenth as f32 / 10.0;
                 let layout = rules.layout(10, widen, Some(value));
-                let point = layout.place(CauldronRole::Bar).unwrap().map_x(DIAL_ZERO + value * DIAL_STEP);
+                let point = layout.place(CauldronRole::Bar).unwrap().map_x(25.0 + 3.0 * tenth as f32);
                 for role in [CauldronRole::Dial, CauldronRole::Panel] {
                     let place = layout.place(role).unwrap();
                     assert!((place.to[0] + place.to[2] * 0.5 - point).abs() < 0.001, "{role:?} at {value}, widen {widen}");
@@ -3349,7 +3418,8 @@ mod tests {
     fn older_cauldron_rules_place_every_part_the_same() {
         let port = LegacyCauldronRules::default();
         assert_eq!(port.rules(), CauldronRules::default());
-        for role in CauldronRole::ALL { assert_eq!(port.rule(role).from, role.from(), "{role:?}"); }
+        // the older rules showed less of the board
+        for role in CauldronRole::ALL.into_iter().filter(|&role| role != CauldronRole::Top) { assert_eq!(port.rule(role).from, role.from(), "{role:?}"); }
         let mut edited = port;
         for (index, role) in CauldronRole::ALL.into_iter().enumerate() {
             let rule = edited.rule_mut(role);

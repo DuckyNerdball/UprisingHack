@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use zakuro_common::memory_map::PAGE_SIZE;
+use zakuro_fs::layered::Own;
 use zakuro_fs::ncch::ExHeader;
 use zakuro_fs::{lz77, patch, FsError, Title};
 
@@ -192,14 +193,37 @@ pub fn laid(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
     list(data_dir, program_id).into_iter().rev().filter(|each| each.enabled).map(|each| each.dir).collect()
 }
 
-/// the texture pack folders of the title's enabled mods, the lowest first
-pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
-    laid(data_dir, program_id).into_iter().map(|dir| dir.join("textures")).filter(|dir| dir.is_dir()).collect()
+/// the folder of the Graphics Pack the frontend downloads, with a folder for each of its parts
+pub const GRAPHICS_PACK: &str = "graphics_pack";
+
+/// the parts of the Graphics Pack, laid out as Mods are. It isn't one: every region's game takes it, and Mods go over it
+fn graphics_pack(data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(GRAPHICS_PACK)) else { return Vec::new() };
+    let mut parts: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+    parts.sort();
+    parts
 }
 
-/// the Dynamic Input Textures folders of the title's enabled mods, the lowest first
+/// the texture pack folders of the Graphics Pack and the title's enabled mods, the lowest first
+pub fn texture_packs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = graphics_pack(data_dir).into_iter().map(|part| part.join("textures")).filter(|dir| dir.is_dir()).collect();
+    for item in list(data_dir, program_id).into_iter().rev().filter(|item| item.enabled) {
+        let base = item.dir.join("textures");
+        if base.is_dir() {
+            paths.push(base);
+        }
+        match crate::settings_schema::ModSettings::load(data_dir, program_id, &item) {
+            Ok(Some(settings)) => paths.extend(settings.packs(&item.dir)),
+            Ok(None) => {}
+            Err(error) => log::warn!("Mod settings for {}: {error}", item.name),
+        }
+    }
+    paths
+}
+
+/// the Dynamic Input Textures folders of the Graphics Pack and the title's enabled mods, the lowest first
 pub fn dynamic_input_texture_dirs(data_dir: &Path, program_id: u64) -> Vec<PathBuf> {
-    laid(data_dir, program_id).into_iter().map(|dir| dir.join("dynamic_input_textures")).filter(|dir| dir.is_dir()).collect()
+    graphics_pack(data_dir).into_iter().chain(laid(data_dir, program_id)).map(|dir| dir.join("dynamic_input_textures")).filter(|dir| dir.is_dir()).collect()
 }
 
 /// two or more enabled mods replacing the same thing, where only the top one's is taken
@@ -335,20 +359,21 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
 
 /// lays the title's enabled mods over it in their Load Order, logging what they changed
 pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
-    lay_with_edit(title, data_dir, None, None);
+    lay_over(title, data_dir, None, &Own::default());
 }
 
-pub(crate) fn lay_with_edit(
+/// `lay` over what stands in for the title's own files
+pub(crate) fn lay_over(
     title: &mut Title,
     data_dir: Option<&Path>,
     voice_pack_dir: Option<&Path>,
-    edit: Option<&zakuro_fs::layered::StockEdit<'_>>,
+    own: &Own<'_>,
 ) {
     let mut owned = data_dir.map_or_else(Vec::new, |dir| laid(dir, title.program_id()));
     if let Some(voice) = voice_pack_dir.filter(|dir| dir.is_dir()) {
         owned.push(voice.to_path_buf());
     }
-    if owned.is_empty() && edit.is_none() {
+    if owned.is_empty() && own.language.is_none() && own.voices.is_none() && own.edit.is_none() {
         return;
     }
     let dirs: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
@@ -357,8 +382,14 @@ pub(crate) fn lay_with_edit(
         log::info!("mods: the game's exheader is a mod's");
         title.exheader = exheader;
     }
-    match title.lay_mod_stack_with_edit(&dirs, edit) {
-        Ok(Some(changes)) if dirs.is_empty() => log::info!("{} stock menu archives updated", changes.patched),
+    if let Some(language) = own.language {
+        log::info!("the language is {} from {}", language.locale, language.dir.display());
+    }
+    if let Some(voices) = own.voices {
+        log::info!("the voices are from {}", voices.dir.display());
+    }
+    match title.lay_mod_stack_over(&dirs, own) {
+        Ok(Some(changes)) if dirs.is_empty() => log::info!("{} stock menu archives updated, {} of the language's and voices' files in place", changes.patched, changes.replaced),
         Ok(Some(changes)) => log::info!(
             "mods from {names}: {} files replaced, {} added, {} patched, {} removed",
             changes.replaced,
@@ -372,7 +403,7 @@ pub(crate) fn lay_with_edit(
     }
     // and over the update's files, a game reads those besides its own
     if let Some(update) = title.update_mut() {
-        match update.title.lay_mod_stack_with_edit(&dirs, edit) {
+        match update.title.lay_mod_stack_over(&dirs, &Own { edit: own.edit, ..Own::default() }) {
             Ok(Some(changes)) => log::info!(
                 "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
                 changes.replaced,
@@ -408,6 +439,60 @@ mod tests {
 
     fn names(mods: &[Mod]) -> Vec<(&str, bool)> {
         mods.iter().map(|each| (each.name.as_str(), each.enabled)).collect()
+    }
+
+    #[test]
+    fn the_graphics_pack_lies_under_every_mod() {
+        let data = data_dir("graphics-pack");
+        let pack = data.join(GRAPHICS_PACK);
+        put(&pack, "installed.toml", b"");
+        put(&pack, "ja/textures/pack.json", b"{}");
+        put(&pack, "base/textures/pack.json", b"{}");
+        put(&pack, "base/dynamic_input_textures/glyphs.json", b"{}");
+        let own = dir(&data, PROGRAM_ID).join("Mine");
+        put(&own, "textures/pack.json", b"{}");
+        // it isn't in the Mod List, and another region's game has it too
+        assert_eq!(names(&list(&data, PROGRAM_ID)), [("Mine", true)]);
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [pack.join("base/textures"), pack.join("ja/textures"), own.join("textures")]);
+        assert_eq!(texture_packs(&data, PROGRAM_ID + 1), [pack.join("base/textures"), pack.join("ja/textures")]);
+        assert_eq!(dynamic_input_texture_dirs(&data, PROGRAM_ID).iter().filter(|dir| dir.join("glyphs.json").is_file()).count(), 1);
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn mod_settings_follow_the_installed_folder_and_load_order() {
+        use crate::settings_schema::{ModSettings, Value};
+        let data = data_dir("declarative");
+        let root = dir(&data, PROGRAM_ID);
+        for name in ["A", "B"] {
+            let base = root.join(name);
+            put(&base, "settings.toml", include_bytes!("../../../kiu/examples/marker-pack/settings.toml"));
+            put(&base, "textures/pack.json", b"{}");
+            put(&base, "variants/contrast/textures/pack.json", b"{}");
+            put(&base, "variants/bright/textures/pack.json", b"{}");
+        }
+        let mut order = list(&data, PROGRAM_ID);
+        let load = |item: &Mod| ModSettings::load(&data, PROGRAM_ID, item).unwrap().unwrap();
+        let mut a = load(&order[0]);
+        a.values.insert("style".into(), Value::Choice("High contrast".into()));
+        a.values.insert("brightness".into(), Value::Number(1.0));
+        a.save().unwrap();
+        assert_eq!(load(&order[0]).values, a.values);
+        assert_ne!(load(&order[1]).values, a.values);
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [
+            root.join("B/textures"), root.join("A/textures"),
+            root.join("A/variants/contrast/textures"), root.join("A/variants/bright/textures"),
+        ]);
+        order[0].enabled = false;
+        save(&data, PROGRAM_ID, &order).unwrap();
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [root.join("B/textures")]);
+        order[0].enabled = true;
+        save(&data, PROGRAM_ID, &order).unwrap();
+        a.values.insert("custom".into(), Value::Toggle(false));
+        a.save().unwrap();
+        assert_eq!(texture_packs(&data, PROGRAM_ID), [root.join("B/textures"), root.join("A/textures")]);
+        assert_eq!(load(&order[0]).values["brightness"], Value::Number(1.0));
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     /// new mods go to the top enabled, the listed ones keep their order and state, and the loose files sit at the bottom

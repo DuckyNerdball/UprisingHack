@@ -241,6 +241,17 @@ two-frame step and ran the game at two thirds speed.
 fades: `script_fades.rs` assumes a constant step under 2.0, and the lip clamp, whose word assumes the 1/60
 step. The guest's CPU cost per update is unchanged, so high rates still need profiling (stage 5).
 
+**Speed at every rate (29 December).** `kiu/scripts/rate_check.py` plays saved states for the same guest time at
+each rate and compares every value in memory that advances steadily with 60 Hz.
+
+- From 30 to 240 Hz the game keeps its speed in an air battle and two Land Battles: 126 to 555 values a state advance as
+  fast as at 60 Hz, and none of the fractional ones counts updates.
+- **Above 240 Hz it ran fast.** An update never moved the game by less than a quarter of a console frame, so at 360 Hz
+  the air battle ran 1.504 times fast. The Land Battles didn't, as the guest's own CPU time only lets it present every
+  2nd refresh there. The frontend now runs at most 240 updates a second: a lock on a faster display holds each picture
+  for as many refreshes as that takes, and Uncapped waits. A step at 240 Hz is now exactly its refresh, 0.3% shorter.
+- 25 to 65 whole numbers go up by one an update, most of them one an actor.
+
 ## Open questions
 
 - ~~Where does the sound library step?~~ Nowhere per update: the sound thread runs on DSP time (answered 30 November).

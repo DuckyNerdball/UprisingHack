@@ -33,193 +33,490 @@
   },
   "settings": [
     {
-      "id": "screens", "label": "Screens", "group": "Display",
+      "id": "screens",
+      "label": "Screens",
+      "group": "Display",
       "help": "One screen puts the menus, hearts and narration on the top screen. The others show both screens as the 3DS does (Dual screen mode), with the mouse touching the bottom one. F9 switches layouts while playing.",
-      "defaults": {"dual_screen": "false", "layout": "\"top_only\""},
+      "defaults": {"dual_screen":"false","layout":"\"top_only\""},
       "choices": [
-        {"label": "One screen", "set": {"dual_screen": "false", "layout": "\"top_only\""}},
-        {"label": "Both, top over bottom", "set": {"dual_screen": "true", "layout": "\"stacked\""}},
-        {"label": "Both, side by side", "set": {"dual_screen": "true", "layout": "\"side_by_side\""}},
-        {"label": "Both, big top and small bottom", "set": {"dual_screen": "true", "layout": "\"large_top\""}}
+        {"label":"One screen","set":{"dual_screen":"false","layout":"\"top_only\""}},
+        {"label":"Both, top over bottom","set":{"dual_screen":"true","layout":"\"stacked\""}},
+        {"label":"Both, side by side","set":{"dual_screen":"true","layout":"\"side_by_side\""}},
+        {"label":"Both, big top and small bottom","set":{"dual_screen":"true","layout":"\"large_top\""}}
       ]
     },
     {
-      "id": "top_shape", "label": "Top screen shape", "group": "Display",
+      "id": "top_shape",
+      "label": "Top screen shape",
+      "group": "Display",
       "help": "How wide the top screen shows. Fit the window makes it as wide as the window leaves it, up to 32:9.",
-      "defaults": {"top_shape": "\"fit\""},
+      "defaults": {"top_shape":"\"fit\""},
       "choices": [
-        {"label": "Fit the window", "set": {"top_shape": "\"fit\""}},
-        {"label": "The console's, 5:3", "set": {"top_shape": "\"console\""}},
-        {"label": "16:9", "set": {"top_shape": "\"wide16x9\""}},
-        {"label": "21:9", "set": {"top_shape": "\"wide21x9\""}}
+        {"label":"Fit the window","set":{"top_shape":"\"fit\""}},
+        {"label":"The console's, 5:3","set":{"top_shape":"\"console\""}},
+        {"label":"16:9","set":{"top_shape":"\"wide16x9\""}},
+        {"label":"21:9","set":{"top_shape":"\"wide21x9\""}}
       ]
     },
     {
-      "id": "filter", "label": "Filter", "group": "Display",
+      "id": "filter",
+      "label": "Filter",
+      "group": "Display",
       "help": "How the screens' pixels look scaled up: smooth, sharp with soft edges, or plain squares.",
-      "defaults": {"filter": "\"smooth\""},
+      "defaults": {"filter":"\"smooth\""},
       "choices": [
-        {"label": "Smooth", "set": {"filter": "\"smooth\""}},
-        {"label": "Sharp", "set": {"filter": "\"sharp\""}},
-        {"label": "Pixels", "set": {"filter": "\"pixels\""}}
+        {"label":"Smooth","set":{"filter":"\"smooth\""}},
+        {"label":"Sharp","set":{"filter":"\"sharp\""}},
+        {"label":"Pixels","set":{"filter":"\"pixels\""}}
       ]
     },
     {
-      "id": "integer_scale", "label": "Scale by whole numbers only", "group": "Display", "advanced": true,
+      "id": "integer_scale",
+      "label": "Scale by whole numbers only",
+      "group": "Display",
+      "advanced": true,
       "help": "Every pixel gets the same size, with a border around the screens.",
-      "defaults": {"integer_scale": "false"},
+      "defaults": {"integer_scale":"false"},
       "choices": [
-        {"label": "Off", "set": {"integer_scale": "false"}},
-        {"label": "On", "set": {"integer_scale": "true"}}
+        {"label":"Off","set":{"integer_scale":"false"}},
+        {"label":"On","set":{"integer_scale":"true"}}
       ]
     },
     {
-      "id": "resolution", "label": "Resolution", "group": "Display",
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
       "help": "How many times the console's resolution the 3D is drawn at. Higher smooths the edges, at a cost to the GPU that grows fast.",
-      "defaults": {"resolution": "3"},
-      "slider": {"key": "resolution", "min": 1, "max": 8, "step": 1, "format": "%d"}
+      "defaults": {"resolution":"3"},
+      "slider": {"format":"%d","key":"resolution","max":9,"min":1,"step":1}
     },
     {
-      "id": "presentation", "label": "V-Sync", "group": "Display",
+      "id": "presentation",
+      "label": "V-Sync",
+      "group": "Display",
       "help": "V-Sync waits for each refresh. Adaptive lets a late picture through at once and can tear. Fast shows the newest picture at each refresh. Off can tear. Auto picks for the frame rate. OpenGL has only on or off.",
-      "defaults": {"presentation": "\"auto\""},
+      "defaults": {"presentation":"\"auto\""},
       "choices": [
-        {"label": "Auto", "set": {"presentation": "\"auto\""}},
-        {"label": "V-Sync (FIFO)", "set": {"presentation": "\"fifo\""}},
-        {"label": "Adaptive V-Sync (FIFO relaxed)", "set": {"presentation": "\"fifo relaxed\""}},
-        {"label": "Fast V-Sync (Mailbox)", "set": {"presentation": "\"mailbox\""}},
-        {"label": "Off, tears (Immediate)", "set": {"presentation": "\"immediate\""}}
+        {"label":"Auto","set":{"presentation":"\"auto\""}},
+        {"label":"V-Sync (FIFO)","set":{"presentation":"\"fifo\""}},
+        {"label":"Adaptive V-Sync (FIFO relaxed)","set":{"presentation":"\"fifo relaxed\""}},
+        {"label":"Fast V-Sync (Mailbox)","set":{"presentation":"\"mailbox\""}},
+        {"label":"Off, tears (Immediate)","set":{"presentation":"\"immediate\""}}
       ]
     },
     {
-      "id": "frame_rate", "label": "Frame rate", "group": "Display",
+      "id": "frame_rate",
+      "label": "Frame rate",
+      "group": "Display",
       "help": "How often the game updates and shows a picture. Refresh locks need V-Sync, which Auto picks, and never run under 30 fps. A cap or Uncapped can judder on displays without variable refresh (VRR).",
-      "defaults": {"frame_rate": "\"every refresh\""},
+      "defaults": {"frame_rate":"\"every refresh\""},
       "choices": [
-        {"label": "Every refresh", "set": {"frame_rate": "\"every refresh\""}},
-        {"label": "Every 2nd refresh", "set": {"frame_rate": "\"every 2nd refresh\""}},
-        {"label": "Every 3rd refresh", "set": {"frame_rate": "\"every 3rd refresh\""}},
-        {"label": "Up to 90 fps, needs VRR", "set": {"frame_rate": "\"90\""}},
-        {"label": "Up to 120 fps, needs VRR", "set": {"frame_rate": "\"120\""}},
-        {"label": "Up to 165 fps, needs VRR", "set": {"frame_rate": "\"165\""}},
-        {"label": "Up to 240 fps, needs VRR", "set": {"frame_rate": "\"240\""}},
-        {"label": "Uncapped, needs VRR", "set": {"frame_rate": "\"uncapped\""}}
+        {"label":"Every refresh","set":{"frame_rate":"\"every refresh\""}},
+        {"label":"Every 2nd refresh","set":{"frame_rate":"\"every 2nd refresh\""}},
+        {"label":"Every 3rd refresh","set":{"frame_rate":"\"every 3rd refresh\""}},
+        {"label":"Up to 90 fps, needs VRR","set":{"frame_rate":"\"90\""}},
+        {"label":"Up to 120 fps, needs VRR","set":{"frame_rate":"\"120\""}},
+        {"label":"Up to 165 fps, needs VRR","set":{"frame_rate":"\"165\""}},
+        {"label":"Up to 240 fps, needs VRR","set":{"frame_rate":"\"240\""}},
+        {"label":"Uncapped, needs VRR","set":{"frame_rate":"\"uncapped\""}}
       ]
     },
     {
-      "id": "show_fps", "label": "Show the frame rate", "group": "Display",
-      "defaults": {"show_fps": "false"},
+      "id": "show_fps",
+      "label": "Show the frame rate",
+      "group": "Display",
+      "defaults": {"show_fps":"false"},
       "choices": [
-        {"label": "Off", "set": {"show_fps": "false"}},
-        {"label": "On", "set": {"show_fps": "true"}}
+        {"label":"Off","set":{"show_fps":"false"}},
+        {"label":"On","set":{"show_fps":"true"}}
       ]
     },
     {
-      "id": "renderer", "label": "Renderer", "in": "args", "group": "Display", "advanced": true,
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Display",
+      "in": "args",
+      "advanced": true,
       "help": "How the picture reaches the screen. Vulkan is the default; OpenGL is for GPUs where Vulkan does not start.",
       "choices": [
-        {"label": "Game's setting", "args": []},
-        {"label": "Vulkan", "args": ["--renderer", "vulkan"]},
-        {"label": "OpenGL", "args": ["--renderer", "gl"]}
+        {"args":[],"label":"Game's setting"},
+        {"args":["--renderer","vulkan"],"label":"Vulkan"},
+        {"args":["--renderer","gl"],"label":"OpenGL"}
       ]
     },
     {
-      "id": "hud_scale", "label": "HUD and reticle size", "group": "Presentation",
+      "id": "hud_scale",
+      "label": "HUD and reticle size",
+      "group": "Presentation",
       "help": "1 is the size the game draws them.",
-      "defaults": {"pc.presentation/hud_scale": "0.7"},
-      "slider": {"key": "pc.presentation/hud_scale", "min": 0.5, "max": 1.0, "step": 0.05, "format": "%.2f"}
+      "defaults": {"pc.presentation/hud_scale":"0.7"},
+      "slider": {"format":"%.2f","key":"pc.presentation/hud_scale","max":1.0,"min":0.5,"step":0.05}
     },
     {
-      "id": "portrait_scale", "label": "Portrait size", "group": "Presentation",
+      "id": "target_markers",
+      "label": "Item and enemy markers",
+      "group": "Presentation",
+      "help": "Size of the triangles above items and enemies. Small is half size.",
+      "defaults": {"pc.presentation/target_markers":"\"normal\""},
+      "choices": [
+        {"label":"Normal","set":{"pc.presentation/target_markers":"\"normal\""}},
+        {"label":"Small","set":{"pc.presentation/target_markers":"\"small\""}},
+        {"label":"Off","set":{"pc.presentation/target_markers":"\"off\""}}
+      ]
+    },
+    {
+      "id": "portrait_scale",
+      "label": "Portrait size",
+      "group": "Presentation",
       "help": "The talking portraits on the top screen, 0 for none.",
-      "defaults": {"pc.presentation/portrait_scale": "0.5"},
-      "slider": {"key": "pc.presentation/portrait_scale", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f"}
+      "defaults": {"pc.presentation/portrait_scale":"0.5"},
+      "slider": {"format":"%.2f","key":"pc.presentation/portrait_scale","max":1.0,"min":0.0,"step":0.05}
     },
     {
-      "id": "language", "label": "Language", "group": "Presentation",
+      "id": "show_health",
+      "label": "Health",
+      "group": "Presentation",
+      "help": "Pit's health and, in Together, your name with it.",
+      "defaults": {"pc.presentation/show_health":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_health":"false"}},
+        {"label":"On","set":{"pc.presentation/show_health":"true"}}
+      ]
+    },
+    {
+      "id": "show_score",
+      "label": "Score",
+      "group": "Presentation",
+      "help": "The score's label and number. Points still count.",
+      "defaults": {"pc.presentation/show_score":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_score":"false"}},
+        {"label":"On","set":{"pc.presentation/show_score":"true"}}
+      ]
+    },
+    {
+      "id": "show_battery",
+      "label": "Battery",
+      "group": "Presentation",
+      "help": "The console's battery indicator.",
+      "defaults": {"pc.presentation/show_battery":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_battery":"false"}},
+        {"label":"On","set":{"pc.presentation/show_battery":"true"}}
+      ]
+    },
+    {
+      "id": "show_view",
+      "label": "Change View prompt",
+      "group": "Presentation",
+      "help": "Show the Change View prompt in battle.",
+      "defaults": {"pc.presentation/show_view":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_view":"false"}},
+        {"label":"On","set":{"pc.presentation/show_view":"true"}}
+      ]
+    },
+    {
+      "id": "show_portraits",
+      "label": "Portraits",
+      "group": "Presentation",
+      "help": "The talking characters' portraits, on either screen. Their lines still show.",
+      "defaults": {"pc.presentation/show_portraits":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_portraits":"false"}},
+        {"label":"On","set":{"pc.presentation/show_portraits":"true"}}
+      ]
+    },
+    {
+      "id": "show_special_orb",
+      "label": "Special Attack orb",
+      "group": "Presentation",
+      "help": "The blue orb that fills for a Special Attack. It still charges and fires.",
+      "defaults": {"pc.presentation/show_special_orb":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_special_orb":"false"}},
+        {"label":"On","set":{"pc.presentation/show_special_orb":"true"}}
+      ]
+    },
+    {
+      "id": "show_powers",
+      "label": "Powers list",
+      "group": "Presentation",
+      "help": "Only the Powers list is hidden. Powers still work.",
+      "defaults": {"pc.presentation/show_powers":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_powers":"false"}},
+        {"label":"On","set":{"pc.presentation/show_powers":"true"}}
+      ]
+    },
+    {
+      "id": "show_hearts",
+      "label": "Hearts",
+      "group": "Presentation",
+      "help": "The intensity and hearts beside the chapter title. Hearts are still collected.",
+      "defaults": {"pc.presentation/show_hearts":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_hearts":"false"}},
+        {"label":"On","set":{"pc.presentation/show_hearts":"true"}}
+      ]
+    },
+    {
+      "id": "show_wifi",
+      "label": "Wi-Fi",
+      "group": "Presentation",
+      "help": "The console's connection indicator in lobbies, transitions and Together.",
+      "defaults": {"pc.presentation/show_wifi":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_wifi":"false"}},
+        {"label":"On","set":{"pc.presentation/show_wifi":"true"}}
+      ]
+    },
+    {
+      "id": "show_autosave",
+      "label": "Autosave",
+      "group": "Presentation",
+      "help": "The yellow autosave indicator. The game still saves.",
+      "defaults": {"pc.presentation/show_autosave":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.presentation/show_autosave":"false"}},
+        {"label":"On","set":{"pc.presentation/show_autosave":"true"}}
+      ]
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Presentation",
       "help": "The European game plays in all five. The USA game has English, French and Spanish, and plays in English for the others. The Japanese game is always in Japanese.",
-      "defaults": {"language": "\"english\""},
+      "defaults": {"language":"\"english\""},
       "choices": [
-        {"label": "English", "set": {"language": "\"english\""}},
-        {"label": "French", "set": {"language": "\"french\""}},
-        {"label": "German", "set": {"language": "\"german\""}},
-        {"label": "Italian", "set": {"language": "\"italian\""}},
-        {"label": "Spanish", "set": {"language": "\"spanish\""}}
+        {"label":"English","set":{"language":"\"english\""}},
+        {"label":"French","set":{"language":"\"french\""}},
+        {"label":"German","set":{"language":"\"german\""}},
+        {"label":"Italian","set":{"language":"\"italian\""}},
+        {"label":"Spanish","set":{"language":"\"spanish\""}}
       ]
     },
     {
-      "id": "land_camera_distance", "label": "Land Battle camera distance", "group": "Presentation",
-      "help": "How far behind Pit the camera stays on the ground. 1 is the game's own.",
-      "defaults": {"pc.presentation/land_camera_distance": "1.25"},
-      "slider": {"key": "pc.presentation/land_camera_distance", "min": 1.0, "max": 1.6, "step": 0.05, "format": "%.2f"}
+      "id": "walk_speed",
+      "label": "Walk speed",
+      "group": "Controls",
+      "help": "How far the movement keys push the stick while walking. Higher is faster; Pit never dashes while walking.",
+      "defaults": {"pc.movement/walk_lean":"0.5"},
+      "slider": {"format":"%.2f","key":"pc.movement/walk_lean","max":0.8,"min":0.3,"step":0.05}
     },
     {
-      "id": "field_of_view", "label": "Field of view", "group": "Presentation",
-      "help": "How much of the scene the top screen's 3D view takes in during battles. 1 is the game's own.",
-      "defaults": {"pc.presentation/field_of_view": "1.0"},
-      "slider": {"key": "pc.presentation/field_of_view", "min": 0.8, "max": 1.5, "step": 0.05, "format": "%.2f"}
+      "id": "air_mouse_sensitivity",
+      "label": "Air Battle mouse sensitivity",
+      "group": "Controls",
+      "defaults": {"pc.aim/air_mouse_sensitivity":"0.5"},
+      "slider": {"format":"%.2f","key":"pc.aim/air_mouse_sensitivity","max":3.0,"min":0.1,"step":0.05}
     },
     {
-      "id": "air_mouse_sensitivity", "label": "Air Battle mouse sensitivity", "group": "Controls",
-      "defaults": {"pc.aim/air_mouse_sensitivity": "0.5"},
-      "slider": {"key": "pc.aim/air_mouse_sensitivity", "min": 0.1, "max": 3.0, "step": 0.05, "format": "%.2f"}
+      "id": "land_mouse_sensitivity",
+      "label": "Land Battle mouse sensitivity",
+      "group": "Controls",
+      "defaults": {"pc.aim/land_mouse_sensitivity":"0.5"},
+      "slider": {"format":"%.2f","key":"pc.aim/land_mouse_sensitivity","max":3.0,"min":0.1,"step":0.05}
     },
     {
-      "id": "land_mouse_sensitivity", "label": "Land Battle mouse sensitivity", "group": "Controls",
-      "defaults": {"pc.aim/land_mouse_sensitivity": "0.5"},
-      "slider": {"key": "pc.aim/land_mouse_sensitivity", "min": 0.1, "max": 3.0, "step": 0.05, "format": "%.2f"}
+      "id": "air_stick_sensitivity",
+      "label": "Air Battle stick sensitivity",
+      "group": "Controls",
+      "advanced": true,
+      "defaults": {"pc.aim/air_stick_sensitivity":"1.0"},
+      "slider": {"format":"%.2f","key":"pc.aim/air_stick_sensitivity","max":3.0,"min":0.25,"step":0.05}
     },
     {
-      "id": "walk_by_default", "label": "Walk by default", "group": "Controls",
-      "help": "The movement keys walk by themselves, and holding Run makes Pit run, dash and sprint.",
-      "defaults": {"pc.movement/walk_by_default": "false"},
-      "choices": [
-        {"label": "Off", "set": {"pc.movement/walk_by_default": "false"}},
-        {"label": "On", "set": {"pc.movement/walk_by_default": "true"}}
-      ]
+      "id": "land_stick_sensitivity",
+      "label": "Land Battle stick sensitivity",
+      "group": "Controls",
+      "advanced": true,
+      "defaults": {"pc.aim/land_stick_sensitivity":"1.0"},
+      "slider": {"format":"%.2f","key":"pc.aim/land_stick_sensitivity","max":3.0,"min":0.25,"step":0.05}
     },
     {
-      "id": "gyro", "label": "Gyro aim", "group": "Controls",
-      "help": "Aim by turning a controller that has a gyro.",
-      "defaults": {"pc.aim/gyro": "\"off\""},
-      "choices": [
-        {"label": "Off", "set": {"pc.aim/gyro": "\"off\""}},
-        {"label": "Always on", "set": {"pc.aim/gyro": "\"always\""}},
-        {"label": "Hold to aim", "set": {"pc.aim/gyro": "\"hold\""}}
-      ]
+      "id": "gyro_sensitivity",
+      "label": "Gyro sensitivity",
+      "group": "Controls",
+      "advanced": true,
+      "defaults": {"pc.aim/gyro_sensitivity":"1.0"},
+      "slider": {"format":"%.2f","key":"pc.aim/gyro_sensitivity","max":4.0,"min":0.25,"step":0.05}
     },
     {
-      "id": "air_stick_sensitivity", "label": "Air Battle stick sensitivity", "group": "Controls", "advanced": true,
-      "defaults": {"pc.aim/air_stick_sensitivity": "1.0"},
-      "slider": {"key": "pc.aim/air_stick_sensitivity", "min": 0.25, "max": 3.0, "step": 0.05, "format": "%.2f"}
-    },
-    {
-      "id": "land_stick_sensitivity", "label": "Land Battle stick sensitivity", "group": "Controls", "advanced": true,
-      "defaults": {"pc.aim/land_stick_sensitivity": "1.0"},
-      "slider": {"key": "pc.aim/land_stick_sensitivity", "min": 0.25, "max": 3.0, "step": 0.05, "format": "%.2f"}
-    },
-    {
-      "id": "dead_zone", "label": "Stick dead zone", "group": "Controls", "advanced": true,
+      "id": "dead_zone",
+      "label": "Stick dead zone",
+      "group": "Controls",
+      "advanced": true,
       "help": "How far a stick leans before it counts.",
-      "defaults": {"pc.aim/dead_zone": "0.15"},
-      "slider": {"key": "pc.aim/dead_zone", "min": 0.0, "max": 0.5, "step": 0.01, "format": "%.2f"}
+      "defaults": {"pc.aim/dead_zone":"0.15"},
+      "slider": {"format":"%.2f","key":"pc.aim/dead_zone","max":0.5,"min":0.0,"step":0.01}
     },
     {
-      "id": "gyro_sensitivity", "label": "Gyro sensitivity", "group": "Controls", "advanced": true,
-      "defaults": {"pc.aim/gyro_sensitivity": "1.0"},
-      "slider": {"key": "pc.aim/gyro_sensitivity", "min": 0.25, "max": 4.0, "step": 0.05, "format": "%.2f"}
+      "id": "field_of_view",
+      "label": "Field of view",
+      "group": "Presentation",
+      "help": "How much of the scene the top screen's 3D view takes in during battles; menus keep the game's. 100% is the game's own; the game's zooms still apply on top.",
+      "defaults": {"pc.presentation/field_of_view":"1.0"},
+      "slider": {"format":"%.2f","key":"pc.presentation/field_of_view","max":1.5,"min":0.8,"step":0.05}
     },
     {
-      "id": "volume", "label": "Volume", "group": "Sound",
-      "defaults": {"volume": "1.0"},
-      "slider": {"key": "volume", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f"}
+      "id": "land_camera_distance",
+      "label": "Land Battle camera distance",
+      "group": "Presentation",
+      "help": "How far behind Pit the camera stays on the ground. 100% is the game's own.",
+      "defaults": {"pc.presentation/land_camera_distance":"1.25"},
+      "slider": {"format":"%.2f","key":"pc.presentation/land_camera_distance","max":1.6,"min":1.0,"step":0.05}
     },
     {
-      "id": "sound", "label": "Sound", "in": "args", "group": "Sound",
+      "id": "idol_view_sensitivity",
+      "label": "Idol View orbit sensitivity",
+      "group": "Controls",
+      "defaults": {"pc.aim/idol_view_sensitivity":"1.0"},
+      "slider": {"format":"%.2f","key":"pc.aim/idol_view_sensitivity","max":3.0,"min":0.25,"step":0.05}
+    },
+    {
+      "id": "flick_to_dash",
+      "label": "Flick to Dash",
+      "group": "Controls",
+      "help": "Turn off to dash and dodge only with the Dodge binding.",
+      "defaults": {"pc.movement/flick_to_dash":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.movement/flick_to_dash":"false"}},
+        {"label":"On","set":{"pc.movement/flick_to_dash":"true"}}
+      ]
+    },
+    {
+      "id": "walk_by_default",
+      "label": "Walk by default",
+      "group": "Controls",
+      "help": "In Land Battles, the movement keys walk by themselves; holding Run dashes and sprints, and letting go returns to walking. Air Battles stay at full speed, where Run dashes.",
+      "defaults": {"pc.movement/walk_by_default":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.movement/walk_by_default":"false"}},
+        {"label":"On","set":{"pc.movement/walk_by_default":"true"}}
+      ]
+    },
+    {
+      "id": "mouse_acceleration",
+      "label": "Mouse acceleration",
+      "group": "Controls",
+      "help": "Fast mouse swipes turn farther in Air and Land Battles. Slow movements keep your usual sensitivity.",
+      "defaults": {"pc.aim/mouse_acceleration":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/mouse_acceleration":"false"}},
+        {"label":"On","set":{"pc.aim/mouse_acceleration":"true"}}
+      ]
+    },
+    {
+      "id": "mouse_invert_x",
+      "label": "Invert mouse horizontally",
+      "group": "Controls",
+      "defaults": {"pc.aim/mouse_invert_x":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/mouse_invert_x":"false"}},
+        {"label":"On","set":{"pc.aim/mouse_invert_x":"true"}}
+      ]
+    },
+    {
+      "id": "mouse_invert_y",
+      "label": "Invert mouse vertically",
+      "group": "Controls",
+      "defaults": {"pc.aim/mouse_invert_y":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/mouse_invert_y":"false"}},
+        {"label":"On","set":{"pc.aim/mouse_invert_y":"true"}}
+      ]
+    },
+    {
+      "id": "stick_invert_x",
+      "label": "Invert right stick horizontally",
+      "group": "Controls",
+      "defaults": {"pc.aim/stick_invert_x":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/stick_invert_x":"false"}},
+        {"label":"On","set":{"pc.aim/stick_invert_x":"true"}}
+      ]
+    },
+    {
+      "id": "stick_invert_y",
+      "label": "Invert right stick vertically",
+      "group": "Controls",
+      "defaults": {"pc.aim/stick_invert_y":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/stick_invert_y":"false"}},
+        {"label":"On","set":{"pc.aim/stick_invert_y":"true"}}
+      ]
+    },
+    {
+      "id": "gyro_invert_x",
+      "label": "Invert gyro horizontally",
+      "group": "Controls",
+      "defaults": {"pc.aim/gyro_invert_x":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/gyro_invert_x":"false"}},
+        {"label":"On","set":{"pc.aim/gyro_invert_x":"true"}}
+      ]
+    },
+    {
+      "id": "gyro_invert_y",
+      "label": "Invert gyro vertically",
+      "group": "Controls",
+      "defaults": {"pc.aim/gyro_invert_y":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/gyro_invert_y":"false"}},
+        {"label":"On","set":{"pc.aim/gyro_invert_y":"true"}}
+      ]
+    },
+    {
+      "id": "modern_aiming",
+      "label": "Modern aiming",
+      "group": "Controls",
+      "help": "In Land Battles, hide the reticle until Take Aim (hold) is held, pull the neutral camera further back, and zoom in while aiming.",
+      "defaults": {"pc.aim/modern_aiming":"false"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/modern_aiming":"false"}},
+        {"label":"On","set":{"pc.aim/modern_aiming":"true"}}
+      ]
+    },
+    {
+      "id": "aim_assist",
+      "label": "Controller aim assist",
+      "group": "Controls",
+      "help": "With Modern aiming on, snap onto nearby enemies when pressing Take Aim (hold) and gently track them while aiming with a controller.",
+      "defaults": {"pc.aim/aim_assist":"true"},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/aim_assist":"false"}},
+        {"label":"On","set":{"pc.aim/aim_assist":"true"}}
+      ]
+    },
+    {
+      "id": "gyro",
+      "label": "Gyro aim",
+      "group": "Controls",
+      "help": "Aim by turning a controller that has a gyro.",
+      "defaults": {"pc.aim/gyro":"\"off\""},
+      "choices": [
+        {"label":"Off","set":{"pc.aim/gyro":"\"off\""}},
+        {"label":"Always on","set":{"pc.aim/gyro":"\"always\""}},
+        {"label":"Hold to aim","set":{"pc.aim/gyro":"\"hold\""}}
+      ]
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Sound",
+      "defaults": {"volume":"1.0"},
+      "slider": {"format":"%.2f","key":"volume","max":1.0,"min":0.0,"step":0.05}
+    },
+    {
+      "id": "sound",
+      "label": "Sound",
+      "group": "Sound",
+      "in": "args",
       "help": "Play the game with or without sound.",
       "choices": [
-        {"label": "On", "args": []},
-        {"label": "Off", "args": ["--mute"]}
+        {"args":[],"label":"On"},
+        {"args":["--mute"],"label":"Off"}
       ]
     }
   ],

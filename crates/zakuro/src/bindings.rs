@@ -55,6 +55,8 @@ pub enum Action {
     AimDown,
     AimLeft,
     AimRight,
+    /// held, shows the reticle and zooms in when Modern aiming is on.
+    Aim,
     Attack,
     UsePower,
     /// the +Control Pad's left and right in a battle, which turn the Power
@@ -79,6 +81,10 @@ pub enum Action {
     Back,
     /// Start outside a battle, which skips a scene.
     Skip,
+    /// opens and closes the Frontend Menu over the game, everywhere. With
+    /// no button of its own, Select and Start together do it. Controller
+    /// only: the keyboard has Escape and F12.
+    OpenMenu,
     /// on Idols, L and R: the idol before and after.
     PreviousIdol,
     NextIdol,
@@ -90,82 +96,30 @@ pub enum Action {
     IdolViewOrbit,
 }
 
-impl Action {
-    pub const ALL: [Action; 31] = [
-        Action::MoveUp,
-        Action::MoveDown,
-        Action::MoveLeft,
-        Action::MoveRight,
-        Action::Walk,
-        Action::Dodge,
-        Action::AimUp,
-        Action::AimDown,
-        Action::AimLeft,
-        Action::AimRight,
-        Action::Attack,
-        Action::UsePower,
-        Action::PreviousPower,
-        Action::NextPower,
-        Action::VehicleAbility,
-        Action::ExitVehicle,
-        Action::ChangeView,
-        Action::GyroAim,
-        Action::Pause,
-        Action::NavigateUp,
-        Action::NavigateDown,
-        Action::NavigateLeft,
-        Action::NavigateRight,
-        Action::Confirm,
-        Action::Back,
-        Action::Skip,
-        Action::PreviousIdol,
-        Action::NextIdol,
-        Action::ZoomIn,
-        Action::ZoomOut,
-        Action::IdolViewOrbit,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Action::MoveUp => "Move Forward",
-            Action::MoveDown => "Move Back",
-            Action::MoveLeft => "Move Left",
-            Action::MoveRight => "Move Right",
-            Action::Walk => "Walk (hold)",
-            Action::Dodge => "Dodge",
-            Action::AimUp => "Aim Up",
-            Action::AimDown => "Aim Down",
-            Action::AimLeft => "Aim Left",
-            Action::AimRight => "Aim Right",
-            Action::Attack => "Attack",
-            Action::UsePower => "Use Power",
-            Action::PreviousPower => "Previous Power",
-            Action::NextPower => "Next Power",
-            Action::VehicleAbility => "Vehicle Ability",
-            Action::ExitVehicle => "Exit Vehicle",
-            Action::ChangeView => "Change View",
-            Action::GyroAim => "Gyro Aim (hold)",
-            Action::Pause => "Pause",
-            Action::NavigateUp => "Menu Up",
-            Action::NavigateDown => "Menu Down",
-            Action::NavigateLeft => "Menu Left",
-            Action::NavigateRight => "Menu Right",
-            Action::Confirm => "Confirm",
-            Action::Back => "Back",
-            Action::Skip => "Skip Scene",
-            Action::PreviousIdol => "Previous Idol",
-            Action::NextIdol => "Next Idol",
-            Action::ZoomIn => "Zoom In",
-            Action::ZoomOut => "Zoom Out",
-            Action::IdolViewOrbit => "Idol View Orbit",
+macro_rules! actions {
+    ($($action:ident, $section:ident, [$($device:ident)?], $label:literal $(, ($index:literal, $key:literal, $short:literal, $icon:ident, $hint:literal))?;)*) => {
+        impl Action {
+            pub const ALL: [Action; [$(stringify!($action)),*].len()] = [$(Self::$action),*];
+            pub fn name(self) -> &'static str { match self { $(Self::$action => $label,)* } }
+            pub fn section(self) -> Section { match self { $(Self::$action => Section::$section,)* } }
+            pub fn on(self, device: Device) -> bool {
+                match self { $($(Self::$action => device == Device::$device,)?)*
+                    _ => true,
+                }
+            }
+            pub fn of_row(key: &str) -> Option<Action> {
+                match key { $($($key => Some(Self::$action),)?)* _ => None }
+            }
         }
-    }
+    };
+}
+zakuro_core::binding_catalogue!(actions);
 
-    /// the contexts the action does something in.
+impl Action {
     pub fn contexts(self) -> &'static [Context] {
         use Action::*;
         match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight => &[Context::Gameplay, Context::Screens, Context::ScreensWithX],
+            MoveUp | MoveDown | MoveLeft | MoveRight | OpenMenu => &[Context::Gameplay, Context::Screens, Context::ScreensWithX],
             NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => &[Context::Screens, Context::ScreensWithX],
             ChangeView => &[Context::Gameplay, Context::ScreensWithX],
             PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => &[Context::Screens],
@@ -177,33 +131,30 @@ impl Action {
         self.contexts().contains(&context)
     }
 
-    /// whether a device can hold the action: Walk is the keyboard's alone,
-    /// Gyro Aim the controller's, whose gyroscope it turns on.
-    pub fn on(self, device: Device) -> bool {
-        match self {
-            Action::Walk => device == Device::KeyboardMouse,
-            Action::GyroAim | Action::IdolViewOrbit => device == Device::Controller,
-            _ => true,
-        }
-    }
-
-    /// the part of the UprisingHack Window the action is listed in.
-    pub fn section(self) -> Section {
-        use Action::*;
-        match self {
-            MoveUp | MoveDown | MoveLeft | MoveRight | Walk | Dodge => Section::Movement,
-            AimUp | AimDown | AimLeft | AimRight | GyroAim => Section::Aim,
-            Attack | UsePower | PreviousPower | NextPower | ChangeView | Pause => Section::Combat,
-            VehicleAbility | ExitVehicle => Section::Vehicles,
-            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | Confirm | Back | Skip => Section::Screens,
-            PreviousIdol | NextIdol | ZoomIn | ZoomOut | IdolViewOrbit => Section::Idols,
-        }
-    }
-
     /// whether two actions can be wanted at the same time, so cannot share
-    /// an input.
+    /// an input. Aim and GyroAim may share a trigger so holding LT both aims
+    /// and enables Hold-mode Gyro Aim. A vehicle's action may share with one
+    /// on foot, as the player is never both.
     pub fn overlaps(self, other: Action) -> bool {
+        if matches!((self, other), (Action::Aim, Action::GyroAim) | (Action::GyroAim, Action::Aim)) {
+            return false;
+        }
+        if (self.vehicle() && other.on_foot()) || (self.on_foot() && other.vehicle()) {
+            return false;
+        }
         self.contexts().iter().any(|&context| other.active(context))
+    }
+
+    /// an action of a vehicle's, which does nothing out of one.
+    fn vehicle(self) -> bool {
+        matches!(self, Action::VehicleAbility | Action::ExitVehicle)
+    }
+
+    /// an action a vehicle has no use for: its controls take the Power
+    /// Palette's place. An input shared with a vehicle's action leaves it
+    /// alone there.
+    fn on_foot(self) -> bool {
+        matches!(self, Action::Dodge | Action::UsePower | Action::PreviousPower | Action::NextPower)
     }
 
     /// whether a stick holds the action rather than a button.
@@ -221,15 +172,6 @@ impl Action {
     /// whether the action can take source at all, on its device.
     fn takes(self, source: Source) -> bool {
         self.on(source.device()) && self.stick() == matches!(source, Source::Stick(_)) && (self.tap() || !matches!(source, Source::Wheel(_)))
-    }
-
-    /// the action a Row of Solo Pause's Bindings page stands for, by the
-    /// Row's key, which is the action's saved name.
-    pub fn of_row(key: &str) -> Option<Action> {
-        use serde::de::IntoDeserializer;
-        let listed = zakuro_core::aim_mouse::BINDING_ROWS.iter().any(|&(row, _)| row == key);
-        let action: Result<Action, serde::de::value::Error> = Action::deserialize(key.into_deserializer());
-        action.ok().filter(|_| listed)
     }
 
     /// the console's button the action holds, if it holds one.
@@ -463,6 +405,7 @@ impl Default for ActionBindings {
             (MoveRight, vec![key(KeyCode::KeyD)]),
             (Walk, vec![key(KeyCode::ShiftLeft)]),
             (Dodge, vec![key(KeyCode::ControlLeft)]),
+            (Aim, vec![]),
             (Attack, vec![Source::Mouse(MouseButton::Left), key(KeyCode::Space)]),
             (UsePower, vec![key(KeyCode::KeyE), Source::Mouse(MouseButton::Right)]),
             (PreviousPower, vec![key(KeyCode::ArrowLeft), Source::Wheel(Wheel::Up)]),
@@ -485,6 +428,7 @@ impl Default for ActionBindings {
         ];
         let controller = [
             (Dodge, vec![pad(Button::South)]),
+            (Aim, vec![pad(Button::LeftTrigger2)]),
             (Attack, vec![pad(Button::RightTrigger2)]),
             (UsePower, vec![pad(Button::RightTrigger), pad(Button::DPadDown)]),
             (PreviousPower, vec![pad(Button::DPadLeft)]),
@@ -547,14 +491,21 @@ impl ActionBindings {
         self.assign_over(action, slot, source, resolve, self.conflicts(action, source))
     }
 
+    /// the controller buttons an action has.
+    pub fn buttons(&self, action: Action) -> Vec<Button> {
+        let sources = self.sources(Device::Controller, action).iter();
+        sources.filter_map(|source| if let Source::Pad(button) = source { Some(*button) } else { None }).collect()
+    }
+
     /// gives an action of Solo Pause's Bindings page a new primary button.
-    /// Another action listed there that has it takes the old one; the
+    /// Another action listed there that has it takes the old one, as does
+    /// the Frontend Menu's, which would keep the button from a battle; the
     /// menus' own actions, not listed, always keep theirs, so no choice
     /// made there can leave the menus without a button.
     pub fn assign_row(&mut self, action: Action, button: Button) -> Result<(), BindError> {
         let source = Source::Pad(button);
-        let listed = zakuro_core::aim_mouse::BINDING_ROWS.iter().filter_map(|&(key, _)| Action::of_row(key));
-        let conflicts = listed.filter(|&other| other != action && self.sources(Device::Controller, other).contains(&source)).collect();
+        let listed = zakuro_core::aim_mouse::BINDING_ROWS.iter().filter_map(|&(key, _)| Action::of_row(key)).chain([Action::OpenMenu]);
+        let conflicts = listed.filter(|&other| other != action && action.overlaps(other) && self.sources(Device::Controller, other).contains(&source)).collect();
         self.assign_over(action, 0, source, Resolve::Swap, conflicts)
     }
 
@@ -740,6 +691,7 @@ pub struct Held {
     pub buttons: PadState,
     pub circle: [f32; 2],
     pub c_stick: [f32; 2],
+    pub aim: bool,
     pub gyro_aim: bool,
     /// Walk is held: the circle pad is for walk to shorten.
     pub walk: bool,
@@ -747,10 +699,29 @@ pub struct Held {
 
 /// the inputs held now, on both devices, each with the context it was
 /// pressed in: an input acts only there, so Enter held from a battle into
-/// the Pause it opened does not go on to press Confirm there.
+/// the Pause it opened does not go on to press Confirm there. Likewise one
+/// pressed in a vehicle stays the vehicle's until it is let go.
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {
-    held: Vec<(Source, Context)>,
+    held: Vec<Press>,
+    /// the player is in a vehicle, for the inputs pressed from now on.
+    pub in_vehicle: bool,
+}
+
+/// an input held, and where it was pressed.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    source: Source,
+    context: Context,
+    in_vehicle: bool,
+}
+
+impl Press {
+    /// whether the input does action in context.
+    fn does(self, bindings: &ActionBindings, action: Action, context: Context) -> bool {
+        let vehicles = || [Action::VehicleAbility, Action::ExitVehicle].into_iter().any(|other| bindings.acts(other, self.source, context));
+        self.context == context && bindings.acts(action, self.source, context) && !(self.in_vehicle && action.on_foot() && vehicles())
+    }
 }
 
 impl Inputs {
@@ -759,19 +730,18 @@ impl Inputs {
     /// action done once a press is done once however many of its inputs
     /// are down.
     pub fn press(&mut self, bindings: &ActionBindings, source: Source, context: Context) -> Vec<Action> {
-        if self.held.iter().any(|&(held, _)| held == source) {
+        if self.held.iter().any(|held| held.source == source) {
             return Vec::new();
         }
-        let already = |action: Action| {
-            self.held.iter().any(|&(held, pressed_in)| pressed_in == context && bindings.sources(held.device(), action).contains(&held))
-        };
-        let started = bindings.actions(source, context).filter(|&action| !already(action)).collect();
-        self.held.push((source, context));
+        let press = Press { source, context, in_vehicle: self.in_vehicle };
+        let already = |action: Action| self.held.iter().any(|held| held.does(bindings, action, context));
+        let started = bindings.actions(source, context).filter(|&action| press.does(bindings, action, context) && !already(action)).collect();
+        self.held.push(press);
         started
     }
 
     pub fn release(&mut self, source: Source) {
-        self.held.retain(|&(held, _)| held != source);
+        self.held.retain(|held| held.source != source);
     }
 
     /// lets go of everything, when the window loses focus.
@@ -782,13 +752,11 @@ impl Inputs {
     /// lets go of the inputs of one kind, a controller's when it goes away
     /// or the mouse's when it stops aiming.
     pub fn release_where(&mut self, gone: impl Fn(Source) -> bool) {
-        self.held.retain(|&(held, _)| !gone(held));
+        self.held.retain(|held| !gone(held.source));
     }
 
     pub fn held(&self, bindings: &ActionBindings, context: Context) -> Held {
-        let on = |action: Action| {
-            self.held.iter().any(|&(source, pressed_in)| pressed_in == context && bindings.acts(action, source, context))
-        };
+        let on = |action: Action| self.held.iter().any(|held| held.does(bindings, action, context));
         let axis = |plus: Action, minus: Action| on(plus) as i8 as f32 - on(minus) as i8 as f32;
         let mut buttons = PadState::default();
         for action in Action::ALL {
@@ -800,6 +768,7 @@ impl Inputs {
             buttons,
             circle: [axis(Action::MoveRight, Action::MoveLeft), axis(Action::MoveUp, Action::MoveDown)],
             c_stick: [axis(Action::AimRight, Action::AimLeft), axis(Action::AimUp, Action::AimDown)],
+            aim: on(Action::Aim),
             gyro_aim: on(Action::GyroAim),
             walk: on(Action::Walk),
         }
@@ -1048,7 +1017,23 @@ mod tests {
         }
         let combat: Vec<Action> = Section::Combat.actions(Device::Controller).collect();
         assert_eq!(combat.last(), Some(&Action::Pause), "Pause ends Combat");
-        assert_eq!(Section::Aim.actions(Device::KeyboardMouse).count(), 4, "no Gyro Aim on the keyboard");
+        assert_eq!(Section::Aim.actions(Device::KeyboardMouse).count(), 5, "no Gyro Aim on the keyboard");
+        assert_eq!(Section::Aim.actions(Device::Controller).count(), 6, "Aim and Gyro Aim on controller");
+    }
+
+    #[test]
+    fn aim_shares_left_trigger_with_gyro_aim() {
+        let bindings = ActionBindings::default();
+        let lt = Source::Pad(Button::LeftTrigger2);
+        assert_eq!(bindings.sources(Device::Controller, Action::Aim), &[lt]);
+        assert_eq!(bindings.sources(Device::Controller, Action::GyroAim), &[lt]);
+        assert!(bindings.conflicts(Action::Aim, lt).is_empty());
+        assert!(bindings.conflicts(Action::GyroAim, lt).is_empty());
+        let mut inputs = Inputs::default();
+        let started = inputs.press(&bindings, lt, Context::Gameplay);
+        assert!(started.contains(&Action::Aim) && started.contains(&Action::GyroAim));
+        let held = inputs.held(&bindings, Context::Gameplay);
+        assert!(held.aim && held.gyro_aim);
     }
 
     /// an input used in the same context is a conflict; one used only in
@@ -1175,6 +1160,59 @@ mod tests {
         assert_eq!(bindings.sources(Device::KeyboardMouse, Action::Pause), &[Source::Mouse(MouseButton::Left)]);
     }
 
+    /// the Frontend Menu's button is the controller's alone, has none at
+    /// first, and is shared with no action of a battle or a Screen.
+    #[test]
+    fn the_menu_button_is_shared_with_no_action() {
+        let mut bindings = ActionBindings::default();
+        assert!(bindings.buttons(Action::OpenMenu).is_empty());
+        assert!(!Action::OpenMenu.on(Device::KeyboardMouse));
+        assert_eq!(bindings.conflicts(Action::OpenMenu, Source::Pad(Button::South)), [Action::Dodge, Action::Confirm]);
+        assert!(bindings.conflicts(Action::OpenMenu, Source::Pad(Button::Select)).is_empty());
+        bindings.assign(Action::OpenMenu, 0, Source::Pad(Button::Select), Resolve::Replace).unwrap();
+        assert_eq!(bindings.buttons(Action::OpenMenu), [Button::Select]);
+        // a battle action given the button hands over its old one
+        bindings.assign_row(Action::ChangeView, Button::Select).unwrap();
+        assert_eq!(bindings.buttons(Action::OpenMenu), [Button::North]);
+        // it can go back to Select and Start
+        bindings.clear(Device::Controller, Action::OpenMenu, 0).unwrap();
+        assert!(bindings.buttons(Action::OpenMenu).is_empty());
+    }
+
+    /// an input shared by a vehicle's action and one on foot does the one
+    /// that fits where it was pressed, until it is let go.
+    #[test]
+    fn a_vehicle_action_shares_an_input_with_one_on_foot() {
+        let mut bindings = ActionBindings::default();
+        let a = Source::Pad(Button::South);
+        let left = Source::Pad(Button::DPadLeft);
+        for (action, source) in [(Action::VehicleAbility, a), (Action::ExitVehicle, left)] {
+            assert!(bindings.conflicts(action, source).is_empty());
+            bindings.assign(action, 0, source, Resolve::Replace).unwrap();
+        }
+        assert_eq!(bindings.sources(Device::Controller, Action::Dodge), &[a]);
+        assert_eq!(bindings.conflicts(Action::ExitVehicle, a), [Action::VehicleAbility], "a vehicle has both");
+        assert_eq!(bindings.conflicts(Action::VehicleAbility, Source::Pad(Button::RightTrigger2)), [Action::Attack], "a vehicle attacks too");
+
+        let mut inputs = Inputs::default();
+        assert!(inputs.press(&bindings, a, Context::Gameplay).contains(&Action::Dodge));
+        inputs.press(&bindings, left, Context::Gameplay);
+        assert_eq!(inputs.held(&bindings, Context::Gameplay).buttons, PadState::LEFT);
+        inputs.release_all();
+
+        inputs.in_vehicle = true;
+        assert_eq!(inputs.press(&bindings, a, Context::Gameplay), [Action::VehicleAbility]);
+        assert_eq!(inputs.press(&bindings, left, Context::Gameplay), [Action::ExitVehicle]);
+        // out of the vehicle, the button still down does not turn the palette
+        inputs.in_vehicle = false;
+        assert_eq!(inputs.held(&bindings, Context::Gameplay).buttons, PadState::default());
+
+        // Dodge on a button of its own is left alone in a vehicle
+        let fresh = ActionBindings::default();
+        let mut inputs = Inputs { in_vehicle: true, ..Inputs::default() };
+        assert_eq!(inputs.press(&fresh, a, Context::Gameplay), [Action::Dodge]);
+    }
+
     /// a Wheel Notch binds only to Tap Actions, and a Swap never hands it
     /// to a held one.
     #[test]
@@ -1226,10 +1264,21 @@ mod tests {
     fn the_pause_rows_are_battle_actions() {
         for (key, _) in zakuro_core::aim_mouse::BINDING_ROWS {
             let action = Action::of_row(key).unwrap_or_else(|| panic!("{key} is no action"));
+            assert_eq!(toml::Value::try_from(action).unwrap().as_str(), Some(key));
             assert!(action.active(Context::Gameplay) && action.on(Device::Controller), "{key}");
             assert_ne!(action.section(), Section::Screens);
         }
+        assert_eq!(Action::of_row("aim"), Some(Action::Aim));
         assert_eq!(Action::of_row("confirm"), None);
+    }
+
+    #[test]
+    fn pause_row_allows_take_aim_and_gyro_aim_to_share_a_button() {
+        let mut bindings = ActionBindings::default();
+        bindings.assign_row(Action::Aim, Button::LeftTrigger).unwrap();
+        bindings.assign_row(Action::GyroAim, Button::LeftTrigger).unwrap();
+        assert_eq!(bindings.sources(Device::Controller, Action::Aim), &[Source::Pad(Button::LeftTrigger)]);
+        assert_eq!(bindings.sources(Device::Controller, Action::GyroAim), &[Source::Pad(Button::LeftTrigger)]);
     }
 
     #[test]

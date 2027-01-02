@@ -21,6 +21,60 @@ impl ScreenImage<'_> {
     }
 }
 
+/// Color transfer space of a [`GpuScreen`] handed to the presenter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreenTransfer {
+    /// Standard sRGB-encoded SDR image (e.g. `R8G8B8A8_UNORM`).
+    #[default]
+    SdrSrgb,
+    /// sRGB-encoded past 1.0 too (`R16G16B16A16_SFLOAT`), where `1.0` = SDR paper white.
+    ExtendedSrgb,
+}
+
+/// Active swapchain HDR output encoding mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HdrOutputMode {
+    #[default]
+    Sdr,
+    /// `A2B10G10R10_UNORM_PACK32` + `HDR10_ST2084_EXT` (Rec.2020 PQ).
+    Hdr10Pq,
+    /// `R16G16B16A16_SFLOAT` + `EXTENDED_SRGB_LINEAR_EXT` (linear scRGB, `1.0 = 80 nits`).
+    ScRgbLinear,
+}
+
+impl HdrOutputMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            HdrOutputMode::Sdr => "SDR",
+            HdrOutputMode::Hdr10Pq => "HDR10 (PQ)",
+            HdrOutputMode::ScRgbLinear => "HDR (scRGB)",
+        }
+    }
+}
+
+/// Presenter HDR output configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HdrConfig {
+    pub enabled: bool,
+    /// Display peak luminance in nits (for static HDR metadata and tone mapping reference).
+    pub peak_nits: f32,
+    /// SDR reference white brightness in nits (`1.0` in either transfer maps here).
+    pub paper_white_nits: f32,
+    /// Host overlay (egui) paper-white brightness in nits.
+    pub ui_nits: f32,
+}
+
+impl Default for HdrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            peak_nits: 1000.0,
+            paper_white_nits: 203.0,
+            ui_nits: 203.0,
+        }
+    }
+}
+
 /// a screen's picture upright in one of the renderer's images, in the general layout,
 /// the Vulkan presenter draws straight from it when both share a device
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +85,27 @@ pub struct GpuScreen {
     /// then the corners inset by half a texel, filtering stays inside those
     pub(crate) area: [f32; 4],
     pub(crate) bounds: [f32; 4],
+    pub(crate) transfer: ScreenTransfer,
+}
+
+#[cfg(feature = "vulkan")]
+impl GpuScreen {
+    /// a picture another renderer drew on the shared device, upright and all of its image, in the general layout
+    pub fn whole(view: ash::vk::ImageView, [width, height]: [u32; 2]) -> GpuScreen {
+        let [x, y] = [0.5 / width as f32, 0.5 / height as f32];
+        GpuScreen {
+            view,
+            area: [0.0, 0.0, 1.0, 1.0],
+            bounds: [x, y, 1.0 - x, 1.0 - y],
+            transfer: ScreenTransfer::SdrSrgb,
+        }
+    }
+
+    /// Marks whether the image has colors brighter than paper white.
+    pub fn with_transfer(mut self, transfer: ScreenTransfer) -> GpuScreen {
+        self.transfer = transfer;
+        self
+    }
 }
 
 /// what's drawn over the screens, a UI, as textured triangles in window pixels

@@ -2,7 +2,8 @@
 // the overlay's triangles, in window pixels from the top left
 layout(push_constant) uniform Screen {
     vec2 size;
-    uint srgb;
+    uint output_mode;
+    float ui_nits;
 } screen;
 
 layout(location = 0) in vec2 position;

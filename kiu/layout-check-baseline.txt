@@ -130,25 +130,20 @@ Controls | Overlap: MenOptionControlBt0018, MenOptionControlBt0021 at 320–477 
 Controls | Overlap: MenOptionControlBt0019, MenOptionControlBt0020 at 320–853 wide
 Controls | Overlap: MenOptionControlBt0019, MenOptionControlBt0021 at 320–477 wide
 Controls | Overlap: MenOptionControlBt0020, MenOptionControlBt0021 at 320–477 wide
-Fiend's Cauldron | Overlap: moveout, rest at 362–853 wide
+Fiend's Cauldron | Off-screen: moveout at 320–853 wide
+Fiend's Cauldron | Off-screen: rest at 320–853 wide
 File Select | Off-screen: NN_U0007 at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001 at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:heart+heartFukuro at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:sen at 320–853 wide
-I'm Finished! | Off-screen: MenContinueUp0001:takaraBox at 320–853 wide
-I'm Finished! | Off-screen: details-card at 320–853 wide
-I'm Finished! | Off-screen: words:hearts-label at 320–853 wide
-I'm Finished! | Off-screen: words:hearts-number at 320–853 wide
-I'm Finished! | Off-screen: words:loot-label at 320–853 wide
-I'm Finished! | Off-screen: words:loot-number at 320–853 wide
-I'm Finished! | Off-screen: words:score-label at 320–853 wide
-I'm Finished! | Off-screen: words:score-number at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, MenContinueBt0001:kama_heart+heart_base+lostheart_base at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:KamaM+OyuN+pPlane1, PtcCmnMenuKamaMizu at 320–853 wide
-I'm Finished! | Overlap: MenContinueBt0001:kama_heart+heart_base+lostheart_base, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: PtcCmnMenuKamaMizu, MenContinueBt0001:base+exe+honki+honkido+Left+Right at 320–853 wide
-I'm Finished! | Overlap: PtcCmnMenuKamaMizu, MenContinueBt0001:kama_heart+heart_base+lostheart_base at 320–853 wide
+I'm Finished! | Off-screen: MenContinueUp0001 at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:heart+heartFukuro at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:sen at 320–490 wide
+I'm Finished! | Off-screen: MenContinueUp0001:takaraBox at 320–490 wide
+I'm Finished! | Off-screen: details-card at 320–490 wide
+I'm Finished! | Off-screen: words:hearts-label at 320–490 wide
+I'm Finished! | Off-screen: words:hearts-number at 320–490 wide
+I'm Finished! | Off-screen: words:loot-label at 320–490 wide
+I'm Finished! | Off-screen: words:loot-number at 320–490 wide
+I'm Finished! | Off-screen: words:score-label at 320–490 wide
+I'm Finished! | Off-screen: words:score-number at 320–490 wide
 Idol Toss | Off-screen: egg-queue at 320–853 wide
 Idol Toss | Overlap: launcher, egg-queue at 320–561 wide
 Main Menu | Overlap: MenTopBt0000, MenTopBt0007 at 320–323 wide
@@ -164,22 +159,22 @@ Options | Overlap: MenOptionTopBt0002, MenOptionTopBt0003 at 328–853 wide
 Other | Overlap: MenOptionOtherBt0001, MenOptionOtherBt0002 at 399–853 wide
 Pause | Off-screen: loot at 320–412 wide
 Pause | Off-screen: right at 320–853 wide
-Pause | Overlap: left, row1 at 320–505 wide
-Pause | Overlap: left, row2 at 320–505 wide
-Pause | Overlap: options, row3 at 320–853 wide
-Pause | Overlap: options, row4 at 320–853 wide
+Pause | Overlap: left, row2 at 320–465 wide
+Pause | Overlap: left, row3 at 320–465 wide
+Pause | Overlap: left, row4 at 320–465 wide
 Pause | Overlap: options, row5 at 320–853 wide
-Pause | Overlap: right, row1 at 320–512 wide
-Pause | Overlap: right, row2 at 320–512 wide
-Pause | Overlap: right, row3 at 320–512 wide
-Pause | Overlap: right, scrollbar at 320–556 wide
+Pause | Overlap: options, row6 at 320–853 wide
+Pause | Overlap: options, scrollbar at 320–853 wide
+Pause | Overlap: right, row2 at 320–473 wide
+Pause | Overlap: right, row3 at 320–473 wide
+Pause | Overlap: right, row4 at 320–473 wide
+Pause | Overlap: right, scrollbar at 320–512 wide
 Pause | Overlap: row1, row2 at 320–853 wide
 Pause | Overlap: row2, row3 at 320–853 wide
 Pause | Overlap: row3, row4 at 320–853 wide
-Pause | Overlap: row3, row5 at 320–853 wide
 Pause | Overlap: row4, row5 at 320–853 wide
-Pause | Overlap: row4, row6 at 320–853 wide
 Pause | Overlap: row5, row6 at 320–853 wide
+Pause | Overlap: row6, row7 at 320–853 wide
 Practice Range | Off-screen: MenTrymissionBt0003 at 320–853 wide
 Practice Range | Off-screen: hint at 320–853 wide
 Records | Off-screen: MenCollectionTopUp0003 at 320–853 wide
@@ -195,6 +190,24 @@ Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0002 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0001, MenSgHomeBt0006 at 320–389 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0002 at 320–853 wide
 Solo Hub | Overlap: MenSgHomeBt0003, MenSgHomeBt0005 at 320–365 wide
+Together | Off-screen: MenOnlineTopUp0001 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_01+f01L+f01_ctr+f01R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_02+f02L+f01_ctr1+f02R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp0001:fighter_03+f03L+f01_ctr2+f03R at 320–853 wide
+Together | Off-screen: MenOnlineTopUp8888:mesh1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp8888:mesh2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:icon_99@stats-icon-3 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:king_99 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:lang_99 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-1 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-2 at 320–853 wide
+Together | Off-screen: MenOnlineTopUp9999:subBase_99@stats-bar-3 at 320–853 wide
+Together | Overlap: MenOnlineTopBt0001, CmnBack0000 at 375–425 wide
+Together | Overlap: MenOnlineTopBt0001, MenOnlineTopBt0002 at 320–853 wide
+Together | Overlap: MenOnlineTopBt0003, MenOnlineTopBt0004 at 338–393 wide
 Treasure Hunt | Off-screen: hint at 320–853 wide
 Treasure Hunt | Off-screen: words:reward-kind at 320–853 wide
 Vault | Overlap: MenCollectionTopBt0002, MenCollectionTopBt0007 at 320–416 wide

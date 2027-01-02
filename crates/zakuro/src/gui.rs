@@ -17,6 +17,10 @@ pub struct Gui {
     state: egui_winit::State,
     /// keys a controller pressed, for egui's next frame
     pad_keys: Vec<egui::Event>,
+    /// how a controller's right stick leans, up positive, which scrolls egui's next frame
+    pub stick: [f32; 2],
+    /// what the last frame's presses sound like
+    pub sound: Option<crate::menus::sounds::Sound>,
 }
 
 impl Gui {
@@ -31,7 +35,7 @@ impl Gui {
             None,
             Some(8192),
         );
-        Gui { ctx, state, pad_keys: Vec::new() }
+        Gui { ctx, state, pad_keys: Vec::new(), stick: [0.0; 2], sound: None }
     }
 
     /// hands egui an event, true when it wants it for itself
@@ -63,7 +67,9 @@ impl Gui {
     pub fn frame(&mut self, window: &Window, ui: impl FnMut(&mut egui::Ui)) -> Overlay {
         let mut input = self.state.take_egui_input(window);
         input.events.append(&mut self.pad_keys);
+        crate::menus::scroll::lean(&self.ctx, std::mem::take(&mut self.stick));
         let mut output = self.ctx.run_ui(input, ui);
+        self.sound = crate::menus::sounds::heard(&self.ctx, &output.platform_output.events);
         self.state.handle_platform_output(window, output.platform_output);
         let pixels_per_point = output.pixels_per_point;
         let size = window.inner_size();
@@ -125,14 +131,22 @@ fn texture(id: TextureId) -> u64 {
     }
 }
 
+/// the font standing in for the console's, which the game writes its menus in, before egui's own
+pub(crate) fn menu_font() -> egui::FontFamily {
+    egui::FontFamily::Name("menu".into())
+}
+
 /// egui's own fonts, then extra ones to fall back on for what they lack
 /// game names come in Japanese, Korean and Chinese, egui's fonts have none of those chars and drew them as boxes (tofu)
 pub(crate) fn fonts(extra: Vec<Vec<u8>>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("menu".to_owned(), std::sync::Arc::new(egui::FontData::from_static(zakuro_core::services::shared_font::bundled())));
+    let menu = ["menu".to_owned()].into_iter().chain(fonts.families[&egui::FontFamily::Proportional].iter().cloned()).collect();
+    fonts.families.insert(menu_font(), menu);
     for (i, font) in extra.into_iter().enumerate() {
         let name = format!("system {i}");
         fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(font)));
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, menu_font()] {
             fonts.families.entry(family).or_default().push(name.clone());
         }
     }

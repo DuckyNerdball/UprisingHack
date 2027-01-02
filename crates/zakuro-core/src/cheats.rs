@@ -230,7 +230,7 @@ pub fn run(system: &mut System) {
         if ranges.text_changed && !library.checks_itself() {
             log::warn!("cheats changed the game's code, which its recompiled code, made by an older 3dsrecomp, can't tell, recompiling the game again makes them work");
         } else if ranges.text_changed {
-            let stale = library.check(&mut system.memory);
+            let stale = library.check(&mut system.memory, system.build);
             log::info!("cheats changed the game's code, {stale} functions run in the interpreter");
         }
         for index in ranges.modules_changed {

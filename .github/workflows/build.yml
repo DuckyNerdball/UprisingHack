@@ -127,6 +127,8 @@ jobs:
           New-Item -ItemType Directory pack | Out-Null
           Copy-Item target/release/UprisingHack.exe, README.md, recomplauncher.json pack/
           Copy-Item LICENSE pack/LICENSE.txt
+          Copy-Item kiu/crates/kiu-renderer/src/fsr/LICENSE.txt pack/LICENSE-FidelityFX.txt
+          Copy-Item kiu/fonts/MPLUS1p-OFL.txt pack/LICENSE-MPLUS1p.txt
           # portable by default: everything stays in UserData beside the exe, see crates/zakuro/src/app_dir.rs
           Copy-Item kiu/packaging/portable.txt pack/
           Compress-Archive -Path pack/* -DestinationPath ${{ steps.name.outputs.base }}.zip
@@ -137,6 +139,8 @@ jobs:
         run: |
           mkdir pack
           cp target/release/UprisingHack README.md LICENSE recomplauncher.json pack/
+          cp kiu/crates/kiu-renderer/src/fsr/LICENSE.txt pack/LICENSE-FidelityFX.txt
+          cp kiu/fonts/MPLUS1p-OFL.txt pack/LICENSE-MPLUS1p.txt
           tar czf ${{ steps.name.outputs.base }}.tar.gz -C pack .
           RUST_LOG=info pack/UprisingHack --test-pattern --headless 1 --mute
       # archive: false uploads the archive as it is, so a download from the run page is the

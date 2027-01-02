@@ -166,6 +166,13 @@ pub struct MapState {
 const NO_PAGE: u32 = u32::MAX;
 
 impl MapState {
+    /// the word at vaddr in the FCRAM image saved with this map
+    pub fn word(&self, fcram: &[u8], vaddr: VAddr) -> Option<u32> {
+        let &(_, read, _) = self.pages.iter().find(|&&(page, _, _)| page == vaddr >> PAGE_BITS)?;
+        let at = read.checked_sub(FCRAM_PADDR)? as usize + (vaddr & PAGE_MASK) as usize;
+        Some(u32::from_le_bytes(fcram.get(at..at + 4)?.try_into().ok()?))
+    }
+
     /// validates that this saved map fits an FCRAM image of `fcram_bytes` before mutating live memory
     pub fn validate_for(&self, fcram_bytes: usize) -> Result<(), String> {
         if fcram_bytes == 0 || !fcram_bytes.is_multiple_of(PAGE_SIZE as usize) {
@@ -959,6 +966,20 @@ impl Memory {
         }
     }
 
+    /// what the GPU drew over a range came down w/o the cpu asking, so its reads there needn't ask any more
+    pub(crate) fn came_down(&mut self, addr: VAddr, len: u32) {
+        let end = addr.saturating_add(len);
+        let hit: Vec<_> = self.guards.range(..end).rev().take_while(|(_, &to)| to > addr).map(|(&from, &to)| (from.max(addr), to.min(end))).collect();
+        remove_guard_range(&mut self.guards, addr, len);
+        for (from, to) in hit {
+            for index in (from >> PAGE_BITS) as usize..=((to - 1) >> PAGE_BITS) as usize {
+                if !guarded_page(&self.guards, index) {
+                    self.cpu_read_table[index] = self.read_table[index];
+                }
+            }
+        }
+    }
+
     /// the page a cpu write of len bytes falls in, after what the GPU drew there came down
     #[inline(always)]
     fn cpu_page_write(&mut self, addr: VAddr, len: u32) -> Option<&mut [u8]> {
@@ -1001,6 +1022,27 @@ impl Memory {
         // safe like cpu_page_read, a non null entry is a whole page
         let page = unsafe { std::slice::from_raw_parts(ptr, PAGE_SIZE as usize) };
         Some(u32::from_le_bytes([page[offset], page[offset + 1], page[offset + 2], page[offset + 3]]))
+    }
+
+    /// the bytes from addr to the end of its page, or to the first guarded one, a buffer of the GPU's can end or start
+    /// on a page w/ smth else
+    pub fn plain_page(&self, addr: VAddr) -> Option<&[u8]> {
+        let index = (addr >> PAGE_BITS) as usize;
+        let offset = (addr & PAGE_MASK) as usize;
+        let ptr = self.cpu_read_table[index];
+        if !ptr.is_null() {
+            // safe like cpu_page_read, a non null entry is a whole page
+            let page = unsafe { std::slice::from_raw_parts(ptr, PAGE_SIZE as usize) };
+            return Some(&page[offset..]);
+        }
+        let rest = &self.page_read(addr)?[offset..];
+        let end = addr.saturating_add(rest.len() as u32);
+        // the ranges are apart, the last one starting b4 a byte is the only one that can hold it
+        if self.guards.range(..=addr).next_back().is_some_and(|(_, &to)| to > addr) {
+            return None;
+        }
+        let guarded = self.guards.range(addr..end).next().map_or(end, |(&from, _)| from);
+        Some(&rest[..(guarded - addr) as usize])
     }
 
     /// a word of guest memory as anything but the cpu reads it, GPU drawing or not
@@ -1295,6 +1337,42 @@ mod tests {
         memory.read32(0x1F00_1000);
         assert_eq!(drawn.asked, 6);
         memory.clear_gpu_sync();
+    }
+
+    /// a texture can share its first and last page w/ depth buffers the host GPU still holds
+    #[test]
+    fn a_plain_page_stops_at_guarded_bytes_only() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x2000).unwrap();
+        memory.map(0x1F00_0000, block.addr, 0x2000, Permission::RW, MemoryState::Private);
+        memory.write_bytes(0x1F00_0900, &[7; 0x300]);
+        memory.guard_cpu_reads(0x1F00_0000, 0x900);
+        memory.guard_cpu_reads(0x1F00_0C00, 0x100);
+        assert_eq!(memory.plain_page(0x1F00_0000), None);
+        assert_eq!(memory.plain_page(0x1F00_08FF), None);
+        assert_eq!(memory.plain_page(0x1F00_0900), Some(&[7; 0x300][..]));
+        assert_eq!(memory.plain_page(0x1F00_0BFF), Some(&[7][..]));
+        assert_eq!(memory.plain_page(0x1F00_0C00), None);
+        assert_eq!(memory.plain_page(0x1F00_0D00).map(<[u8]>::len), Some(0x300));
+        assert_eq!(memory.plain_page(0x1F00_1800).map(<[u8]>::len), Some(0x800));
+        assert_eq!(memory.plain_page(0x1F00_2000), None);
+    }
+
+    #[test]
+    fn what_came_down_is_plain_again() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x3000).unwrap();
+        memory.map(0x1F00_0000, block.addr, 0x3000, Permission::RW, MemoryState::Private);
+        memory.write_bytes(0x1F00_0000, &[7; 0x3000]);
+        memory.guard_cpu_reads(0x1F00_0800, 0x1800);
+        memory.came_down(0x1F00_0000, 0x1400);
+        assert_eq!(memory.plain_page(0x1F00_0800).map(<[u8]>::len), Some(0x800));
+        assert!(!memory.cpu_read_table[0x1F000].is_null());
+        // the rest of the range is still the GPU's, and so is the page it shares
+        assert_eq!(memory.plain_page(0x1F00_1000).map(<[u8]>::len), Some(0x400));
+        assert_eq!(memory.plain_page(0x1F00_1400), None);
+        assert!(memory.cpu_read_table[0x1F001].is_null());
+        assert_eq!(memory.guards, BTreeMap::from([(0x1F00_1400, 0x1F00_2000)]));
     }
 
     /// a cpu write where the GPU drew gets the drawing written back first, once for the whole guarded range

@@ -3,6 +3,7 @@
 pub mod aim_mouse;
 pub mod camera;
 pub mod cheats;
+pub mod coverage;
 pub mod enhancements;
 pub mod cro;
 pub mod download_play;
@@ -15,10 +16,14 @@ pub mod loader;
 pub mod memory;
 pub mod microphone;
 pub mod mods;
+pub mod settings_schema;
+mod hud_settings;
+mod settings_catalogue;
 pub mod replay;
 pub mod room;
 pub mod recompiled;
 pub mod services;
+mod slow_frame_context;
 pub mod state;
 
 pub use services::uds::{SessionState, WirelessRole};
@@ -26,7 +31,7 @@ pub use services::uds::{SessionState, WirelessRole};
 use std::collections::{BTreeMap, BTreeSet};
 
 use zakuro_common::memory_map::*;
-use zakuro_common::ConsoleModel;
+use zakuro_common::{slow_frames, ConsoleModel};
 use zakuro_cpu::{Cpu, Exit};
 use zakuro_fs::Title;
 use zakuro_gpu::{Gpu, GpuMemory, Renderer, SoftwareRenderer};
@@ -56,6 +61,12 @@ pub struct Config {
     pub data_dir: Option<std::path::PathBuf>,
     /// optional voice pack folder (<data_dir>/voice_packs/<name>) layered over RomFS
     pub voice_pack_dir: Option<std::path::PathBuf>,
+    /// the Japanese Kid Icarus dump's voices (<data_dir>/language_packs/jp/voices), in place of
+    /// the title's own whatever `language` is
+    pub voices_dir: Option<std::path::PathBuf>,
+    /// another Kid Icarus dump's language (<data_dir>/language_packs/<its folder there>), which
+    /// takes the place of the title's English: `language` is to be English with it
+    pub language_pack_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
     /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
@@ -101,6 +112,8 @@ impl Default for Config {
             find_recompiled: false,
             data_dir: None,
             voice_pack_dir: None,
+            voices_dir: None,
+            language_pack_dir: None,
             hardware_renderer: false,
             texture_packs: true,
             update: None,
@@ -375,6 +388,8 @@ pub struct System {
     pub hints: Option<hints::Hints>,
     /// instrs the interpreter ran for lack of recompiled code vs ones recompiled code ran, to see how much the lib covers
     pub interpreted_instructions: u64,
+    /// what's behind them, counted while a tool has one here
+    pub coverage: Option<Box<coverage::Coverage>>,
     pub recompiled_instructions: u64,
 }
 
@@ -404,6 +419,18 @@ pub enum StepOutcome {
     Exited,
     Faulted,
 }
+
+/// A synchronous observer may read guest state and request GPU writeback.
+/// The compiled library still holds page pointers, so do not expose mutable
+/// access to the machine or let the observer replace its memory.
+pub struct Observation<'a>(&'a mut System);
+
+impl Observation<'_> {
+    pub fn system(&self) -> &System { self.0 }
+    pub fn sync_gpu(&mut self, address: u32, size: u32) { self.0.sync_gpu(address, size); }
+}
+
+type Observer<'a> = dyn FnMut(Observation<'_>) + 'a;
 
 impl System {
     /// the virtual address the game reaches a physical one at (a GPU
@@ -477,6 +504,7 @@ impl System {
             recompiled: None,
             hints: None,
             interpreted_instructions: 0,
+            coverage: None,
             recompiled_instructions: 0,
         }
     }
@@ -584,6 +612,26 @@ impl System {
 
     /// runs one frame of emulation
     pub fn run_frame(&mut self) -> FrameOutcome {
+        self.run_frame_observed(|_| {})
+    }
+
+    /// Run the same frame lifecycle with a probe before each host step.
+    /// A recompiled step may cover many instructions. The probe should change nothing the title
+    /// can tell, but may have the host GPU write back what it reads (sync_gpu).
+    pub fn run_frame_observed(&mut self, mut observe: impl FnMut(&mut Self)) -> FrameOutcome {
+        self.frame_with_step(|system, deadline| {
+            observe(system);
+            system.step(deadline)
+        })
+    }
+
+    /// Visits compiled hooks inside a step as well as ordinary step boundaries.
+    /// A native entry is reported by its callback, or once on interpreter fallback.
+    pub fn run_frame_with_hooks(&mut self, mut observe: impl FnMut(Observation<'_>)) -> FrameOutcome {
+        self.frame_with_step(|system, deadline| system.step_observed(deadline, Some(&mut observe)))
+    }
+
+    fn frame_with_step(&mut self, mut step: impl FnMut(&mut Self, Option<u64>) -> StepOutcome) -> FrameOutcome {
         // HID samples its inputs on its own, pressed or not
         let input = self.services.hid.input;
         self.idle_interrupted(false);
@@ -594,7 +642,7 @@ impl System {
         // not again when the next frame's first step sees it passed
         let deadline = self.next_frame_boundary;
         while self.cpu.cycles < deadline {
-            match self.step(Some(deadline)) {
+            match step(self, Some(deadline)) {
                 StepOutcome::Ran => {}
                 StepOutcome::Exited => return FrameOutcome::Exited,
                 StepOutcome::Faulted => return FrameOutcome::Faulted,
@@ -607,6 +655,10 @@ impl System {
 
     /// moves the machine one instr forward, doing any due scheduling first
     pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
+        self.step_observed(deadline, None)
+    }
+
+    fn step_observed(&mut self, deadline: Option<u64>, mut observer: Option<&mut Observer<'_>>) -> StepOutcome {
         if self.exited {
             return StepOutcome::Exited;
         }
@@ -692,6 +744,9 @@ impl System {
 
         let native_hooked = self.recompiled.as_ref().is_some_and(|library| library.has_hook(pc));
         if !native_hooked {
+            if let Some(observe) = &mut observer {
+                observe(Observation(self));
+            }
             if self.aim_mouse.is_some() {
                 let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
                 aim_mouse::apply(self, pc);
@@ -706,7 +761,7 @@ impl System {
 
         self.note(pc);
 
-        let exit = match self.run_recompiled(deadline) {
+        let exit = match self.run_recompiled(deadline, &mut observer) {
             Some(exit) => {
                 self.ran_recompiled();
                 exit
@@ -715,6 +770,9 @@ impl System {
                 // if a native hook site fell back to the interpreter (e.g. zero budget left),
                 // run the hook before interpreting the instruction so it is never missed.
                 if native_hooked && self.cpu.regs[15] == pc {
+                    if let Some(observe) = &mut observer {
+                        observe(Observation(self));
+                    }
                     if self.aim_mouse.is_some() {
                         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
                         aim_mouse::apply(self, pc);
@@ -739,9 +797,15 @@ impl System {
                         hints.interpreted(pc, thumb);
                     }
                 }
+                if let (Some(coverage), Some(library)) = (&mut self.coverage, &self.recompiled) {
+                    let at = pc | thumb as u32;
+                    coverage.interpreted(at, library.has_code(at));
+                }
                 self.sync_gpu_for_cpu();
                 let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
+                let span = slow_frames::span(slow_frames::Kind::Interpreted, pc, 0);
                 let exit = self.cpu.step(&mut self.memory);
+                drop(span);
                 if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
                     timing.interpreted.record(start);
                 }
@@ -798,7 +862,7 @@ impl System {
 
     /// runs recompiled code from the pc to the next thing the scheduler must look at, when the lib has code there
     /// its return stands in for what one interpreted step would give
-    fn run_recompiled(&mut self, deadline: Option<u64>) -> Option<Option<Exit>> {
+    fn run_recompiled(&mut self, deadline: Option<u64>, observer: &mut Option<&mut Observer<'_>>) -> Option<Option<Exit>> {
         let library = self.recompiled.as_ref()?;
         if !library.has_code(self.cpu.regs[15] | self.cpu.cpsr.thumb as u32) {
             return None;
@@ -810,13 +874,19 @@ impl System {
         let library = self.recompiled.take()?;
         self.sync_gpu_for_cpu();
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
-        let (ran, stop, event) = library.run(self, budget, deadline, event, limit);
+        let span = slow_frames::span(slow_frames::Kind::Compiled, self.cpu.regs[15], 0);
+        let (ran, stop, event) = library.run_observed(self, budget, deadline, event, limit, observer.as_deref_mut());
+        span.detail(self.cpu.regs[15]);
+        drop(span);
         if let (Some(timing), Some(start)) = (&mut self.host_timings, start) {
             timing.compiled.record(start);
         }
         self.memory.clear_gpu_sync();
         self.recompiled = Some(library);
         self.recompiled_instructions += ran;
+        if let Some(coverage) = self.coverage.as_mut().filter(|_| ran > 0) {
+            coverage.library_ran();
+        }
         if event.is_some_and(|tick| self.cpu.cycles >= tick) {
             self.kernel.reschedule_pending = true;
         }
@@ -1232,6 +1302,7 @@ impl System {
 
     /// everything between frames, vblank, input, clock
     fn end_frame(&mut self) {
+        let _span = slow_frames::span(slow_frames::Kind::FrameEnd, 0, 0);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         self.idle_interrupted(false);
         self.frames += 1;
@@ -1348,6 +1419,7 @@ impl System {
 
     /// the DSP finishing an audio frame, plays its voices one frame on and interrupts the title, whose sound lib updates once per interrupt
     fn audio_frame(&mut self) {
+        let _span = slow_frames::span(slow_frames::Kind::Audio, 0, 0);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         self.idle_interrupted(false);
         // the whole opening froze till this ran every 4.9 ms, goddamn audio timing
@@ -1411,6 +1483,7 @@ impl System {
     }
 
     pub fn submit_command_list(&mut self, paddr: u32, size: u32) {
+        let _span = slow_frames::span(slow_frames::Kind::GpuCommands, paddr, size);
         let start = self.host_timings.as_ref().map(|_| std::time::Instant::now());
         let linear_base = self.kernel.linear_base;
         let mut guest = GuestMemory {
@@ -1434,6 +1507,21 @@ impl System {
             memory: &mut self.memory,
         };
         self.gpu.sync_memory(&mut guest, addr, len);
+        self.memory.came_down(addr, len);
+    }
+
+    /// changes the internal rendering resolution scale immediately on the running GPU.
+    pub fn set_resolution(&mut self, scale: u32) -> u32 {
+        self.config.resolution = scale;
+        let linear_base = self.kernel.linear_base;
+        let mut guest = GuestMemory {
+            writes: 0,
+            linear_base,
+            memory: &mut self.memory,
+        };
+        let active = self.gpu.set_scale(&mut guest, scale);
+        self.showing = [None; 3];
+        active
     }
 
     /// writes what a service hands the title (a file it read, say) over guest memory, after what the host GPU drew there
@@ -3047,6 +3135,18 @@ mod tests {
         assert!(steps_to(&mut system, audio, 40_000) < 20_000, "skipped");
         assert_eq!(system.cpu.cycles, audio, "to the audio frame, not past it");
         assert!(system.idle.skipped > 0);
+    }
+
+    #[test]
+    fn observed_interpreter_steps_visit_each_instruction_once() {
+        let mut system = System::new(Config::default());
+        one_thread_running(&mut system, &[0xE590_1000, 0xE281_1001, 0xE580_1000, 0xEAFF_FFFB]);
+        let mut visited = Vec::new();
+        for _ in 0..8 {
+            system.step_observed(None, Some(&mut |view| visited.push(view.system().cpu.regs[15])));
+        }
+        assert_eq!(visited, [0x0010_0000, 0x0010_0004, 0x0010_0008, 0x0010_000c].repeat(2));
+        assert_eq!(system.memory.read32(0x0010_0800), 2);
     }
 
     /// a loop counting in memory changes smth every turn and runs every one

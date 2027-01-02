@@ -1,0 +1,10 @@
+[
+  {"entry": "008DF560", "mode": "arm", "name": "write_model_matrices", "subsystem": "renderer", "stage": "identified", "confidence": "medium", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008DF884", "mode": "arm", "name": "write_mesh_layout", "subsystem": "renderer", "stage": "analyzed", "confidence": "high", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008DF92C", "mode": "arm", "name": "write_scene_lights", "subsystem": "renderer", "stage": "identified", "confidence": "medium", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008E48D0", "mode": "arm", "name": "write_material", "subsystem": "renderer", "stage": "analyzed", "confidence": "high", "finding": "Chapter 1 meshes and materials", "calls": ["write_shader_parameters", "write_material_colors", "write_texture_coordinates", "write_light_tables"]},
+  {"entry": "008FB224", "mode": "arm", "name": "write_material_colors", "subsystem": "renderer", "stage": "analyzed", "confidence": "medium", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008FB604", "mode": "arm", "name": "write_shader_parameters", "subsystem": "renderer", "stage": "identified", "confidence": "medium", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008FBBB0", "mode": "arm", "name": "write_texture_coordinates", "subsystem": "renderer", "stage": "analyzed", "confidence": "high", "finding": "Chapter 1 meshes and materials"},
+  {"entry": "008FC218", "mode": "arm", "name": "write_light_tables", "subsystem": "renderer", "stage": "identified", "confidence": "medium", "finding": "Chapter 1 meshes and materials"}
+]

@@ -17,16 +17,24 @@ An out-of-battle game screen laid out by the game's scripted layout system: file
 _Avoid_: Front-end menu, out-of-battle menu, static screen, 2D scene
 
 **Frontend Menu**:
-Zakuro's own host-drawn interface for emulator configuration, diagnostics and recovery, containing no game UI.
+Zakuro's own host-drawn interface for emulator configuration, diagnostics and recovery. It is not one of the game's Screens, though it is drawn with the art of the player's own dump once there is one.
 _Avoid_: Emulator menu, settings overlay, debug menu
 
 **Settings Window**:
-The Frontend Menu window that shows and changes the emulator's settings and the PC Preferences together, a tab each down its side: Game, Display, Keyboard and mouse, Controller, Sound and interface. It replaced the UprisingHack Window ([ADR 0014](docs/adr/0014-one-tabbed-settings-window.md)).
+The Frontend Menu window that shows and changes the emulator's settings and the PC Preferences together, a tab each down its side: Game, Graphics, Display, Keyboard and mouse, Controller, Sound and interface. It replaced the UprisingHack Window ([ADR 0014](docs/adr/0014-one-tabbed-settings-window.md)), and opens in place of the game's Options ([ADR 0027](docs/adr/0027-one-settings-menu.md)). It has the Game Preferences too while a game runs.
 _Avoid_: UprisingHack Window, UprisingHack menu, PC settings menu, preferences overlay
 
+**Game Preferences**:
+The settings the game keeps in the player's save: Guide Arrow, Aim Assist, Shot Homing, Autofire, Subtitles, Dialogue, and the Music, Voice and SFX volumes. The Settings Window shows and changes them ([ADR 0027](docs/adr/0027-one-settings-menu.md)).
+_Avoid_: native settings, save settings, accessibility options
+
 **Setup Screen**:
-The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, recompiles it and starts the game. Back to setup returns to it.
+The Frontend Menu card UprisingHack opens on when it can't boot the game yet: it takes the player's dump, asks which languages and graphics to play with, recompiles it and starts the game ([ADR 0026](docs/adr/0026-graphics-pack-and-setup-choices.md)). Back to setup returns to it.
 _Avoid_: Library, launcher, first-run screen
+
+**Graphics Pack**:
+The redrawn menu and HUD pictures UprisingHack downloads, for a 1080p or a 4K window, with the lettering of the player's languages. It lies under every Mod and isn't one ([ADR 0026](docs/adr/0026-graphics-pack-and-setup-choices.md)).
+_Avoid_: HD pack, texture pack (any Mod's `textures/` folder), DLC
 
 **Move Data Window**:
 The Frontend Menu window a portable copy shows over the Setup Screen on its first start, when UserData has no `settings.toml` and the system's folders hold the player's data. It offers to copy that data into UserData, or to start fresh ([ADR 0015](docs/adr/0015-portable-mode-and-moving-data.md)).
@@ -155,7 +163,7 @@ Delta mouse look with camera box containment collapsed for third-person ground c
 _Avoid_: Ground aiming, relative mouse, ground turn
 
 **Walk**:
-A held keyboard Action Binding that leans the Circle Pad only part way while the movement keys are down, so Pit walks in a battle instead of dashing and sprinting. Controllers have none; the stick leans as far as it is pushed. With Walk by default on, the keys walk by themselves and holding the same binding runs; its Row reads Run (hold).
+A held keyboard Action Binding that leans the Circle Pad only part way while the movement keys are down, so Pit walks in a battle instead of dashing and sprinting. Controllers have none; the stick leans as far as it is pushed. With Walk by default on, the movement keys walk by themselves in Land Battles while holding Run (hold) dashes and sprints and letting go returns to walking; Air Battles keep full flight speed, where Run (hold) dashes.
 _Avoid_: Sneak, slow mode, sprint toggle
 
 **Wheel Notch**:
@@ -293,9 +301,9 @@ Canonical names for the Screens a change request can name. Use the game's visibl
 | File Select | Scripted Menu | Three save books |
 | Chapter Select | Scripted Menu | Chapter thumbnails and Back |
 | Main Menu | Scripted Menu | Solo, StreetPass, Vault, Together, Options, AR, guide, Back |
-| Options | Scripted Menu | Reached from Pause and Main Menu |
+| Options | Scripted Menu | Reached from the Settings Window's Profile and SpotPass; the Main Menu's Options opens the Settings Window instead |
 | Other | Scripted Menu | Options' Other page |
-| Controls | Scripted Menu | Control Configuration, Reticle/Camera, More Controls, Back |
+| Controls | Scripted Menu | Control Configuration, Reticle/Camera, More Controls, Back. Not reachable: the Settings Window opens instead |
 | Reticle/Camera | Scripted Menu | Air Battle, Land Battle, Back |
 | Subtitles | Scripted Menu | Subtitle settings |
 | Volume | Scripted Menu | Music, SFX, Voice, Music Gallery, Back |

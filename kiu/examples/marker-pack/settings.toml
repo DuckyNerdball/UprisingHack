@@ -1,0 +1,52 @@
+[menu]
+version = 1
+title = "Marker pack settings"
+
+[[settings]]
+id = "custom"
+label = "Custom markers"
+description = "Use the marker artwork from this pack."
+type = "toggle"
+default = true
+
+[[settings]]
+id = "style"
+label = "Marker style"
+type = "choice"
+choices = ["Classic", "High contrast"]
+default = "Classic"
+requires = "custom"
+
+[[settings]]
+id = "brightness"
+label = "Brightness"
+type = "slider"
+min = 0.0
+max = 1.0
+step = 0.5
+default = 0.5
+requires = "custom"
+
+[[variants]]
+setting = "style"
+equals = "High contrast"
+folder = "contrast"
+
+[[variants]]
+setting = "brightness"
+equals = 1.0
+folder = "bright"
+
+[[variants]]
+setting = "brightness"
+equals = 0.0
+folder = "dim"
+
+[translations.fr]
+title = "Options des marqueurs"
+custom = "Marqueurs personnalisés"
+"custom.help" = "Utiliser les marqueurs de ce pack."
+style = "Style des marqueurs"
+"style.Classic" = "Classique"
+"style.High contrast" = "Contraste élevé"
+brightness = "Luminosité"

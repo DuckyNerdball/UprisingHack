@@ -109,6 +109,9 @@ mod tests {
     fn european_addresses_are_the_mapped_ones_and_go_back() {
         for (usa, eur) in [
             (0x0060_D66C, 0x0060_D7B8),
+            (0x0060_D688, 0x0060_D7D4),
+            (0x00A0_CA34, 0x00A0_CCB8),
+            (0x00A0_CC04, 0x00A0_CE88),
             (0x0092_F408, 0x0092_F5A0),
             (0x0035_06C4, 0x0035_075C),
             (0x00A0_1FC8, 0x00A0_224C),
@@ -132,6 +135,9 @@ mod tests {
     fn japanese_addresses_are_the_mapped_ones_and_go_back() {
         for (usa, jpn) in [
             (0x0060_D66C, 0x0060_D56C),
+            (0x0060_D688, 0x0060_D588),
+            (0x00A0_CA34, 0x00A0_C7A0),
+            (0x00A0_CC04, 0x00A0_C970),
             (0x0092_F408, 0x0092_F26C),
             (0x0035_06C4, 0x0035_05BC),
             (0x00A0_1FC8, 0x00A0_1D64),
@@ -156,6 +162,8 @@ mod tests {
             (0x00D6_3620, 0x00D6_35B8),
             (0x00D6_36B4, 0x00D6_364C),
             (0x00D6_36C4, 0x00D6_365C),
+            (0x00D6_370C, 0x00D6_36A4),
+            (0x00D6_3714, 0x00D6_36AC),
             (0x00D6_3824, 0x00D6_37BC),
             (0x00D6_6E20, 0x00D6_6DB8),
             (0x00D7_0E54, 0x00D7_0DEC),
@@ -240,6 +248,32 @@ mod tests {
         }
     }
 
+    // the doorways to the game's settings pages and the calls that put a Game
+    // Preference to use (game_preferences.rs)
+    #[test]
+    fn the_settings_doorways_are_in_each_build() {
+        for (usa, eur, jpn) in [
+            (0x002F_BA04, 0x002F_BA9C, 0x002F_B908),
+            (0x002F_BACC, 0x002F_BB64, 0x002F_B9D0),
+            (0x0036_F59C, 0x0036_F634, 0x0036_F494),
+            (0x0036_F99C, 0x0036_FA34, 0x0036_F894),
+            (0x0036_FAD8, 0x0036_FB70, 0x0036_F9D0),
+            (0x0051_AD14, 0x0051_ADE4, 0x0051_AC0C),
+            (0x00A0_35E8, 0x00A0_386C, 0x00A0_3384),
+            (0x00A0_364C, 0x00A0_38D0, 0x00A0_33E8),
+            (0x00A3_1420, 0x00A3_16A4, 0x00A3_150C),
+            (0x00A3_167C, 0x00A3_1900, 0x00A3_1768),
+            (0x00D6_3648, 0x00D6_3648, 0x00D6_35E0),
+            (0x00D6_36BC, 0x00D6_36BC, 0x00D6_3654),
+            (0x00D6_38BC, 0x00D6_38BC, 0x00D6_3854),
+        ] {
+            assert_eq!(Build::Eur.game(usa), eur, "{usa:#010x}");
+            assert_eq!(Build::Eur.usa(eur), usa, "{eur:#010x}");
+            assert_eq!(Build::Jpn.game(usa), jpn, "{usa:#010x}");
+            assert_eq!(Build::Jpn.usa(jpn), usa, "{jpn:#010x}");
+        }
+    }
+
     // a generated Row's stops, where it returns to, the calls it makes and
     // the node names it passes (eur-hooks.md and jpn-hooks.md,
     // generated_rows.rs): the stops alone would leave a copied Row calling
@@ -258,6 +292,7 @@ mod tests {
             (0x0030_296C, 0x0030_2A04, 0x0030_2870),
             (0x0031_8748, 0x0031_87E0, 0x0031_864C),
             (0x0031_8774, 0x0031_880C, 0x0031_8678),
+            (0x0031_87E4, 0x0031_887C, 0x0031_86E8),
             (0x0031_8830, 0x0031_88C8, 0x0031_8734),
             (0x0031_8888, 0x0031_8920, 0x0031_878C),
             (0x0031_8A24, 0x0031_8ABC, 0x0031_8928),

@@ -4,9 +4,9 @@ Every game address the port's hooks use, mapped from Kid Icarus: Uprising USA Re
 
 ## Summary
 
-- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **543**, the same 543 as for the European build.
+- Hex values in the address range (0x00100000 up to 0x00F40000) in `crates/zakuro-core/src/aim_mouse.rs`, `crates/zakuro-core/src/aim_mouse/*.rs` (not `region.rs`, whose tests hold European and Japanese addresses) and `kiu/overrides/*.c`: **555**, the same 555 as for the European build.
 - Not game addresses (flags, masks, a hash, pages a test maps, Japanese addresses a test uses): **21**, under [Not addresses](#not-addresses).
-- Mapped with confidence: **521**: text 450 (430 at 17/17, 20 below with every miss explained), rodata 54, data 5, bss 12. By use: 421 in code, 13 only in tests, 87 only in comments.
+- Mapped with confidence: **533**: text 459 (439 at 17/17, 20 below with every miss explained), rodata 54, data 8, bss 12. By use: 433 in code, 13 only in tests, 87 only in comments.
 - Unresolved: **1** (text 1), under [Unresolved](#unresolved).
 - The `regions` branch (c833e55) gives EU and JP addresses for 76 USA addresses in its FINDINGS.md; under [Cross-check](#cross-check) they agree with these maps for 76.
 - `PINNED` in `crates/zakuro/src/recompile.rs` pins the C Overrides to the USA code's hash, so the Japanese code gets generated functions in their place, as the European code does. The overrides' own addresses are in the text table.
@@ -223,6 +223,8 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x002F0770 | 0x002F0674 | 17/17 | in | test |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:4739` (+3) |
 | 0x002F0DEC | 0x002F0CF0 | 17/17 | in | test |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:4740` (+2) |
 | 0x002FB9E0 | 0x002FB8E4 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:503` (+1) |
+| 0x002FBA04 | 0x002FB908 | 17/17 | in | code | OPTIONS_CONTROLS | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
+| 0x002FBACC | 0x002FB9D0 | 17/17 | in | code | OPTIONS_DONE | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x002FEA08 | 0x002FE90C | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:627` |
 | 0x002FF834 | 0x002FF738 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:636` |
 | 0x00302488 | 0x0030238C | 17/17 | in | code | OUTLINE_FILE_PART | `crates/zakuro-core/src/aim_mouse.rs:409` (+1) |
@@ -271,6 +273,8 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00367394 | 0x0036728C | 17/17 | in | code | OUTLINE_CHAPTER_LIST | `crates/zakuro-core/src/aim_mouse.rs:426` (+1) |
 | 0x003675C0 | 0x003674B8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:432` (+1) |
 | 0x0036F59C | 0x0036F494 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:471` (+1) |
+| 0x0036F99C | 0x0036F894 | 17/17 | in | code | MAIN_MENU_OPTIONS | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
+| 0x0036FAD8 | 0x0036F9D0 | 17/17 | in | code | MAIN_MENU_DONE | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x0036FB58 | 0x0036FA50 | 17/17 | in | code | REFRESH_BUTTONS | `crates/zakuro-core/src/aim_mouse.rs:468` (+1) |
 | 0x00370300 | 0x003701F8 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse.rs:523` (+1) |
 | 0x003901C4 | 0x003900BC | 17/17 | in | code | PROJECTION | `crates/zakuro-core/src/aim_mouse.rs:1147` (+1) |
@@ -292,6 +296,7 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00513940 | 0x00513838 | 17/17 | by-shift | code | FONT_TEXT | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:30` |
 | 0x00513988 | 0x00513880 | 17/17 | by-shift | code | FONT_LENGTH | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:31` |
 | 0x00513A78 | 0x00513970 | 17/17 | by-shift | code | FONT_QUEUE | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:32` |
+| 0x0051AD14 | 0x0051AC0C | 17/17 | by-shift | code | SET_SUBTITLES | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00538B34 | 0x00538A2C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/script_fades.rs:42` |
 | 0x0057A98C | 0x0057A884 | 17/17 | in | code |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:53` |
 | 0x005CB24C | 0x005CB100 | 17/17 | in | code | FONT_DRAW | `crates/zakuro-core/src/aim_mouse/menu_top.rs:19` (+1) |
@@ -446,6 +451,8 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00A03078 | 0x00A02E14 | 17/17 | in | code | LIST_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:18` |
 | 0x00A031A0 | 0x00A02F3C | 17/17 | in | code | ROW_DRAW | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:19` |
 | 0x00A031A4 | 0x00A02F40 | 17/17 | in | code | ROW_DRAWN | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:20` |
+| 0x00A035E8 | 0x00A03384 | 17/17 | in | code | PAUSE_OPTIONS | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
+| 0x00A0364C | 0x00A033E8 | 17/17 | in | code | PAUSE_DONE | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00A03DEC | 0x00A03B8C | 17/17 | in | code | ROW_APPLY | `crates/zakuro-core/src/aim_mouse/pause_settings.rs:27` |
 | 0x00A04710 | 0x00A044B0 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
 | 0x00A04B34 | 0x00A048D4 | 17/17 | in | code | PAUSE_ROW | `crates/zakuro-core/src/aim_mouse.rs:1258` |
@@ -496,7 +503,9 @@ Both `code.bin` are the decompressed ExeFS `.code` (the Japanese one SHA-256 `7b
 | 0x00A1994C | 0x00A19A38 | 17/17 | in | code | HEARTS_END | `crates/zakuro-core/src/aim_mouse/hud_display.rs:49` |
 | 0x00A30D00 | 0x00A30DEC | 17/17 | in | code | UI_COMMANDS | `crates/zakuro-core/src/aim_mouse.rs:1467` |
 | 0x00A3115C | 0x00A31248 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse.rs:1498` (+1) |
+| 0x00A31420 | 0x00A3150C | 17/17 | in | code | SET_DIALOGUE | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00A31530 | 0x00A3161C | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/variable_step.rs:29` |
+| 0x00A3167C | 0x00A31768 | 17/17 | in | code | SET_VOLUMES | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00A3250C | 0x00A325F8 | 17/17 | in | code | BOXES | `crates/zakuro-core/src/aim_mouse/top_dim.rs:18` |
 | 0x00A35638 | 0x00A35724 | 17/17 | in | test | TEXT_LOOP | `crates/zakuro-core/src/aim_mouse.rs:4901` |
 | 0x00A35684 | 0x00A35770 | 17/17 | in | doc |  | `crates/zakuro-core/src/aim_mouse/single_view.rs:57` |
@@ -632,9 +641,12 @@ The text rows below 17, and why each miss is no difference:
 | --- | --- | --- | --- | --- | --- | --- |
 | 0x00D486E8 | 0x00D486E8 | literal 1/1 | data | code | BLOCK_SIZES | `crates/zakuro-core/src/aim_mouse/menu_memory.rs:38` |
 | 0x00D63620 | 0x00D635B8 | literal 42/42 | data | code | FADES | `crates/zakuro-core/src/aim_mouse/script_fades.rs:44` |
+| 0x00D63648 | 0x00D635E0 | literal 29/29 | data | code | SAVE_MANAGER | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00D636B4 | 0x00D6364C | literal 636/636 | data | code | CONTROLS_MEMORY | `crates/zakuro-core/src/aim_mouse.rs:805` (+1) |
+| 0x00D636BC | 0x00D63654 | literal 188/188 | data | code | SOUND | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00D636C4 | 0x00D6365C | literal 460/460 | data | code | SAVE | `crates/zakuro-core/src/aim_mouse.rs:1506` (+2) |
 | 0x00D63824 | 0x00D637BC | literal 68/68 | data | code | VSYNC_MANAGER | `crates/zakuro-core/src/aim_mouse.rs:1090` (+1) |
+| 0x00D638BC | 0x00D63854 | literal 199/199 | data | code | PLAYER | `crates/zakuro-core/src/aim_mouse/game_preferences.rs` |
 | 0x00D66E20 | 0x00D66DB8 | literal 3/3 | bss | code | WAIT_WORK | `crates/zakuro-core/src/aim_mouse/script_fades.rs:32` |
 | 0x00D70E54 | 0x00D70DEC | literal 2/2 | bss | code | SUBTITLES_KIND | `crates/zakuro-core/src/aim_mouse.rs:925` (+1) |
 | 0x00D70ED8 | 0x00D70E70 | literal 2/2 | bss | code |  | `crates/zakuro-core/src/aim_mouse/menu_top.rs:1837` |

@@ -64,6 +64,13 @@ impl Presentation {
 /// display's every 2nd refresh
 const LOCK_SLOWEST_FPS: f64 = 29.9;
 
+/// the most frames a second the game runs: an update never moves it by less than a 240th of a second, so more of them
+/// than that ran the game too fast, half again as fast on a 360 Hz display
+pub const FASTEST_FPS: f64 = 240.0;
+
+/// a 240 Hz display may refresh, or be read, a little faster
+const DISPLAY_SLACK: f64 = 1.02;
+
 /// how often the game updates and shows a picture in High Refresh Mode by a
 /// variable step, Kid Icarus's. A lock runs one game
 /// frame every one, two or three refreshes of the display, which is smooth
@@ -107,7 +114,9 @@ impl FrameRate {
         // a lock past 30 fps reads as the one that runs
         match self.refreshes_at(display_hz) {
             Some(1) => format!("Every refresh, {display_hz:.0} fps"),
-            Some(n) => format!("Every {} refresh, {:.0} fps", if n == 2 { "2nd" } else { "3rd" }, display_hz / f64::from(n)),
+            Some(2) => format!("Every 2nd refresh, {:.0} fps", display_hz / 2.0),
+            Some(3) => format!("Every 3rd refresh, {:.0} fps", display_hz / 3.0),
+            Some(n) => format!("Every {n}th refresh, {:.0} fps", display_hz / f64::from(n)),
             None => match self.cap() {
                 Some(hz) => format!("Up to {hz} fps, needs VRR"),
                 None => "Uncapped, needs VRR".to_owned(),
@@ -128,18 +137,25 @@ impl FrameRate {
     /// the refreshes a lock shows each game frame for on a display of this
     /// rate: the fewest it runs is 30 fps, the longest step the game takes
     /// (two console frames), so a lock past it (every 3rd refresh at 60 Hz,
-    /// 20 fps) shows a frame each refresh it can instead of slowing the game
+    /// 20 fps) shows a frame each refresh it can instead of slowing the game,
+    /// and the most is FASTEST_FPS, so every refresh at 360 Hz is every 2nd
     pub fn refreshes_at(self, display_hz: f64) -> Option<u32> {
         self.refreshes().map(|n| {
             let most = (display_hz / LOCK_SLOWEST_FPS).floor().max(1.0) as u32;
-            n.min(most)
+            let fewest = (display_hz / (FASTEST_FPS * DISPLAY_SLACK)).ceil().max(1.0) as u32;
+            n.min(most).max(fewest)
         })
     }
 
-    /// whether it runs as labeled on a display of this rate: a cap or
-    /// Uncapped always, a lock if it keeps to at least 30 fps
+    /// whether to offer it on a display of this rate: a cap or Uncapped
+    /// always, a lock if it keeps to 30 to 240 fps and Every refresh, the
+    /// fastest the display allows, isn't already the same
     pub fn fits(self, display_hz: f64) -> bool {
-        self.refreshes().is_none_or(|n| self.refreshes_at(display_hz) == Some(n))
+        let runs = self.refreshes_at(display_hz);
+        match self {
+            FrameRate::EveryRefresh => true,
+            _ => self.refreshes().is_none_or(|n| runs == Some(n) && FrameRate::EveryRefresh.refreshes_at(display_hz) != runs),
+        }
     }
 
     /// the most frames a second, for a cap
@@ -513,11 +529,12 @@ impl Language {
         }
     }
 
-    /// the language the title plays in: this one when it has text for it,
-    /// else its own (English, or Japanese for the Japanese game)
-    pub fn for_title(self, program_id: Option<u64>) -> Language {
+    /// the language the title plays in: this one when it has text for it or
+    /// it's one of those imported for it (`language_pack::installed`), else
+    /// its own (English, or Japanese for the Japanese game)
+    pub fn for_title(self, program_id: Option<u64>, imported: &[Language]) -> Language {
         let has = Self::of_title(program_id);
-        if has.contains(&self) { self } else { has[0] }
+        if has.contains(&self) || imported.contains(&self) { self } else { has[0] }
     }
 }
 
@@ -806,6 +823,15 @@ pub struct Settings {
     pub resolution: u32,
     /// draw the texture packs put in games' mods folders
     pub texture_packs: bool,
+    /// the Graphics Pack picked, downloaded or still to be
+    #[serde(deserialize_with = "or_default")]
+    pub graphics: crate::graphics_pack::Graphics,
+    /// ask at launch whether there's a newer one
+    pub graphics_updates: bool,
+    /// the Setup Screen has asked which languages to play with
+    pub languages_chosen: bool,
+    /// and offered the Graphics Pack
+    pub graphics_offered: bool,
     /// a new picture on every refresh of the display, drawn in between the
     /// last two the game made. hidden and always off for now: it slows the
     /// emulation down, so a saved value is neither read nor written.
@@ -862,6 +888,56 @@ pub struct Settings {
     pub show_fps: bool,
     /// the Debug window on F7 (warp, invincibility, hearts), for testing
     pub developer_tools: bool,
+    /// Use the native renderer where available (ADR 0023).
+    pub native_preview: bool,
+    /// anisotropic filtering level for the native renderer (1 = Native, 2, 4, 8, 16)
+    #[serde(default = "default_native_anisotropy")]
+    pub native_anisotropy: u8,
+    /// extra mipmap LOD bias for 3D textures in the native renderer (-3.0..=2.0, negative = sharper)
+    #[serde(default)]
+    pub native_lod_bias: f32,
+    /// samples of each pixel the native renderer smooths outlines with (1 = off, 2, 4, 8)
+    #[serde(default = "default_native_antialiasing")]
+    pub native_antialiasing: u32,
+    /// screen-space ambient occlusion strength for the native renderer (0.0 = off, up to 2.0)
+    #[serde(default = "default_native_ao")]
+    pub native_ao: f32,
+    /// directional shadow map resolution for the native renderer (0 = off, 1 = ray-traced, 1024, 2048, 4096, 8192)
+    #[serde(default = "default_native_shadows")]
+    pub native_shadows: u32,
+    /// hardware ray-traced reflection strength for the native renderer (0.0 = off, up to 1.0)
+    #[serde(default)]
+    pub native_rt_reflections: f32,
+    /// camera-velocity screen-space motion blur in the native renderer
+    #[serde(default)]
+    pub native_motion_blur: bool,
+    /// how much smaller the native renderer draws battles for FSR to make them as large as the picture
+    #[serde(default, with = "upscaling_name")]
+    pub native_upscaling: kiu_renderer::Upscaling,
+    /// radial chromatic aberration in the native renderer
+    #[serde(default)]
+    pub native_chromatic_aberration: bool,
+    /// animated film grain in the native renderer
+    #[serde(default)]
+    pub native_film_grain: bool,
+    /// FP16 HDR rendering in the native renderer and Vulkan HDR swapchain output
+    #[serde(default)]
+    pub native_hdr: bool,
+    /// HDR display peak luminance in nits (250..=4000)
+    #[serde(default = "default_native_hdr_peak")]
+    pub native_hdr_peak_nits: f32,
+    /// HDR SDR-reference paper white in nits (80..=600)
+    #[serde(default = "default_native_hdr_paper_white")]
+    pub native_hdr_paper_white_nits: f32,
+    /// HDR UI/HUD brightness in nits (80..=600)
+    #[serde(default = "default_native_hdr_ui")]
+    pub native_hdr_ui_nits: f32,
+    /// HDR highlight expansion strength for bright 3D world pixels (0.0..=1.0)
+    #[serde(default = "default_native_hdr_boost")]
+    pub native_hdr_boost: f32,
+    /// the emulator draws nothing where the native renderer can
+    #[serde(default = "yes")]
+    pub native_only: bool,
     /// the console window beside the game, where the log scrolls (Windows)
     #[serde(default = "yes")]
     pub show_log: bool,
@@ -907,6 +983,10 @@ impl Default for Settings {
             hardware_rasterizer: true,
             resolution: 3,
             texture_packs: true,
+            graphics: crate::graphics_pack::Graphics::Original,
+            graphics_updates: true,
+            languages_chosen: false,
+            graphics_offered: false,
             high_refresh_mode: false,
             high_refresh_cap: HighRefreshCap::Off,
             frame_rate: FrameRate::EveryRefresh,
@@ -928,6 +1008,23 @@ impl Default for Settings {
             update_channel: crate::updater::UpdateChannel::Stable,
             show_fps: false,
             developer_tools: false,
+            native_preview: false,
+            native_anisotropy: default_native_anisotropy(),
+            native_lod_bias: 0.0,
+            native_antialiasing: default_native_antialiasing(),
+            native_ao: default_native_ao(),
+            native_shadows: default_native_shadows(),
+            native_rt_reflections: 0.0,
+            native_motion_blur: false,
+            native_upscaling: kiu_renderer::Upscaling::Off,
+            native_chromatic_aberration: false,
+            native_film_grain: false,
+            native_hdr: false,
+            native_hdr_peak_nits: default_native_hdr_peak(),
+            native_hdr_paper_white_nits: default_native_hdr_paper_white(),
+            native_hdr_ui_nits: default_native_hdr_ui(),
+            native_hdr_boost: default_native_hdr_boost(),
+            native_only: true,
             show_log: true,
             background: None,
             background_opacity: 0.35,
@@ -949,6 +1046,21 @@ impl Default for Settings {
     }
 }
 
+/// upscaling is saved by name, and a name that this build doesn't know is off
+mod upscaling_name {
+    use kiu_renderer::Upscaling;
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(mode: &Upscaling, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(mode.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Upscaling, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        Ok(value.as_str().and_then(Upscaling::named).unwrap_or_default())
+    }
+}
+
 /// a setting's value, or its default when the file holds one this build doesn't know (a newer Zakuro's say),
 /// so one value doesn't lose all the others
 fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -960,23 +1072,50 @@ where
     Ok(T::deserialize(value).unwrap_or_default())
 }
 
+// Group [general controls before] { overridable field => editor, ... } [general controls after].
+// Order within each group is shared by the window and the per-game editor.
+macro_rules! host_fields {
+    ($consume:ident) => { $consume! {
+        Graphics [renderer] {
+            hardware_rasterizer => rasterizer,
+            texture_packs => texture_packs,
+        } []
+        Display [] {
+            resolution => resolution,
+        } [presentation, frame_rate]
+        Screens [dual_screen] {
+            scale => window_scale,
+            layout => screens,
+            orientation => rotation,
+            filter => filter,
+            integer_scale => integer_scale,
+            top_shape => top_shape,
+        } []
+        Stereo [] {
+            stereo => stereo_3d,
+            depth_3d => depth_3d,
+        } [swap_eyes]
+        Startup [] {} [recompile_on_startup]
+        Emulation [] {} [camera]
+        Languages [] { language => language, } []
+        Input [microphone] { recompiled => code, } []
+        Sound [] {} [volume, mute]
+        Interface [] {} [show_fps, developer_tools, show_log]
+        Updates [] {} [update_channel]
+    }};
+}
+pub(crate) use host_fields;
+
 impl GameSettings {
     /// the settings w/ these over them
     fn over(&self, settings: &mut Settings) {
-        settings.hardware_rasterizer = self.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer);
-        settings.resolution = self.resolution.unwrap_or(settings.resolution);
-        settings.texture_packs = self.texture_packs.unwrap_or(settings.texture_packs);
-        // frame_interpolation is kept for files that have it, but High Refresh Mode, which took its place, is never saved
-        settings.scale = self.scale.unwrap_or(settings.scale);
-        settings.layout = self.layout.unwrap_or(settings.layout);
-        settings.orientation = self.orientation.unwrap_or(settings.orientation);
-        settings.filter = self.filter.unwrap_or(settings.filter);
-        settings.integer_scale = self.integer_scale.unwrap_or(settings.integer_scale);
-        settings.top_shape = self.top_shape.unwrap_or(settings.top_shape);
-        settings.stereo = self.stereo.unwrap_or(settings.stereo);
-        settings.depth_3d = self.depth_3d.unwrap_or(settings.depth_3d);
-        settings.language = self.language.unwrap_or(settings.language);
-        settings.recompiled = self.recompiled.unwrap_or(settings.recompiled);
+        // Legacy frame_interpolation remains readable but has no active editor.
+        macro_rules! apply {
+            ($($group:ident $before:tt { $($field:ident => $editor:ident,)* } $after:tt)*) => {
+                $($(if let Some(value) = self.$field { settings.$field = value; })*)*
+            };
+        }
+        host_fields!(apply);
     }
 }
 
@@ -986,6 +1125,15 @@ pub fn game_key(program_id: u64) -> String {
 }
 
 impl Settings {
+    pub(crate) fn set_dual_screen(&mut self, on: bool) {
+        self.dual_screen = on;
+        self.layout = match (on, self.layout) {
+            (true, Screens::TopOnly | Screens::BottomOnly) => Screens::Stacked,
+            (false, _) => Screens::TopOnly,
+            (true, both) => both,
+        };
+    }
+
     /// the settings a game plays w/, or the general ones w/o a game
     pub fn for_game(&self, program_id: Option<u64>) -> Settings {
         let mut settings = self.clone();
@@ -1034,6 +1182,7 @@ impl Settings {
     /// meaning, and the rest listed for the player to review.
     pub fn parse(text: &str) -> Result<Settings, toml::de::Error> {
         let mut settings: Settings = toml::from_str(text)?;
+        crate::settings_registry::validate(&mut settings.pc.presentation);
         let older = text.parse::<toml::Table>().is_ok_and(|table| !table.contains_key("pc"));
         if older {
             settings.pc.bindings = crate::bindings::migrate(&settings.keys, &settings.pad);
@@ -1091,6 +1240,29 @@ mod tests {
     use zakuro_core::aim_mouse::{EUR_PROGRAM_ID, JPN_PROGRAM_ID, PROGRAM_ID, UNDUB_PROGRAM_ID};
 
     #[test]
+    fn native_only_is_on_unless_turned_off() {
+        assert!(Settings::default().native_only);
+        // a file from before the setting was there
+        assert!(toml::from_str::<Settings>("show_fps = true\n").unwrap().native_only);
+        assert!(!toml::from_str::<Settings>("native_only = false\n").unwrap().native_only);
+        // it does nothing by itself
+        assert!(!Settings::default().native_preview);
+    }
+
+    #[test]
+    fn upscaling_is_saved_by_name_and_off_unless_known() {
+        use kiu_renderer::Upscaling;
+        let read = |text: &str| toml::from_str::<Settings>(text).unwrap().native_upscaling;
+        for mode in Upscaling::ALL {
+            let settings = Settings { native_upscaling: mode, ..Default::default() };
+            assert_eq!(read(&toml::to_string(&settings).unwrap()), mode);
+        }
+        for text in ["show_fps = true\n", "native_upscaling = \"sharpest\"\n", "native_upscaling = 3\n"] {
+            assert_eq!(read(text), Upscaling::Off, "{text}");
+        }
+    }
+
+    #[test]
     fn each_kid_icarus_dump_offers_only_its_own_languages() {
         use Language::*;
         assert_eq!(Language::of_title(Some(PROGRAM_ID)), &[English, French, Spanish]);
@@ -1105,13 +1277,16 @@ mod tests {
     #[test]
     fn a_language_the_dump_lacks_falls_back_to_its_own() {
         use Language::*;
-        assert_eq!(French.for_title(Some(PROGRAM_ID)), French);
-        assert_eq!(German.for_title(Some(PROGRAM_ID)), English);
-        assert_eq!(Japanese.for_title(Some(PROGRAM_ID)), English);
-        assert_eq!(German.for_title(Some(EUR_PROGRAM_ID)), German);
-        assert_eq!(Korean.for_title(Some(EUR_PROGRAM_ID)), English);
-        assert_eq!(English.for_title(Some(JPN_PROGRAM_ID)), Japanese);
-        assert_eq!(Korean.for_title(None), Korean);
+        assert_eq!(French.for_title(Some(PROGRAM_ID), &[]), French);
+        assert_eq!(German.for_title(Some(PROGRAM_ID), &[]), English);
+        assert_eq!(Japanese.for_title(Some(PROGRAM_ID), &[]), English);
+        assert_eq!(German.for_title(Some(EUR_PROGRAM_ID), &[]), German);
+        assert_eq!(Korean.for_title(Some(EUR_PROGRAM_ID), &[]), English);
+        assert_eq!(English.for_title(Some(JPN_PROGRAM_ID), &[]), Japanese);
+        // one imported from another dump plays as well
+        assert_eq!(German.for_title(Some(PROGRAM_ID), &[German, Italian]), German);
+        assert_eq!(Japanese.for_title(Some(PROGRAM_ID), &[German, Italian]), English);
+        assert_eq!(Korean.for_title(None, &[]), Korean);
     }
 
     /// RecompLauncher's settings, from recomplauncher.json: every value it can write, a
@@ -1246,6 +1421,21 @@ mod tests {
         assert!(!FrameRate::Every3rdRefresh.fits(60.0));
         assert!(FrameRate::Cap240.fits(60.0));
         assert_eq!(FrameRate::Uncapped.refreshes_at(60.0), None);
+    }
+
+    /// past 240 updates a second the game ran fast
+    #[test]
+    fn a_refresh_lock_never_runs_past_240_fps() {
+        for hz in [24.0, 59.94, 60.0, 144.0, 239.76, 240.0, 240.1, 280.0, 360.0, 480.0, 500.0, 1000.0] {
+            for rate in [FrameRate::EveryRefresh, FrameRate::Every2ndRefresh, FrameRate::Every3rdRefresh] {
+                let fps = hz / f64::from(rate.refreshes_at(hz).unwrap());
+                assert!(fps <= FASTEST_FPS * DISPLAY_SLACK, "{rate:?} at {hz} Hz runs {fps} fps");
+            }
+        }
+        assert_eq!(FrameRate::EveryRefresh.refreshes_at(240.1), Some(1));
+        assert_eq!(FrameRate::EveryRefresh.name(360.0), "Every 2nd refresh, 180 fps");
+        // offered once
+        assert_eq!(FrameRate::ALL[..3].iter().map(|rate| rate.fits(360.0)).collect::<Vec<_>>(), [true, false, true]);
     }
 
     #[test]
@@ -1446,4 +1636,59 @@ mod tests {
 
 fn yes() -> bool {
     true
+}
+
+fn default_native_anisotropy() -> u8 {
+    16
+}
+
+fn default_native_antialiasing() -> u32 {
+    4
+}
+
+fn default_native_ao() -> f32 {
+    1.0
+}
+
+fn default_native_shadows() -> u32 {
+    2048
+}
+
+fn default_native_hdr_peak() -> f32 {
+    1000.0
+}
+
+fn default_native_hdr_paper_white() -> f32 {
+    203.0
+}
+
+fn default_native_hdr_ui() -> f32 {
+    203.0
+}
+
+fn default_native_hdr_boost() -> f32 {
+    0.35
+}
+
+impl Settings {
+    pub fn native_hdr_settings(&self) -> kiu_renderer::HdrSettings {
+        kiu_renderer::HdrSettings {
+            enabled: self.native_hdr,
+            peak_nits: self.native_hdr_peak_nits,
+            paper_white_nits: self.native_hdr_paper_white_nits,
+            ui_nits: self.native_hdr_ui_nits,
+            highlight_boost: self.native_hdr_boost,
+        }
+        .sanitized()
+    }
+
+    pub fn presenter_hdr_config(&self, native_active: bool) -> zakuro_gpu::HdrConfig {
+        let s = self.native_hdr_settings();
+        zakuro_gpu::HdrConfig {
+            enabled: native_active && s.enabled,
+            peak_nits: s.peak_nits,
+            paper_white_nits: s.paper_white_nits,
+            ui_nits: s.ui_nits,
+        }
+    }
 }

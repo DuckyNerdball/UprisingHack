@@ -3,6 +3,18 @@
 Addresses are for this dump's `code.bin`, loaded at 0x00100000. Internal
 title name "apollo". No CRO modules: all code is in the executable.
 
+## Tapestry opacity at higher resolutions
+
+In the USA Land Battle with stage model `stg_g02m04_01`, the draw for
+`YAK_G02_Tapestry_00/g02m01_tapestry01` blends by source alpha and writes
+depth. TEV stage 0 takes alpha from texture 1 red. Its 64×64 texture has
+levels 0–2 and LOD bias 793/256. Texture 0 carries the fabric pattern.
+
+The software and 1× Vulkan pictures show the hem. At 3× both GPU paths
+show the doorway through it even with AO off. Compensating the mask bias
+by log2 of the resolution scale restores the hem while keeping the pattern
+sharp. AO sees the original depth throughout.
+
 ## Chapter 25 Continue at high refresh
 
 Continue sets the checkpoint flag at `0x006E28CC` (manager + `0xAC4`) after
@@ -145,6 +157,8 @@ after three frames and is consumed once, preserving other command bits.
 State 2 smoke reached the native ability request store at `0x006E891C`
 and showed the activated effect and completed dismount after 40 frames.
 `kiutrace` commands `vehicle ability` / `vehicle exit` exercise this path.
+The same availability (`AimMouse::in_vehicle`) decides which action an
+input shared by a vehicle action and one on foot does.
 
 Stick Aim and Gyro Aim (30 November, a Chapter 8 air state saved in format
 1): `AimMouse::analog` adds a speed, reticle pixels a second, at
@@ -223,7 +237,12 @@ Battle (Pit's position at 0x14216514), state 1 the Chapter 8 Air Battle.
   stick values and returns bit 0x800 when the lean passes 0.95 and, within
   the last 3 updates, the stick was at rest (under 0.25) or pointed more
   than 45 degrees away, so a quick reversal dashes too. It ages the history
-  by a fixed 1/60 from its caller: it counts updates, not time. A second set
+  by a fixed 1/60 from its caller (`0x00A4198C`, for each pad sample since the
+  last update): it counts updates, not time. The variable step passes the
+  sample's own time at `0x00A41B40` (`set_pad_time`, 29 December). Before, Pit's
+  pad (`0x00EFD2F0`) dashed for a stick moved from rest to full in 34 or 48 ms
+  at 60 and 90 Hz, but not at 120, 144 or 240. The raw pad (`0x00EFD0E4`) goes
+  through the same code with the right time. A second set
   of limits (0.925, 0.35, 2 updates) applies when 0x00B499D8 returns 0
   (unknown switch).
 - 0x00A275BC copies the bit into the global pad at 0x00EFD4AC; 0x00A27674
@@ -413,11 +432,21 @@ docs/research/uncapped-frame-rate.md "Variable step prototype").
 - Acceptance (subtitles, the user's slot 1 of 1 December: Chapter 8, "You've arrived at the Galactic Sea!", UI
   context 0x14151E60): `variable 1`, `watch 0x14154F84 0x60`, `trace 400` clears the line (+4 = 0) after 131 refreshes
   (2.19 s). With `refresh 144` it clears after 312 (2.17 s); without the hook it clears after 131 (0.91 s).
+- Fixed 1/60 and 1/30 literals (29 December): the code loads one in 136 places, 29 of which run in five battles.
+  Nearly all multiply it by a frame count, which is right at any rate. What takes it as the step itself: the pad samples
+  (fixed, see Dash and Dodge), and `0x00A18AA8` in the bottom UI's update, which divides a touch drag's movement by the
+  longer of 1/60 and the step, so the map's fling after a drag is slower above 60 Hz (open). `0x00700BAC` advances
+  something by 1/30 a call and `0x00A41FB0` passes 1/30 on; neither ran in those battles.
+- Whole numbers that go up by one an update: 0x0060A1B0 numbers Pit's input records, 0x00917634 counts an actor's
+  updates, 0x0060E16C counts down from 6 after a dialogue line, so what waits for it ends sooner at high rates (open,
+  not traced further). The others are the update, draw and buffer counts of the frame system.
 - Other update counters: an equal-time diff at 59.83, 90 and 144 Hz (dumps of 0x00D00000 and 0x14000000) shows
   `0x00DBC64C` (a global update count) and one integer a battle actor (around 0x141E8000–0x14247xxx) going up by one
   per update. They need checking for whether anything times by them.
 - The 60 FPS patch's words are written by the variable step itself (`write_sixty_fps`) when the game holds the
-  originals, and the functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) go to the
+  originals. The functions they are in (`0x0048A794`, `0x0091038C`, `0x00828E34`, `0x00579F80`) stay recompiled: a
+  native hook at each of the five instructions does what the patched word does, wherever memory holds it, and
+  `Library::check` reads those words as the game's own. A library without the hooks leaves them to the
   interpreter. Their share of guest instructions (kiutrace `profile`, interpreter only, 1 December slots): 0.03% in
   the slot 1 air battle, 0.10% in the slot 4 Land Battle, where the character controller `0x00579F80` is 0.07%.
 - Acceptance (kiutrace, the user's slot 1 of 28 November): `variable 1` then `audio 300` is bit-identical to `audio 300`
@@ -473,7 +502,69 @@ digit around its panel's bottom corner (0,240 or 400,240), with widescreen
 correction on x. Headless screenshots checked in both modes at 16:9 and
 21:9 with HUD scale 0.7; a unit test checks shared slice edges stay joined.
 
+## Warnings of attacks from out of view
+
+The orange warnings at the top screen's edges, 1 January 2027, USA. The HUD
+draw calls 0x0092EEC4 from 0x009F2F74 (the only caller) with the 2D context
+in r1 and a mask of the warnings lit in r2, from the HUD object's +0x18.
+That ends in the sprite flush, so the flush returns to 0x009F2F78. Each bit
+is one quad of a table built at 0x00DB7630 on first use, four corners of
+three floats, clockwise from the top: x 112..288 y 0..7, x 283..408 y 0..59,
+x 392..408 y 63..177, x 283..408 y 181..240, x 112..288 y 233..240, and the
+left side's three, the mirror of the right's. So all lit make one frame.
+
+The generic fallback in `shrink_hud` took them for a menu's 2D. In 4:3 it
+drew them toward y 120, the top bar at y 24 of 240. Wider than 5:3 it scaled
+those lit together around one anchor, and the top bar slid right when a right
+one was lit too. `place_warnings` scales each around its own edge, corner or
+edge's middle. They keep the game's size, not the HUD scale. Reproduced with
+the Chapter 1 Land Battle checkpoints 6 and 8 (`wide 1.3333333`, 121 and 60
+frames in).
+
 ## Upper subtitles and Score Display
+
+Native rendering, 28 December 2026. At the USA Upper draw (0x009E9B94,
+ARM), r0 is r1 + 0x3124. With the Chapter 1 Air Battle checkpoints 2–4
+and Land Battle checkpoints 5 and 8, the active message at r0 has a
+UTF-16LE pointer at +4 and a count of code units excluding the terminator
+at +8. A line break occupies one unit (0x000A). The float width and
+height at +0x1C and +0x20 equal the sampled region of a 512×128 RGBA8
+texture. Floats +0x24 through +0x30 give left, top, right and bottom UVs.
+The same coordinates appear on both quads, first a shadow then the
+foreground. The sampled height grows from 25.75 to 40.87 for two lines.
+The port's Upper copy uses 0x009E9A14 (ARM). The atlas at 0x181A8000
+was already rasterized by then. Replacing shared-font glyph sheets alone
+did not change the stored line. A white RGB image with glyph coverage
+only in alpha drew a solid rectangle. Replicating coverage across all
+channels restored both the shadow and foreground.
+
+The GPU composes that atlas, 28 December 2026, from the registers of its
+draws. They go to 0x181A8000 as a 512×128 RGBA8 target (0x11D holds the
+address >> 3, 0x11E the size, 0x117 the format) and only when the words
+change. First comes a quad without a texture, blended One and Zero, which
+clears the line's part. Then come batches of up to 16 letters from the
+shared font's A4 sheets, with the shader loading screens use for letters.
+They write red only (0x107). The subtitle's two quads later show that part,
+once for the shadow and once for the face. Doing the draws again on a larger
+target gives the same places, breaks and spacing.
+
+Who fills the atlas, from the code: the queue call `0x005C1DF0` (which goes
+to `0x0057FC54`) and the clear call `0x005C1EA4` (to `0x0057FF14`) have
+callers in about 15 functions, a box for the words in each. Only the one
+for Pause and Options, `0x005138EC`, keeps slots with a message and a box.
+The queue's entries are 52 bytes at the queue's `+0x1DC`: the text, its
+scale at `+8`, its place at `+0x10`, its length at `+0x28`. They last for one
+frame, so a save state does not say what the atlas holds. The Battle
+Results read their part with color from the corners and alpha from the
+atlas's blue (0x0C1 operand 6).
+
+Fonts in the game's files, from `kiu-census`: `bin/fnt.bin` in
+`us/stage/a2700.zrc` has letters of 24×27 on 14 A4 sheets of 128×32, and
+`us/00.arc` has the SDK's debug font of 7×7. All other text uses the
+console's shared font. Row 26 of the part table (`0x00D4C400`), past the 25
+chapters, is that stage, the credits. The names it shows at first are no
+text but a picture, 256×256 LA4. No draw in the first 1,500 refreshes with
+names read the stage's font.
 
 Slot 1 on December 6 (Chapter 17) reproduces two copies of the subtitle
 after enabling Dialogue with Subtitles set to Upper. The Score Display
@@ -515,6 +606,10 @@ sprite. The saved fixture is `trace/ui-probe/hewdraw-blue.state`.
   to y 0..64, then place the title at y 8, 160 x 32 HUD pixels. Preserve
   their common x transform so the texture seam stays joined.
 - `0x00A18224` calls the boss overlay/effect drawing `0x00A14320`.
+  It is one timed animation, the "Defeated!" torn across the boss card
+  after a win, and returns at once while its time (s0) is not above 0. It
+  stays up through the Battle Results, whose score it covered on top, so the
+  mirror leaves it off there (Twinbellows defeat fixture).
   `0x00A18130` calls the alternate text drawing `0x00A15C90`; its first
   full-screen black flush (`0x00A15D3C`) is omitted on top. Those paths use
   the boss region. No separate boss-health draw appeared in the inspected
@@ -610,6 +705,12 @@ or a button. USA addresses; the 2D context is the top battle pass's r4.
   from the pause object (+0x243C): opening and closing take 1/6 second. The
   score stays while paused. In the Practice Range +0x150 is 0 and the
   bar's flags (+0x138) have 0x1000: no bar is drawn.
+- Those flags also say what is in place: 0x10000 the bar, 0x20000 the wing,
+  both set once they have slid in (0x100, started by 0x009F3D3C). In Crisis
+  0x005DB070 clears 0x10000 alone and sets 0x200: the bar shatters, +0x150
+  falls to 0 in 0.8 seconds and stays there, and the wing is left. 0x0058D550
+  takes both away. So the port's Powers, orb and held item use +0x150 only
+  while 0x20000 is clear. (`0x28240` seen in a Crisis.)
 - In a cutscene the HUD flags (+0x31BC) hide health and score at once.
 
 `hud_display::native_alpha` reads those values in the existing flush hook,
@@ -870,6 +971,21 @@ and 109. All added titles take separate 17-pixel-high boxes, clear of every
 box the native slots hold and of the help band. The widest titles are
 placed first so the font queue can blend into the atlas without
 overprinting a title from another page.
+
+Custom Solo Pause Rows draw a Hint strip message when `0x00A05798` receives
+their selection. The native font queue fills its help band through slot 76,
+and the native Hint reads that slot through `+0x6E4`. Selecting a native
+Row invalidates the custom use of slot 76 so the original message is queued
+even if it needs the same slot. The icon flush returns to `0x00A04B34`.
+Custom icons replace that flush's stock quad with filled rectangles in the
+same box, using the opaque center of the stock icon as a flat texture sample.
+The Row Placement and selected tint apply to the resulting icon.
+
+`0x00A05798` queues each Hint at (8, 0) with a margin of 8, and the Hint is
+drawn with that margin around its words. A smaller one clears too little of
+the atlas and shows the end of the last Hint. The game has the Hint on the
+top screen and Back on the bottom one, so with both on the top screen
+`place_pause_top` moves a Hint that reaches Back to its right.
 
 Motion Control and the HUD Rows share the generated More Controls
 Rows' settings by body. Flick to Dash updates the live movement setting and
@@ -1887,8 +2003,8 @@ How the screens are drawn (all from `trace/s12.state`):
   the screen's right and bottom) and the camera, then 0x00727C24 draws
   layers 0xB..0xE, each the right eye, the left eye, then its text
   (0x00718120 at 0x00727F10; the hint is layer 0xB's). Layer 0xB: the
-  picture, one model `MenBetheartUp0000` (nodes: polySurface45 the dark
-  frame around the board and the hearts' box, polySurface51 the shading,
+  picture, one model `MenBetheartUp0000` (nodes: polySurface51 the dark
+  frame around the board and the hearts' box, polySurface45 the shading,
   polySurface47 the intensity panel), the hearts' number and icon.
 - The bottom's drawing (vtable 0x00CF6D6C, 0x007C8ECC): the viewport, the
   bottom camera, layers 0xF..0x12 when +0x5D is set (loop ends at
@@ -1906,7 +2022,10 @@ How the screens are drawn (all from `trace/s12.state`):
   the materials' face culling (GPU register 0x40, `00010040` after the
   value in the CMDL's commands) then drops them.
 - The pot task's +0x6C is the intensity (float). The dial on the bottom
-  screen is at x 33 + 28.3 per 1; the top's panel slides under the board,
+  screen is at x 25 + 30 per 1, the centres of the bar's ten digit quads
+  (an earlier 33 + 28.3 put it inside both end marks). A tap on the bar
+  picks a value two pixels left of a held dial's: 145 taps 3.9, and a
+  drag to 145 gives 4.0. The top's panel slides under the board,
   its middle at x 64 + 30 per 1.
 - The cursor (what the arrow keys light): a task, vtable 0x00CEE170,
   updated by 0x0027B100. It names what is lit at +0xD8 (hash, string):
@@ -2940,7 +3059,7 @@ Each live menu is a task-tree node carrying its name inline at `+0x20`
 (`MENUID_HOME`, `MENUID_STAGE_SELECT`); node `+4` is the node itself,
 `+8` its child, the Screen's controller (vtable `0x00CFC3D0` for the hub,
 `0x00CF243C` for Chapter Select), whose own `+8` points back at the named
-node. From `/mnt/c/.../states/0004000000030100/2.state` (Chapter Select,
+node. From the player's slot 2 (`2.state`, Chapter Select,
 going back to the hub on load): the hub's named node and controller are
 built during the 19th frame (after `run 18`), and Chapter Select's are
 unlinked then. The name is not unique to one node: every object the menu
@@ -3311,7 +3430,9 @@ From a new file's Chapter 1, retreated (0 hearts; `/mnt/project-files/states/cau
 
 - The bottom scene's models by group: bar and dial `MenBetHeartBt0002`, `Bt0005`; Back `Bt9999`; Move Out `Bt0000`; the rest `Bt0003` (pot), `Bt0004` (pan and the hearts bet), `Bt0007`, `Bt0008`, `PtcCmnMenuKamaMizu`, `PtcCmnMenuKamaRestartB`; the ring `Bt0010`.
 - `Bt0004`'s nodes: `HNKD`, `Ht000`–`Ht017`, `SaraM`, `effct`, `effct1`, `line`, `num`, `saracount1`. `HNKD` sits off the bottom screen's right edge, around (330..370, 0..30), a white box with the dial's skull; the native screen never shows it. The rest replay hides that node by name. Cutting the rest at the bottom screen's edges instead (as first done) clipped the hearts counter, whose right border is flush with x 320.
-- The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. Everything outside the board is that clear once the dark frame (`polySurface45`) is hidden.
+- The top screen's shown eye is cleared each frame by a GPU fill of `0x18080000..0x18100000` (RGBA8, width 4) with 0; the right eye's `0x18000000..` and the depth buffers `0x18300000..`/`0x18380000..` (0x00FFFFFF) follow. With the ring off, everything outside the picture is that clear.
+- Isolating the two picture nodes at 7.2 corrected the earlier labels. Keeping only `polySurface51` of the pair showed an empty cutout for the relocated hearts box. Keeping only `polySurface45` preserved the shading along the foot without the cutout. On `Bt0010`, omitting `base01` let the intensity tint show through the rings. Dropping `base00` or `base02` alone left the black sheet. Checked the tint and rings at 9.0 and 0.5 after dragging the dial.
+- The board's strip (`polySurface49` the corners and lines, `50` the paper, `44` the ghosts, chests and hearts) has ten boards side by side. One is 356.2 by 174.2 with its corners' spikes, at (21.9, 35.9) on the top screen for an intensity of 0. Above and below it the paper's edge is stretched. `polySurface51` and `45` cover all but (31, 45, 338, 155). The strip jumps in one frame as the tenth shown reaches a whole number and stands still between, at 60 and 120 Hz. Its step is 0.037 more than a board, so the corners creep left by 0.3 over the ten; the game's frame hides that. The chests and ghosts are placed by hand on each board and do not line up from one to the next. Those near a board's side reach over the next one's edge, so the port draws `44` by itself, cut at the border's line: (15.1, 13) to (341.3, 158.6) from the board's corner.
 - The pot task's value (+0x6C, `0x1403E60C` in that state) can be poked; the dial's and panel's placements follow it, though the game's own dial and panel keep the value they had. With 0 hearts the dial does not move from 2.0, by keys or drag.
 
 
@@ -3902,3 +4023,385 @@ the prototype are in `PERFORMANCE.md` ("Where menu replay time goes").
   opened in Solo Hub's place. The other ten tried (1, 10, 11, 14, 16, 17, 19, 21,
   22, 38) loaded their file, then read a bad pointer and showed no models. Most
   likely their controllers need what their own way in sets up, which was not traced.
+
+## Chapter 1 camera submission probes
+
+USA ARM, 26 December 2026. See the player checkpoint digests in
+`docs/reconstruction/progress.md`. The interpreter's `cameras 3` records the
+following in host-step order. All addresses below are specific to this build.
+
+| Site | Observation |
+| --- | --- |
+| 0x00911288 | Selects a camera in r6. The first two calls below take that camera as r0. |
+| 0x003AD14C | At return to 0x009112C8, r0 points to a 3×4 row-major view [R,t]. The caller copies 48 bytes. |
+| 0x00510BF8 | At return to 0x009112F0, r0 points to [Rᵀ,C]. The caller reads C at byte offsets 12, 28 and 44. |
+| 0x00916234 | From 0x00911464 (lr 0x00911468), r2 points to the adjusted view, r3 to 16 pivoted projection floats. Copies these to r0 and r0+48. Both input pointers are into the caller's stack. |
+| 0x0099F46C | Battle scene entry. r2 matches the preceding submit destination. The left camera is loaded at +0x70 and the right path is conditional. This entry alone does not identify the Eye. |
+
+In 32 submissions from slots 2–9, transitiona and results, the nine rotation
+elements matched between the source and submitted views and matched the
+transpose of the transform rotation. Across all rows the largest absolute
+difference between submitted translation and t + R·C was below 0.006 game
+units (decimal trace values). The largest absolute submitted translation
+was 0.00390625. Slot 3's first source view had a Z translation around
+−34895. Preserve the source view for world coordinates. Using it on geometry
+that has already had C subtracted would apply that translation twice.
+
+The opening flight had two submit destinations per frame (battle returns
+0x00727A40 and 0x00727BF8). Slots 3–9 and results each had one per frame
+(battle return 0x007279AC). The loading checkpoint used a different camera
+and submitted twice in three frames without entering the battle scene.
+Results still entered the battle scene. Neither the presence of a projection
+nor a battle entry certifies active gameplay. These are observations in the
+sampled frames and do not establish object identity or screen-space parity.
+
+## Chapter 1 model and draw projection
+
+USA ARM, slots 3 and 6 from the 26 December 2026 player checkpoints.
+Reproduce with `kiu/scripts/check_camera_projection.py` as described in
+`docs/reconstruction/progress.md`.
+
+- At 0x008E0610, r0 is a model instance. The pointer at +8 has CMDL at
+  +4. The row-major 3×4 at instance +0x8C is the model transform. Check
+  at entry, before the renderer consumes it. Multiple instances share a
+  CMDL. The translations are model origins, not necessarily mesh centres.
+- 0x0099F46C uses camera r5. 0x0099F4A4 and 0x0099F4EC call 0x00916664
+  after selecting the Left Eye (+0x70) and Right Eye (+0x74), respectively.
+  The interpreter visited both paths at slider zero. This does not describe
+  a frontend with the Single View skip enabled. The 240×400 draws used
+  0x18080000 and 0x18000000. Transfers from +0x1C000 inside those buffers
+  matched the left and right top framebuffer addresses at the next sampled
+  `fb`. The bottom screen reuses memory. Filter by viewport and pass.
+- For this shader subset, float uniform rows 90–92 match the rotation of the
+  source view. The X/Y scale and W rows at 86–89 match the pivoted projection.
+  Do not assume identical depth mapping. Upright pixel coordinates from clip
+  (x,y,z,w) are (200 − 200y/w, 120 − 120x/w).
+- Terrain batches with index counts 2928 and 891 (Air), 3843 and 843
+  (Land) take world positions in attribute 0. Their first sampled vertices
+  were stationary across four ticks. At tick zero they projected to
+  (115.61,135.33), (7.81,151.75), (135.06,127.43), (237.17,138.83).
+- The 540-index moving batches instead take local positions. For the first
+  32 sampled inputs the palette at rows 29–31 yields camera-relative
+  coordinates. Adding the camera origin C before using [R,t] reproduced
+  the shader output. Equivalently, do not subtract C again if using the
+  adjusted view. Each palette origin plus C had one model origin within
+  ten world units. The observed separation (about 3–8 units) makes
+  projecting model origins alone an imprecise check.
+- Index counts, uniform rows and nearest-origin associations are fixture
+  selectors, not general mesh IDs. These comparisons cover projected
+  positions before depth testing, not visible surface coverage or shading.
+
+## Chapter 1 draw ownership
+
+USA ARM, 26 December 2026, slots 2–9 of the player checkpoints. Method and
+limits are in `docs/reconstruction/r3-ownership.md`. The `owners` probe in
+kiutrace checks the instruction at each site it uses.
+
+Models and scene list:
+
+- Three classes, by vtable: skeletal 0x00D14AF4, plain 0x00D15090, particle
+  set 0x00D14A8C. Built by 0x00541F44, 0x00542C94 and 0x00588514. The model
+  is in r0 at 0x005424AC, 0x00542D18 and 0x0058858C. Destroyed by 0x008E0684,
+  0x008F72E4 and 0x008DDF40, with the model in r0.
+- Model: CMDL +8, parent +0xC, children +0x18..+0x1C, enabled bit 0 of
+  +0x38, world 3×4 +0x8C, materials +0x164..+0x168, mesh list
+  +0x170..+0x174 (the CMDL's when empty), node visibility +0x17C, visible
+  byte +0x1F6 (starts as the CMDL's +0xD4), callback +0x224, skeleton +0x22C, shapes +0x238.
+- 0x008E0610 asks the callback's vtable +8 before listing a model. For the
+  callback class with vtable 0x00CF1CB8 that is 0x007730C4, a sphere against
+  six planes. It sets bit 4 of callback +0x14 when out of view.
+  Children are visited either way.
+- 0x008E1E50 lists a skeletal model. The scene context keeps all models at
+  +0x2C..+0x30, skeletal ones at +0x3C..+0x40 and particle sets at
+  +0xDC..+0xE0.
+
+Queue:
+
+- 0x00BA67A4 (queue r2, context r3) goes through the listed
+  models' meshes, skips a model that is not visible and enabled, tests each mesh with 0x008F5FB4 and the callback's vtable +0xC,
+  and pushes with 0x00BA6484. The queue is at renderer +0x34, its records at
+  +0xC..+0x10.
+- A record is 16 bytes: a 64-bit key, the mesh at +8, the model at +0xC. Bit
+  53 of the key marks a callback, whose object is the key's low word. None
+  ran in these captures.
+- 0x00BA6E20 makes opaque keys: layer, translucency kind and mesh priority,
+  then material, then depth. 0x00BA6D70 makes translucent keys: layer, kind
+  and priority, then one minus depth, then material. The records are sorted
+  ascending by an introsort (0x00C91398) and an insertion sort.
+- 0x009115AC draws a sorted queue. The opening flight calls it twice on one
+  queue, from 0x00727BA8 with the color mask 0 and 0x00727BE4 with 15.
+
+Commands:
+
+- 0x00910E3C draws a record and returns to 0x009115D8. The next command goes
+  to the address in 0x00D4D19C. The words written between the two belong to
+  the record.
+- 0x008DC140 (mesh r1, model r2) picks the shape by mesh +0x18 and the
+  material by mesh +0x1C. 0x008DEA24 returns at once when the material is
+  the last one drawn (context +0x24 and +0x28).
+- 0x008DC9B8 goes through the shape's submeshes (+0x2C count, +0x30 list).
+  0x008DC280 writes a skinned submesh's matrices from uniform row 29: the
+  bone's world matrix plus the vector at context +0x134, the camera position
+  negated. Rigid submeshes use the model's world matrix. 0x008DEB24 copies
+  each index stream's prebuilt draw commands (+0x18, size +0x1C). These are
+  in the resource, one copy for all instances.
+- The mesh and material records drawn are the instance's own. Mesh +0x26 is
+  the node index and the names are in the CMDL's dictionaries.
+- 0x008DC470 draws a particle set from the context's list, bypassing the
+  queue, by a call to 0x008DC5CC for each shape. The geometry shader at entry
+  0x114 makes a quad of each particle. Target markers (texture 0x22515300) and
+  the glow of shots use entry 0xB6, trails 0x59, the lens flare 5
+  (`docs/reconstruction/r4-effects.md`).
+- The top screen's HUD, subtitles (texture 0x181A8000, rewritten in place) and
+  a cutscene's gray wash are the last draws to each Eye's picture: indexed
+  quads in 400x240 pixels, no geometry shader, vertex shader entry 0.
+- 0x0080AD38, called from 0x00728AB0, draws without a model: the round shadows
+  under Pit and the enemies, texture 0x18142D80. One 64-byte vertex is one
+  shadow, which the geometry shader at entry 0x2C makes a quad
+  (`docs/reconstruction/r4-effects.md`). 0x0080B100, above, draws a menu's shadow
+  with the same texture and vertex size.
+
+Eyes:
+
+- The scene is recorded once into a saved list. 0x00916664 queues that list
+  through 0x001689D0, for the Left Eye and then the Right. In these captures
+  the request points at the same words both times and nothing is copied.
+- A request is 28 bytes: type, address +4, size +8. 0x003D90B8 sends it to
+  the GPU, at 0x003D916C for this type. Shader commands are jumps into the
+  resource and back.
+
+## Chapter 1 meshes and materials
+
+USA ARM, 26 December 2026, slots 2–9 of the player checkpoints. Method and
+limits are in `docs/reconstruction/r4-resources.md`. "Relative" pointers count
+from their own address, 0 for none.
+
+Shape, from the CMDL's list at +0xC8 by mesh +0x18:
+
+- Type 0x10000001 at +0, `SOBJ` at +4. The magic is shared: 0x01000000 is a
+  mesh, 0x02000000 a skeleton and 0x10000002 a particle shape.
+- Position offset +0x20 (three floats), submesh count +0x2C and relative list
+  +0x30, vertex buffer count +0x38 and relative list +0x3C.
+- Interleaved buffer 0x40000002: size +0x14, relative data +0x18, VRAM address
+  +0x1C (0 when the file's data is used), stride +0x24, attribute count +0x28
+  and list +0x2C.
+- Attribute: usage +4, component type +0x24 (OpenGL's 0x1400 byte, 0x1401
+  unsigned byte, 0x1402 short, 0x1406 float), count +0x28, scale +0x2C, offset
+  +0x30. Constant 0x80000000: usage +4, count +0x18, relative values +0x1C.
+- Submesh: bone count +0 and relative list +4, skinning +8 (0 single, 1 rigid,
+  2 smooth), primitive count +0xC and list +0x10. The primitive's index
+  streams are at +0 and +4. Stream: type +0 (0x1401 or 0x1403), mode +4,
+  visible +5, size +8, relative data +0xC, VRAM address +0x20.
+- 0x008DF884 writes a mesh's vertex layout, the commands at mesh +0x60, and its
+  scales, the commands at mesh +0x30. Mesh +0x68 has the commands that undo it.
+
+Uniform rows of the vertex shaders: 6 position offset, 7 scales of position,
+normal, tangent and color, 8 scales of the three texture coordinates and bone
+weight, 11, 14 and 17 texture matrices, 20 ambient, 21 diffuse, 29 on the
+palette, 86 projection, 90 view. 95.z is 0.9989929, and a vertex with clip X
+between -W and that much of -W comes out at -W.
+
+Material, runtime record with vtable 0x00D1510C:
+
+- 0x008E48D0 writes it. For each group it follows a pointer in the record to an
+  `MTOB`, the file's or the instance's copy, and compares a hash there with the
+  last one written, kept from context +0x100. Equal and not 0 skips the group,
+  even if another material wrote it.
+
+| Group | Pointer | Hash | State in the MTOB |
+| --- | --- | --- | --- |
+| Shader | +0x28 | +0x2A4 | Parameters +0x290, +0x294 |
+| Settings | +0x2C | +0x2A0 | Flags +0x18, bit 0 for fragment lighting |
+| Colors | +0x30 | +0x2B4 | 11 float colors +0x24, the same as bytes +0xD4 |
+| Raster | +0x34 | +0x2B8 | Polygon offset +0x104 and +0x10C, commands +0x110 |
+| Coordinates | +0x38 | +0x2A8 | Count +0x168, 0x58 bytes each from +0x16C |
+| Textures | +0x3C | +0x2B0 | Relative list of three +0x274 |
+| Lighting | +0x40 | +0x2BC | Relative +0x288, settings +0x10 in it |
+| Light tables | +0x44 | +0x2C0 | Relative +0x288, then +0x28 |
+| Combiners | +0x48 | +0x2C8 | Relative +0x288, six of 0x1C bytes from +0x2C |
+| Alpha test | +0x4C | +0x2CC | Relative +0x288, commands +0xD4 |
+| Output | +0x50 | +0x2D0 | Depth +0x118, blending +0x12C, stencil +0x158 |
+
+- Colors are emission, ambient, diffuse, two speculars and six constants.
+- Coordinate: source +0, mapping +4 (0 is plain), matrix 3×4 +0x28, stale while
+  byte +0x24 is set. 0x008FBBB0 rebuilds and writes it.
+- Texture unit: commands +0x10, their size +0x48.
+- Combiner: its first word chooses the constant color, 0 to 5 for the six
+  constants, then emission, ambient, diffuse and the speculars. 0x008E48D0
+  fills it in from the colors' bytes.
+- 0x00D4DC60 is the pass's color mask, over every material.
+- 0x008E48D0 calls 0x008FB604 for the shader's parameters, 0x008FB224 for the
+  colors and 0x008FC218 for the light tables.
+- 0x008DF92C writes the scene's lights and fog, before the material.
+- 0x008DF560 writes the matrices of a model without a skeleton to uniform rows
+  0 and 3.
+
+## Materials by kind and models by name
+
+USA ARM, 28 December 2026, by disassembly, over all files (`kiu-census
+--surfaces`) and in all 88 parts of the chapters. What it is used for is in
+`docs/reconstruction/surfaces.md`.
+
+- A material's kind is the word at +0x20 of the MTOB behind its settings
+  pointer (+0x2C), next to the flags at +0x18: 0 opaque, 1 translucent,
+  2 subtractive, 3 additive. It is what CGFX calls the translucency kind.
+- 0x00BA67A4 reads it at 0x00BA6B20 and gives its low byte to 0x00BA6484. That
+  chooses the key's maker by it, from the queue's +0x18, +0x1C, +0x24 and +0x20
+  for kinds 0 to 3. A model without materials counts as kind 1.
+- 0x00BA6D70 and 0x00BA6E20 put its low two bits in the key, bits 54 and 55.
+  Bits 45 to 52 are the mesh's priority, the byte at mesh +0x25. Bits 56 and up
+  are the layer, from 0x00BA6484's last argument.
+- The kind is not the blending. Of 31,135 meshes, 578 of kind 1 are solid and
+  465 of kind 0 are not.
+- The model's class is the vtable in its first word: skeletal 0x00D14AF4,
+  plain 0x00D15090.
+- Names: the model's at CMDL +0xC, the material's at +0xC of the MTOB behind
+  material +8. Both are relative.
+- CMDL and MTOB have a count of notes at +0x10 and their dictionary at +0x14.
+  All are empty in the game's files. Those of meshes were not looked at.
+
+
+### Battle target triangles
+
+USA Chapter 1 playthrough states 5 and 6, three refreshes with the overlay probe.
+Geometry entry 0xB6 uses a 256 × 256 ETC1A4 sheet. The yellow triangle
+uses texel endpoints (63,79) to (95,57) in shader UV order. Its corners
+are (0.7273,-1) and (-0.7273,0), so halving the corners about the tip keeps it
+at the same place. Enemy triangles on this sheet use (63,57) to (78,42)
+and corners (7.5,-18) and (-7.5,-3). Shot glows also use entry 0xB6
+with another sheet. The texture address and color are unnecessary for
+identification.
+
+### Pit's mouth during dialogue
+
+USA Chapter 19 Land, opening line facing the camera, model `WpnBow11`,
+`HeadM` shape 3, material `Face`. The material adds three textures.
+Unit 1 selects a mouth from a 64 × 64 sheet of four expressions. Other
+parts of the face sample black in this sheet. Sliding between cells puts
+skin there and adds it to the face, making it flash white.
+
+The original timing sampled 0 or 0.5 on each axis. With a variable step at
+144 Hz the U translation passed through 0.12324238 and 0.33098984 on two
+successive updates. A watch found the input written at 0x00B4440C and
+the derived matrix at 0x008FBD18 inside the draw. Writing the matrix on
+entry failed because the game rebuilt it before submitting the draw.
+
+At 0x00910E3C (ARM), r1 is the queue record. Follow mesh and model to
+material as in Chapter 1 draw ownership. For the three-coordinate Face
+material with a 64 × 64 second sheet, material +0x38 points to the
+coordinate section. Set 1 at +0x1C4 uses UV1. Its +0x1C and +0x20
+are the translation inputs. Use the nearest half on each axis for the
+draw, then restore both words at 0x009115D8 after the native probe reads
+the matrix. The separate lighting edge beneath the nose is visible with
+a constant texture and is unchanged by this correction.
+
+At 144 Hz the compatibility capture changed only frames 7–8 and 19–20
+of 32. The native capture changed only ticks 131–132, 143–144 and
+155–156 of 130–164. The split mouth and white flashes disappeared.
+
+A further 131 updates across 60, 80, 144 and 240 Hz included 2, 2, 4
+and 8 fractional translation pairs respectively. The post-draw input
+pairs matched the previous run exactly. All 131 resulting matrices chose
+whole expressions.
+
+### Active enemy and boss target lists (Modern aiming aim assist)
+
+The reticle raycast `0x006CFED0` (called from `0x006CF9DC`) walks the live
+actor lists stored in two BSS singletons:
+
+- `0x00D6370C` (USA; JPN `-0x68` = `0x00D636A4`): regular enemy list (bit 3).
+- `0x00D63714` (USA; JPN `-0x68` = `0x00D636AC`): boss / large-enemy list (bit 4).
+
+Each manager holds its sentinel at `+0x00` and list head at `+0x04`; each
+node holds `[actor, next]`. `0x005FE508` caches the actor's targetable
+hurtbox wrapper at `actor + 0x1F0` and returns the hurtbox component at
+`[wrapper + 0x20]`: `+0x38` bit 0 marks an active targetable hurtbox, and
+`+0x34` bit 2 marks a populated bounding sphere `(x, y, z, radius)` at
+`+0x6C` (fallback bounding-sphere component cached at `actor + 0x200` by
+`0x004EE6D4` with `(x, y, z, radius)` at `+0x64`, or actor position at
+`actor + 0x54`). Combined with the battle camera matrix at
+`camera + 0x278` (`r6` in `0x006D269C`, eye at `+0x00`, unit forward at
+`+0x0C`), `crates/zakuro-core/src/aim_mouse/modern_aim.rs` projects active
+enemies without adding new hook addresses.
+
+At `RETICLE_DRAW` (`0x007C4DC0`), `0x0071A99C` copies eight floats from
+`[r1]` into the reticle drawable without dividing by size, so scaling `[r1]`
+to `0.0` cleanly hides both reticle parts while preserving `reticle + 0x5C`
+and all targeting/homing logic.
+
+## The 2D sprite batch's bounds
+
+The 2D context (r0 at the flush `0x0092F408`) holds the batch that every 2D
+sprite goes through, 0x60 bytes each. In battle one half holds 400.
+
+| Field | What |
+| --- | --- |
+| +0x08 | most sprites in one draw, 199 in battle. Not the capacity |
+| +0x18 | sprites a half can hold |
+| +0x20, +0x24, +0x28 | where the two halves and the index table are, from the buffer's start |
+| +0x2C, +0x34 | address of the first and second half |
+| +0x38, +0x3C, +0x40 | where the next sprite goes, sprites this frame, sprites flushed |
+
+- The game never checks the capacity. The index table (`0 1 2 1 3 2`, plus 4
+  for each sprite) lies right behind the second half and is written only
+  once, so a frame with too many sprites breaks all later 2D.
+- With both pages of a sliding Options List drawn, a battle's frame needs
+  about 270 sprites. The Row icons once took it to 440.
+- `crates/zakuro-core/src/aim_mouse/sprite_batch.rs` keeps to the capacity and
+  mends the table, also in a state saved while it was broken.
+
+## The Game Preferences and the doorways to settings
+
+USA addresses; the other builds' are in eur-hooks.md and jpn-hooks.md.
+`crates/zakuro-core/src/aim_mouse/game_preferences.rs` uses all of this.
+
+In the save (`[0x00D636C4]`):
+
+| Offset | What |
+| --- | --- |
+| +0x640C, +0x6410, +0x6414 | Music, Voice and SFX volume, floats 0 to 1 |
+| +0x6691 bit 1 | Dialogue is unlocked, so Options offers it (read at `0x004329A0`) |
+| +0x163E8 | word: 0x400 subtitles Upper, 0x800 Lower, neither Off |
+| +0x163EB | byte: 0x02 Dialogue, 0x04 Autofire, 0x10 Guide Arrow, 0x20 Aim Assist, 0x40 Shot Homing, set for on |
+| +0x518 | the book in use |
+
+What the battle's Pause does when a Row changes (`0x00A054E0`, volumes
+`0x00A07A08`): the assists are only written to the save. The rest is also told
+to the sound, `[0x00D636BC]`:
+
+- Subtitles: `0x0051AD14(sound, 0 Off, 1 Upper, 2 Lower)`.
+- Dialogue: the byte `[0x00D638BC] + 0x32E8`, `0x00A31420(sound, on)`, then the volumes.
+- Volumes: `0x00A3167C(sound, dialogue on, s0 music, s1 voice, s2 SFX)`.
+
+The save manager is `[0x00D63648]`. `0x0028AC4C(manager, 0)` asks it to write the
+book in use, which it does in its next update (`0x007C55AC`): `+0x7D` = 2 write,
+`+0x7E` = 2 the book and the shared file (0 the shared file alone), `+0x7F` and
+`+0x80` the book, 0xFF before a file is picked. `+0x81` bit 4 is set once the
+files are read. Leaving the Volume page reaches it at `0x006F5B04`. `0x0025EA88`,
+which every page calls on its way out, only closes the page.
+
+Where the game goes to its settings pages, past the prologue, so keys, touch and
+the port's own click (which jumps to the function) all pass:
+
+| Address | What | Goes on at |
+| --- | --- | --- |
+| `0x0036F99C` | Main Menu's A or touch (`0x0036F59C(menu)`) on Options, menu in r4, outlined hash at +0x44 | `0x0036FAD8` |
+| `0x002FBA04` | the Options Screen's (`0x002FB9E0(menu)`) on Controls | `0x002FBACC` |
+| `0x00A035E8` | the battle's Pause (`0x00A03284(pause, key)`) on Options | `0x00A0364C` |
+
+### What the menus sound like
+
+`0x0036C438(player [0x00D638BC], archive, number, ...)` starts a sound, the
+archive's low half being which of `us/0.arc`'s `00.snd` to `03.snd` holds it. The
+menus' are in `02.snd`, the same four on the Options Screens (from `0x002B440C`,
+`0x00302C94`, `0x002BFE2C`, `0x00BB9CB8`) and in the battle's Pause
+(`0x0075D420`): 7 the cursor moves, 1 A, 0 Back, 10 a value or toggle changes.
+The Volume page's sliders are silent. START opening Pause and a doorway above
+are too.
+
+Each is a wave sound (type 0x2202) of one mono ADPCM recording at 24000 Hz, no
+pitch or envelope. The game's output measured at the archive's volume / 127 x
+0.707 x the SFX volume on each side. `crates/zakuro/src/menus/sounds.rs` reads them.
+
+The Main Menu's music goes on through its Options without a break. The battle's
+Pause is silent.

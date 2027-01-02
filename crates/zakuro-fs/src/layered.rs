@@ -5,10 +5,12 @@
 //! the game's own file data stays where it is in the ROM, the new tree's metadata goes in front of it and the mod's files after it
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
 
 use crate::romfs::RomFs;
 use crate::romfs_build::{self, Dir, File};
-use crate::{patch, FsError};
+use crate::{dialogue, patch, FsError};
 
 /// what a mod changed in the RomFS
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,49 @@ pub struct StockEdit<'a> {
     pub apply: fn(&str, &[u8], &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, FsError>,
 }
 
+/// What stands in for files of the game's before the mods do. These count as
+/// the game's own.
+#[derive(Default, Clone, Copy)]
+pub struct Own<'a> {
+    pub language: Option<&'a Language<'a>>,
+    pub voices: Option<&'a Voices<'a>>,
+    /// goes over both
+    pub edit: Option<&'a StockEdit<'a>>,
+}
+
+/// Another cartridge's voices, whatever language the text is in.
+#[derive(Debug, Clone, Copy)]
+pub struct Voices<'a> {
+    /// the host folder with them, laid out as the game's folder is. A folder
+    /// in it named after an archive, as a `Language`'s, has only what they
+    /// change in it.
+    pub dir: &'a Path,
+    /// the game's folder they stand in for (`us`)
+    pub over: &'a str,
+}
+
+/// Another cartridge's language, standing in for the folder the game reads its
+/// text from. Its files count as the game's own: a `StockEdit` still edits
+/// them and Mods go over them.
+#[derive(Debug, Clone, Copy)]
+pub struct Language<'a> {
+    /// the host folder with the language's files, laid out as its folder in the
+    /// other RomFS. A folder in it named after an archive (`0.arc`, or a stage
+    /// without its `.zrc`) has only messages, put into the game's own.
+    pub dir: &'a Path,
+    /// what that folder was called there (`eu_de`), the locale a `StockEdit` is given
+    pub locale: &'a str,
+    /// the game's folder they stand in for (`us`)
+    pub over: &'a str,
+    /// a localized folder of the game's (`us_fr`): only the files it has are taken,
+    /// since the rest of `over` belongs to this cartridge's code. The stages are
+    /// too, which no localized folder has: each holds every language's dialogue.
+    pub like: &'a str,
+}
+
+/// the folder of a language's stages
+const STAGES: &str = "stage";
+
 impl Layered {
     /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
     pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
@@ -74,13 +119,26 @@ impl Layered {
     /// romfs w/ the mods in dirs over it, the lowest first: a higher mod's file wins,
     /// then every mod's patches go on top lowest first, and a stub takes a file from the mods under it
     pub fn stack(romfs: &RomFs, image: &[u8], dirs: &[&Path]) -> Result<Option<Layered>, FsError> {
-        Self::stack_with_edit(romfs, image, dirs, None)
+        Self::stack_over(romfs, image, dirs, &Own::default())
     }
 
-    pub fn stack_with_edit(romfs: &RomFs, image: &[u8], dirs: &[&Path], edit: Option<&StockEdit<'_>>) -> Result<Option<Layered>, FsError> {
+    /// `stack` w/ a language and voices under the mods, and an edit of the files no mod changed
+    pub fn stack_over(romfs: &RomFs, image: &[u8], dirs: &[&Path], own: &Own<'_>) -> Result<Option<Layered>, FsError> {
+        let Own { language, voices, edit } = *own;
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
+        let mut parts = Parts::new();
+        if let Some(language) = language {
+            tree.lay_language(language, content, &mut parts, &mut changes)?;
+        }
+        if let Some(voices) = voices {
+            match tree.find_dir(content, voices.over) {
+                Some(over) => tree.stand_in(voices.dir, over, None, false, &mut parts, &mut changes)?,
+                None => log::warn!("the game has no {} folder, playing with its own voices", voices.over),
+            }
+        }
+        tree.put_in(parts, (romfs, image), &mut changes);
         for (rank, dir) in dirs.iter().enumerate() {
             let files = dir.join("romfs");
             if files.is_dir() {
@@ -98,19 +156,24 @@ impl Layered {
                 let Some((dir, name)) = path.rsplit_once('/') else { continue };
                 let at = dir.split('/').try_fold(content, |at, name| tree.find_dir(at, name));
                 let Some(leaf) = at.and_then(|at| tree.find_file(at, name)) else { continue };
-                if tree.leaves[leaf].modded.is_some() { continue; }
+                if tree.leaves[leaf].changed() { continue; }
+                // a language's file is edited as the locale it is, not the folder it stands in
+                let translated = language.filter(|_| tree.leaves[leaf].language);
+                let named = translated.and_then(|language| Some(format!("{}/{}", language.locale, path.strip_prefix(language.over)?.strip_prefix('/')?)));
                 let stock = |other: &str| -> Option<Vec<u8>> {
-                    let (dir, name) = other.rsplit_once('/')?;
+                    let here = translated.and_then(|language| Some(format!("{}/{}", language.over, other.strip_prefix(language.locale)?.strip_prefix('/')?)));
+                    let (dir, name) = here.as_deref().unwrap_or(other).rsplit_once('/')?;
                     let at = dir.split('/').try_fold(content, |at, name| tree.find_dir(at, name))?;
                     let leaf = tree.find_file(at, name)?;
-                    if tree.leaves[leaf].modded.is_some() { return None; }
+                    if tree.leaves[leaf].changed() { return None; }
                     tree.data(leaf, (romfs, image)).ok()
                 };
-                let edited = tree.data(leaf, (romfs, image)).and_then(|data| (edit.apply)(path, &data, &stock));
+                let edited = tree.data(leaf, (romfs, image)).and_then(|data| (edit.apply)(named.as_deref().unwrap_or(path), &data, &stock));
                 match edited {
                     Ok(bytes) => {
                         tree.leaves[leaf].size = bytes.len() as u64;
                         tree.leaves[leaf].modded = Some(Source::Memory(bytes));
+                        tree.leaves[leaf].own = false;
                         changes.patched += 1;
                     }
                     Err(error) => log::warn!("stock RomFS edit of {path}: {error}"),
@@ -133,7 +196,8 @@ impl Layered {
     }
 
     /// reads the layered image from offset into out (image is the ROM's bytes), returns how many bytes there were to read
-    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8]) -> usize {
+    /// `ahead` is told where in the image each part of it is, b4 it's copied
+    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8], ahead: impl Fn(usize, usize)) -> usize {
         if offset >= self.size {
             return 0;
         }
@@ -161,6 +225,7 @@ impl Layered {
             match &piece.source {
                 Source::Image(at) => {
                     let start = (at + within) as usize;
+                    ahead(start, dest.len());
                     if let Some(bytes) = image.get(start..start + dest.len()) {
                         dest.copy_from_slice(bytes);
                     }
@@ -219,6 +284,20 @@ struct Leaf {
     modded: Option<Source>,
     /// the rank of the mod whose romfs/ put it there, the highest when several did
     laid_by: Option<usize>,
+    /// what's in its place is a language's or the voices', which counts as the game's own
+    own: bool,
+    /// a language's is in it
+    language: bool,
+}
+
+/// the folders of files that go into archives of the game's, by the archive's leaf
+type Parts = std::collections::BTreeMap<usize, Vec<PathBuf>>;
+
+impl Leaf {
+    /// whether a mod or an edit changed it
+    fn changed(&self) -> bool {
+        self.modded.is_some() && !self.own
+    }
 }
 
 /// the game's tree, with the mod's changes made to it
@@ -237,7 +316,7 @@ impl Tree {
         while let Some((entry, index)) = pending.pop() {
             for (_, file) in romfs.files(&entry) {
                 tree.game_data = tree.game_data.max(file.data_offset + file.data_size);
-                tree.leaves.push(Leaf { name: file.name, size: file.data_size, game: Some(file.data_offset), modded: None, laid_by: None });
+                tree.leaves.push(Leaf { name: file.name, size: file.data_size, game: Some(file.data_offset), modded: None, laid_by: None, own: false, language: false });
                 tree.dirs[index].files.push(tree.leaves.len() - 1);
             }
             for (_, child) in romfs.subdirs(&entry) {
@@ -272,6 +351,88 @@ impl Tree {
         by(&|other| other == name).or_else(|| by(&|other| other.eq_ignore_ascii_case(name)))
     }
 
+    /// a language's files in place of those the game has in both folders, and its stages
+    fn lay_language(&mut self, language: &Language<'_>, content: usize, parts: &mut Parts, changes: &mut Changes) -> Result<(), FsError> {
+        let (Some(over), Some(like)) = (self.find_dir(content, language.over), self.find_dir(content, language.like)) else {
+            log::warn!("the game has no {} and {} folders, playing without the {} language", language.over, language.like, language.locale);
+            return Ok(());
+        };
+        self.stand_in(language.dir, over, Some(like), true, parts, changes)?;
+        let stages = language.dir.join(STAGES);
+        match self.find_dir(over, STAGES).filter(|_| stages.is_dir()) {
+            Some(over) => self.stand_in(&stages, over, None, true, parts, changes),
+            None => Ok(()),
+        }
+    }
+
+    /// the files in host in place of those the game has in the directory over,
+    /// and in like too when there's one. A folder for an archive of the game's
+    /// joins the parts of that archive.
+    fn stand_in(&mut self, host: &Path, over: usize, like: Option<usize>, language: bool, parts: &mut Parts, changes: &mut Changes) -> Result<(), FsError> {
+        let mut pending = vec![(host.to_path_buf(), over, like)];
+        while let Some((host, over, like)) = pending.pop() {
+            for (path, name) in entries(&host)? {
+                let within = |dir: usize| self.find_file(dir, &name).or_else(|| self.find_file(dir, &format!("{name}.zrc")).filter(|_| path.is_dir()));
+                if let Some(leaf) = within(over).filter(|_| like.is_none_or(|like| within(like).is_some())) {
+                    self.leaves[leaf].language |= language;
+                    if path.is_dir() {
+                        parts.entry(leaf).or_default().push(path);
+                    } else {
+                        self.replace(leaf, std::fs::metadata(&path)?.len(), Source::Host(path), changes);
+                    }
+                } else if let Some(over) = self.find_dir(over, &name).filter(|_| path.is_dir()) {
+                    match like.map(|like| self.find_dir(like, &name)) {
+                        None => pending.push((path, over, None)),
+                        Some(Some(like)) => pending.push((path, over, Some(like))),
+                        Some(None) => {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// puts the parts into their archives. A stage is decompressed and
+    /// compressed again, so they're shared out among threads.
+    fn put_in(&mut self, parts: Parts, game: (&RomFs, &[u8]), changes: &mut Changes) {
+        let parts: Vec<_> = parts.into_iter().collect();
+        let one = |leaf: usize, folders: &[PathBuf]| -> Result<Vec<u8>, FsError> {
+            let mut files = Vec::new();
+            for folder in folders {
+                for (path, name) in entries(folder)? {
+                    files.push((name, std::fs::read(path)?));
+                }
+            }
+            dialogue::with_files(&self.data(leaf, game)?, &files)
+        };
+        let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+        let threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().div_ceil(2)).min(parts.len());
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    while let Some((leaf, folders)) = parts.get(next.fetch_add(1, Relaxed)) {
+                        let archive = one(*leaf, folders);
+                        done.lock().unwrap().push((*leaf, archive));
+                    }
+                });
+            }
+        });
+        for (leaf, archive) in done.into_inner().unwrap() {
+            match archive {
+                Ok(archive) => self.replace(leaf, archive.len() as u64, Source::Memory(archive), changes),
+                Err(error) => log::warn!("{} stays as it is: {error}", self.leaves[leaf].name),
+            }
+        }
+    }
+
+    /// puts what counts as the game's own in a file's place
+    fn replace(&mut self, leaf: usize, size: u64, source: Source, changes: &mut Changes) {
+        self.leaves[leaf].size = size;
+        self.leaves[leaf].modded = Some(source);
+        self.leaves[leaf].own = true;
+        changes.replaced += 1;
+    }
+
     /// the files in host of the mod ranked rank, over the directory at
     fn lay(&mut self, host: &Path, at: usize, rank: usize, changes: &mut Changes) -> Result<(), FsError> {
         for (path, name) in entries(host)? {
@@ -294,11 +455,12 @@ impl Tree {
                     self.leaves[leaf].size = size;
                     self.leaves[leaf].modded = Some(Source::Host(path));
                     self.leaves[leaf].laid_by = Some(rank);
+                    self.leaves[leaf].own = false;
                     changes.replaced += 1;
                 }
                 None => {
                     let leaf = self.leaves.len();
-                    self.leaves.push(Leaf { name, size, game: None, modded: Some(Source::Host(path)), laid_by: Some(rank) });
+                    self.leaves.push(Leaf { name, size, game: None, modded: Some(Source::Host(path)), laid_by: Some(rank), own: false, language: false });
                     self.dirs[at].files.push(leaf);
                     changes.added += 1;
                 }
@@ -346,6 +508,7 @@ impl Tree {
                 Ok(patched) => {
                     self.leaves[leaf].size = patched.len() as u64;
                     self.leaves[leaf].modded = Some(Source::Memory(patched));
+                    self.leaves[leaf].own = false;
                     changes.patched += 1;
                 }
                 Err(error) => log::warn!("mods: {}: {error}", path.display()),
@@ -431,6 +594,7 @@ fn entries(host: &Path) -> Result<Vec<(PathBuf, String)>, FsError> {
 /// reads a mod's file from at into out, as much of it as there is
 fn read_host(path: &Path, at: u64, out: &mut [u8]) {
     use std::io::{Read, Seek, SeekFrom};
+    let _span = zakuro_common::slow_frames::span(zakuro_common::slow_frames::Kind::File, out.len() as u32, 0);
     let Ok(mut file) = std::fs::File::open(path) else {
         log::warn!("mods: {} can't be read", path.display());
         return;
@@ -475,7 +639,7 @@ mod tests {
     /// the whole layered image, read the way a game reads it
     fn whole(layered: &Layered, image: &[u8]) -> Vec<u8> {
         let mut out = vec![0xAA; layered.len() as usize];
-        assert_eq!(layered.read(image, 0, &mut out), out.len());
+        assert_eq!(layered.read(image, 0, &mut out, |_, _| ()), out.len());
         out
     }
 
@@ -486,13 +650,124 @@ mod tests {
         Some(image[start..start + entry.data_size as usize].to_vec())
     }
 
+    /// a language replaces what the game localizes and nothing else, is
+    /// edited as its own locale, and gives way to mods
+    #[test]
+    fn a_language_stands_in_for_the_games_own_under_the_mods() {
+        use crate::testing::{resident, words};
+        let stage = |words: &[u8]| crate::testing::stage(&[("msg_00.bin", words), ("sec_00.bin", b"layout")]);
+        let shared = |text: &[u8]| resident(&[("02.snd", b"voices"), ("03.bin", &words(text))]);
+        let image = game(&[
+            ("us/stage/a0100.zrc", &stage(b"english")), ("us/stage/a2700.zrc", &stage(b"english credits")), ("us/stage/a0101.zrc", b"silent"),
+            ("us/00.arc", &shared(b"messages")), ("us/1.arc", &shared(b"no messages")), ("us_fr/00.arc", &shared(b"messages in french")),
+            ("us/0.arc", b"english"), ("us/menu/190.zrc", b"controls"), ("us/menu/500.zrc", b"for this code"), ("us/voice/a.bcstm", b"voice"),
+            ("us_fr/0.arc", b"french"), ("us_fr/menu/190.zrc", b"french controls"),
+        ]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let pack = folder("language");
+        for (path, data) in [("0.arc", "german"), ("menu/190.zrc", "german controls"), ("menu/500.zrc", "for the other"), ("new.arc", "new")] {
+            put(&pack, path, data.as_bytes());
+        }
+        put(&pack, "stage/a0100.zrc", &stage(b"german"));
+        put(&pack, "stage/a2700/msg_00.bin", &words(b"german credits"));
+        put(&pack, "stage/a9999/msg_00.bin", &words(b"a stage the game lacks"));
+        put(&pack, "00.arc/03.bin", &words(b"german messages"));
+        put(&pack, "1.arc/03.bin", &words(b"for an archive the game doesn't localize"));
+        let language = Language { dir: &pack, locale: "eu_de", over: "us", like: "us_fr" };
+        // each edit writes down the path it got, and what it reads of the messages by its own locale
+        let edit = StockEdit {
+            paths: &["us/menu/190.zrc", "us_fr/menu/190.zrc"],
+            apply: |path, data, stock| {
+                let messages = stock(&format!("{}/0.arc", path.split('/').next().unwrap())).unwrap_or_default();
+                Ok([path.as_bytes(), b"|", data, b"|", &messages].concat())
+            },
+        };
+        let apply = |dirs: &[&Path]| whole(&Layered::stack_over(&romfs, &image, dirs, &Own { language: Some(&language), edit: Some(&edit), voices: None }).unwrap().unwrap(), &image);
+        let read = |image: &[u8], path: &str| file(image, path).map(|bytes| String::from_utf8(bytes).unwrap());
+
+        let laid = apply(&[]);
+        assert_eq!(read(&laid, "us/0.arc").as_deref(), Some("german"));
+        assert_eq!(read(&laid, "us/menu/190.zrc").as_deref(), Some("eu_de/menu/190.zrc|german controls|german"));
+        assert_eq!(read(&laid, "us_fr/menu/190.zrc").as_deref(), Some("us_fr/menu/190.zrc|french controls|french"));
+        assert_eq!(read(&laid, "us/menu/500.zrc").as_deref(), Some("for this code"));
+        assert_eq!(read(&laid, "us/voice/a.bcstm").as_deref(), Some("voice"));
+        assert_eq!(read(&laid, "us/new.arc"), None);
+        assert_eq!(file(&laid, "us/stage/a0100.zrc"), Some(stage(b"german")));
+        assert_eq!(file(&laid, "us/stage/a2700.zrc"), Some(stage(b"german credits")));
+        assert_eq!(read(&laid, "us/stage/a0101.zrc").as_deref(), Some("silent"));
+        assert_eq!(file(&laid, "us/00.arc"), Some(shared(b"german messages")));
+        assert_eq!(file(&laid, "us/1.arc"), Some(shared(b"no messages")));
+
+        let mods = folder("over-language");
+        put(&mods, "romfs/us/0.arc", b"modded");
+        let laid = apply(&[&mods]);
+        assert_eq!(read(&laid, "us/0.arc").as_deref(), Some("modded"));
+        assert_eq!(read(&laid, "us/menu/190.zrc").as_deref(), Some("eu_de/menu/190.zrc|german controls|"));
+        std::fs::remove_dir_all(mods).unwrap();
+        std::fs::remove_dir_all(pack).unwrap();
+    }
+
+    /// voices go with any language: an archive with both gets both, and is
+    /// still edited in the language of its text
+    #[test]
+    fn voices_and_a_language_stand_in_apart_and_together() {
+        use crate::testing::{loud_stage, resident, sound, words};
+        let stage = |text: &[u8], voices: &[u8]| loud_stage(&[("msg_00.bin", text), ("sec_00.bin", b"layout")], voices);
+        let shared = |text: &[u8], voices: &[u8]| resident(&[("02.snd", &sound(voices)), ("03.bin", &words(text))]);
+        let image = game(&[
+            ("us/0.arc", &shared(b"english", b"english")), ("us_fr/0.arc", &shared(b"french", b"english")),
+            ("us/stage/a0300.zrc", &stage(b"english", b"english")), ("us/stage/a0400.zrc", &stage(b"english", b"english")),
+            ("us/voice/stream/A.bcstm", b"english"), ("us/voice/stream/ONLY.bcstm", b"english"), ("us/demo/003.zrc", b"english"),
+        ]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let (pack, voices) = (folder("text"), folder("voices"));
+        put(&pack, "0.arc/03.bin", &words(b"japanese"));
+        put(&pack, "stage/a0300/msg_00.bin", &words(b"japanese"));
+        put(&pack, "stage/a0400.zrc", &stage(b"japanese", b"english"));
+        // its own voices, which only `Voices` puts in
+        put(&pack, "voices/voice/stream/A.bcstm", b"japanese");
+        put(&voices, "0.arc/02.snd", &sound(b"japanese"));
+        put(&voices, "stage/a0300/sound.snd", &sound(b"japanese"));
+        put(&voices, "stage/a0400/sound.snd", &sound(b"japanese"));
+        put(&voices, "voice/stream/A.bcstm", b"japanese");
+        put(&voices, "voice/stream/NEW.bcstm", b"japanese");
+        put(&voices, "demo/003.zrc", b"japanese");
+        let language = Language { dir: &pack, locale: "jp", over: "us", like: "us_fr" };
+        let spoken = Voices { dir: &voices, over: "us" };
+        let edit = StockEdit { paths: &["us/0.arc"], apply: |path, data, _| Ok([path.as_bytes(), b"|", data].concat()) };
+        for (text, aloud) in [("english", "english"), ("english", "japanese"), ("japanese", "english"), ("japanese", "japanese")] {
+            let own = Own { language: (text == "japanese").then_some(&language), voices: (aloud == "japanese").then_some(&spoken), edit: Some(&edit) };
+            let laid = whole(&Layered::stack_over(&romfs, &image, &[], &own).unwrap().unwrap(), &image);
+            let (words, sounds) = (text.as_bytes(), aloud.as_bytes());
+            let locale = if text == "japanese" { "jp" } else { "us" };
+            assert_eq!(file(&laid, "us/0.arc").unwrap(), [format!("{locale}/0.arc|").as_bytes(), &shared(words, sounds)].concat(), "{text}, {aloud}");
+            for each in ["us/stage/a0300.zrc", "us/stage/a0400.zrc"] {
+                assert_eq!(file(&laid, each).unwrap(), stage(words, sounds), "{each}: {text}, {aloud}");
+            }
+            for each in ["us/voice/stream/A.bcstm", "us/demo/003.zrc"] {
+                assert_eq!(file(&laid, each).unwrap(), sounds, "{each}: {text}, {aloud}");
+            }
+            assert_eq!(file(&laid, "us/voice/stream/ONLY.bcstm").unwrap(), b"english");
+            assert_eq!(file(&laid, "us/voice/stream/NEW.bcstm"), None);
+        }
+        // and a mod goes over them
+        let mods = folder("over-voices");
+        put(&mods, "romfs/us/voice/stream/A.bcstm", b"modded");
+        let own = Own { voices: Some(&spoken), ..Own::default() };
+        let laid = whole(&Layered::stack_over(&romfs, &image, &[&mods], &own).unwrap().unwrap(), &image);
+        assert_eq!(file(&laid, "us/voice/stream/A.bcstm").unwrap(), b"modded");
+        for dir in [mods, pack, voices] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn a_stock_edit_works_without_mods_and_respects_mod_replacements_and_stubs() {
         let path = "us/menu/190.zrc";
         let image = game(&[(path, b"stock")]);
         let romfs = RomFs::parse_level3(&image, 0).unwrap();
         let edit = StockEdit { paths: &[path], apply: |_, data, _| Ok([data, b" with Show FPS"].concat()) };
-        let apply = |dirs| Layered::stack_with_edit(&romfs, &image, dirs, Some(&edit)).unwrap().unwrap();
+        let apply = |dirs| Layered::stack_over(&romfs, &image, dirs, &Own { edit: Some(&edit), ..Own::default() }).unwrap().unwrap();
         assert_eq!(file(&whole(&apply(&[]), &image), path).as_deref(), Some(b"stock with Show FPS".as_slice()));
 
         let mods = folder("stock-edit");
@@ -583,7 +858,7 @@ mod tests {
         for start in 0..all.len() {
             for len in [1, 7, 16, 64] {
                 let mut out = vec![0xAA; len];
-                let read = layered.read(&image, start as u64, &mut out);
+                let read = layered.read(&image, start as u64, &mut out, |_, _| ());
                 assert_eq!(&out[..read], &all[start..(start + len).min(all.len())]);
             }
         }

@@ -25,10 +25,10 @@ class FloatResults(unittest.TestCase):
         (cls.work / "dumps/exefs/code.bin").write_bytes(bytes(4))
         source = cls.work / "result.c"
         source.write_text('''#include "recomp.h"
-static void result(Context *ctx) {
+static uint32_t result(Context *ctx) {
     ctx->vfp[0] = 0x3F800000;
     ctx->vfp[1] = 0x40000000 ^ MUTANT;
-    ctx->r[15] = ctx->r[14];
+    RETURN_TO(ctx->r[14]);
 }
 RECOMP_EXPORT const uint32_t recomp_entry_count = 1;
 RECOMP_EXPORT const Entry recomp_entries[] = {{0x00200000, result}};

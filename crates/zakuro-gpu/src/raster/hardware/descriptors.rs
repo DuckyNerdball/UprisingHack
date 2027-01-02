@@ -54,7 +54,7 @@ impl Descriptors {
         unsafe {
             if index == pools.len() {
                 let sizes = [
-                    (vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 3),
+                    (vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 4),
                     (vk::DescriptorType::UNIFORM_BUFFER, 1),
                     (vk::DescriptorType::STORAGE_BUFFER, 4),
                     (vk::DescriptorType::STORAGE_IMAGE, 2),

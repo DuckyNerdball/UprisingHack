@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Dump textures from Kid Icarus: Uprising's RomFS as PNG (stdlib only).
 
-usage: kiu_textures.py <rom.cci> <out dir> <name prefix> [romfs dir prefix]
+usage: kiu_textures.py <rom.cci> <out dir> <name prefix> [romfs path prefix] [name suffix]
 
-Scans every LZ11 `.zrc` archive (default under `us/menu/`) for CGFX
+Scans every `.zrc` (LZ11) and `.arc` archive (default under `us/menu/`) for CGFX
 textures (TXOB) whose name starts with the prefix, decodes them and
-writes `<name>.png` plus `<name>.txt` (format, size, source archive, and
+writes `<name><suffix>.png` plus `<name>.txt` (format, size, source archive, and
 the texture pack name the game's texture gets at runtime, which Dynamic
 Input Textures configs and texture packs key on).
 """
@@ -164,6 +164,7 @@ def textures(blob, prefix):
 def main():
     rom, out, prefix = sys.argv[1], sys.argv[2], sys.argv[3]
     folder = sys.argv[4] if len(sys.argv) > 4 else "us/menu/"
+    suffix = sys.argv[5] if len(sys.argv) > 5 else ""
     here = os.path.dirname(os.path.abspath(__file__))
     listing = subprocess.run(["cargo", "run", "-q", "--release", "-p", "zakuro-fs", "--example", "romdump", "--",
                               os.path.abspath(rom), "files"], cwd=os.path.join(here, "../.."),
@@ -172,13 +173,16 @@ def main():
     seen = set()
     raws = []
     with open(rom, "rb") as f:
-        for path, size, at in re.findall(r"^\s+(\S+\.zrc)\s+(\d+)\s+@0x([0-9A-F]+)$", listing, re.M):
+        for path, size, at in re.findall(r"^\s+(\S+\.(?:zrc|arc))\s+(\d+)\s+@0x([0-9A-F]+)$", listing, re.M):
             if not path.startswith(folder): continue
             f.seek(int(at, 16)); data = f.read(int(size))
-            if data[0] != 0x11 or prefix.encode() not in (blob := lz11(data)): continue
+            if path.endswith(".zrc") and data[0] != 0x11: continue
+            blob = lz11(data) if data[0] == 0x11 else data
+            if prefix.encode() not in blob: continue
             for name, fmt, w, h, pixels, data_at in textures(blob, prefix):
                 if name in seen: continue
                 seen.add(name)
+                name += suffix
                 png(os.path.join(out, name + ".png"), w, h, decode(fmt, w, h, pixels))
                 with open(os.path.join(out, name + ".txt"), "w") as t:
                     t.write(f"archive {path}\nformat {FORMATS[fmt]} ({fmt})\nsize {w}x{h}\npixels at 0x{data_at:X} in the decompressed archive\n")

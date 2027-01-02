@@ -46,7 +46,7 @@ fn language(locale: &str) -> Option<Language> {
 
 /// each setting's and button's name and its hint: English, French, German,
 /// Italian, Spanish and Japanese. `{漢字|かんじ}` is furigana (`msbt::encode`).
-const HINTS: [(&str, [&str; 6]); 23] = [
+const HINTS: [(&str, [&str; 6]); 24] = [
     // the port's: English, then the port's own translations
     ("pcrow", [
         "Display the frame rate in a corner of the screen.",
@@ -154,6 +154,14 @@ const HINTS: [(&str, [&str; 6]); 23] = [
         "Cammina normalmente. Tieni premuto il\npulsante di camminata per correre.",
         "Camina por defecto. Mantén pulsado el\nbotón de caminar para correr.",
         "いつも{歩|ある}きます。\n{歩|ある}くボタンをおしている{間|あいだ}は{走|はし}ります。",
+    ]),
+    ("mouseaccel", [
+        "Turn farther when you move the mouse\nquickly.",
+        "Tournez davantage en déplaçant\nrapidement la souris.",
+        "Drehe dich bei schnellen Mausbewegungen\nweiter.",
+        "Ruota di più se muovi il mouse\nvelocemente.",
+        "Gira más al mover el ratón\nrápidamente.",
+        "マウスをすばやく動かすと、\n大きく向きを変えます。",
     ]),
     ("mousex", [
         "Swap left and right when aiming\nwith the mouse.",

@@ -249,7 +249,7 @@ pub(crate) fn section_hash(key: &SectionKey, layout: &SavedLayout) -> String {
         SectionKey::Pause => toml::to_string(&Rules { rules: layout.pause }),
         SectionKey::Dialog => toml::to_string(&Rules { rules: layout.dialog }),
         SectionKey::Cauldron => toml::to_string(&Rules { rules: layout.cauldron.as_ref().map(LegacyCauldronRules::fingerprint) }),
-        SectionKey::Loading => toml::to_string(&Rules { rules: layout.loading.clone() }),
+        SectionKey::Loading => toml::to_string(&Rules { rules: layout.loading }),
     }.unwrap_or_default();
     let text = format!("{key:?}\n{text}");
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

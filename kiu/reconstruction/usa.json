@@ -1,0 +1,446 @@
+{
+  "schema": 1,
+  "title": "0004000000030100",
+  "functions": [
+    {
+      "entry": "001689D0",
+      "mode": "arm",
+      "name": "queue_saved_commands",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "003901C4",
+      "mode": "arm",
+      "name": "camera_projection",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)"
+    },
+    {
+      "entry": "003AD14C",
+      "mode": "arm",
+      "name": "camera_source_view",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 camera submission probes"
+    },
+    {
+      "entry": "003D90B8",
+      "mode": "arm",
+      "name": "send_gpu_requests",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "00510BF8",
+      "mode": "arm",
+      "name": "camera_transform",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 camera submission probes"
+    },
+    {
+      "entry": "00541F44",
+      "mode": "arm",
+      "name": "skeletal_model_create",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "00542C94",
+      "mode": "arm",
+      "name": "model_create",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "00588514",
+      "mode": "arm",
+      "name": "particle_set_create",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "007730C4",
+      "mode": "arm",
+      "name": "model_in_view",
+      "subsystem": "scene",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "0080AD38",
+      "mode": "arm",
+      "name": "immediate_scene_draw",
+      "subsystem": "renderer",
+      "stage": "identified",
+      "confidence": "low",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008D0C38",
+      "mode": "arm",
+      "name": "pivot_projection",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)"
+    },
+    {
+      "entry": "008D108C",
+      "mode": "arm",
+      "name": "build_frustum",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)"
+    },
+    {
+      "entry": "008D11B0",
+      "mode": "arm",
+      "name": "stereo_camera",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)",
+      "calls": [
+        "build_frustum",
+        "pivot_projection"
+      ]
+    },
+    {
+      "entry": "008DC140",
+      "mode": "arm",
+      "name": "draw_mesh",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "use_material",
+        "draw_shape",
+        "draw_particle_shape"
+      ]
+    },
+    {
+      "entry": "008DC280",
+      "mode": "arm",
+      "name": "write_palette",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008DC470",
+      "mode": "arm",
+      "name": "draw_particle_set",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "draw_particle_shape"
+      ]
+    },
+    {
+      "entry": "008DC5CC",
+      "mode": "arm",
+      "name": "draw_particle_shape",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008DC9B8",
+      "mode": "arm",
+      "name": "draw_shape",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "write_palette",
+        "draw_index_streams"
+      ]
+    },
+    {
+      "entry": "008DDF40",
+      "mode": "arm",
+      "name": "particle_set_destroy",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008DEA24",
+      "mode": "arm",
+      "name": "use_material",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008DEB24",
+      "mode": "arm",
+      "name": "draw_index_streams",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008DF560",
+      "mode": "arm",
+      "name": "write_model_matrices",
+      "subsystem": "renderer",
+      "stage": "identified",
+      "confidence": "medium",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008DF884",
+      "mode": "arm",
+      "name": "write_mesh_layout",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008DF92C",
+      "mode": "arm",
+      "name": "write_scene_lights",
+      "subsystem": "renderer",
+      "stage": "identified",
+      "confidence": "medium",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008E0610",
+      "mode": "arm",
+      "name": "scene_model_submit",
+      "subsystem": "scene",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 model and draw projection"
+    },
+    {
+      "entry": "008E0684",
+      "mode": "arm",
+      "name": "skeletal_model_destroy",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008E1E50",
+      "mode": "arm",
+      "name": "list_skeletal_model",
+      "subsystem": "scene",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008E48D0",
+      "mode": "arm",
+      "name": "write_material",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 meshes and materials",
+      "calls": [
+        "write_shader_parameters",
+        "write_material_colors",
+        "write_texture_coordinates",
+        "write_light_tables"
+      ]
+    },
+    {
+      "entry": "008F5FB4",
+      "mode": "arm",
+      "name": "mesh_shown",
+      "subsystem": "scene",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008F72E4",
+      "mode": "arm",
+      "name": "model_destroy",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "008FB224",
+      "mode": "arm",
+      "name": "write_material_colors",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008FB604",
+      "mode": "arm",
+      "name": "write_shader_parameters",
+      "subsystem": "renderer",
+      "stage": "identified",
+      "confidence": "medium",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008FBBB0",
+      "mode": "arm",
+      "name": "write_texture_coordinates",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "008FC218",
+      "mode": "arm",
+      "name": "write_light_tables",
+      "subsystem": "renderer",
+      "stage": "identified",
+      "confidence": "medium",
+      "finding": "Chapter 1 meshes and materials"
+    },
+    {
+      "entry": "00910E3C",
+      "mode": "arm",
+      "name": "draw_queue_record",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "draw_mesh"
+      ]
+    },
+    {
+      "entry": "00911288",
+      "mode": "arm",
+      "name": "submit_camera_view",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)",
+      "calls": [
+        "camera_source_view",
+        "camera_transform",
+        "camera_projection",
+        "submit_camera"
+      ]
+    },
+    {
+      "entry": "009115AC",
+      "mode": "arm",
+      "name": "draw_queue",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "draw_queue_record"
+      ]
+    },
+    {
+      "entry": "00916234",
+      "mode": "arm",
+      "name": "submit_camera",
+      "subsystem": "camera",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Projection path (widescreen)",
+      "calls": [
+        "stereo_camera"
+      ]
+    },
+    {
+      "entry": "00916664",
+      "mode": "arm",
+      "name": "battle_eye_draw",
+      "subsystem": "scene",
+      "stage": "identified",
+      "confidence": "medium",
+      "finding": "Chapter 1 model and draw projection"
+    },
+    {
+      "entry": "0099F46C",
+      "mode": "arm",
+      "name": "battle_scene_pass",
+      "subsystem": "scene",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 model and draw projection",
+      "calls": [
+        "battle_eye_draw"
+      ]
+    },
+    {
+      "entry": "00BA6484",
+      "mode": "arm",
+      "name": "push_queue_record",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "00BA67A4",
+      "mode": "arm",
+      "name": "submit_scene_meshes",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "high",
+      "finding": "Chapter 1 draw ownership",
+      "calls": [
+        "mesh_shown",
+        "push_queue_record"
+      ]
+    },
+    {
+      "entry": "00BA6D70",
+      "mode": "arm",
+      "name": "translucent_sort_key",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership"
+    },
+    {
+      "entry": "00BA6E20",
+      "mode": "arm",
+      "name": "opaque_sort_key",
+      "subsystem": "renderer",
+      "stage": "analyzed",
+      "confidence": "medium",
+      "finding": "Chapter 1 draw ownership"
+    }
+  ]
+}

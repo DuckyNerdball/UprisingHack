@@ -58,6 +58,8 @@ layout(constant_id = 30) const uint SPRITE_BOUNDS = 0u;
 layout(set = 0, binding = 0) uniform sampler2D texture0;
 layout(set = 0, binding = 1) uniform sampler2D texture1;
 layout(set = 0, binding = 2) uniform sampler2D texture2;
+// unit 0's when it's a cube map, its rows from the bottom up
+layout(set = 0, binding = 8) uniform samplerCube cube0;
 
 struct Light {
     vec4 specular0;
@@ -79,7 +81,7 @@ layout(std140, set = 0, binding = 3) uniform Draw {
     uvec4 tev[12];
     // the buffer update and buffer color registers, the alpha test and the texture unit config
     uvec4 misc;
-    // per unit the config word and the border color
+    // per unit the config word and the border color, then 1 if it reads a cube map
     uvec4 units[3];
     // x, 1 a w buffer, 2 depth from the fragment's z, y, lighting is on, z and w, the depth map's scale and offset
     uvec4 flags;
@@ -159,13 +161,14 @@ vec4 sample_unit(uint unit, vec2 uv) {
 // set 0 kept half a texel inside a sprite's rectangle: the PICA samples a sprite drawn 1:1 at its texels'
 // centres, upscaled the fragments by its edges sample nearer it, and filtering blends in the texels outside
 // it, a transparent border or the atlas' next sprite, as a sliver along the edge
+// a rectangle under a texel across (the ramps the pause menu's bars stretch are a point across) keeps to its middle
 vec2 inside_sprite(vec2 uv) {
     if (SPRITE_BOUNDS == 0u || in_bounds.x > in_bounds.z) {
         return uv;
     }
     vec2 half_texel = 0.5 / vec2(textureSize(texture0, 0));
-    vec2 low = in_bounds.xy + half_texel;
-    return clamp(uv, low, max(in_bounds.zw - half_texel, low));
+    vec2 middle = (in_bounds.xy + in_bounds.zw) * 0.5;
+    return clamp(uv, min(in_bounds.xy + half_texel, middle), max(in_bounds.zw - half_texel, middle));
 }
 
 precise float lookup(uint table, uint entry, float delta) {
@@ -648,9 +651,14 @@ void main() {
     uint texture_config = DYNAMIC != 0u ? (misc.w & 0x2307u) | (TEXTURE_CONFIG & 0x400u) : TEXTURE_CONFIG;
     vec4 textures[4] = vec4[4](vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0));
     if ((texture_config & 1u) != 0u) {
-        // a projected texture (type 3 in bits 28 to 30 of the unit's config) divides its coords by set 0's w
-        bool projected = ((units[0].x >> 28) & 7u) == 3u;
-        textures[0] = sample_unit(0u, projected ? in_texcoords01.xy / in_view.w : inside_sprite(in_texcoords01.xy));
+        if (units[0].z != 0u) {
+            // set 0 and its w are a direction, any length
+            textures[0] = texture(cube0, vec3(in_texcoords01.xy, in_view.w));
+        } else {
+            // a projected texture (type 3 in bits 28 to 30 of the unit's config) divides its coords by set 0's w
+            bool projected = ((units[0].x >> 28) & 7u) == 3u;
+            textures[0] = sample_unit(0u, projected ? in_texcoords01.xy / in_view.w : inside_sprite(in_texcoords01.xy));
+        }
     }
     if ((texture_config & 2u) != 0u) {
         textures[1] = sample_unit(1u, in_texcoords01.zw);

@@ -32,9 +32,46 @@ struct Queue {
     underruns: u64,
     /// how much a queue that ran dry waits for before it plays again
     refill: usize,
+    /// the menus' own sounds, which play over the game's and whether or not it runs
+    clips: Vec<Playing>,
+}
+
+/// a sound of the menus, and how far it is
+struct Playing {
+    samples: Arc<[f32]>,
+    at: f64,
+    /// its samples per output sample
+    step: f64,
+    volume: f32,
+}
+
+impl Playing {
+    /// its next output sample, none past its end
+    fn next(&mut self) -> Option<f32> {
+        let at = self.at as usize;
+        let a = *self.samples.get(at)?;
+        let b = self.samples.get(at + 1).copied().unwrap_or(0.0);
+        let t = (self.at - at as f64) as f32;
+        self.at += self.step;
+        Some((a + (b - a) * t) * self.volume)
+    }
 }
 
 impl Queue {
+    /// the next output sample with the menus' sounds over it
+    fn mixed(&mut self) -> [f32; 2] {
+        let mut out = self.next();
+        if !self.clips.is_empty() {
+            self.clips.retain_mut(|clip| {
+                let Some(sample) = clip.next() else { return false };
+                out = out.map(|side| side + sample);
+                true
+            });
+            out = out.map(|side| side.clamp(-1.0, 1.0));
+        }
+        out
+    }
+
     /// the next output sample, between two of the console's
     fn next(&mut self) -> [f32; 2] {
         if !self.starved && self.samples.len() < 2 {
@@ -185,6 +222,8 @@ pub struct Audio {
     /// 0 to 1, applied as samples come in
     volume: std::cell::Cell<f32>,
     stretch: std::cell::RefCell<Stretch>,
+    /// the output's samples a second
+    output: f64,
     _stream: cpal::Stream,
 }
 
@@ -204,7 +243,9 @@ impl Audio {
             last: [0.0; 2],
             underruns: 0,
             refill: RESUME,
+            clips: Vec::new(),
         }));
+        let output = config.sample_rate.0 as f64;
         let stream = match format {
             SampleFormat::F32 => stream::<f32>(&device, &config, queue.clone()),
             SampleFormat::I16 => stream::<i16>(&device, &config, queue.clone()),
@@ -213,7 +254,7 @@ impl Audio {
             other => return Err(format!("the output takes {other} samples, which UprisingHack does not make")),
         }?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Audio { queue, volume: std::cell::Cell::new(1.0), stretch: std::cell::RefCell::new(Stretch::new()), _stream: stream })
+        Ok(Audio { queue, volume: std::cell::Cell::new(1.0), stretch: std::cell::RefCell::new(Stretch::new()), output, _stream: stream })
     }
 
     /// how many times the sound ran dry since the last call
@@ -238,6 +279,14 @@ impl Audio {
 
     pub fn set_volume(&self, volume: f32) {
         self.volume.set(volume.clamp(0.0, 1.0));
+    }
+
+    /// plays a sound of the menus once, over what else plays, at its own `volume` of the whole
+    pub fn play(&self, samples: &Arc<[f32]>, rate: f64, volume: f32) {
+        let Ok(mut queue) = self.queue.lock() else { return };
+        // the same one again starts over, as the game's do
+        queue.clips.retain(|clip| !Arc::ptr_eq(&clip.samples, samples));
+        queue.clips.push(Playing { samples: samples.clone(), at: 0.0, step: rate / self.output, volume: volume.clamp(0.0, 1.0) * self.volume.get() });
     }
 
     /// queues what the console played, stretched when the queue runs low so it plays on instead of stopping
@@ -274,7 +323,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
             move |out: &mut [T], _| {
                 let Ok(mut queue) = queue.lock() else { return };
                 for frame in out.chunks_mut(channels) {
-                    let [left, right] = queue.next();
+                    let [left, right] = queue.mixed();
                     match frame {
                         [mono] => *mono = T::from_sample((left + right) / 2.0),
                         [l, r, rest @ ..] => {
@@ -305,7 +354,17 @@ mod tests {
             last: [0.0; 2],
             underruns: 0,
             refill: RESUME,
+            clips: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_menu_sound_plays_over_a_game_standing_still_and_ends() {
+        let mut queue = queue(0, 1.0);
+        queue.hold();
+        queue.clips.push(Playing { samples: [0.5, 1.0].into(), at: 0.0, step: 0.5, volume: 0.5 });
+        assert_eq!([(); 5].map(|()| queue.mixed()[0]), [0.25, 0.375, 0.5, 0.25, 0.0]);
+        assert!(queue.clips.is_empty() && queue.underruns == 0);
     }
 
     /// a tone at 440 Hz, the console's rate

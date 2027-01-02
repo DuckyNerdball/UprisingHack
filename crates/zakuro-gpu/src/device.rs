@@ -19,6 +19,14 @@ pub struct SharedDevice {
     pub(crate) statistics: bool,
     /// the blend state draws set as they go
     pub(crate) dynamic: crate::raster::hardware::Dynamic,
+    /// whether VK_KHR_acceleration_structure + VK_KHR_ray_query + buffer_device_address are enabled
+    pub(crate) ray_tracing: bool,
+    /// whether VK_KHR_present_id + VK_KHR_present_wait are enabled
+    pub(crate) present_wait: bool,
+    /// whether VK_EXT_hdr_metadata is enabled
+    pub(crate) hdr_metadata: bool,
+    pub(crate) independent_blend: bool,
+    pub(crate) storage_formats: bool,
 }
 
 impl SharedDevice {
@@ -26,6 +34,36 @@ impl SharedDevice {
     pub fn new() -> Result<SharedDevice, String> {
         crate::raster::hardware::own_device()
     }
+
+    /// the device's handles, for another renderer to draw on it. they stay valid as long as this does, and the queue
+    /// is only for the window's thread
+    pub fn raw(&self) -> RawDevice {
+        RawDevice {
+            entry: self._entry.clone(),
+            instance: self.instance.clone(),
+            physical: self.physical,
+            family: self.family,
+            device: self.device.clone(),
+            queue: self.queue,
+            ray_tracing: self.ray_tracing,
+            independent_blend: self.independent_blend,
+            storage_formats: self.storage_formats,
+        }
+    }
+}
+
+/// what SharedDevice::raw gives
+pub struct RawDevice {
+    pub entry: ash::Entry,
+    pub instance: ash::Instance,
+    pub physical: vk::PhysicalDevice,
+    pub family: u32,
+    pub device: ash::Device,
+    pub queue: vk::Queue,
+    pub ray_tracing: bool,
+    pub independent_blend: bool,
+    /// shaderStorageImageExtendedFormats is enabled
+    pub storage_formats: bool,
 }
 
 impl std::fmt::Debug for SharedDevice {

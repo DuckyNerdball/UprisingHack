@@ -4,6 +4,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use zakuro_common::result::{errors, ResultCode};
+use zakuro_common::slow_frames;
 
 /// how an archive was formatted, what GetFormatInfo reports
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -252,6 +253,7 @@ impl HostArchive {
 
 /// reads up to buffer.len() bytes at offset, returns how many were there to read
 pub fn read_at(path: &Path, offset: u64, buffer: &mut [u8]) -> usize {
+    let _span = slow_frames::span(slow_frames::Kind::File, buffer.len() as u32, 0);
     let Ok(mut file) = std::fs::File::open(path) else {
         return 0;
     };
@@ -270,6 +272,7 @@ pub fn read_at(path: &Path, offset: u64, buffer: &mut [u8]) -> usize {
 
 /// writes data at offset, growing the file if needed
 pub fn write_at(path: &Path, offset: u64, data: &[u8]) -> usize {
+    let _span = slow_frames::span(slow_frames::Kind::File, data.len() as u32, 1);
     let result = std::fs::OpenOptions::new()
         .write(true)
         .open(path)

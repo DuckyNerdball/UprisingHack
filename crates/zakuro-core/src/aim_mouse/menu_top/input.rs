@@ -406,12 +406,13 @@ impl AimMouse {
         Some(if part.model.and_then(button_hash).is_some() { native } else { touch_point(native) })
     }
 
-    /// On Idols, over the Idol layer's Placement at a top-screen point: the
-    /// native pixels a top-screen pixel there spans.
+    /// On Idols, across the full top screen (off every Control): the native
+    /// pixels a top-screen pixel spans at the Idol layer's Placement scale.
     fn idol_view_scale(&self, point: [f32; 2]) -> Option<[f32; 2]> {
         if !self.menu_screen.is_some_and(|(index, ..)| ScreenTransform::scripted(index).id == super::screen_transform::Screen::Idols) { return None; }
         let part = self.menu_top.parts.iter().find(|part| part.top && part.model == Some(IDOL_VIEW_LAYER)
-            && self.menu_top.enabled(part) && inside(point, part.place.to))?;
+            && self.menu_top.enabled(part))?;
+        if !inside(point, self.top_size().bounds()) { return None; }
         Some([part.place.from[2] / part.place.to[2], part.place.from[3] / part.place.to[3]])
     }
 
@@ -425,15 +426,15 @@ impl AimMouse {
     }
 
     /// A right-button event at a frontend top-screen point (400 across):
-    /// a press over the Idol View starts a Pan that holds the pointer until
-    /// release. Whether the Pan took it.
+    /// a press over the Idol View (off every Control) starts a Pan that holds
+    /// the pointer until release. Whether the Pan took it.
     pub fn idol_view_pan(&mut self, frame: u64, x: f32, y: f32, pressed: bool) -> bool {
         let point = [x * self.widen, y];
         if self.idol_view.panning() {
             if pressed { self.idol_view.pan_to(point); } else { self.idol_view.end_pan(); }
             return true;
         }
-        if !pressed || !self.menus_on_top_shown(frame) || self.menu_top.blocked || self.idol_view.dragging() { return false; }
+        if !pressed || !self.menus_on_top_shown(frame) || self.menu_top.blocked || self.idol_view.dragging() || !self.menu_top.candidates.is_empty() { return false; }
         let Some(scale) = self.idol_view_scale(point) else { return false };
         self.idol_view.begin_pan(point, scale);
         true
@@ -452,11 +453,11 @@ impl AimMouse {
         self.idol_view.stick = lean;
     }
 
-    /// Wheel steps over the Idol View, positive down, Zoom it; whether the
-    /// Idol View took them.
+    /// Wheel steps over the Idol View (off every Control), positive down,
+    /// Zoom it; whether the Idol View took them.
     pub(crate) fn idol_view_wheel(&mut self, frame: u64, steps: f32) -> bool {
         let Some(point) = self.menu_top.pointer.filter(|_| self.menus_on_top_shown(frame) && !self.menu_top.blocked) else { return false };
-        if self.idol_view_scale(point).is_none() { return false; }
+        if !self.menu_top.candidates.is_empty() || self.idol_view_scale(point).is_none() { return false; }
         self.idol_view.zoom_by(-steps * ZOOM_STEP);
         true
     }

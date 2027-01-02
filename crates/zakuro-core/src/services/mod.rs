@@ -34,6 +34,8 @@ pub mod y2r;
 
 use std::collections::BTreeMap;
 
+use zakuro_common::slow_frames;
+
 use crate::kernel::ipc::{CommandBuffer, Header};
 use crate::System;
 
@@ -103,6 +105,11 @@ pub fn handle_request(system: &mut System, target: Target) {
         header.translate_params()
     );
 
+    let _span = slow_frames::on().then(|| {
+        let mut start = [0; 4];
+        name.bytes().zip(&mut start).for_each(|(from, to)| *to = from);
+        slow_frames::span(slow_frames::Kind::Service, header.0, u32::from_be_bytes(start))
+    });
     let handled = match name.as_str() {
         "srv:" | "srv:pm" => srv::handle(system, &buffer, header),
         "APT:U" | "APT:A" | "APT:S" => apt::handle(system, &buffer, header),

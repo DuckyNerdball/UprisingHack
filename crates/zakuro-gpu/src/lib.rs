@@ -1,7 +1,13 @@
 //! PICA200 GPU emulation
 
+/// the most times the console's resolution the 3D is drawn at, a 4K window's
+pub const MAX_SCALE: u32 = 9;
+
 pub mod backend;
 pub mod backdrop;
+mod left_out;
+mod target_markers;
+pub use target_markers::TargetMarkers;
 pub mod blend;
 #[cfg(feature = "vulkan")]
 mod device;
@@ -28,7 +34,7 @@ pub mod texture;
 use format::ColorFormat;
 pub use interpolation::Matches;
 use registers::*;
-pub use backend::{eye_point, layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, PresentMode, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, TopSize, Viewport};
+pub use backend::{eye_point, layout, place, GpuScreen, HdrConfig, HdrOutputMode, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, PresentMode, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, ScreenTransfer, Shown, Stereo, StereoMode, TopSize, Viewport};
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
 pub use device::SharedDevice;
@@ -140,6 +146,11 @@ impl FramebufferConfig {
         }
     }
 
+    /// whether it is one of the buffers this screen shows in turn.
+    fn holds(&self, address: u32) -> bool {
+        [self.address_a_left, self.address_a_right, self.address_b_left, self.address_b_right].contains(&address)
+    }
+
     pub fn address_right(&self) -> u32 {
         if self.active == 0 {
             self.address_a_right
@@ -230,9 +241,17 @@ pub struct Gpu {
     /// the vertex work of each draw the walk ahead got to, in order, none
     /// for one it handed out nothing for
     ahead: std::collections::VecDeque<Option<raster::Handed>>,
-    /// a target the title draws into that is never shown, whose draws are
-    /// dropped: a 3D title's right eye with the 3D off.
-    unseen_target: Option<UnseenTarget>,
+    /// targets the title draws into that are never shown, whose draws are
+    /// dropped: e.g. a 3D title's right eye with 3D off, or a surface replaced
+    /// by the native preview.
+    unseen_targets: [Option<UnseenTarget>; 2],
+    /// whether the screens aren't drawn, see `set_undrawn`
+    is_undrawn: bool,
+    /// the pictures that miss draws because of that, by their address
+    missing: Vec<u32>,
+    /// which pictures of the top and the bottom screen are old because draws
+    /// were dropped, from the first time they were on
+    left_out: [Option<left_out::LeftOut>; 2],
 }
 
 /// a colour buffer at a size, as the title's draws set it: its physical
@@ -278,7 +297,10 @@ impl Gpu {
             scout: None,
             scouting: false,
             ahead: std::collections::VecDeque::new(),
-            unseen_target: None,
+            unseen_targets: [None; 2],
+            is_undrawn: false,
+            missing: Vec::new(),
+            left_out: [None, None],
         }
     }
 
@@ -341,6 +363,9 @@ impl Gpu {
             1 => LCD_BOTTOM_BASE,
             _ => return,
         };
+        if let Some(Some(left_out)) = self.left_out.get_mut(screen as usize) {
+            left_out.swapped();
+        }
         let (left_offset, right_offset) = if active == 0 {
             (LCD_FB_A_LEFT, LCD_FB_A_RIGHT)
         } else {
@@ -424,8 +449,14 @@ impl Gpu {
         output_dimensions: u32,
         flags: u32,
     ) {
+        log::trace!(target: "vertex_sample", "transfer {input_paddr:08X} -> {output_paddr:08X}");
         let input_width = input_dimensions & 0xFFFF;
         let input_height = input_dimensions >> 16;
+        self.left_out.iter_mut().flatten().for_each(|left_out| left_out.copied(input_paddr, output_paddr));
+        // nothing new to show
+        if self.is_undrawn && self.framebuffers.iter().any(|config| config.holds(output_paddr)) {
+            return;
+        }
 
         // flag layout, from the transfer engine's register
         //   bit 0         flip the input vertically
@@ -674,7 +705,7 @@ impl Gpu {
     ) {
         let start = std::time::Instant::now();
         self.resources.textures.begin_list();
-        if self.resources.hands_out() && memory.writes().is_some() {
+        if !self.is_undrawn && self.resources.hands_out() && memory.writes().is_some() {
             self.scout(memory, paddr, size);
         }
         self.run_command_list(memory, renderer, paddr, size);
@@ -694,7 +725,7 @@ impl Gpu {
         scout.vertex_shader.clone_from(&self.vertex_shader);
         scout.geometry_shader.clone_from(&self.geometry_shader);
         scout.fixed_attributes = self.fixed_attributes;
-        scout.unseen_target = self.unseen_target;
+        scout.unseen_targets = self.unseen_targets;
         scout.fixed_attribute_staging = self.fixed_attribute_staging;
         scout.fixed_attribute_words = self.fixed_attribute_words;
         scout.immediate.attributes = self.immediate.attributes;
@@ -739,6 +770,14 @@ impl Gpu {
         Ok(name)
     }
 
+    pub fn target_markers(&self) -> TargetMarkers {
+        self.resources.target_markers
+    }
+
+    pub fn set_target_markers(&mut self, mode: TargetMarkers) {
+        self.resources.target_markers = mode;
+    }
+
     /// draws the texture pack's pictures in place of the textures they replace, or no pack's
     /// only the host's GPU draws them, so a pack waits for enable_hardware_renderer, and says if it's drawn
     pub fn set_texture_pack(&mut self, pack: Option<std::sync::Arc<pack::Pack>>) -> bool {
@@ -767,6 +806,34 @@ impl Gpu {
     pub fn set_font_sheets(&mut self, sheets: Option<Box<raster::FontSheets>>) {
         let sheets = sheets.filter(|_| self.draws_on_gpu());
         self.resources.textures.set_font_sheets(sheets);
+    }
+
+    /// The picture that replaces a texture of one size, for a renderer other than this crate's, see `TextureCache::replacement`.
+    pub fn replacement(
+        &self,
+        address: u32,
+        format: texture::TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<std::sync::Arc<pack::Material>> {
+        self.resources.textures.replacement(address, format, width, height, data)
+    }
+
+    /// Another number whenever a texture may get another picture.
+    pub fn replacements(&self) -> u64 {
+        self.resources.textures.replacements()
+    }
+
+    /// Looks up an optional texture-pack reflectivity override (`0.0..=1.0`) for a guest texture.
+    pub fn pack_reflectivity(
+        &self,
+        format: texture::TextureFormat,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Option<f32> {
+        self.resources.textures.pack_reflectivity(format, width, height, data)
     }
 
     /// is the 3D drawn on the host's GPU (enable_hardware_renderer worked) instead of in software
@@ -830,7 +897,62 @@ impl Gpu {
 
     /// drops every draw into a target from now on, or none.
     pub fn set_unseen_target(&mut self, target: Option<UnseenTarget>) {
-        self.unseen_target = target;
+        self.unseen_targets[0] = target;
+    }
+
+    /// drops every draw into a second unseen target (e.g. a surface replaced by
+    /// the native preview) without disturbing the primary unseen target.
+    pub fn set_extra_unseen_target(&mut self, target: Option<UnseenTarget>) {
+        self.unseen_targets[1] = target;
+        if let Some(target) = target {
+            self.follow(0, target);
+        }
+    }
+
+    /// has the title's lists run without drawing its screens, or draws again.
+    /// The registers follow them all the same, and fills and copies that
+    /// aren't for the display are done. So is what goes into other pictures,
+    /// like the words of a menu that it draws once, but not what is made of
+    /// the screens. The targets are what the title draws its top and bottom
+    /// screen into.
+    pub fn set_undrawn(&mut self, targets: Option<[UnseenTarget; 2]>) {
+        self.is_undrawn = targets.is_some();
+        match targets {
+            None => self.missing.clear(),
+            Some(targets) if self.missing.is_empty() => self.missing.extend(targets.map(|target| target.address)),
+            Some(_) => {}
+        }
+        for (screen, target) in targets.into_iter().flatten().enumerate() {
+            self.follow(screen, target);
+        }
+    }
+
+    pub fn is_undrawn(&self) -> bool {
+        self.is_undrawn
+    }
+
+    fn follow(&mut self, screen: usize, target: UnseenTarget) {
+        if self.left_out[screen].as_ref().is_none_or(|left_out| left_out.target() != target) {
+            self.left_out[screen] = Some(left_out::LeftOut::new(target));
+        }
+    }
+
+    /// whether a screen's picture is from before draws of it were dropped,
+    /// and not what the title shows now.
+    pub fn is_old(&self, screen: zakuro_common::Screen) -> bool {
+        let screen = screen as usize;
+        self.left_out[screen].as_ref().is_some_and(|left_out| left_out.is_old(self.framebuffers[screen].address_left()))
+    }
+
+    /// takes the screens' pictures for old until the title draws them: a
+    /// state holds what was in memory, dropped draws and all.
+    pub fn distrust(&mut self, targets: [UnseenTarget; 2]) {
+        for (screen, target) in targets.into_iter().enumerate() {
+            let shown = self.framebuffers[screen];
+            let mut left_out = left_out::LeftOut::new(target);
+            left_out.distrust([shown.address_a_left, shown.address_b_left]);
+            self.left_out[screen] = Some(left_out);
+        }
     }
 
     /// the title's frame is done, its draws are the ones the next frame's
@@ -871,6 +993,24 @@ impl Gpu {
         if let Some(hardware) = self.resources.hardware.as_ref() {
             return hardware.scale();
         }
+        1
+    }
+
+    /// changes the host GPU's internal resolution scale immediately, flushing any dirty
+    /// surfaces to guest memory first, and returns the active scale.
+    pub fn set_scale<M: GpuMemory>(&mut self, memory: &mut M, scale: u32) -> u32 {
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            match hardware.change_scale(memory, scale) {
+                Ok(active) => return active,
+                Err(error) => {
+                    log::error!("could not change GPU resolution scale to {scale}x: {error}");
+                    return hardware.scale();
+                }
+            }
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (memory, scale);
         1
     }
 
@@ -1189,7 +1329,9 @@ impl Gpu {
             self.ahead.push_back(handed);
             return;
         }
-        if self.unseen() {
+        let is_dropped = self.drops();
+        self.follow_draw(is_dropped);
+        if is_dropped {
             // its place in what the walk ahead handed out, all the same
             self.ahead.pop_front();
             return;
@@ -1241,15 +1383,51 @@ impl Gpu {
         self.vertices_drawn += vertices as u64;
     }
 
-    /// whether the target the draws go into now is the unseen one.
+    /// whether the draw that comes now is left out, and with it what is made
+    /// of its picture later.
+    fn drops(&mut self) -> bool {
+        if !self.is_undrawn {
+            return self.unseen();
+        }
+        let address = |register: usize| (self.internal[register] & 0x0FFF_FFFF) << 3;
+        let target = address(REG_COLOR_BUFFER_ADDRESS);
+        if self.missing.contains(&target) {
+            return true;
+        }
+        let reads = |(unit, register): (usize, usize)| self.internal[REG_TEXTURE_CONFIG] & 1 << unit != 0 && self.missing.contains(&address(register));
+        let is_dropped = [0x085, 0x095, 0x09D].into_iter().enumerate().any(reads);
+        if is_dropped {
+            self.missing.push(target);
+        }
+        is_dropped
+    }
+
+    /// whether the target the draws go into now is an unseen one.
     fn unseen(&self) -> bool {
-        let target = UnseenTarget {
-            address: (self.internal[REG_COLOR_BUFFER_ADDRESS] & 0x0FFF_FFFF) << 3,
-            dimensions: self.internal[REG_FRAMEBUFFER_DIMENSIONS],
-        };
+        if self.unseen_targets[0].is_none() && self.unseen_targets[1].is_none() {
+            return false;
+        }
+        self.unseen_targets.into_iter().flatten().any(|unseen| self.draws_into(unseen))
+    }
+
+    /// whether the draws go into this target now.
+    fn draws_into(&self, target: UnseenTarget) -> bool {
         // only the size counts, not bit 24 (whether the buffer's upside down)
         let size = |dimensions: u32| dimensions & (0x7FF | 0x3FF << 12);
-        self.unseen_target.is_some_and(|unseen| unseen.address == target.address && size(unseen.dimensions) == size(target.dimensions))
+        target.address == (self.internal[REG_COLOR_BUFFER_ADDRESS] & 0x0FFF_FFFF) << 3
+            && size(target.dimensions) == size(self.internal[REG_FRAMEBUFFER_DIMENSIONS])
+    }
+
+    /// notes a draw for the pictures it's part of or missing from.
+    fn follow_draw(&mut self, is_dropped: bool) {
+        for screen in 0..self.left_out.len() {
+            if !self.left_out[screen].as_ref().is_some_and(|left_out| self.draws_into(left_out.target())) {
+                continue;
+            }
+            if let Some(left_out) = &mut self.left_out[screen] {
+                left_out.draw(is_dropped);
+            }
+        }
     }
 
     /// trades the vertex shader's float uniforms for the ones given, the
@@ -1266,7 +1444,9 @@ impl Gpu {
             // the real walk draws them, nothing is handed out for them
             return;
         }
-        if self.unseen() {
+        let is_dropped = self.drops();
+        self.follow_draw(is_dropped);
+        if is_dropped {
             return;
         }
         self.draw_calls += 1;
@@ -1691,6 +1871,34 @@ mod tests {
         gpu.set_unseen_target(Some(UnseenTarget { address: COLOR_BUFFER, dimensions: 8 | (15 << 12) }));
         triangle(&mut gpu, &mut memory, &mut renderer);
         assert!(drawn(&memory), "the same buffer at another size is another screen's");
+
+        // extra unseen target works independently of the primary slot
+        memory.0[COLOR_BUFFER as usize..][..8 * 8 * 4].fill(0);
+        gpu.set_extra_unseen_target(Some(UnseenTarget { address: COLOR_BUFFER, dimensions: 8 | (7 << 12) }));
+        triangle(&mut gpu, &mut memory, &mut renderer);
+        assert!(!drawn(&memory), "the extra unseen target is also dropped");
+        gpu.set_extra_unseen_target(None);
+        triangle(&mut gpu, &mut memory, &mut renderer);
+        assert!(drawn(&memory), "clearing the extra unseen target restores drawing");
+
+        // undrawn screens leave out what is made of them, and nothing else
+        let screens = |address: u32| Some([address, 0x1F00].map(|address| UnseenTarget { address, dimensions: 8 | (7 << 12) }));
+        let mut draws = |gpu: &mut Gpu| {
+            memory.0[COLOR_BUFFER as usize..][..8 * 8 * 4].fill(0);
+            triangle(gpu, &mut memory, &mut renderer);
+            drawn(&memory)
+        };
+        gpu.set_undrawn(screens(COLOR_BUFFER));
+        assert!(!draws(&mut gpu), "a screen is not drawn");
+        gpu.set_undrawn(None);
+        assert!(draws(&mut gpu));
+        gpu.set_undrawn(screens(0x1E00));
+        assert!(draws(&mut gpu), "a picture of its own is");
+        gpu.internal[REG_TEXTURE_CONFIG] = 1;
+        gpu.internal[REG_TEXTURE0_ADDRESS] = 0x1F00 >> 3;
+        assert!(!draws(&mut gpu), "a picture made of a screen is not");
+        gpu.internal[REG_TEXTURE_CONFIG] = 0;
+        assert!(!draws(&mut gpu), "nor what is drawn over it");
     }
 
     #[test]
