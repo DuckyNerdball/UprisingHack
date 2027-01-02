@@ -325,7 +325,7 @@ impl Menus {
                 let at = |index: usize| rect_of(arts[index]);
                 let shown = |index: usize| visibility.get(index).copied().unwrap_or(true);
                 // the front-most layer: first in the stacking, else the latest
-                let front = |index: usize| order.iter().position(|&layer| layer == index).map_or(usize::MAX - index, |at| at);
+                let front = |index: usize| order.iter().position(|&layer| layer == index).unwrap_or(usize::MAX - index);
                 let under = |point: egui::Pos2| (0..layers.len())
                     .filter(|&index| shown(index) && at(index).contains(point))
                     .min_by_key(|&index| front(index));

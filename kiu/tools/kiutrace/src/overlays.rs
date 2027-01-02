@@ -17,7 +17,7 @@ pub fn list(system: &mut System, probe: &mut Owners, input: InputState, frames: 
     live::begin(system, probe)?;
     let mut before = [Vec::new(), Vec::new()];
     for _ in 0..frames {
-        let top = live::refresh(system, probe, input.clone(), frame)?;
+        let top = live::refresh(system, probe, input, frame)?;
         let live = live::live(probe).ok_or("no live feed")?;
         let below = live.take_below();
         for ((name, made), before) in [("top", top), ("bottom", below)].into_iter().zip(&mut before) {

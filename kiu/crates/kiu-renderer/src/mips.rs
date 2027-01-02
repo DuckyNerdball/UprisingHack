@@ -18,7 +18,7 @@ pub fn smaller(width: u32, height: u32, texels: &[u8]) -> Vec<Vec<u8>> {
 /// Every texel is the average of four. The colors count by their alpha, so that the color of
 /// clear texels, mostly black, does not darken edges.
 fn halve([width, height]: [usize; 2], above: &[u8]) -> Vec<u8> {
-    if width > 1 && height > 1 && above.chunks_exact(4).all(|texel| texel[3] == 255) {
+    if width > 1 && height > 1 && above.as_chunks::<4>().0.iter().all(|texel| texel[3] == 255) {
         return halve_opaque(width, above);
     }
     let [across, down] = [width, height].map(|side| (side / 2).max(1));
@@ -56,8 +56,8 @@ fn halve_opaque(width: usize, above: &[u8]) -> Vec<u8> {
     let rows = above.chunks_exact(width * 8);
     for (made, two) in half.chunks_exact_mut(width * 2).zip(rows) {
         let (upper, lower) = two.split_at(width * 4);
-        let fours = upper.chunks_exact(8).zip(lower.chunks_exact(8));
-        for (texel, (a, b)) in made.chunks_exact_mut(4).zip(fours) {
+        let fours = upper.as_chunks::<8>().0.iter().zip(lower.chunks_exact(8));
+        for (texel, (a, b)) in made.as_chunks_mut::<4>().0.iter_mut().zip(fours) {
             for i in 0..4 {
                 let sum =
                     u16::from(a[i]) + u16::from(a[i + 4]) + u16::from(b[i]) + u16::from(b[i + 4]);

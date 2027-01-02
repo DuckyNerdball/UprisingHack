@@ -47,7 +47,7 @@ impl Sounds {
     /// from the dump's `region` folder; none when they are not there as the game has them
     pub(super) fn read(title: &Title, region: &str) -> Option<Sounds> {
         let file = title.romfs.as_ref()?.lookup(&format!("{region}/0.arc")).ok()?;
-        let files = menu::darc_read(&title.read_romfs(&file, 0, file.data_size as usize)?).ok()?;
+        let files = menu::darc_read(title.read_romfs(&file, 0, file.data_size as usize)?).ok()?;
         let (_, archive) = files.iter().find(|(name, _)| name.ends_with("02.snd"))?;
         Self::of(archive)
     }

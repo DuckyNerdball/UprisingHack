@@ -1757,7 +1757,7 @@ fn mouse_frame(system: &mut System, input: InputState, dx: f32, dy: f32, frame: 
                 let y = f32::from_bits(read32(system, out + 4)) + dy / dt;
                 system.memory.write_bytes(out, &x.to_bits().to_le_bytes());
                 system.memory.write_bytes(out + 4, &y.to_bits().to_le_bytes());
-                if *frame % 30 == 0 {
+                if (*frame).is_multiple_of(30) {
                     println!("  aim {aim:08X} dt {dt} delta ({x}, {y})");
                 }
             }
@@ -1859,7 +1859,7 @@ fn quads_frame(system: &mut System, input: InputState, frame: &mut u64) -> bool 
     zakuro_core::services::hid::update(system, input);
     let deadline = system.cpu.cycles + system.cycles_per_frame();
     while system.cpu.cycles < deadline {
-        if system.cpu.regs[15] == 0x006CF458 && *frame % 2 == 0 {
+        if system.cpu.regs[15] == 0x006CF458 && (*frame).is_multiple_of(2) {
             let info = system.cpu.regs[1];
             let w: Vec<String> = (0..8).map(|i| format!("{:08X}", read32(system, info + i * 4))).collect();
             println!("  [{frame}] aim tick r0 {:08X} frame info {info:08X}: {}", system.cpu.regs[0], w.join(" "));
@@ -2031,51 +2031,6 @@ fn call_frame(system: &mut System, input: InputState, function: u32, args: [u32;
     true
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zakuro_core::memory::{MemoryRegion, MemoryState, Permission};
-
-    #[test]
-    fn host_timing_preserves_execution_and_counts_syscalls() {
-        let make = || {
-            let mut system = System::new(Config::default());
-            let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
-            system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
-            // mov r0,1; add r0,r0,1; svc GetSystemTick; b back to add
-            for (i, word) in [0xE3A0_0001, 0xE280_0001, 0xEF00_0028, 0xEAFF_FFFC].into_iter().enumerate() {
-                assert!(system.memory.write32_privileged(0x0010_0000 + i as u32 * 4, word));
-            }
-            let id = system.kernel.create_thread("main", 0x0010_0000, 0x0010_0F00, 0, 0x30, 0);
-            system.map_tls_page(id);
-            system.kernel.schedule(&mut system.cpu, 0);
-            system
-        };
-        let mut control = make();
-        let mut measured = make();
-        measured.host_timings = Some(zakuro_core::HostTimings::default());
-        for _ in 0..30 {
-            assert_eq!(control.step(None), measured.step(None));
-        }
-        assert!(control.cpu.snapshot() == measured.cpu.snapshot(), "host timing changed CPU state");
-        assert_eq!(control.cpu.cycles, measured.cpu.cycles);
-        let timing = measured.host_timings.as_ref().unwrap();
-        assert_eq!(timing.interpreted.calls, 30);
-        assert_eq!(timing.syscalls[&0x28].calls, 10);
-        assert_eq!(timing.compiled.calls, 0);
-    }
-
-    #[test]
-    fn peek_reads_executable_memory() {
-        let mut system = System::new(Config::default());
-        let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
-        system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
-        assert!(system.memory.write32_privileged(0x0010_0000, 0xE3A0_003C));
-        assert_eq!(read32(&mut system, 0x0010_0000), 0xE3A0_003C);
-        assert_eq!(read32(&mut system, 0x0020_0000), 0);
-    }
-}
-
 /// a Rust-placed Screen as a script names it: its GLOSSARY.md name with _
 /// for spaces, or loading, dialog or pause.
 fn ruled_screen(word: &str) -> String {
@@ -2165,4 +2120,49 @@ fn port_stacking() -> (Vec<(usize, usize)>, Vec<(usize, Vec<usize>)>) {
         }
     }
     (hidden, orders)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zakuro_core::memory::{MemoryRegion, MemoryState, Permission};
+
+    #[test]
+    fn host_timing_preserves_execution_and_counts_syscalls() {
+        let make = || {
+            let mut system = System::new(Config::default());
+            let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+            system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
+            // mov r0,1; add r0,r0,1; svc GetSystemTick; b back to add
+            for (i, word) in [0xE3A0_0001, 0xE280_0001, 0xEF00_0028, 0xEAFF_FFFC].into_iter().enumerate() {
+                assert!(system.memory.write32_privileged(0x0010_0000 + i as u32 * 4, word));
+            }
+            let id = system.kernel.create_thread("main", 0x0010_0000, 0x0010_0F00, 0, 0x30, 0);
+            system.map_tls_page(id);
+            system.kernel.schedule(&mut system.cpu, 0);
+            system
+        };
+        let mut control = make();
+        let mut measured = make();
+        measured.host_timings = Some(zakuro_core::HostTimings::default());
+        for _ in 0..30 {
+            assert_eq!(control.step(None), measured.step(None));
+        }
+        assert!(control.cpu.snapshot() == measured.cpu.snapshot(), "host timing changed CPU state");
+        assert_eq!(control.cpu.cycles, measured.cpu.cycles);
+        let timing = measured.host_timings.as_ref().unwrap();
+        assert_eq!(timing.interpreted.calls, 30);
+        assert_eq!(timing.syscalls[&0x28].calls, 10);
+        assert_eq!(timing.compiled.calls, 0);
+    }
+
+    #[test]
+    fn peek_reads_executable_memory() {
+        let mut system = System::new(Config::default());
+        let block = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        system.memory.map(0x0010_0000, block.addr, 0x1000, Permission::RX, MemoryState::Code);
+        assert!(system.memory.write32_privileged(0x0010_0000, 0xE3A0_003C));
+        assert_eq!(read32(&mut system, 0x0010_0000), 0xE3A0_003C);
+        assert_eq!(read32(&mut system, 0x0020_0000), 0);
+    }
 }

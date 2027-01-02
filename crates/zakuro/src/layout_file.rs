@@ -354,7 +354,7 @@ pub fn from_runtime(scripted: &Scripted, missing: &[SavedScreen]) -> Vec<SavedSc
     for lost in missing {
         let Some(at) = screens.iter().position(|saved| saved.screen == lost.screen).or_else(|| {
             // a Screen the port has with nothing else edited, or one it has not
-            folder_screen(&lost.screen).map_or(true, |_| lost.layers.len() + lost.navigation.len() > 0).then(|| {
+            folder_screen(&lost.screen).is_none_or(|_| lost.layers.len() + lost.navigation.len() > 0).then(|| {
                 screens.push(SavedScreen { screen: lost.screen.clone(), ..SavedScreen::default() });
                 screens.len() - 1
             })

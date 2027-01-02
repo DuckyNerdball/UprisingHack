@@ -39,7 +39,7 @@ pub fn check(system: &System) {
 fn matrix<const N: usize>(system: &System, ptr: u32) -> Option<[f32; N]> {
     let len = (N * 4) as u32;
     ptr.checked_add(len)?;
-    if ptr == 0 || ptr % 4 != 0 || !system.memory.is_readable(ptr, len) {
+    if ptr == 0 || !ptr.is_multiple_of(4) || !system.memory.is_readable(ptr, len) {
         return None;
     }
     let mut values = [0.; N];

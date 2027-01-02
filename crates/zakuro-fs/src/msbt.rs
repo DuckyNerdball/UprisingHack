@@ -88,7 +88,7 @@ fn texts(txt2: &[u8]) -> Result<Vec<Vec<u16>>, FsError> {
     for (i, &start) in offsets.iter().enumerate() {
         let end = offsets.get(i + 1).copied().unwrap_or(txt2.len());
         let bytes = txt2.get(start..end).ok_or(bad("a message outside its section"))?;
-        let mut units: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let mut units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
         if units.last() == Some(&0) {
             units.pop();
         }

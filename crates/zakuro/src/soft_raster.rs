@@ -68,7 +68,7 @@ impl SoftRaster {
                 (clip.max.y * pixels_per_point).round().clamp(0.0, height as f32) as usize,
             ];
             if clip[0] >= clip[2] || clip[1] >= clip[3] { continue; }
-            for triangle in mesh.indices.chunks_exact(3) {
+            for triangle in mesh.indices.as_chunks::<3>().0 {
                 let corner = |at: u32| {
                     let vertex = &mesh.vertices[at as usize];
                     let colour = vertex.color.to_array();

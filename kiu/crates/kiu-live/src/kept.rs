@@ -402,7 +402,7 @@ mod tests {
             for size in [0x1000, 0x1_0000, 0x8_0000u32] {
                 for case in cases(shape) {
                     let Measured { mut always, mut kept, read, stale } = compare(shape, case, size, ROUNDS);
-                    let [one, other] = read.map(|bytes| bytes / ROUNDS as usize >> 10);
+                    let [one, other] = read.map(|bytes| (bytes / ROUNDS as usize) >> 10);
                     let count = TOTAL / size;
                     println!("| {count} {name} in {} KiB | {} | {} | {} | {one} | {other} | 0 | {stale} of {} |", size >> 10, case.name(), spread(&mut always), spread(&mut kept), count * ROUNDS);
                 }

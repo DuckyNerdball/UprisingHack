@@ -997,7 +997,7 @@ mod tests {
         let place = |x: f32| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let at = |tick, x| MeshDraw { world: place(x), pass: tick as u32, ..draw(tick, Eye::Left, 1) };
         let mut feed = Feed::new(Eye::Left);
-        let mut before = |feed: &mut Feed, draws: Vec<MeshDraw>| -> Vec<Option<(u64, f32)>> {
+        let before = |feed: &mut Feed, draws: Vec<MeshDraw>| -> Vec<Option<(u64, f32)>> {
             draws.into_iter().for_each(|draw| feed.mesh(draw));
             let made = finish(feed).unwrap();
             let draws = &made.eye_view(Eye::Left).unwrap().draws;

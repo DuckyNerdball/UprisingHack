@@ -720,7 +720,7 @@ const REFLECTION_RAYS: u8 = 0x02;
 
 /// The mask of an instance for these rays, 0 if it needs no place in the TLAS.
 pub(crate) fn rays(shadow: bool, reflection: bool) -> u8 {
-    u8::from(shadow) * SHADOW_RAYS | u8::from(reflection) * REFLECTION_RAYS
+    (u8::from(shadow) * SHADOW_RAYS) | (u8::from(reflection) * REFLECTION_RAYS)
 }
 
 /// One opaque mesh instance to include in the per-frame TLAS.
@@ -2000,11 +2000,11 @@ impl RtPass {
         let mut total_skinned_verts = 0u32;
         let mut skinned_dispatches: Vec<(usize, u32, u32)> = Vec::new();
         for (i, c) in casters.iter().enumerate() {
-            if c.skinned && c.mesh.vertex_count > 0 && c.mesh.index_count >= 3 {
-                if skinned_dispatches.len() < self.skin_sets.len() {
-                    skinned_dispatches.push((i, total_skinned_verts, c.mesh.vertex_count));
-                    total_skinned_verts = total_skinned_verts.saturating_add(c.mesh.vertex_count);
-                }
+            if c.skinned && c.mesh.vertex_count > 0 && c.mesh.index_count >= 3
+                && skinned_dispatches.len() < self.skin_sets.len()
+            {
+                skinned_dispatches.push((i, total_skinned_verts, c.mesh.vertex_count));
+                total_skinned_verts = total_skinned_verts.saturating_add(c.mesh.vertex_count);
             }
         }
         if total_skinned_verts > 0 {

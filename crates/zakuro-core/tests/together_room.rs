@@ -152,7 +152,7 @@ fn pull_packet(system: &mut System, buffer: &CommandBuffer, bind_id: u32) -> (Ve
 
 fn send_to(system: &mut System, buffer: &CommandBuffer, to: u16, channel: u8, payload: &[u8]) {
     system.memory.write_bytes(0x0800_0800, payload);
-    let words = ((payload.len() + 3) / 4) as u32;
+    let words = payload.len().div_ceil(4) as u32;
     assert_eq!(
         uds_request(
             system,
